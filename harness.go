@@ -83,8 +83,9 @@ type HarnessAgentRegistration struct {
 // sender, which the renderer reads to place the untrusted-data markers.
 type HarnessJournalNode struct {
 	fileEdit *fileAgentNotice
-	// The owning workspace at journal time, outside the rendered item.
+	// The owning workspace at journal time, outside the rendered item, and the name its session goes by.
 	names   *workspaceNames
+	session string
 	RunId   Id
 	AgentId Id
 	// Pi's v3 entry; its id is the node's within the run, its parentId the previous node, empty at a root.
@@ -482,7 +483,9 @@ type Harness struct {
 	hosts     *HarnessHostPool
 	openHosts func(current *HarnessHostPool) *HarnessHostPool
 	// Writes of this device's status to the vault, joined at Close.
-	hostSaves     sync.WaitGroup
+	hostSaves sync.WaitGroup
+	// Writers' copies on their way out (freeCopy), joined at Close.
+	copyCloses    sync.WaitGroup
 	workspaceRate harnessVolumeRate
 	firstPassWake func()
 	deadlineZone  *time.Location
@@ -867,6 +870,7 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.copyCloses.Wait()
 	self.hostSaves.Wait()
 	self.tokens.close()
 	self.subscribers.close()

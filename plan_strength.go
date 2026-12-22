@@ -1,0 +1,73 @@
+//go:build !ios_extension && !sidecar_http
+
+// The harness strength of a plan's models (DESIGN-COMPUTE §7.4, §42.6). The company's own list names the models a login
+// may use and says nothing of a strength, and no broker or catalog lists them, so the signed policy's definition of the
+// plan carries it: the frontier mark of the company's top tier, which starts in a weak harness, or what the harness
+// bench measured, which replaces that default. A model it does not list runs in a strong harness.
+package sidecar
+
+// What the signed policy says of one exact, case-sensitive Responses model id.
+type PlanModelStrength struct {
+	ModelId string `json:"model_id"`
+	// The company sells it as its top tier.
+	Frontier bool `json:"frontier,omitempty"`
+	// The harness bench measured HarnessStrength, on the day MeasuredOn names. Unmeasured, the mark alone decides.
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	Measured        bool            `json:"measured,omitempty"`
+	MeasuredOn      string          `json:"measured_on,omitempty"`
+}
+
+// The strength a run on the model starts in, whether the bench measured it, and whether the row is well formed. The
+// zero row is an unlisted model's: strong and not measured.
+func (self PlanModelStrength) harness() (HarnessStrength, bool, bool) {
+	return inferHarnessStrength(self.HarnessStrength, self.Measured, self.MeasuredOn, self.Frontier, "")
+}
+
+// The definition's row for one exact model id, or the zero row.
+func (self *PlanDefinition) modelStrength(modelId string) PlanModelStrength {
+	for _, row := range self.ModelStrengths {
+		if row.ModelId == modelId {
+			return row
+		}
+	}
+	return PlanModelStrength{}
+}
+
+// Whether each row says something of a model no other row names. Two spellings that normalize to one name are refused,
+// as the company's list would be.
+func (self *PlanDefinition) validModelStrengths() bool {
+	if len(self.ModelStrengths) == 0 {
+		return true
+	}
+	maxId := DefaultAttestSettings().PolicyMaxIdByteCount
+	ids := make([]*InferProviderModel, 0, len(self.ModelStrengths))
+	for _, row := range self.ModelStrengths {
+		if _, _, ok := row.harness(); !ok || !row.Frontier && !row.Measured ||
+			!planModelIdPattern.MatchString(row.ModelId) || maxId < len(row.ModelId) {
+			return false
+		}
+		ids = append(ids, &InferProviderModel{Id: row.ModelId, Label: ComputeLabelNone})
+	}
+	names, err := InferNormalizeModelId(self.Id, ids, DefaultInferSettings())
+	if err != nil {
+		return false
+	}
+	for _, name := range names {
+		if name.Refused != "" || name.Collides {
+			return false
+		}
+	}
+	return true
+}
+
+// Whether a plan's entry claims exactly what the signed definition says of its model, and nothing the policy signs for
+// other models alone. A caller can edit the fields of a copied entry, and its private selection it cannot.
+func (self *InferCatalogEntry) matchesPlanStrength() bool {
+	if self.Kind != InferCatalogKindPlan || self.plan == nil || self.plan.modelId == "" || self.plan.strength.ModelId != self.plan.modelId {
+		return false
+	}
+	signed := self.plan.strength
+	strength, measured, ok := signed.harness()
+	return ok && self.HarnessStrength == strength && self.Measured == measured && self.MeasuredOn == signed.MeasuredOn && self.Frontier == signed.Frontier &&
+		self.Family == "" && self.HarnessSettings == nil && len(self.BenchCache) == 0 && self.Amplifiers == (InferAmplifiers{})
+}

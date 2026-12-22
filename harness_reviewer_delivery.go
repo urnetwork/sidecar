@@ -36,6 +36,11 @@ func (self *Sidecar) deliveryReviewSettings(ctx context.Context) (*harnessReview
 // Resolve the personal preference from the current member, never from
 // the branch being resumed, a plan's advice or a child's launch request.
 func (self *harnessAgent) reviewChoice(ctx context.Context) (*harnessReviewChoice, error) {
+	// An attempt delivers to no one (§31.11): the run's test checks it, and the change the run keeps is reviewed with the
+	// run's own delivery.
+	if self.spec.attemptDir != "" {
+		return nil, nil
+	}
 	if appointment := self.reviewStart.standing; appointment != nil {
 		return appointment.choice(ctx)
 	}
@@ -374,7 +379,7 @@ func (self *harnessDeliveryReviewer) sameFiles(ctx context.Context) bool {
 			return false
 		}
 	}
-	return self.files.matches(self.agent.workspace) && self.agent.holdsReviewTree(ctx, self.tree)
+	return self.files.matches(self.agent.checkingWorkspace()) && self.agent.holdsReviewTree(ctx, self.tree)
 }
 
 // The result and its evidence (§49.5). Deterministic checks record which
@@ -402,11 +407,12 @@ func (self *harnessDeliveryReviewer) input(ctx context.Context, answer string, p
 		names = append(names, name)
 	}
 	slices.Sort(names)
+	workspace := self.agent.checkingWorkspace()
 	for _, name := range names {
-		if self.agent.workspace == nil {
+		if workspace == nil {
 			return harnessReviewInput{}, ErrHarnessReviewUnavailable
 		}
-		data, _, err := self.agent.workspace.ReadFile(name, self.agent.workspace.CapByteCount())
+		data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
 		if err != nil || !utf8.Valid(data) {
 			return harnessReviewInput{}, ErrHarnessReviewUnavailable
 		}

@@ -8,6 +8,7 @@ package sidecar
 // and the record's rows and session items read into authorizations. Charges, records and the dispute route are fakes.
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Charges in pages of pageSize.
@@ -82,6 +85,17 @@ func (self *testWebSearchDisputeRoute) Dispute(ctx context.Context, dispute *Web
 		self.disputes[dispute.Charge.SubjectRef] = dispute
 	}
 	return nil
+}
+
+// The broker's dispute route: each dispute kept and answered recorded.
+type testWebSearchDisputeBroker struct {
+	disputes []*protocol.InferDispute
+}
+
+// See InferDisputeBroker.
+func (self *testWebSearchDisputeBroker) Dispute(ctx context.Context, dispute *protocol.InferDispute) (*protocol.InferDisputeAnswer, error) {
+	self.disputes = append(self.disputes, dispute)
+	return &protocol.InferDisputeAnswer{Recorded: true}, nil
 }
 
 // The check's world: a member, an agent, a clock, and the fakes.
@@ -186,7 +200,7 @@ func TestWebSearchChargeCheckSurplus(t *testing.T) {
 }
 
 // A search that ran and failed after its payment left is recorded with that payment (the MCP tool's payment stub), so
-// its charge is no surplus; one whose dispute route is not built is counted and raised again next check.
+// its charge is no surplus; one whose dispute does not reach the broker is counted and raised again next check.
 func TestWebSearchChargeCheckFailedSearchNoSurplus(t *testing.T) {
 	world := newTestWebSearchChargeWorld(t)
 	requestId := NewId()
@@ -204,20 +218,49 @@ func TestWebSearchChargeCheckFailedSearchNoSurplus(t *testing.T) {
 		t.Fatalf("the failed search read as %+v %+v", searches, harness)
 	}
 	world.records.searches = searches
-	check := world.check(&webSearchSidecarDisputes{})
+	route := &testWebSearchDisputeRoute{err: errors.New("the broker did not answer")}
+	check := world.check(route)
 	result, err := check.Check(context.Background())
 	if err != nil || len(result.Disputed) != 0 || result.Failed != 0 {
 		t.Fatalf("a failed search: %+v %v", result, err)
 	}
 
-	// a surplus whose route is not built: counted, nothing held, and asked again next check
+	// a surplus whose dispute is refused: counted, and asked again next check
 	world.records.searches = &WebSearchRecordedSearches{}
 	result, err = check.Check(context.Background())
 	if err != nil || result.Failed != 1 || len(result.Disputed) != 0 {
-		t.Fatalf("an unbuilt route: %+v %v", result, err)
+		t.Fatalf("a refused dispute: %+v %v", result, err)
 	}
 	if result, err = check.Check(context.Background()); err != nil || result.Failed != 1 {
 		t.Fatalf("asked again: %+v %v", result, err)
+	}
+}
+
+// On a Sidecar a surplus goes to INFER's charge watch, which files it with the provider's slug, the charge and its
+// request id; a charge naming a provider this release does not know is not filed.
+func TestWebSearchChargeCheckFilesWithTheChargeWatch(t *testing.T) {
+	world := newTestWebSearchChargeWorld(t)
+	broker := &testWebSearchDisputeBroker{}
+	watch, err := NewInferChargeWatch(context.Background(), &InferChargeWatchArgs{Settings: DefaultInferSettings(), Disputes: broker, Clock: world.clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	planted, unknown := world.charge(NewId(), 10*time.Minute), world.charge(NewId(), 12*time.Minute)
+	planted.Provider, planted.Units.Searches = 8, 1
+	unknown.Provider = 99
+	world.charges.charges = []*ComputeChargeRow{planted, unknown}
+	check := world.check(&webSearchSidecarDisputes{chargeWatch: func() (*InferChargeWatch, error) { return watch, nil }})
+	result, err := check.Check(context.Background())
+	if err != nil || len(result.Disputed) != 1 || result.Disputed[0] != planted || result.Failed != 1 {
+		t.Fatalf("the result %+v %v", result, err)
+	}
+	if len(broker.disputes) != 1 || !bytes.Equal(broker.disputes[0].GetRequestId(), planted.SubjectRef.Bytes()) ||
+		!bytes.Equal(broker.disputes[0].GetChargeId(), planted.ChargeId.Bytes()) || broker.disputes[0].GetProvider() != "parallel" ||
+		broker.disputes[0].GetProviderUsage().GetSearches() != 1 || broker.disputes[0].GetDeviceUsage().GetSearches() != 0 {
+		t.Fatalf("filed %v", broker.disputes)
+	}
+	if mismatches := watch.Mismatches(); len(mismatches) != 1 || mismatches[0].RequestId != planted.SubjectRef || !mismatches[0].Disputed {
+		t.Fatalf("kept %+v", mismatches)
 	}
 }
 

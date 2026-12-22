@@ -321,7 +321,7 @@ func (self *sidecarAct) proposalId(index int) []byte {
 }
 
 // A statement's expiry uses the sequencer's clock. Its HTTP Date was reached by the time the response arrived,
-// so this bound keeps even the full seven-day default inside the verifier's window on a fast device.
+// so a device whose clock runs fast reads it no later than it is, until that clock is set again.
 func (self *Sidecar) statementTime() time.Time {
 	if self.sidecarApi != nil {
 		return self.sidecarApi.statementTime()
@@ -329,9 +329,11 @@ func (self *Sidecar) statementTime() time.Time {
 	return self.clock.Now()
 }
 
-// Adds the configured timeout to the statement clock, limiting the timeout to the verifier's maximum lifetime.
+// Adds the configured timeout to the statement clock, limiting the timeout to the verifier's maximum lifetime less
+// StatementClockMargin, which a clock set forward since the sequencer's last answer uses up.
 func (self *Sidecar) statementNotAfterMs() int64 {
-	timeout := min(self.settings.statementTimeout(), time.Duration(configStatementMaxLifetimeMs)*time.Millisecond)
+	maxTimeout := time.Duration(configStatementMaxLifetimeMs)*time.Millisecond - max(0, self.settings.StatementClockMargin)
+	timeout := min(self.settings.statementTimeout(), maxTimeout)
 	return self.statementTime().Add(timeout).UnixMilli()
 }
 
