@@ -4,10 +4,10 @@
 // the `ur` of any test release in a moment and with no Go toolchain, inside the test worker too.
 //
 // What a release's `ur` believes about itself is written into its source by the release and the key ceremony: its
-// version, the key pair it pins and the pair's number, and its signed list of featured skills. A build from this tree
-// has none of them, so it refuses every update. BuildFakeReleaseUr builds the same source with those declarations alone
-// read from one region of the binary (go build -overlay, so no file of the tree changes, and it fails with
-// ErrFakeReleaseUrSource when a declaration is not where it was); Program writes the region:
+// version, the key pair it pins and the pair's number, its signed list of featured skills and its local models. A build
+// from this tree has none of them, so it refuses every update. BuildFakeReleaseUr builds the same source with those
+// declarations alone read from one region of the binary (go build -overlay, so no file of the tree changes, and it fails
+// with ErrFakeReleaseUrSource when a declaration is not where it was); Program writes the region:
 //
 //	Version    sidecar.Version, spelled as a binary carries it, 0.4.2+1
 //	Pair       attest_policy_root.go's RSA line, cmd_release_verify.go's ML-DSA-87 line and cmd_update_keys.go's number
@@ -16,6 +16,7 @@
 //	           out as another system's (package computer's Macos)
 //	Harnesses  settings_mcp.go's InstallHarnesses, the harnesses ur install offers
 //	GrokTui    cmd_install_find.go's switch for the entries of Grok Build's TUI
+//	Models     infer_manifest.json, the engines and local models the release offers
 //
 // Everything else is the build's own code. The region is in the binary, so a release's signed sums cover it, as they
 // cover a real release's pins.
@@ -70,6 +71,7 @@ type fakeReleaseRegion struct {
 	Goos       string            `json:"goos,omitempty"`
 	Harnesses  []string          `json:"harnesses,omitempty"`
 	GrokTui    bool              `json:"grokTui,omitempty"`
+	Models     json.RawMessage   `json:"models,omitempty"`
 }
 
 // The file the overlay adds to the root package.
@@ -96,6 +98,14 @@ type ComputetestReleaseRegion struct {
 	Goos       string
 	Harnesses  []string
 	GrokTui    bool
+	Models     json.RawMessage
+}
+
+func computetestModels(shipped []byte) []byte {
+	if models := ComputetestRelease().Models; models != nil {
+		return models
+	}
+	return shipped
 }
 
 func computetestHarnesses(shipped []string) []string {
@@ -163,6 +173,8 @@ var fakeReleaseReplacements = []*fakeReleaseReplacement{
 	{"daemon_socket_unix.go", regexp.MustCompile(`(?m)^(\treturn daemonSocketPathFor\(instance, )runtime\.GOOS,`), `${1}ComputetestGoos(runtime.GOOS),`},
 	{"cli/unit_linux.go", regexp.MustCompile(`(?m)^(\t\tgoos: +)"linux",$`), `${1}sidecar.ComputetestGoos("linux"),`},
 	{"settings_mcp.go", regexp.MustCompile(`(?m)^(\t+InstallHarnesses:\s+)(\[\]string\{.*\}),$`), `${1}computetestHarnesses(${2}),`},
+	{"infer_manifest.go", regexp.MustCompile(`(?m)^var inferManifestJson \[\]byte$`),
+		"var inferManifestJsonShipped []byte\n\nvar inferManifestJson = computetestModels(inferManifestJsonShipped)"},
 	{"cli/cmd_install_find.go", regexp.MustCompile(`(?m)^(\tsettings := &urInstallSettings\{)`), `${1}grokTui: sidecar.ComputetestRelease().GrokTui, `},
 }
 
@@ -329,11 +341,13 @@ type FakeReleaseUrArgs struct {
 	Harnesses []string
 	// ur install grok writes the entries of Grok Build's TUI too, as a release that turned them on.
 	GrokTui bool
+	// infer_manifest.json as the release writes it, for a ur that offers local models; nil keeps the tree's, which has none.
+	Models []byte
 }
 
 // The release's two programs: this `ur` as args has it, and a stand-in for ur-engine, which needs an engine's build.
 func (self *FakeReleaseUr) Program(args *FakeReleaseUrArgs) (*FakeReleaseProgram, error) {
-	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1, Goos: args.Goos, Harnesses: args.Harnesses, GrokTui: args.GrokTui}
+	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1, Goos: args.Goos, Harnesses: args.Harnesses, GrokTui: args.GrokTui, Models: args.Models}
 	if args.Pair != nil {
 		region.Rsa, region.Mldsa, region.Number = args.Pair.RsaLine(), args.Pair.MldsaLine(), args.Pair.Number
 	}
