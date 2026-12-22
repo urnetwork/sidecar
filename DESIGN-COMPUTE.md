@@ -6445,6 +6445,31 @@ mailbox_seat(d, R)   d reads the mailbox R by its member's grant alone: d the ru
 
 So the approval capability, the consent clauses' signers, `CanApplyTag`, the admission signers and every k of n test `config_signer`, never `consented` alone, and the rows-only checks that read an owner-bound repo's consented list, gkm's form-signer rule and evs's drop-signer check, read the signer's bit 3 from its row as they read `read_only`, so the list gives the enclave reading and never signing, and the members' Add check refuses it as a leaf, its keys coming by wraps (Appendix D). An agents' enclave's admission never carries `read_only`, so [owner decision 704](DESIGN.md#od-704), which leaves a read_only sidecar reading and depositing receipts, does not bind it: it writes and deposits as its sponsor's other devices do, and bit 3 alone keeps it from signing. A repo it creates for its agents (§20.5) is its sponsor's, owner-bound, a device of theirs forming the group as DESIGN §10's KF1 has one do for a tagged creator, and its admin acts are their `config_signer` devices' alone. CO-43's access and the indexer's narrower grants (CO-20, Q-ENC-13) stand as before; only the rights that never belonged to them are now refused by name.
 
+**An enclave's agent repo** (CO-43, §20.5; IMP-8, ENC-2). The sponsor's signed admission of an agents' enclave is the approval for this one creation, and it reaches no further:
+
+```text
+who and what  an incarnation whose admission carries bit 3, inside its signed interval, neither revoked, parked nor
+              suspended, while its sponsor has the vault it runs their agents with, files RepoCreate of kind agent with
+              its label_mac; every other kind, and every other tagged or ephemeral sidecar, is refused as before
+owner         the sponsor: the row's owner_member_id is the admission's member, never one the statement names
+admins        the sponsor's config_signer devices consented at the entry, each a row the entry adds with the enclave as
+              its signer; the enclave gets none, so it signs no RepoAdmin, RepoDelete or DROP, holds no admin at evs
+              or gkm, and forms no group. A device the sponsor admits later adds itself, as in any owner-bound repo
+              (DESIGN §8.8). An entry while the sponsor has no such device is refused
+creator       read from the log, the signer of the repo's earliest admin rows; no field is added
+evs           the creating enclave places the repo and activates it while keying with its rw token; evs takes rw on
+              those two routes from that sidecar for that repo alone, and never for a migration's arrival, a delete,
+              a restore or a re-seed
+group         gkm's pending hint for the keying repo goes to the sponsor's devices that administer it, not to the
+              network's config writers; the first to act forms the group, generation 1 wrapped to the enclave. A
+              device that follows the entry tries without waiting for the hint. Nobody forms the group of an
+              incarnation that ended before one did
+no device up  the registration waits 20 s, once. Then the agent works without its repo, the person's messages to it
+              landing in the member's agents repo, and its next registration or send goes on with the same repo
+filing        the enclave's daemon files this one statement with nobody at a terminal, and no other
+```
+
+
 **Turning on a format** (R2-02). A release cannot change how a whole network reads its log: a device offline at a release returns with its old rules, and today's readers refuse an entry they cannot read and move past it (sidecar/config_apply.go:555-574; sidecar/config_admit.go:353, 495), so an old and a new reader could agree on a position and differ on who is admitted. Each format this document adds to the log, its rows or key delivery is therefore an **authorization feature**, with a defined starting base. Sidecar and its first compute release ship together. Each network sets `agent_repos`, `compute_policy`, `listeners` and `enclaves` from its first head (QD-1672). The four bits grant no individual approval, skip no disclosure and open no provider gate. The hold below remains for later formats.
 
 | Feature | Value | What it turns on | First needed | Gates that implement it first | Key distributors that must too |
@@ -7201,7 +7226,8 @@ A name is `[a-z0-9][a-z0-9-]{0,47}`, unique among the member's agents in the net
   else the harness config's default, else derives one from the task's first words
 2 it creates cards/<name>.json with a create-only write; a path that exists with a different agent_id is
   taken, so it tries <name>-2, -3 ... and the agent learns the name it got
-3 it creates the agent repo agent/<name> if this agent_id has none, unless agent_launch started it in its
+3 it creates the agent repo agent/<name> if this agent_id has none (in an enclave as its sponsor's repo, by §16.6's
+  rule, the agent starting without one while no device of theirs is up), unless agent_launch started it in its
   parent's Harness: such a child, most of them short-lived, gets one at its first agent_send, its card's
   agent_repo empty until then, and meanwhile a message to it lands in the agent repo of its nearest
   ancestor that has one, addressed to it, which their shared Harness delivers
