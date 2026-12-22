@@ -309,16 +309,18 @@ func (self *harnessDeliveryReviewer) batch(ctx context.Context, message *Harness
 			options = append(options, "Retry")
 		}
 		response, err := agent.harness.ui.Ask(ctx, agent.run.Id(), agent.id, &HarnessUiRequest{Id: harnessReviewPromptPrefix + NewId().String(), Method: HarnessUiSelect, Title: title, Options: options})
-		if err != nil || response == nil || response.Cancelled || response.Value == nil || !slices.Contains(options, *response.Value) {
-			return block()
+		choice := "Stop"
+		if err == nil && response != nil && !response.Cancelled && response.Value != nil && slices.Contains(options, *response.Value) {
+			choice = *response.Value
 		}
-		switch *response.Value {
+		switch choice {
 		case "Retry":
 			retry, end := self.retry(ctx, self.last, messages)
 			return nil, retry, end
 		case "Send anyway":
 		default:
-			return block()
+			// The person read the verdict and sent nothing, so the run reports that verdict as its result (§49.8).
+			return nil, false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: "Didn't pass review"}
 		}
 		self.delivered = true
 		return batch, false, nil
