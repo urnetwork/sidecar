@@ -93,6 +93,9 @@ type Sidecar struct {
 	gates sidecarGates
 	// A core hint's revocation claim being checked (identity_revoke_self.go).
 	revocationClaims sidecarRevocationClaims
+	// The devices api named as bound under this device's member, being checked against the log
+	// (identity_waiting_devices.go).
+	waitingDevices sidecarWaitingDevices
 	// keychain.wrap's recovery copy and the binding it is sealed to (keys_recovery_seal.go).
 	recovery recoverySealer
 	// The device revocation plans previewed here, which RevokeDevice signs (identity_revoke_plan.go).
@@ -251,6 +254,9 @@ const (
 type SidecarAction struct {
 	// Additional local refusal immediately before a fresh use. Never authorizes.
 	mayReserve func(Id) bool
+	// Additional local refusal before a person is asked, for an effect that would refuse whatever they answered. Not
+	// consulted where a decision or a use of this action stands already. Never authorizes. Nil asks.
+	mayAsk func(context.Context) error
 	// A typed value from a tainted reader selected this action's destination.
 	// Applies only to this action and never grants authority or changes its bytes.
 	readerTarget bool

@@ -541,6 +541,8 @@ type AgentStatusRead struct {
 	Provenance      *EvsPushProvenance
 	// Whether the text is trusted on IC-12's terms (agentsTextTrusted).
 	Trusted bool
+	// For a model, a newer status waits for the sponsor's release (AgentsClient.ReadAgents).
+	Held bool
 	// The versions passed over, each alarmed once a push, newest first.
 	PassedOver []uint64
 }

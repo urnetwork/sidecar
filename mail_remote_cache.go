@@ -24,6 +24,7 @@
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -69,6 +70,9 @@ type MailRemoteCacheArgs struct {
 type mailRemoteCacheEntry struct {
 	Key  string `json:"key"`
 	Kind string `json:"kind"`
+	// The call the reply answers, by which a search of what is kept finds the pages and messages (Each); "" for an
+	// entry kept before calls were named.
+	Call string `json:"call,omitempty"`
 	// A message's <yyyymm>/<id>, for a message's reads alone.
 	Message   string `json:"message,omitempty"`
 	ByteCount int64  `json:"byte_count"`
@@ -200,6 +204,47 @@ func (self *MailRemoteCache) Get(call string, request []byte) (*MailRemoteReply,
 	return reply, true
 }
 
+// Gives visit each reply kept for one of calls, most recently used first, and closes it after. A reply taken away or no
+// longer reading is passed over; visit's error ends it and is Each's. No entry counts as used for it.
+func (self *MailRemoteCache) Each(ctx context.Context, calls []string, visit func(call string, reply *MailRemoteReply) error) error {
+	entries := func() []mailRemoteCacheEntry {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.loadWithLock()
+		entries := []mailRemoteCacheEntry{}
+		for _, entry := range self.entries {
+			if slices.Contains(calls, entry.Call) {
+				entries = append(entries, *entry)
+			}
+		}
+		return entries
+	}()
+	slices.SortFunc(entries, func(a mailRemoteCacheEntry, b mailRemoteCacheEntry) int {
+		if a.AccessMillis != b.AccessMillis {
+			if a.AccessMillis > b.AccessMillis {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Key, b.Key)
+	})
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		reply, err := self.open(entry.Key)
+		if err != nil {
+			continue
+		}
+		err = visit(entry.Call, reply)
+		reply.Close()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // The reply in key's file, its body read from the file as the caller reads it.
 func (self *MailRemoteCache) open(key string) (*MailRemoteReply, error) {
 	reader, err := self.store.Open(mailRemoteCacheEntryPrefix + key)
@@ -248,6 +293,7 @@ func (self *MailRemoteCache) Put(call string, request []byte, message string, re
 	self.entries[key] = &mailRemoteCacheEntry{
 		Key:          key,
 		Kind:         kind,
+		Call:         call,
 		Message:      message,
 		ByteCount:    byteCount,
 		AccessMillis: self.clock.Now().UnixMilli(),

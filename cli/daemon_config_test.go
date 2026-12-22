@@ -22,6 +22,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/device"
+	"github.com/urnetwork/sidecar/mcp"
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 	"github.com/urnetwork/sidecar/sidecartest"
@@ -329,6 +330,69 @@ func TestUrDaemonFollowsVerifiedForwardApproval(t *testing.T) {
 	world.standing(running, network)
 	if withdrawn, err := backend.ForwardRoute(world.ctx, request, filed.GrantId); err != nil || withdrawn.Live {
 		t.Fatalf("native withdrawn route: %+v, %v", withdrawn, err)
+	}
+}
+
+// A member's only device may take its harness's own prompt, or a yes on ur's terminal, for the person's (§16.6's
+// harness_ok). The daemon's bridge build has to give the network's gate those prompts: without them the gate files the
+// same request and nobody could ever answer it.
+func TestUrDaemonGateAsksTheHarnessPrompts(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	network := world.networks[0]
+	member := network.AdmitMember(network.Owner(), "solo member", bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	running, err := world.instance.AddSidecarIn(network.NetworkId(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network.AdmitSidecar(network.Owner(), running.Identity(), member, uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED))
+	world.saveBlock(network, 80)
+	network.SaveAclPolicy([]byte(`{"requests":[{"src":["autogroup:member"],"dst":["autogroup:member"],"allow":["dial"],"approver":["autogroup:self"]}]}`), nil)
+	world.standing(running, network)
+	settings := sidecar.DefaultSidecarSettings()
+	bridges := newUrBridgeDaemon(world.ctx, &urBridgeDaemonArgs{
+		Instance: "test",
+		System:   world.system,
+		Settings: testUrTunSettings(),
+		Build: newUrBridgeBuild(&urBridgeBuildArgs{
+			StateDirectory: t.TempDir(),
+			Settings:       settings,
+			Log:            sidecar.NewNoopLogger(),
+			Harness:        mcp.NewHarnessEvidenceStore(settings.Ingest, settings.Clock),
+		}),
+	})
+	defer bridges.close()
+	control, err := newUrDaemonBridges(bridges, func(*sidecar.DaemonLocalListenArgs) (*sidecar.DaemonLocalListener, error) {
+		t.Fatal("a pending forward attempted to bind a listener")
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer control.Close()
+	// the network has no vault, so the confirmation's own entry waits in the spool: the gate asked for it, and takes none
+	confirmed := sha256.Sum256([]byte("the command as she typed it"))
+	pending, err := control.Forward(mcp.WithHarnessTtyConfirmation(world.ctx, confirmed[:]), network.NetworkId(), running,
+		&sidecar.BridgeFileOrigin{Act: sidecar.SidecarActConfirmed}, &sidecar.DaemonBridgeForwardParams{
+			Target: network.Owner().SidecarId.String(), Protocol: "tcp", Port: 5353, LocalPort: 10053, LifetimeSeconds: 900,
+		})
+	if err != nil || pending.ApprovalPendingId == nil {
+		t.Fatalf("native forward request: %+v, %v", pending, err)
+	}
+	spool, err := running.Spool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	if err := spool.Drain(world.ctx, func(id sidecar.SpoolRecordId, record *sidecar.SpoolRecord) error {
+		if bytes.Contains(record.Bytes, confirmed[:]) {
+			asked++
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if asked != 1 {
+		t.Fatalf("the network's gate asked %d times for what the person confirmed at the terminal", asked)
 	}
 }
 

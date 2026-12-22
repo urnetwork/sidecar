@@ -64,8 +64,8 @@ type cloudWizardNetwork interface {
 	cloudAdmitted(sidecarId Id) bool
 	// Designates the VM's sidecar as the record's indexer.
 	cloudDesignate(ctx context.Context, record *CloudStackRecord) error
-	// The network store's holder, false where none is designated.
-	cloudStoreHolder() (Id, bool, error)
+	// Whether the network's store is on the sidecar's disk, its device revoked or not.
+	cloudKeepsStore(sidecarId Id) (bool, error)
 }
 
 // What a wizard runs on.
@@ -887,11 +887,12 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 	}
 	record := read.Record
 	if record.SidecarId != nil {
-		holder, held, err := self.network.cloudStoreHolder()
+		// its device is revoked before the VM goes, so a revoked holder's delete asks too
+		keeps, err := self.network.cloudKeepsStore(*record.SidecarId)
 		if err != nil {
 			return err
 		}
-		if held && holder == *record.SidecarId && !deleteStore {
+		if keeps && !deleteStore {
 			return cloudRefusal(CloudCodeHoldsStore, "the VM's sidecar holds the network's store: move it first, or confirm deleting it")
 		}
 		if self.network.cloudAdmitted(*record.SidecarId) {
@@ -1181,6 +1182,15 @@ func (self *Sidecar) cloudStoreHolder() (Id, bool, error) {
 		return Id{}, false, nil
 	}
 	return indexer.SidecarId, true, nil
+}
+
+// See cloudWizardNetwork. The newest verified state's word.
+func (self *Sidecar) cloudKeepsStore(sidecarId Id) (bool, error) {
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return false, err
+	}
+	return state.keepsStore(sidecarId), nil
 }
 
 // Designates the VM's sidecar at network scope for the record's services, as the person confirmed the create.

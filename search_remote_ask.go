@@ -133,6 +133,9 @@ type SearchRemoteClientArgs struct {
 	Events func(event SidecarEvent)
 	// An indexer's config device name, for "verified by <device>". Nil names it by its sidecar_id.
 	DeviceName func(sidecarId Id) string
+	// The email the config holds of an indexer's member, which the notice of another member's names the person by. Nil,
+	// or "" for a member it does not resolve, leaves the member's id alone.
+	MemberName func(memberId Id) string
 	// The device's own index of a ref: its pin, whether it is a companion, and its ring of replayed versions (the sync
 	// engine's manifest). Nil holds none, so no fold rests on a pin and no pin is checked.
 	OwnIndex func(repoId Id, refId Id) (SearchSyncPin, bool, []SearchSyncPinPair, bool)
@@ -426,6 +429,9 @@ func (self *SearchRemoteClient) Indexers() []SearchIndexer {
 		indexer := SearchIndexer{SidecarId: indexerId, Name: self.deviceName(indexerId), Own: searchRemoteOwn(state, indexerId, selfId), State: "unknown"}
 		if memberId, ok := searchRemoteNoticeMember(state, indexerId); ok {
 			indexer.MemberId = &memberId
+			if self.args.MemberName != nil {
+				indexer.Member = self.args.MemberName(memberId)
+			}
 		}
 		func() {
 			self.stateLock.Lock()

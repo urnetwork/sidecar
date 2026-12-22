@@ -691,6 +691,31 @@ func TestIndexerStoreDesignation(t *testing.T) {
 	}
 }
 
+// A revocation ends the store indexer's service and leaves the store on its disk, until another device's designation
+// says that it moved.
+func TestIndexerKeepsTheStorePastItsRevocation(t *testing.T) {
+	net := newTestConfigNet(t)
+	holder, next := net.device("holder", net.ownerMemberId), net.device("next", net.ownerMemberId)
+	net.admitDevice(net.owner, holder, 0)
+	net.admitDevice(net.owner, next, 0)
+	keeps := func(what string, device testConfigDevice, want bool) {
+		t.Helper()
+		if net.log.State().keepsStore(device.sidecarId) != want {
+			t.Errorf("%s, the holder keeps the store: %t, or the next one: %t", what, net.log.State().keepsStore(holder.sidecarId), net.log.State().keepsStore(next.sidecarId))
+		}
+	}
+	keeps("before any designation", holder, false)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(holder))
+	keeps("designated", holder, true)
+	keeps("designated", next, false)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(holder, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	keeps("revoked", holder, true)
+	keeps("revoked", next, false)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.storeIndexerSet(next))
+	keeps("moved", holder, false)
+	keeps("moved", next, true)
+}
+
 // IndexerSet.store naming an enclave (FS-142's reader clause): the indexer enclave's admission holds the store only with
 // bit 4, an agents' enclave's never, and a store designation by enclave_id is refused.
 func TestIndexerStoreNamesAnEnclaveOnlyWithPersistentDisk(t *testing.T) {
