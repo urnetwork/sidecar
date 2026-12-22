@@ -117,7 +117,7 @@ func (self *sshDeviceProbes) observe(ctx context.Context, target RemoteHarnessTa
 // Bind to the selected device and the original caller's signed state.
 // Recheck after the dial and before handing the link to SSH.
 func (self *Sidecar) dialDeviceRoster(ctx context.Context, target RemoteHarnessTarget, dial SshDeviceDial) (*sshDeviceIdentity, net.Conn, error) {
-	if target.scope == nil || !target.currentScope() || target.DeviceId == (Id{}) || target.writer != target.DeviceId ||
+	if target.scope == nil || !target.standing() || target.DeviceId == (Id{}) || target.writer != target.DeviceId ||
 		target.EnclaveId != (Id{}) || target.Incarnation != 0 || target.Name != "device:"+target.DeviceId.String() {
 		return nil, nil, ErrHarnessRpcRefused
 	}
@@ -129,7 +129,7 @@ func (self *Sidecar) dialDeviceRoster(ctx context.Context, target RemoteHarnessT
 	if err != nil {
 		return nil, nil, err
 	}
-	if conn == nil || !target.currentScope() || !local.active() || ctx.Err() != nil {
+	if conn == nil || !target.standing() || !local.active() || ctx.Err() != nil {
 		if conn != nil {
 			conn.Close()
 		}

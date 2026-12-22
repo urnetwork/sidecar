@@ -33,9 +33,10 @@ new device with nothing.
 
 A container has no Secret Service (no session D-Bus), so the daemon keeps the
 unlock key's wrap in a 0600 key file in `/var/lib/ur/<instance>/keystore`
-(`cli/keychain_linux.go`), and `ur status` warns about it. Whoever can read the
-volume can read that file: keep the volume on a disk only you can read, and
-don't share it between people.
+(`cli/keychain_linux.go`), and `ur status` warns about it. An agent signed up
+there keeps its wallet key the same way, in `/var/lib/ur/<instance>/agent/wallet.json`.
+Whoever can read the volume can read those files: keep the volume on a disk only
+you can read, and don't share it between people.
 
 `ur mcp` starts the daemon inside the same container when none answers, and
 that daemon stops when the container does. Its socket is

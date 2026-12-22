@@ -37,8 +37,12 @@ func (self *harnessCrossingView) reaches() bool {
 }
 
 // Use the admitted source, including its denies. Check each current
-// peer, and application sockets whose destination need not be an id.
+// peer, application sockets whose destination need not be an id, and
+// the listener grants, which give no dial of their own (§7.8, §26.7).
 func (self *AclState) enclaveDials(source AclSubject, now time.Time) bool {
+	if self.ListenerGrantsReach(source, now) {
+		return true
+	}
 	for id := range self.sidecarIndexes {
 		if id != source.Id && self.MayDial(source, AclSidecarSubject(id), now).Allowed {
 			return true

@@ -12,6 +12,8 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"go/parser"
+	"go/token"
 	"regexp"
 	"slices"
 	"strconv"
@@ -43,8 +45,34 @@ done`
 )
 
 // Whether the checks run each line of code in a file, by path and then line. A
-// line that holds no statement of its own is absent.
+// line that holds no statement of its own is absent, and so is a declaration
+// outside any function, whose effect the runner can't tell.
 type harnessLinesRun map[string]map[int]bool
+
+// Lines that do nothing by themselves, with their indent trimmed: blank, a comment, a closing bracket, or a Python
+// keyword whose block is counted on its own lines. Go reads instructions from some comments, and those are not idle.
+var (
+	harnessGoIdle     = regexp.MustCompile(`^(?://(?:[ \t]+[^+#\s].*)?|[)\]}]+[,;]?)?$`)
+	harnessPythonIdle = regexp.MustCompile(`^(?:#.*|[)\]}]+[,:]?|(?:else|finally|try):(?:\s*#.*)?)?$`)
+)
+
+// The lines of a Go file's imports, which the build itself checks. One made for its side effects does more than name a
+// package, and C's holds code.
+func harnessGoImportLines(source string) map[int]bool {
+	lines := map[int]bool{}
+	files := token.NewFileSet()
+	file, err := parser.ParseFile(files, "", source, parser.ImportsOnly)
+	if err != nil {
+		return lines
+	}
+	for _, declaration := range file.Decls {
+		lines[files.Position(declaration.Pos()).Line] = true
+	}
+	for _, spec := range file.Imports {
+		lines[files.Position(spec.Pos()).Line] = spec.Path.Value != `"C"` && (spec.Name == nil || spec.Name.Name != "_")
+	}
+	return lines
+}
 
 // Read Go's cover profile: a block's last column on a line still counts that line.
 func harnessGoLinesRun(output string) harnessLinesRun {
@@ -183,21 +211,54 @@ func (self *harnessAgent) checkoutCovered(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	reached := func(run harnessLinesRun, path string, start, count int) bool {
-		lines := run[path]
-		for number := start; number < start+count; number++ {
-			if ran, code := lines[number]; code && !ran {
-				return false
-			}
-		}
-		return len(lines) != 0
-	}
 	files := map[string]bool{}
 	for _, hunk := range hunks {
 		files[hunk.path] = true
-		if !reached(before, hunk.path, hunk.oldStart, hunk.oldCount) || !reached(after, hunk.path, hunk.newStart, hunk.newCount) {
+		if !self.hunkReached(ctx, before, c.parent, hunk, "-", hunk.oldStart) || !self.hunkReached(ctx, after, c.verified, hunk, "+", hunk.newStart) {
 			return false
 		}
 	}
 	return len(files) == changed
+}
+
+// Whether the checks run each line of one side of a hunk, which starts at number in tree. A line the runner does not
+// report is no evidence, so only one that does nothing by itself passes.
+func (self *harnessAgent) hunkReached(ctx context.Context, run harnessLinesRun, tree string, hunk harnessHunk, side string, number int) bool {
+	lines := run[hunk.path]
+	if len(lines) == 0 {
+		return false
+	}
+	idle, unknown := harnessPythonIdle, map[int]bool{}
+	if strings.HasSuffix(hunk.path, ".go") {
+		idle = harnessGoIdle
+	}
+	for _, line := range hunk.lines {
+		text, ok := strings.CutPrefix(line, side)
+		if !ok {
+			continue
+		}
+		if ran, code := lines[number]; code && !ran {
+			return false
+		} else if !code && !idle.MatchString(strings.TrimSpace(text)) {
+			unknown[number] = true
+		}
+		number++
+	}
+	if len(unknown) == 0 {
+		return true
+	}
+	if !strings.HasSuffix(hunk.path, ".go") {
+		return false
+	}
+	source, err := self.checkoutCommand(ctx, "g cat-file blob '"+tree+":"+hunk.path+"'")
+	if err != nil {
+		return false
+	}
+	imports := harnessGoImportLines(source)
+	for at := range unknown {
+		if !imports[at] {
+			return false
+		}
+	}
+	return true
 }

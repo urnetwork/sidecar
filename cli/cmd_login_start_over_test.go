@@ -1,0 +1,90 @@
+// ur login on a network whose keys are lost: it says what is lost and asks before anyone signs in, starts the network
+// over only once confirmed, and enrolls into that network. ur setup does not count such a network as signed in.
+
+package main
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/urnetwork/sidecar"
+)
+
+// A daemon target that hosts networks and starts them over, noting the order of its calls.
+type testUrStartOverTarget struct {
+	testUrSetupTarget
+	old   sidecar.Id
+	calls []string
+}
+
+func (self *testUrStartOverTarget) startOver(ctx context.Context, network string) (*sidecar.SidecarStartOverResult, error) {
+	self.calls = append(self.calls, "start over "+network)
+	return &sidecar.SidecarStartOverResult{OldSidecarId: self.old}, nil
+}
+
+func (self *testUrStartOverTarget) enroll(ctx context.Context, credential *sidecar.SidecarEnrollCredential, network string) (int64, error) {
+	self.calls = append(self.calls, "enroll "+network)
+	credential.Erase()
+	return 1, nil
+}
+
+func TestLoginStartsALostNetworkOverOnceConfirmed(t *testing.T) {
+	const label = "k7q2m9"
+	networkId, sidecarId := sidecar.NewId(), sidecar.NewId()
+	lost := urNetworkStatus{NetworkId: networkId, Name: label, SidecarId: &sidecarId, State: string(sidecar.SidecarStateUnenrolled), Reason: string(sidecar.SidecarReasonKeystoreLost)}
+	other := urNetworkStatus{NetworkId: sidecar.NewId(), Name: "m4x8p3", SidecarId: &sidecarId, State: string(sidecar.SidecarStateOnline)}
+	started := []string{"sign in", "start over " + networkId.String(), "enroll " + networkId.String()}
+	for _, row := range []struct {
+		name     string
+		networks []urNetworkStatus
+		args     []string
+		answers  []string
+		want     []string
+	}{
+		{"confirmed", []urNetworkStatus{lost}, []string{"login"}, []string{"y"}, started},
+		{"by setup", []urNetworkStatus{lost}, []string{"setup"}, []string{"y"}, started},
+		{"by name", []urNetworkStatus{other, lost}, []string{"login", "--network=" + label}, []string{"y"}, started},
+		{"declined", []urNetworkStatus{lost}, []string{"login"}, []string{""}, nil},
+		{"another network", []urNetworkStatus{other, lost}, []string{"login"}, nil, []string{"sign in", "enroll "}},
+		{"nothing lost", []urNetworkStatus{other}, []string{"login", "--network=" + other.Name}, nil, []string{"sign in", "enroll " + other.Name}},
+	} {
+		cli, tty, _, state, _ := testInstallBatch(t, row.answers...)
+		testInstallFile(t, filepath.Join(state, "sidecar.json"), "{}", 0o600)
+		target := &testUrStartOverTarget{testUrSetupTarget: testUrSetupTarget{networks: row.networks}, old: sidecarId}
+		daemon := startTestControlDaemon(t, target, nil)
+		cli.socketPath = func(string) (string, error) { return daemon.socketPath, nil }
+		cli.offerPresenceKey = nil
+		cli.login = func(context.Context, *urCli, string) (string, func(), error) {
+			target.calls = append(target.calls, "sign in")
+			return "synthetic-key", nil, nil
+		}
+		code := cli.main(t.Context(), append([]string{"ur"}, row.args...))
+		if !slices.Equal(target.calls, row.want) {
+			t.Errorf("%s: exit %d after %q, want %q: %s%s", row.name, code, target.calls, row.want, tty.written.String(), cli.stderr)
+		}
+		said := tty.written.String()
+		asked := strings.Contains(said, "This device lost its keys for network "+label+". Signing in starts it over as a new device.\n") &&
+			strings.Contains(said, "start over as a new device? [y/N] ")
+		if asked != (row.answers != nil) || strings.Contains(said, "ur devices revoke "+sidecarId.String()) != slices.Equal(row.want, started) {
+			t.Errorf("%s: ur said %q", row.name, said)
+		}
+	}
+}
+
+// identity.start_over is a Confirm method: only a confirmed control call runs it.
+func TestStartOverIsConfirmOnly(t *testing.T) {
+	methods := urStartOverMethods(&testUrStartOverTarget{})
+	if len(methods) != 1 || methods[0].Name != urMethodStartOver || !methods[0].Confirm {
+		t.Fatalf("methods %+v", methods)
+	}
+	if _, err := methods[0].Handler(t.Context(), &sidecar.DaemonCall{}); err == nil || errors.Is(err, context.Canceled) {
+		t.Errorf("a start over of no network: %v", err)
+	}
+	if methods := urStartOverMethods(&testUrDaemonTarget{}); len(methods) != 0 {
+		t.Error("a target with no Sidecar starts one over")
+	}
+}

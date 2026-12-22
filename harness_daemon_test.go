@@ -1295,6 +1295,44 @@ func TestHarnessDaemonDeadlineRefusesStaleOrAgentActions(t *testing.T) {
 	}
 }
 
+// Runs of one program share its name. The one at work answers to it, and with none at work the one that began last.
+func TestHarnessDaemonDeadlineByASharedName(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	method := newTestHarnessDaemonMethods(world, nil)[HarnessDaemonMethodDeadline]
+	shown := func(want HarnessAgent) {
+		t.Helper()
+		clock := &HarnessDeadline{}
+		if err := person.call(method, &HarnessDeadlineParams{Agent: "digest"}, clock); err != nil || clock.Run != want.Run().Id() {
+			t.Fatalf("the name shows run %s, want %s, %v", clock.Run, want.Run().Id(), err)
+		}
+	}
+	runs := []HarnessAgent{}
+	for range 6 {
+		agent := world.agent(t, &HarnessAgentSpec{Name: "digest"})
+		world.router.script(harnessTextCall("Ready"))
+		harnessPromptIdle(t, agent, "Please finish in 20 minutes")
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		runs = append(runs, agent)
+		shown(agent)
+	}
+
+	held := harnessTextCall("Ready")
+	held.release = make(chan struct{})
+	world.router.script(held)
+	if err := runs[2].Prompt(t.Context(), "Please finish in 30 minutes", nil); err != nil {
+		t.Fatal(err)
+	}
+	shown(runs[2])
+	close(held.release)
+	if err := runs[2].WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	shown(runs[5])
+}
+
 // A new agent's first message opens with the instructions its person gave with it. No other caller may give any, since
 // the agent reads them as its person's words, and an agent already open keeps its own.
 func TestHarnessDaemonAgentTakesItsPersonsInstructions(t *testing.T) {

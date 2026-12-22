@@ -1,8 +1,8 @@
 //go:build !ios_extension && !sidecar_http
 
 // A person's plans in the model picker (DESIGN-COMPUTE §30.7, §40.13): which of a plan's models carry the release's tags,
-// and, before a sign-in, what one would bring. Nothing here routes a call: the router's catalog holds a plan's model only
-// once the company lists it to the person's own login.
+// and, before a sign-in, what one would bring and why the person may not have it. Nothing here routes a call: the router's
+// catalog holds a plan's model only once the company lists it to the person's own login.
 package sidecar
 
 import (
@@ -34,6 +34,32 @@ func (self *PickerTable) vouchPlans(listing *InferModelsListing) {
 	}
 }
 
+// The plans whose models a person's login lists for single calls. A Google plan takes whole tasks (§46.15).
+func inferPickerPlanIds() []string {
+	return []string{PlanIdChatGpt, PlanIdGrok}
+}
+
+// Whether planGate can judge a plan's model on this device.
+func (self *planPath) gated() bool {
+	return self.settings.SignInOn && self.checker != nil && self.checker.sourcesErr == nil &&
+		self.checker.sources.ModelsKey != nil && self.checker.sources.ComputeBlock != nil
+}
+
+// Why a plan's model that the catalog lacks is refused, where the person's own list or their network's rules refuse it
+// whatever they sign in to: by the rule the picker names under Show all (§6.4). Nil leaves the name unknown.
+func (self *inferRouter) unlistedPlanRefusal(ctx context.Context, model string, unlisted error) *InferError {
+	if self.remotePaths == nil || !errors.Is(unlisted, ErrInferModelUnknown) {
+		return nil
+	}
+	path, _ := self.remotePaths.paths[InferCatalogKindPlan].(*planPath)
+	name, err := InferParseModelName(model, self.settings)
+	if err != nil || path == nil || !path.gated() || !slices.Contains(inferPickerPlanIds(), name.Provider) {
+		return nil
+	}
+	_, _, refused := path.checker.planGate(ctx, &InferCall{Name: name.String()})
+	return refused
+}
+
 // What a sign-in would bring, by the release's own table: see planPath.offers.
 func (self *Sidecar) planOffers(ctx context.Context, table *PickerTable) []*InferModelsEntry {
 	router, err := self.InferRouter()
@@ -55,8 +81,7 @@ func (self *Sidecar) planOffers(ctx context.Context, table *PickerTable) []*Infe
 // the rule their team or their own list refuses it under, or else until they sign in, which connect names. A login that
 // can't be read offers nothing, since nobody can say whether a sign-in would help.
 func (self *planPath) offers(ctx context.Context, table *PickerTable) []*InferModelsEntry {
-	if !self.settings.SignInOn || self.checker == nil || self.checker.sourcesErr != nil ||
-		self.checker.sources.ModelsKey == nil || self.checker.sources.ComputeBlock == nil {
+	if !self.gated() {
 		return nil
 	}
 	store, err := self.store()
@@ -64,7 +89,7 @@ func (self *planPath) offers(ctx context.Context, table *PickerTable) []*InferMo
 		return nil
 	}
 	offers := []*InferModelsEntry{}
-	for _, id := range []string{PlanIdChatGpt, PlanIdGrok} {
+	for _, id := range inferPickerPlanIds() {
 		definition, _, err := store.Definition(id)
 		if err != nil {
 			continue
