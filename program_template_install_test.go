@@ -133,10 +133,6 @@ func (self *templateFixture) Check(ctx context.Context, check sidecar.ProgramTem
 		return []byte(`{"summary":{"violations":[]}}`), 0, nil
 	case "biome":
 		return []byte(`{"diagnostics":[]}`), 0, nil
-	case "import-linter":
-		return []byte("Contracts: 1 kept, 0 broken.\n"), 0, nil
-	case "cargo-deny":
-		return []byte(`{"type":"summary","fields":{}}`), 0, nil
 	case "sarif":
 		return []byte(`{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"a"}},"results":[]}]}`), 0, nil
 	}
