@@ -59,21 +59,25 @@ func urFileErase(typed rune) string {
 // Asks a question and reads its answer. The error in the console says where the person went instead: errUrFilePrompt
 // or errUrFileDetach.
 func (self *urFileEditor) ask(ctx context.Context, question string) (string, error) {
-	fmt.Fprint(self.tty, question)
-	if !self.console {
+	line := func() (string, error) {
+		fmt.Fprint(self.tty, question)
 		return self.tty.readLine()
+	}
+	if !self.console {
+		return line()
 	}
 	reader, input, _, err := urFileSurface(self.tty)
 	if err != nil {
 		// a terminal without raw keys still answers by the line
-		return self.tty.readLine()
+		return line()
 	}
 	raw, err := term.MakeRaw(input)
 	if err != nil {
 		return "", err
 	}
 	defer term.Restore(input, raw)
-	fmt.Fprint(self.tty, urConsoleEnablePaste)
+	// the keys mean what they mean from the moment the question shows
+	fmt.Fprint(self.tty, strings.ReplaceAll(question, "\n", "\r\n"), urConsoleEnablePaste)
 	defer fmt.Fprint(self.tty, urConsoleDisablePaste, "\r\n")
 	answer := &urFileAnswer{}
 	for {

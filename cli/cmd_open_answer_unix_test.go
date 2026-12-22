@@ -136,7 +136,7 @@ func TestUrOpenExportOffersTheFolder(t *testing.T) {
 	if _, err := slave.WriteString(end); err != nil {
 		t.Fatal(err)
 	}
-	if asked := <-shown; strings.Count(asked, sidecar.FileExportWarning+"\nExport to ["+target+"] ") != 4 || strings.Count(asked, "Replace "+target+"? [y/N] ") != 2 {
+	if asked := <-shown; strings.Count(asked, sidecar.FileExportWarning+"\r\nExport to ["+target+"] ") != 4 || strings.Count(asked, "Replace "+target+"? [y/N] ") != 2 {
 		t.Errorf("the exports asked %q", asked)
 	}
 }
