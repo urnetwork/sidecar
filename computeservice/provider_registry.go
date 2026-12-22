@@ -448,7 +448,25 @@ func newComputeEngineProviderRegistry(engine *ComputeEngine) (*ComputeProviderRe
 		HotkeySigner: engine.deps.HotkeySigner,
 		Clock:        engine.clock,
 		Log:          engine.log,
+
+		testRegistrations: computeProviderRegistrationsWith(engine.deps.testAdapters),
 	})
+}
+
+// Every registration, a test's constructor in place of each provider's that adapters names; nil, the registered ones,
+// for none.
+func computeProviderRegistrationsWith(adapters map[ComputeProviderId]ComputeProviderConstructor) []*computeProviderRegistration {
+	if len(adapters) == 0 {
+		return nil
+	}
+	registrations := []*computeProviderRegistration{}
+	for _, registration := range computeProviderRegistrations {
+		if construct, ok := adapters[registration.id]; ok {
+			registration = &computeProviderRegistration{id: registration.id, construct: construct}
+		}
+		registrations = append(registrations, registration)
+	}
+	return registrations
 }
 
 // The provider adapters this engine's deployment enables, which a handler asks for the adapter it calls.
