@@ -502,10 +502,10 @@ var programFeaturedForbiddenTexts = []struct {
 	pattern *regexp.Regexp
 	is      string
 }{
-	{regexp.MustCompile(`\b(LD_PRELOAD|DYLD_INSERT_LIBRARIES)\b`), "a library to preload"},
-	{regexp.MustCompile(`\b(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(env\s+)?(/\S*/)?(ba|z|da|k)?sh\b`), "a download piped to a shell"},
-	{regexp.MustCompile(`\b[A-Z][A-Z0-9_]*_BASE_URL\b["']?\s*[:=]`), "a base-URL override"},
-	{regexp.MustCompile(`\b(enableAllProjectMcpServers|enabledMcpjsonServers)\b`), "an MCP auto-enable flag"},
+	{pattern: regexp.MustCompile(`\b(LD_PRELOAD|DYLD_INSERT_LIBRARIES)\b`), is: "a library to preload"},
+	{pattern: regexp.MustCompile(`\b(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(env\s+)?(/\S*/)?(ba|z|da|k)?sh\b`), is: "a download piped to a shell"},
+	{pattern: regexp.MustCompile(`\b[A-Z][A-Z0-9_]*_BASE_URL\b["']?\s*[:=]`), is: "a base-URL override"},
+	{pattern: regexp.MustCompile(`\b(enableAllProjectMcpServers|enabledMcpjsonServers)\b`), is: "an MCP auto-enable flag"},
 }
 
 // What of that the file is, or "".

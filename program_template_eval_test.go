@@ -148,8 +148,8 @@ func TestProgramTemplateEvalClusters(t *testing.T) {
 		gain, low, high float64
 		verdict         string
 	}{
-		{[][]int{{2, 0, 1}, {0, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 0}, {1, 1, 1}, {0, 0, 0}, {1, 0, 0}, {0, 1, 1}, {0, 0, 0}, {1, 0, 1}, {1, 0, 0}}, .138889, .067335, .210443, "helps"},
-		{[][]int{{1, 1, 1, 1, 1, 1, 1, 1, 1}, {1, 1, 1, 1, 1, 1, 1, 1, 1}, {0, 0, 0, 0, 0, 0, 0, 0, 0}, {-1, 0, 0, 0, 0, 0, 0, 0, 0}}, .157407, -.042222, .357037, "no detectable difference"},
+		{modules: [][]int{{2, 0, 1}, {0, 0, 0}, {1, 1, 0}, {0, 1, 0}, {0, 0, 0}, {1, 1, 1}, {0, 0, 0}, {1, 0, 0}, {0, 1, 1}, {0, 0, 0}, {1, 0, 1}, {1, 0, 0}}, gain: .138889, low: .067335, high: .210443, verdict: "helps"},
+		{modules: [][]int{{1, 1, 1, 1, 1, 1, 1, 1, 1}, {1, 1, 1, 1, 1, 1, 1, 1, 1}, {0, 0, 0, 0, 0, 0, 0, 0, 0}, {-1, 0, 0, 0, 0, 0, 0, 0, 0}}, gain: .157407, low: -.042222, high: .357037, verdict: "no detectable difference"},
 	} {
 		// each task passes one run of three without the rule, and the row's count more or fewer with it
 		var tasks []ProgramEvalTask

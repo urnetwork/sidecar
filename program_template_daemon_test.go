@@ -38,7 +38,7 @@ func TestProgramTemplateInstallOutlastsTheRequestBound(t *testing.T) {
 	for _, row := range []struct {
 		method  string
 		expired int
-	}{{DaemonMethodProgramTemplatePreview, 1}, {DaemonMethodProgramTemplateInstall, 0}} {
+	}{{method: DaemonMethodProgramTemplatePreview, expired: 1}, {method: DaemonMethodProgramTemplateInstall, expired: 0}} {
 		clock := newPresenceActTestClock()
 		expired, reached := 0, errors.New("the service opened")
 		bound := newDaemonRequestBound(clock, 30*time.Second, func() { expired += 1 })
