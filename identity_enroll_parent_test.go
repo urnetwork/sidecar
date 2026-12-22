@@ -60,6 +60,70 @@ func TestSdkChildEnrollmentRetryKeepsOriginalParent(t *testing.T) {
 	}
 }
 
+// A first enrollment whose bind reached api and got no answer keeps nothing on disk and removes nothing: the person's
+// next try posts the same bytes for the same child, so the network ends with one client and one sidecar_id. Another
+// device's try starts over with its own child and removes the first (START-1's cut enrollment).
+func TestSdkChildFirstEnrollmentGoesOnAfterALostBind(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	world.api.stateLock.Lock()
+	world.api.loseBindReply = true
+	world.api.stateLock.Unlock()
+	parent, child := NewId(), NewId()
+	if err := world.sidecar.Enroll(t.Context(), testChildCredential(world.api.networkId, parent, child)); err == nil {
+		t.Fatal("an enrollment whose bind got no answer succeeded")
+	}
+	if got := world.sidecar.Enrollment(); got.Enrolled {
+		t.Fatalf("an unanswered enrollment was kept: %+v", got)
+	}
+	used := []Id{}
+	if err := world.sidecar.Enroll(t.Context(), &SidecarEnrollCredential{
+		ParentClientId: parent,
+		MintChild: func(ctx context.Context, clientPublicKey []byte) (*SidecarAuthClientResult, error) {
+			t.Error("a second child was minted for one enrollment")
+			return nil, errors.New("unexpected mint")
+		},
+		UseChild: func(result *SidecarAuthClientResult) { used = append(used, result.ClientId) },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := world.sidecar.Enrollment(); !got.Enrolled || got.ParentClientId != parent.String() || got.Generation != 1 {
+		t.Fatalf("the enrollment did not go on: %+v", got)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	if identity := world.sidecar.Identity(); identity.ClientId != child || len(used) != 1 || used[0] != child {
+		t.Fatalf("the enrollment ended on client %s and told its host of %v, not %s", identity.ClientId, used, child)
+	}
+	world.api.stateLock.Lock()
+	defer world.api.stateLock.Unlock()
+	if len(world.api.removed) != 0 || len(world.api.bindingsBy) != 1 {
+		t.Fatalf("%d clients were removed and %d identities bound, not 0 and 1", len(world.api.removed), len(world.api.bindingsBy))
+	}
+}
+
+func TestSdkChildFirstEnrollmentOfAnotherDeviceStartsOver(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	world.api.stateLock.Lock()
+	world.api.loseBindReply = true
+	world.api.stateLock.Unlock()
+	left := NewId()
+	if err := world.sidecar.Enroll(t.Context(), testChildCredential(world.api.networkId, NewId(), left)); err == nil {
+		t.Fatal("an enrollment whose bind got no answer succeeded")
+	}
+	parent, child := NewId(), NewId()
+	if err := world.sidecar.Enroll(t.Context(), testChildCredential(world.api.networkId, parent, child)); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	if got := world.sidecar.Enrollment(); got.ParentClientId != parent.String() || world.sidecar.Identity().ClientId != child {
+		t.Fatalf("another device's enrollment took the first one's child: %+v", got)
+	}
+	world.api.stateLock.Lock()
+	defer world.api.stateLock.Unlock()
+	if len(world.api.removed) != 1 || world.api.removed[0] != left {
+		t.Fatalf("the clients removed are %v, not %s alone", world.api.removed, left)
+	}
+}
+
 func TestSdkChildEnrollmentReplaysJournalAcrossRestart(t *testing.T) {
 	for _, legacy := range []bool{false, true} {
 		world := newTestEnrollWorld(t)

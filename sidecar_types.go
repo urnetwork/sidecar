@@ -63,6 +63,9 @@ type Sidecar struct {
 	hostStores func() []SidecarHostCredentialStore
 	// One enrollment at a time, held across its requests, so never stateLock (identity_enroll.go).
 	enrollLock sync.Mutex
+	// A first child enrollment whose binding api may have recorded though its answer was lost, nil for none. Under
+	// enrollLock (identity_enroll_child.go).
+	unansweredChild *sidecarUnansweredChild
 	// Taken before enrollLock by each short check of the committed enrollment, so two checks wait for one another
 	// (lockEnrollCheck).
 	enrollCheckLock sync.Mutex
