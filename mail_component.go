@@ -130,8 +130,10 @@ type mailComponentRun struct {
 	receiver       *MailReceiver
 	receiverCancel context.CancelFunc
 	receiverClose  func()
-	// the receiver's MTA-STS system publish while it serves one, and when a refused one is tried again
+	// the receiver's MTA-STS system publish while it serves one, the zones it was started for, and when a refused one is
+	// tried again
 	mtaSts          io.Closer
+	mtaStsZones     []string
 	mtaStsRetryTime time.Time
 	// when the member's or/ is next swept for records past their days
 	outcomeSweepTime time.Time
