@@ -64,6 +64,9 @@ var (
 	// The action is a template a decision covers, which only the actions that fall inside it spend (§16.6's multi-use
 	// row): presented as itself, it spends nothing.
 	ErrApprovalTemplateUse = errors.New("a template's approval is spent by the actions that fall inside it, never by the template")
+
+	// The action's request was approved since the caller looked for a decision, so nothing is filed.
+	errApprovalAnswered = errors.New("the action's request was approved meanwhile")
 )
 
 // ACL-M4-02's standing grants as the gate asks them, faked until M4: whether an active approved grant covers the
@@ -332,9 +335,20 @@ func approvalFiledAction(action *SidecarAction, stored *StoredCanonicalAction, t
 // evidence on it. Answers the approval the action spends, a harness decision on that request's, else
 // *ApprovalPendingError with the request's id. The template's own requests speak as an action's do at step 3: the newest
 // decided one a person denied or cancelled refuses rather than filing again, and one approved since step 3 looked is
-// spent by the action, which falls inside it.
+// spent by the action, which falls inside it. So does the action's own, decided since step 3 looked.
 func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, template *StoredCanonicalAction, tainted bool, now time.Time) (Id, error) {
 	filed, filedStored := approvalFiledAction(action, stored, template)
+	// looked at again once nothing waits, under the filing lock: a person who answered since step 3 looked left no request
+	// waiting, and filing another would ask them again for what they approved
+	answeredId := Id{}
+	answered := func() error {
+		approvalId, found, err := self.candidate(filedStored, filed, tainted, now)
+		if err == nil && found {
+			answeredId = approvalId
+			err = errApprovalAnswered
+		}
+		return err
+	}
 	if template != nil {
 		approvalId, found, err := self.candidate(ctx, template, filed, tainted, now)
 		if err != nil {
@@ -346,13 +360,18 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 	}
 	scheduled := self.scheduled(ctx, action)
 	if scheduled && !action.readerTarget && !tainted && template == nil {
-		if id, decided, err := self.standingRequest(ctx, action, stored); err != nil || decided {
+		if id, decided, err := self.standingRequest(ctx, action, stored, answered); errors.Is(err, errApprovalAnswered) {
+			return answeredId, nil
+		} else if err != nil || decided {
 			return id, err
 		}
 	}
 	if !scheduled && !action.readerTarget && self.auto != nil && template == nil && approvalAsksAuto(filedStored, tainted) {
 		// DESIGN-COMPUTE §27.9: the device's classifier decides first; an ask files below for the person
-		approvalId, decided, err := self.autoRequest(ctx, filed, filedStored, tainted)
+		approvalId, decided, err := self.autoRequest(ctx, filed, filedStored, tainted, answered)
+		if errors.Is(err, errApprovalAnswered) {
+			return answeredId, nil
+		}
 		if err != nil {
 			return Id{}, err
 		}
@@ -360,7 +379,10 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 			return approvalId, nil
 		}
 	}
-	request, err := self.router.findOrFile(ctx, filed, filedStored, tainted)
+	request, err := self.router.findOrFile(ctx, filed, filedStored, tainted, answered)
+	if errors.Is(err, errApprovalAnswered) {
+		return answeredId, nil
+	}
 	if err != nil {
 		return Id{}, err
 	}

@@ -51,7 +51,7 @@ func (self *memberTeamScopeBusy) Unwrap() error {
 }
 
 // The busy check that met one of locks.
-func memberTeamScopeHeld(locks ...*sync.Mutex) error {
+func memberTeamScopeHeld(locks ...sync.Locker) error {
 	return &memberTeamScopeBusy{wait: func(ctx context.Context) error {
 		for _, lock := range locks {
 			if err := recordLockContext(ctx, lock); err != nil {

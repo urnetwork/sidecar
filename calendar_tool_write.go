@@ -934,9 +934,10 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	// live items, in order)
 	var verified *CalendarWriteAnswers
 	var approvalId Id
+	var approver *calendarCardApprover
 	if nativeAdd {
 		if nativeEffect != nil {
-			verified, approvalId = self.verifiedCalendarWriteAnswers(sidecar, env, stored, outcome, nativeEffect)
+			verified, approvalId, approver = self.verifiedCalendarWriteAnswers(sidecar, env, stored, outcome, nativeEffect)
 		}
 		if verified == nil {
 			for _, item := range live {
@@ -978,7 +979,7 @@ func (self *CalendarTools) writeOutward(ctx context.Context, env *CalendarToolEn
 	}
 	answer, err := calendarToolWriteResult(result)
 	if err == nil && verified != nil {
-		answer.calendarProposals = calendarDeclinesOf(self, stored, live, verified, approvalId)
+		answer.calendarProposals = calendarDeclinesOf(self, stored, live, verified, approvalId, approver)
 	}
 	return answer, err
 }

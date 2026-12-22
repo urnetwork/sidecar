@@ -149,6 +149,21 @@ func (self *Sidecar) humanInputRefusal(ctx context.Context) error {
 	return fmt.Errorf("%w, such as %s", ErrHumanInputUnavailable, name)
 }
 
+// What the person calls this device, as the config names it. Empty while the
+// names are not held or do not read, where a record has the id alone.
+func (self *Sidecar) humanInputOwnName(ctx context.Context) string {
+	identity := self.currentIdentity()
+	if identity == nil {
+		return ""
+	}
+	names, err := self.computeConfigSidecarNames(ctx)
+	if err != nil {
+		loggerOrDefault(self.log).Warningf("[human]the devices' names do not read, so a private input's record names none: %v", err)
+		return ""
+	}
+	return names[identity.SidecarId]
+}
+
 // The named device whose presence key the member registered last, empty for
 // none. A key alone does not show the device has ur's dialog open, so the
 // refusal offers it as an example and routes nothing there (QD-2000).

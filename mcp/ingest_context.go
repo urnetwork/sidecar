@@ -483,6 +483,9 @@ func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRu
 		if change.BeforeKnown && change.Before != nil {
 			row.BeforeSha256 = self.sealedBefore(ctx, point, redactor, change)
 		}
+		if len(matches) != 0 {
+			self.noteListedFileWithLock(run, redactor, change)
+		}
 		if point != nil && afterSha256 != nil {
 			point.noteSealedAfter(change.Path, scan.ToSeq, change.After, afterSha256)
 		}
@@ -521,6 +524,7 @@ func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRu
 		body:           body,
 		coverageSource: sidecar.RecordCoverageSourceScan,
 	})
+	self.noteCommitsWithLock(ctx, run, redactor, point, scan.Commits)
 	return sealedAfters
 }
 

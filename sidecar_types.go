@@ -119,8 +119,9 @@ type Sidecar struct {
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
-	// The enrolled app or browser host owns one GKM and EVS replica for its identity.
-	memberReplicaLock sync.Mutex
+	// The enrolled app or browser host owns one GKM and EVS replica for its identity. A check that only reads which
+	// replica stands holds it as a reader, so none is refused for another's sake.
+	memberReplicaLock sync.RWMutex
 	memberReplica     interface{ Close() }
 	memberReplicaWake chan struct{}
 	// The network's mail (Sidecar.Mail, mail_client.go). Held as any, as search is: the forwarding leg holds no mail.

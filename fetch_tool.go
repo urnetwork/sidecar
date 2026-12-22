@@ -417,8 +417,9 @@ func (self *WebFetchTool) arguments(args []byte) (*webFetchArguments, error) {
 }
 
 // The tier this call runs at (HarnessRunTier): R where its URL answers from the run cache or the rule lets it go
-// without approval (the enclave profile's included, fetch_enclave.go), O for kind 23 otherwise. Arguments that do not
-// read are R, for Execute to refuse.
+// without approval (the enclave profile's included, fetch_enclave.go), O for kind 23 otherwise, and where the request of
+// a tainted run would carry a value its person redacted (fillAsks). Arguments that do not read are R, for Execute to
+// refuse.
 func (self *WebFetchTool) RunTier(call *HarnessCall, args []byte) string {
 	arguments, err := self.arguments(args)
 	if err != nil {
@@ -431,10 +432,17 @@ func (self *WebFetchTool) RunTier(call *HarnessCall, args []byte) string {
 	if _, cached := self.cache.Get(view.RunId(), arguments.Url); cached {
 		return HarnessToolTierRead
 	}
-	if self.listing(call, view, arguments.Url, false) == FetchListingOutward {
+	if self.listing(call, view, arguments.Url, false) == FetchListingOutward || self.fillAsks(call, view, arguments.Url) {
 		return HarnessToolTierOutward
 	}
 	return HarnessToolTierRead
+}
+
+// Whether call's request goes to the person for the redacted value it would carry (DESIGN-COMPUTE §37.8's tainted row):
+// in a tainted run, whatever its list or its enclave lets go without approval.
+func (self *WebFetchTool) fillAsks(call *HarnessCall, view FetchRunView, rawUrl string) bool {
+	run := call.Run()
+	return run != nil && view.Tainted() && 0 < len(run.ScrubFills().FilledKinds(rawUrl))
 }
 
 // Kind 23 for an O call (HarnessOutwardTool): the policy and the rates first, so nothing is asked of a person that
@@ -463,23 +471,27 @@ func (self *WebFetchTool) Outward(ctx context.Context, call *HarnessCall, args [
 	if call.run != nil && call.run.scheduleRestricted && !view.Tainted() && len(reasons) == 0 {
 		reasons = call.run.scheduledRequestReasons()
 	}
+	runId, agentId := view.RunId(), call.AgentId()
+	var fills *ScrubRunFills
+	filled := false
+	if run := call.Run(); run != nil {
+		fills = run.ScrubFills()
+		filled = 0 < len(fills.FilledKinds(arguments.Url))
+	}
 	stored, err := FetchUnlistedUrlAction(&FetchUnlistedUrlActionArgs{
 		Url:          arguments.Url,
 		TaintReasons: reasons,
 		Secrets:      secrets,
+		Fills:        filled,
 		Safety:       self.safety,
 	})
 	if err != nil {
 		return nil, fetchRefusal(FetchCodeUrlRefused, err, "no approval can show this URL")
 	}
-	runId, agentId := view.RunId(), call.AgentId()
-	var fills *ScrubRunFills
-	if run := call.Run(); run != nil {
-		fills = run.ScrubFills()
-	}
 	effect := &fetchUnlistedUrlEffect{
 		fetch: func(ctx context.Context) (*FetchedPage, error) {
-			return self.fetch(ctx, runId, agentId, arguments.Url, fills, view.Tainted())
+			// a value the action said it carries goes with the approval; one the run learned since stays back
+			return self.fetch(ctx, runId, agentId, arguments.Url, fills, !filled && view.Tainted())
 		},
 		entries: self.entries,
 		ran: func(effect *fetchUnlistedUrlEffect) {
@@ -534,7 +546,8 @@ func (self *WebFetchTool) Execute(ctx context.Context, callId string, args []byt
 			page = cached
 			break
 		}
-		if self.listing(call, view, arguments.Url, true) == FetchListingOutward || !call.scheduledFetchAllowed(ctx, arguments.Url) {
+		if self.fillAsks(call, view, arguments.Url) || self.listing(call, view, arguments.Url, true) == FetchListingOutward ||
+			!call.scheduledFetchAllowed(ctx, arguments.Url) {
 			return nil, ErrWebFetchAskAgain
 		}
 		page, err = self.fetch(ctx, runId, call.AgentId(), arguments.Url, call.Run().ScrubFills(), view.Tainted())
@@ -555,9 +568,10 @@ func (self *WebFetchTool) Execute(ctx context.Context, callId string, args []byt
 	if err != nil {
 		return nil, err
 	}
-	// a value filled into the URL shows as its marker, and each marker kept back says so (DESIGN-COMPUTE §37.8)
+	// a value filled into the URL shows as its marker, and each marker kept back says so (DESIGN-COMPUTE §37.8): the one
+	// left to say is a host that is not its service, since a tainted run's fill went with its approval
 	fills := call.Run().ScrubFills()
-	_, refusals := fills.FillUrl(arguments.Url, 0 < len(view.TaintReasons()))
+	_, refusals := fills.FillUrl(arguments.Url, false)
 	text := harnessScrubRefusalNote(refusals) + string(fills.Unfill([]byte(FetchRenderModel(page, render))))
 	return &HarnessToolResult{Text: text, Details: fills.Unfill(details), Trust: HarnessToolUntrusted}, nil
 }
@@ -592,8 +606,8 @@ func (self *WebFetchTool) outwardPage(outcome *SidecarOutcome, effect *fetchUnli
 }
 
 // One fetch of rawUrl for runId's agentId: the policy, the rates taken, the fetcher, and the page kept in the run
-// cache.
-func (self *WebFetchTool) fetch(ctx context.Context, runId Id, agentId Id, rawUrl string, fills *ScrubRunFills, tainted bool) (*FetchedPage, error) {
+// cache; withheld keeps every redacted value back, as FillUrl says.
+func (self *WebFetchTool) fetch(ctx context.Context, runId Id, agentId Id, rawUrl string, fills *ScrubRunFills, withheld bool) (*FetchedPage, error) {
 	route, err := self.policy.FetchRoute()
 	if err != nil {
 		return nil, err
@@ -601,11 +615,11 @@ func (self *WebFetchTool) fetch(ctx context.Context, runId Id, agentId Id, rawUr
 	if err := self.checkRates(runId, agentId, true); err != nil {
 		return nil, err
 	}
-	// a marker's value goes only to its own service, over https, in an untainted run; the cache keeps the marker
-	// (DESIGN-COMPUTE §37.8's service row)
+	// a marker's value goes only to its own service, over https, and from a tainted run only with its person's approval;
+	// the cache keeps the marker (DESIGN-COMPUTE §37.8's service and tainted rows)
 	filledUrl := rawUrl
 	if fills != nil {
-		filledUrl, _ = fills.FillUrl(rawUrl, tainted)
+		filledUrl, _ = fills.FillUrl(rawUrl, withheld)
 	}
 	if filledUrl != rawUrl {
 		ctx = context.WithValue(ctx, fetchFilledRequest{}, true)

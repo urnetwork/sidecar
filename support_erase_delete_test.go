@@ -85,9 +85,9 @@ func TestSupportDeletedItemLeavesEveryDevice(t *testing.T) {
 			world.pass()
 		}
 	}
+	tell(&SupportServiceEvent{Entry: "100170", Seq: 1, Type: "submitted", Status: "received", Body: "another one"})
 	tell(&SupportServiceEvent{Entry: "100171", Seq: 1, Type: "submitted", Status: "received", Body: "the build failed", Agent: "release-bot"})
 	tell(&SupportServiceEvent{Entry: "100171", Seq: 2, Type: "status", Status: "fixed", FixedIn: "1.4.0", Note: "Repaired."})
-	tell(&SupportServiceEvent{Entry: "100172", Seq: 1, Type: "submitted", Status: "received", Body: "another one"})
 	updates := []*SupportUpdate{}
 	for _, world := range []*testSupportWorld{here, other} {
 		remove := world.client.AddListener(func(update *SupportUpdate) { updates = append(updates, update) })
@@ -99,7 +99,7 @@ func TestSupportDeletedItemLeavesEveryDevice(t *testing.T) {
 	tell(&SupportServiceEvent{Entry: "100171", Seq: 3, Type: "deleted", Status: "fixed", FixedIn: "1.4.0", Final: true})
 	for name, world := range map[string]*testSupportWorld{"the device it was taken back on": here, "another device": other} {
 		items, err := world.client.List(nil)
-		if err != nil || len(items) != 1 || items[0].Entry != "100172" {
+		if err != nil || len(items) != 1 || items[0].Entry != "100170" {
 			t.Fatalf("%s shows %+v, %v", name, items, err)
 		}
 	}

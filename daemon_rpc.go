@@ -237,6 +237,7 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 	if !ok {
 		return answer(daemonRpcMethodNotFound, "method not found")
 	}
+	self.reopenKeychain(request.Method)
 	confirmed := hello.Mode == DaemonModeControl && request.UrConfirmed
 	if method.Confirm && !confirmed {
 		return answer(DaemonRpcConfirmationRequired, "this call needs a person's confirmation on /dev/tty or in an app")
