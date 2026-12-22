@@ -89,15 +89,14 @@ func newFileSite(t *testing.T) *computetest.FakeFileSite {
 }
 
 // The device's own detection reads each pack whole and runs nothing in it: the same digest as the pack's, the pack's
-// format first where the device knows that format, and its refusal where nothing in the tree is one.
+// format first, and its refusal where nothing in the tree is one.
 func TestFakePacksReadAsTheDeviceReadsThem(t *testing.T) {
 	markers := filepath.Join(t.TempDir(), "markers")
 	settings := sidecar.DefaultProgramSettings()
-	known := []string{"Claude Code marketplace", "Claude Code plugin", "A pack with its own setup", "Agent Skills"}
 	readCount := 0
 	for _, name := range computetest.FakePackNames() {
 		pack := newPack(t, name, markers)
-		if !slices.Contains(known, pack.Format) || name == computetest.FakePackHomoglyph {
+		if pack.Format == "" || name == computetest.FakePackHomoglyph {
 			continue
 		}
 		reader := &packReader{files: pack.Files}
