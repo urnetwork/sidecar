@@ -123,6 +123,9 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 	runs := map[string]bool{}
 	complete := true
 	scan := func(entry *RecordReadEntry) {
+		if entry.Kind().privateRedaction() {
+			return
+		}
 		if entry.Body == nil || entry.BodyInvalid || entry.BodyGeneric {
 			complete = false
 			return

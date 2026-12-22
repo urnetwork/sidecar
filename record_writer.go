@@ -102,6 +102,9 @@ var (
 	// An open thread's version could not reach the person's own vault stream now (DESIGN-COMPUTE §36.5): nothing was
 	// written, and the thread is not filed.
 	ErrThreadVaultUnavailable = errors.New("open threads require the person's own vault stream")
+	// A redaction entry the owner's vault cannot take now: never spooled, since the next one names it by its entry id,
+	// and the pass that shares the list writes it again (scrub_share.go).
+	ErrRedactionVaultUnavailable = errors.New("redactions require the person's own vault stream")
 	// An entry a write-ahead act waits on did not commit in evs now: the act is refused.
 	ErrRecordNotLanded = errors.New("record entry not landed")
 	// The drain met a record no handler takes, or a draft no log takes yet: it stopped there, leaving that record and
@@ -269,6 +272,9 @@ type SidecarRecord struct {
 	ledgers   any
 	// the retention policies and their expiry (record_retention.go, which no ios_extension leg links)
 	retention any
+	// the pass that shares the person's redactions with their other devices (scrub_share.go, which no ios_extension leg
+	// links), set before the record is published: held as any, as retention is
+	sharing any
 	// one erasure at a time (record_erase.go, which no ios_extension leg links)
 	eraseLock sync.Mutex
 	// the erasures' format-2 index side and the logs a sync found that may hold a late copy (record_erase.go), made
@@ -1348,6 +1354,9 @@ func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([
 		// a thread's next version names this one by its entry id, which a spooled draft has not got (thread_store.go)
 		return nil, ErrThreadVaultUnavailable
 	}
+	if RecordKind(draft.Kind).privateRedaction() {
+		return nil, ErrRedactionVaultUnavailable
+	}
 	if draft.bodySource != nil {
 		// the spool holds a body whole, which this one never is: its caller writes it again later (owner decision 815)
 		return nil, fmt.Errorf("%w: a %s of %d bytes", ErrRecordDraftUnspoolable, RecordKind(draft.Kind), draft.bodySource.Size())
@@ -1501,6 +1510,8 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrProgramJournalUnavailable)
 		} else if RecordKind(draft.Kind) == RecordKindThread {
 			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrThreadVaultUnavailable)
+		} else if RecordKind(draft.Kind).privateRedaction() {
+			err = fmt.Errorf("%w: %w", ErrRecordDraftInvalid, ErrRedactionVaultUnavailable)
 		} else {
 			routes, err = self.routesOf(draft)
 		}
