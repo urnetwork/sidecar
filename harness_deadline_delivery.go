@@ -202,6 +202,10 @@ func (self *harnessAgent) outputFiles() (map[string][]byte, error) {
 	var total int64
 	for name := range names {
 		data, held, err := w.ReadFile(name, w.CapByteCount()-total)
+		if errors.Is(err, fs.ErrNotExist) && self.laterCheckout() {
+			// pruned with the change that made it, or removed by the item, which its own checks judge
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}

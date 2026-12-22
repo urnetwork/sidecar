@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -335,6 +336,8 @@ func TestHarnessDeadlinePruneItemOfTheAgents(t *testing.T) {
 	}
 	for title, own := range map[string]bool{
 		"Prune the change": true, "prune this diff.": true, "Pruning my patch": true, "Prune the first pass": true, "Prune the first pass's hunks": true,
+		"Prune the first-pass diff": true, "Prune the hunks": true, "Prune the changes from the first pass": true,
+		"Prune the changes from the feed": false, "Prune the first passage": false,
 		item: false, "Prune old log files": false, "Prune the change log": false, "Prune": false, "Prune the patch panel": false,
 	} {
 		if harnessPruneItem.MatchString(title) != own {
@@ -740,4 +743,43 @@ def retry():
 		}
 		agent.closeCheckout(ctx)
 	}
+}
+
+// DUE-28. The checkpoint of a pruned change holds what was kept: a file whose only hunk went is gone, which is no failed
+// check, and the copy the outputs are read from doesn't stay at a try its checks refused.
+func TestHarnessDeadlinePruneRemovesAFile(t *testing.T) {
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"extra.py", "extra = 1\n"}, [2]string{"login.py", testGateFixed})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+		harnessTextCall("The login is fixed."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	agent, ctx := run.agent, t.Context()
+	if err := agent.openLaterWorkspace(ctx); err != nil {
+		t.Fatal(err)
+	}
+	agent.delivery.laterActive = 1
+	checks := agent.pruneFirstPass(ctx)
+	if checks.status != "passed" || checks.detail != "1 of 2 changes reverted, 1 restored, the checks passing after each" {
+		t.Fatalf("pruned %+v", checks)
+	}
+	folder := run.container.into.Replace(agent.delivery.checkout.directory)
+	if held, err := os.ReadFile(filepath.Join(folder, "login.py")); err != nil || string(held) != testGateFixed {
+		t.Fatalf("the copy holds %q, %v", held, err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "extra.py")); !os.IsNotExist(err) {
+		t.Fatalf("the pruned file is still there: %v", err)
+	}
+	// what the first pass's write tool would have noted, in the tools' own folder, which has no such file here either
+	agent.delivery.outputs["extra.py"] = [sha256.Size]byte{}
+	if err := agent.settleLater(ctx, checks, true); err != nil {
+		t.Fatal(err)
+	}
+	if result := agent.delivery.results[1]; result.Stage != "kept" || result.Detail != checks.detail {
+		t.Fatalf("the pruned change came to %+v", result)
+	}
+	agent.closeCheckout(ctx)
+	agent.closeLaterWorkspace()
 }
