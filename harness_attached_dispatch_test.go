@@ -116,6 +116,29 @@ func TestAttachedQueuedDispatch(t *testing.T) {
 	}
 }
 
+// A run that queued against its sender's pick says why on the asker's card, and
+// offers no switch that could only lose its place. One its sender queued says
+// what it waits for.
+func TestAttachedQueuedReason(t *testing.T) {
+	d := newTestAttachedDispatch(t)
+	request := *d.sent.Message.Run
+	request.WhenBusy = "new_session"
+	asked, err := d.sender.postPerson(t.Context(), "fix", nil, &request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.next(t, false) != nil {
+		t.Fatal("a busy session started a task")
+	}
+	if chosen := d.card(t); chosen.Reason != "starts when that session next finishes a turn" || chosen.SwitchTo != "new_session" {
+		t.Fatalf("the queued task reads %q and offers %q", chosen.Reason, chosen.SwitchTo)
+	}
+	d.sent = asked
+	if refused := d.card(t); refused.Position != 2 || refused.Reason != "queued: this harness can't start another session" || refused.SwitchTo != "" {
+		t.Fatalf("the task that asked for a new session stands at %d, reads %q and offers %q", refused.Position, refused.Reason, refused.SwitchTo)
+	}
+}
+
 // An unavailable record aborts the start, and a started request can
 // never be redelivered on a later idle notification.
 func TestAttachedDispatchReceipt(t *testing.T) {

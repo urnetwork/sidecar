@@ -3407,7 +3407,7 @@ refused  the reason in words: not one of the person's own devices, no such offer
 | Operation | Members and meaning |
 |---|---|
 | `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. |
-| `queued` | `device`, `label`, `place`. Show why the run queued under §34.11. |
+| `queued` | `device`, `label`, `place`, optional `reason`. Show why the run queued under §34.11. Omit `reason` where its sender chose Queue. |
 | `started` | `path`. Show why that delivery was chosen under §34.11. |
 | `progress` | `state` (working or waiting), optional `tool`, `text` and `notice` (cannot stop, after the turn, starts after the next turn). Keep tool output out of progress. |
 | `prompt` | `tool`, `text` and `at` (relay or session). |
