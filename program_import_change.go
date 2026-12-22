@@ -27,6 +27,10 @@ import (
 // The expected licence changed, so the previous review cannot be reused.
 var ErrProgramImportLicence = errors.New("the licence changed and needs a fresh review")
 
+// A release featured another commit and signed a licence that commit's files don't carry. No review can accept it, and the
+// installed commit stays.
+var ErrProgramImportUpdateLicence = errors.New("This update doesn't match its reviewed licence, so it wasn't installed.")
+
 // A public comparison of the two exact Git commits. The device displays
 // upstream text as untrusted data and never follows instructions in it.
 type ProgramImportCommit struct {
@@ -412,6 +416,9 @@ func (self *ProgramSettings) reviewImportUpdate(ctx context.Context, host Progra
 		return nil, err
 	}
 	review, err := checkout.reviewEntry(ctx, source, host, options, featured)
+	if errors.Is(err, ErrProgramFeaturedLicence) {
+		return nil, ErrProgramImportUpdateLicence
+	}
 	if err != nil {
 		return nil, err
 	}
