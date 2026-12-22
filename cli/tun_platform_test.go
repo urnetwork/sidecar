@@ -53,6 +53,15 @@ func TestTunPrivilegeErrorReadsAsThePlatformSays(t *testing.T) {
 	}
 }
 
+// A container's tun takes both of Docker's flags, so a refusal for want of either names the two.
+func TestTunRefusalsNameBothContainerFlags(t *testing.T) {
+	for _, refusal := range []error{errUrTunPrivilege, errUrTunNoDevice} {
+		if !strings.Contains(refusal.Error(), "--cap-add NET_ADMIN --device /dev/net/tun") {
+			t.Errorf("the refusal names no flags, or one: %s", refusal)
+		}
+	}
+}
+
 // IPv6's halves are /1s, apart, and together all of IPv6, as IPv4's are of IPv4, so the default route they make under
 // exits takes every IPv6 address the host's own default would (QD-881).
 func TestTunExitsIpv6HalvesCoverIpv6(t *testing.T) {

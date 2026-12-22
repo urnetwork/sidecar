@@ -209,9 +209,9 @@ func NewComputeClient(args *ComputeClientArgs) (*ComputeClient, error) {
 	if sources == nil {
 		sources = &ComputeLabelSources{}
 	}
-	clock := args.Clock
+	clock := settings.clock
 	if clock == nil {
-		clock = RealClock{}
+		clock = clockOrReal(args.Clock)
 	}
 	log := loggerOrDefault(args.Log)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -133,7 +133,8 @@ type SidecarIngestSettings struct {
 	// How much of a transcript line past PayloadByteCount one read skips, until its newline: 64 KiB, a read buffer's
 	// size and no bound on the line, which is skipped whole. Non-positive reads a byte at a time.
 	TranscriptSkipByteCount int
-	// `ur hook` passes its stdin to the daemon and exits 0 within this: 300 ms.
+	// `ur hook` passes its stdin to the daemon and exits 0 within this: 300 ms. With --required, whose exit stops the
+	// harness, it waits up to HookPathTimeout.
 	HookExitTimeout time.Duration
 	// How long the daemon may take to offer an open session, or to change its offer, after a hook or a handshake
 	// reports it (§7.12): 30 s, a reading. Its lease, its agent's card and the offer are each written to the network,

@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"context"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -33,6 +34,28 @@ type sessionEnclaveTransfer struct {
 	lease        *harnessSessionLease
 	tip          Id
 	model        string
+}
+
+// One incarnation's takeover of its enclave's cards. The join tries it again while a key is missing, and a card an
+// earlier try took names this sidecar and gives no second receipt, so the receipts stay here until every card is taken.
+type enclaveCardTakeover struct {
+	stateLock sync.Mutex
+	transfers map[AgentName]enclaveCardTransfer
+}
+
+// One try, answering the receipts of every try so far once no card is left. The caller owns what it answers.
+func (self *enclaveCardTakeover) take(ctx context.Context, agents *AgentsClient) (map[AgentName]enclaveCardTransfer, error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.transfers == nil {
+		self.transfers = map[AgentName]enclaveCardTransfer{}
+	}
+	if _, err := agents.takeOverEnclaveCards(ctx, self.transfers); err != nil {
+		return nil, err
+	}
+	transfers := self.transfers
+	self.transfers = nil
+	return transfers, nil
 }
 
 // A program name is presentation only. Keep its id and the prior launch

@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -116,6 +117,43 @@ func (self *harnessReviewBase) diff(files []harnessReviewFile) (string, []string
 		return "", omitted
 	}
 	return strings.Join(GitDiffPatch(nil, pairs, settings), "\n") + "\n", omitted
+}
+
+// What the run's own tools changed, for the mentor that checks the work before delivery (§31.10). A change it cannot be
+// shown whole is named.
+func (self *harnessAgent) changesSection() string {
+	guard, base := &self.amplifier, self.reviewBase.Load()
+	names := slices.Sorted(maps.Keys(guard.files))
+	diff, omitted := "", names
+	if base != nil && self.workspace != nil {
+		var files []harnessReviewFile
+		omitted = nil
+		for _, name := range names {
+			data, _, err := self.workspace.ReadFile(name, base.limit)
+			if err != nil || !utf8.Valid(data) {
+				omitted = append(omitted, name)
+				continue
+			}
+			files = append(files, harnessReviewFile{Name: name, Content: string(data)})
+		}
+		var unknown []string
+		diff, unknown = base.diff(files)
+		omitted = append(omitted, unknown...)
+		if self.harness.settings.RubricEvidenceByteCount < len(diff) {
+			diff, omitted = "", names
+		}
+	}
+	section := ""
+	if diff != "" {
+		section += "\n" + HarnessUntrustedText("changes", diff)
+	}
+	if self.profile == HarnessProfileEnclave && len(guard.commands) != 0 {
+		omitted = append(slices.Clone(omitted), "what the run's commands changed")
+	}
+	if len(omitted) != 0 {
+		section += "\n" + HarnessUntrustedText("changes not shown", strings.Join(omitted, "\n"))
+	}
+	return section
 }
 
 // A tool about to change held in the run's workspace keeps the file for the run's delivery review, where it has one.

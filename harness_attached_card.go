@@ -90,7 +90,7 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 	}
 	recipient := AgentAddress{MemberId: msg.From.MemberId, Name: msg.From.Name, RepoId: msg.From.RepoId}
 	if msg.From.Person {
-		recipient.Name, recipient.RepoId = self.agents.personRepo(ctx, self.place)
+		recipient.Name, recipient.RepoId = self.person(ctx)
 	}
 	if recipient.Name == "" || recipient.RepoId == (Id{}) {
 		return nil, errAttachedStale

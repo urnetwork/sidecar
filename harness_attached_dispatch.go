@@ -110,7 +110,7 @@ func (self *attachedVault) reply(ctx context.Context, card *attachedCard, respon
 	msg := opening.Message
 	to := msg.From.Name
 	if msg.From.Person {
-		to, _ = self.agents.personRepo(ctx, self.place)
+		to, _ = self.person(ctx)
 	}
 	args := &AgentSendArgs{From: msg.To.Name, To: to, Thread: msg.Thread, ThreadRepoId: opening.RepoId, Tainted: opening.attachedTaint}
 	prepared, err := self.agents.prepareSend(ctx, args, false, AgentMessageKindRun)
