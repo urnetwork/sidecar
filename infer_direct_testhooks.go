@@ -145,15 +145,20 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 	if args.TeePath != nil {
 		paths[InferCatalogKindTee] = args.TeePath
 	}
-	if args.DirectPath != nil {
-		paths[InferCatalogKindDirect] = args.DirectPath
-	}
 	if args.Tee != nil {
 		tee, err := newEnrolledTeePathForTest(args, client, catalog)
 		if err != nil {
 			return nil, err
 		}
 		paths[InferCatalogKindTee] = tee
+	}
+	if args.DirectPath != nil {
+		paths[InferCatalogKindDirect] = args.DirectPath
+	}
+	// as the registered path is, so a plan's calls take the device's own store, renewal, exit and checks
+	if plans := device.planSettings(); plans.SignInOn {
+		paths[InferCatalogKindPlan] = &planPath{settings: plans, infer: settings, clock: clock, store: device.PlanStore,
+			tokens: device.PlanTokenSource, http: device.planHttpClient}
 	}
 	// the device's own book of cached shares, as the shipped router keeps it
 	shares := newInferCacheShareBook(settings.CacheShare, device.clock, func() (SidecarStore, error) {
@@ -162,11 +167,6 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 	routerClock := args.RouterClock
 	if routerClock == nil {
 		routerClock = clock
-	}
-	// as the registered path is, so a plan's calls take the device's own store, renewal, exit and checks
-	if plans := device.planSettings(); plans.SignInOn {
-		paths[InferCatalogKindPlan] = &planPath{settings: plans, infer: settings, clock: clock, store: device.PlanStore,
-			tokens: device.PlanTokenSource, http: device.planHttpClient}
 	}
 	router, err := newInferRouter(&inferRouterArgs{
 		Settings: settings, Log: device.log, Clock: routerClock, RemoteCatalog: catalog, Usage: shares.count, CacheLonger: device.HarnessCacheLonger,
