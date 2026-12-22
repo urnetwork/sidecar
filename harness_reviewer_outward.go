@@ -42,6 +42,7 @@ type harnessMailSource struct {
 	engine *AclEngine
 }
 
+// The store and the verified state binding carries.
 func harnessMailSourceOf(binding *MailBinding) harnessMailSource {
 	return harnessMailSource{evs: binding.Evs, engine: binding.Engine}
 }

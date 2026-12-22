@@ -238,6 +238,7 @@ type programFeaturedBuilder struct {
 	last map[string]*ProgramFeaturedSkill
 }
 
+// What the report says of candidate at one gate.
 func (self *programFeaturedBuilder) refusal(candidate *ProgramFeaturedCandidate, gate string, reason string) ProgramFeaturedRefusal {
 	return ProgramFeaturedRefusal{Name: candidate.Skill.Name, Repo: candidate.Skill.Repo, Gate: gate, Reason: reason}
 }
@@ -444,6 +445,7 @@ func (self *programFeaturedBuilder) covers(read ProgramFeaturedRead, tree import
 	return err == nil && digest.String() == read.Sha256
 }
 
+// The SHA-256 of the file's bytes, in hex.
 func featuredFileDigest(file importFile) string {
 	digest := sha256.Sum256(file.data)
 	return hex.EncodeToString(digest[:])
