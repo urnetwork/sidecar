@@ -13,7 +13,8 @@ import (
 	"sync"
 )
 
-// A path opens directly. Words open a list of readable candidates.
+// A path opens directly. Words open a list of readable candidates. A run's
+// node and the place of one of its links select the file a mention is of.
 // Only a separate, explicit restore can reopen a dropped draft.
 type FileOpenArgs struct {
 	Host      string `json:"host,omitempty"`
@@ -23,6 +24,9 @@ type FileOpenArgs struct {
 	DraftId   string `json:"draft_id,omitempty"`
 	Restore   bool   `json:"restore,omitempty"`
 	NamesOnly bool   `json:"names_only,omitempty"`
+	Run       string `json:"run,omitempty"`
+	Node      string `json:"node,omitempty"`
+	Link      int    `json:"link,omitempty"`
 }
 
 // What the person's UI can show before opening the editor.
@@ -37,6 +41,9 @@ type FileCard struct {
 	ReadOnly       string   `json:"read_only,omitempty"`
 	Why            string   `json:"why,omitempty"`
 	DraftIds       []string `json:"draft_ids,omitempty"`
+	// A mention's file that is no more: when it was removed, and the last version its repo keeps.
+	DeletedSeconds int64  `json:"deleted_seconds,omitempty"`
+	Version        uint64 `json:"version,omitempty"`
 }
 
 // A short list never discloses candidates that failed current access.
@@ -78,10 +85,24 @@ func (self *Sidecar) fileCard(ctx context.Context, agentId, name, why string, se
 // Paths resolve exactly. A folder's children are newest first. A word
 // query returns no more than the configured number of complete cards.
 func (self *Sidecar) FileCards(ctx context.Context, args FileOpenArgs) (*FileCardResult, error) {
+	return self.fileCards(ctx, args, false)
+}
+
+// alone keeps the cards to the session's workspace, which is all that a
+// host shows a guest of the session.
+func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone bool) (*FileCardResult, error) {
 	settings := DefaultFileEditorSettings()
 	result := &FileCardResult{Cards: []*FileCard{}}
-	if (args.Path == "") == (strings.TrimSpace(args.Query) == "") {
+	if !args.SelectsCard() || args.Node != "" && (alone || args.Host != "") {
 		return nil, errHarnessDesignNotAllowed
+	}
+	if args.Node != "" {
+		card, err := self.fileMentionCard(ctx, args)
+		if err != nil {
+			return nil, err
+		}
+		result.Cards = append(result.Cards, card)
+		return result, nil
 	}
 	if args.Host != "" {
 		if args.AgentId != "" {
@@ -115,7 +136,13 @@ func (self *Sidecar) FileCards(ctx context.Context, args FileOpenArgs) (*FileCar
 		if targetErr != nil {
 			return nil, targetErr
 		}
-		matches, err = target.find(ctx, query)
+		if alone || args.Path != "" {
+			matches, err = target.find(ctx, query)
+		} else {
+			// The person's words can describe a file of any repo or folder
+			// the session reaches, said in any of their sessions.
+			matches, err = self.findPersonFiles(ctx, query, target)
+		}
 	} else {
 		matches, err = self.FindFiles(ctx, query, nil)
 	}
@@ -139,7 +166,12 @@ func (self *Sidecar) FileCards(ctx context.Context, args FileOpenArgs) (*FileCar
 			result.Cards = append(result.Cards, &FileCard{Name: path.Base(match.Path), Path: match.Path, Location: location, Why: match.Why, ChangedSeconds: match.ChangedSeconds})
 			continue
 		}
-		if card, err := self.fileCard(ctx, args.AgentId, match.Path, match.Why, settings); err == nil {
+		agentId := args.AgentId
+		if strings.HasPrefix(match.Path, "/") {
+			// A watched folder's file, which no session's workspace holds.
+			agentId = ""
+		}
+		if card, err := self.fileCard(ctx, agentId, match.Path, match.Why, settings); err == nil {
 			result.Cards = append(result.Cards, card)
 		}
 	}
