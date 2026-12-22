@@ -8,7 +8,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -141,11 +140,10 @@ func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*
 		return nil, err
 	}
 	head, err := content.Head(ctx)
+	if harnessStoreAway(err) {
+		return self.heldFileNames(refId, "offline")
+	}
 	if err != nil {
-		var offline *EvsHolderOfflineError
-		if errors.As(err, &offline) {
-			return self.heldFileNames(refId, "offline")
-		}
 		return nil, err
 	}
 	contentVersion := head.version
@@ -213,11 +211,30 @@ func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*
 	return out, nil
 }
 
+// What this device holds of a ref's names, without asking the store: for a find that has just met the store out of
+// reach, so it waits for that once and not once a repo.
+func (self *EvsRepo) HeldFileNames(ctx context.Context, refName []byte) (*FileNames, error) {
+	row, err := self.repoRow()
+	if err != nil {
+		return nil, err
+	}
+	if row.GetKind() != protocol.RepoKind_REPO_KIND_GENERAL || AclRepoIsInbox(row) {
+		return nil, ErrEvsIndexExcluded
+	}
+	refId, err := newIndexEvsStore(self, refName, false).refId(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return self.heldFileNames(refId, "offline")
+}
+
 // A caller must supply both the authenticated repo handle and its path guard.
 type FileFindRepo struct {
 	Remote EvsRepoRemote
 	Names  func(context.Context, []byte, bool) (*FileNames, error)
-	Allow  func(string) bool
+	// The names this device holds, for a store known to be out of reach. Nil asks the store again.
+	Held  func(context.Context, []byte) (*FileNames, error)
+	Allow func(string) bool
 	// Says where the device lacks the ref's names, "on this phone", and notes that a find named the ref. Nil on a
 	// device that keeps every name.
 	Away     func(context.Context, []byte) string
@@ -276,7 +293,14 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 		} else if repo.Searched != nil {
 			repo.Searched(ctx, ref)
 		}
-		snapshot, err := repo.Names(ctx, ref, repo.Remote.RefMode == "git")
+		var snapshot *FileNames
+		var err error
+		if 0 < len(offline) && repo.Held != nil {
+			// every repo of a network is on the one store
+			snapshot, err = repo.Held(ctx, ref)
+		} else {
+			snapshot, err = repo.Names(ctx, ref, repo.Remote.RefMode == "git")
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, nil, ctx.Err()
@@ -344,6 +368,7 @@ func FindRepoFiles(ctx context.Context, args FileFindArgs, repos []*FileFindRepo
 type fileNamesHolder interface {
 	NamesAway(ctx context.Context, refName []byte) string
 	NamesSearched(ctx context.Context, refName []byte)
+	HeldFileNames(ctx context.Context, refName []byte) (*FileNames, error)
 }
 
 // Re-evaluate access to each result after opening its partition.
@@ -370,7 +395,7 @@ func harnessFindRepos(ctx context.Context, network harnessDesignNetwork, clock C
 			return harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, id, operation, name)}) == nil && harnessDesignAllow(network, clock.Now(), harnessDesignRepoAccess(id, protocol.AclAction_ACL_ACTION_READ)) == nil
 		}}
 		if held, ok := reader.(fileNamesHolder); ok {
-			repo.Away, repo.Searched = held.NamesAway, held.NamesSearched
+			repo.Away, repo.Searched, repo.Held = held.NamesAway, held.NamesSearched, held.HeldFileNames
 		}
 		repos = append(repos, repo)
 	}

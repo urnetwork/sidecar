@@ -90,12 +90,27 @@ func (self *Sidecar) fileHosts() []string {
 	}
 	registry := self.editors()
 	registry.stateLock.Lock()
-	defer registry.stateLock.Unlock()
-	hosts := []string{}
+	targets := []string{}
 	for host, device := range registry.hostDevices {
 		if device == identity.SidecarId {
-			hosts = append(hosts, strings.TrimPrefix(host, "enclave:"))
+			targets = append(targets, host)
 		}
+	}
+	registry.stateLock.Unlock()
+	names := agentsHostNames(self)
+	hosts := []string{}
+	for _, target := range targets {
+		host := strings.TrimPrefix(target, "enclave:")
+		if id, isDevice := strings.CutPrefix(target, "device:"); isDevice {
+			host = id
+			// a device is attached by its id, and its person knows it by the name they gave it
+			if deviceId, err := ParseId(id); err == nil && names != nil {
+				if name := names(deviceId); name != "" {
+					host = name
+				}
+			}
+		}
+		hosts = append(hosts, host)
 	}
 	slices.Sort(hosts)
 	return hosts

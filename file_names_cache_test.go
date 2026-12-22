@@ -129,19 +129,25 @@ func TestFileFindSaysWhatItDidNotSearch(t *testing.T) {
 	}
 }
 
-// Offline, one line says when each repo's names were last known current, and which hosts were not asked.
+// Offline, one line says when each repo's names were last known current, and which hosts were not asked. The find waits
+// for the store once, and takes the other repos' names from the device.
 func TestFileFindOfflineLine(t *testing.T) {
 	now := time.Date(2026, 12, 14, 15, 30, 0, 0, time.UTC)
-	repos := []*FileFindRepo{}
+	repos, asked := []*FileFindRepo{}, 0
 	for _, held := range []struct{ name, since string }{{"notes", "09:10"}, {"app", "14:02"}} {
+		names := func() (*FileNames, error) {
+			return &FileNames{Files: []*FileName{{Path: "report.md", Kind: "file"}}, Coverage: "offline, last pin 3 (1h28m0s old)", OfflineSince: held.since}, nil
+		}
 		repos = append(repos, &FileFindRepo{Remote: EvsRepoRemote{Url: "ur://acme/" + held.name}, Allow: func(string) bool { return true },
 			Names: func(context.Context, []byte, bool) (*FileNames, error) {
-				return &FileNames{Files: []*FileName{{Path: "report.md", Kind: "file"}}, Coverage: "offline, last pin 3 (1h28m0s old)", OfflineSince: held.since}, nil
-			}})
+				asked++
+				return names()
+			},
+			Held: func(context.Context, []byte) (*FileNames, error) { return names() }})
 	}
 	out, err := FindRepoFiles(t.Context(), FileFindArgs{Query: "report"}, repos, now, false)
-	if err != nil || len(out.Files) != 2 {
-		t.Fatalf("offline %+v, %v", out, err)
+	if err != nil || len(out.Files) != 2 || asked != 1 {
+		t.Fatalf("offline %+v, %v after the store was asked %d times", out, err, asked)
 	}
 	const line = "Offline: ur://acme/app as of 14:02, ur://acme/notes as of 09:10"
 	if !slices.Equal(out.Coverage, []string{line}) {
