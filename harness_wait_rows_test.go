@@ -81,6 +81,60 @@ func TestHarnessWaitRowsOfACall(t *testing.T) {
 	}
 }
 
+// An import whose snapshot never comes back.
+type testStuckImport struct {
+	clock    Clock
+	restores chan struct{}
+	stops    int
+}
+
+// A month with nothing spent.
+func (self *testStuckImport) ImportCharges(ctx context.Context, enclave Id, snapshot ProgramSha256) (*ProgramImportCharges, error) {
+	return &ProgramImportCharges{MemberId: testConfigId("member"), ProgramId: testConfigId("program"), BillingAgentId: testConfigId("agent"),
+		EnclaveId: enclave, Snapshot: snapshot, Period: self.clock.Now().UTC().Format("2006-01"), RunningNanoUsd: new(uint64), ModelNanoUsd: new(uint64)}, nil
+}
+
+func (self *testStuckImport) Capacity(ctx context.Context, id Id) (*ProgramImportCapacity, error) {
+	return &ProgramImportCapacity{Tier: "pro"}, nil
+}
+
+func (self *testStuckImport) ApproveWake(ctx context.Context, id Id) error { return nil }
+
+func (self *testStuckImport) Start(ctx context.Context, id Id) error { return nil }
+
+func (self *testStuckImport) Restore(ctx context.Context, id Id, expected ProgramSha256) (ProgramSha256, error) {
+	close(self.restores)
+	<-ctx.Done()
+	return ProgramSha256{}, ctx.Err()
+}
+
+func (self *testStuckImport) Stop(ctx context.Context, id Id) error {
+	self.stops += 1
+	return nil
+}
+
+// A stopped import that does not come back in time sends no message, its incarnation stopped, and can be woken again
+// (K-123).
+func TestHarnessWaitRowsOfAnImportsWake(t *testing.T) {
+	clock := newHarnessTestClock()
+	runtime := &testStuckImport{clock: clock, restores: make(chan struct{})}
+	session := &ProgramImportSession{id: testConfigId("import"), approved: 1_000_000_000, runtime: runtime, clock: clock, limits: DefaultEnclaveTierLimits(),
+		snapshot: ProgramSha256{1}, idle: time.Hour, wakeTimeout: 20 * time.Minute, phase: "stopped"}
+	done := make(chan error, 1)
+	go func() { done <- session.Begin(t.Context(), true) }()
+	<-runtime.restores
+	if phase := session.Phase(); phase != "waking" {
+		t.Fatalf("while it wakes it reads %q", phase)
+	}
+	clock.Advance(20 * time.Minute)
+	if err := <-done; !errors.Is(err, ErrHarnessWaitDeadline) || !errors.Is(err, ErrProgramImportChanged) {
+		t.Fatalf("at the deadline %v", err)
+	}
+	if phase := session.Phase(); phase != "stopped" || runtime.stops != 1 {
+		t.Fatalf("it reads %q after %d stops", phase, runtime.stops)
+	}
+}
+
 // A connected harness's card says what its run waits for that nobody here can end, and nothing once it ended (K-36,
 // K-37, K-39).
 func TestHarnessWaitRowsOfAConnectedCard(t *testing.T) {
