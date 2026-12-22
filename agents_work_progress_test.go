@@ -898,7 +898,9 @@ func TestHarnessMeasuredProgressPublishesEtaChangesAroundPersonWait(t *testing.T
 	t.Cleanup(releaseReport)
 	t.Cleanup(releaseAsk)
 	t.Cleanup(releaseReply)
-	world.router.script(first, report, ask, reply)
+	// The question parks its call, so the model replies while it waits. The answered call's result can reach the run
+	// before that reply ends, and the run then takes one more turn on it.
+	world.router.script(first, report, ask, reply, harnessTextCall("The answer has arrived."))
 	if err := agent.Prompt(ctx, "Begin the check.", nil); err != nil {
 		t.Fatal(err)
 	}

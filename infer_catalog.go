@@ -723,7 +723,7 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 // where the device lacks the memory, a build for its platform or an accelerator the model runs on. A platform with no
 // engine build, one the manifest pins no engine for, a device whose platform is unknown, or a manifest with no model
 // lists no local entry, and LocalUnavailable says which. A manifest that is not whole is refused, however it was
-// made, with ErrInferManifestInvalid.
+// made, with ErrInferManifestInvalid. A browser tab lists each model as one the person's computers run.
 func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabilities, settings *InferSettings) (*InferCatalog, error) {
 	if manifest == nil {
 		return nil, fmt.Errorf("%w: no manifest", ErrInferCatalogInvalid)
@@ -739,7 +739,7 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		localUnavailable = "this device's platform is unknown"
 	case slices.Contains(inferUnbuiltPlatforms, device.Platform):
 		localUnavailable = "no local engine is built for " + device.Platform + ", which gets remote models only"
-	case manifest.Engine(device.Platform) == nil:
+	case device.Platform != inferBrowserPlatform && manifest.Engine(device.Platform) == nil:
 		localUnavailable = "this build pins no local engine for this device's platform"
 	}
 	if localUnavailable != "" {
@@ -768,6 +768,8 @@ func NewInferLocalCatalog(manifest *InferManifest, device *InferDeviceCapabiliti
 		})
 		unavailable := ""
 		switch {
+		case device.Platform == inferBrowserPlatform:
+			unavailable = inferBrowserUnavailable
 		case device.MemoryByteCount <= 0:
 			unavailable = "this device's memory is unknown"
 		case device.MemoryByteCount < model.MinMemoryByteCount:

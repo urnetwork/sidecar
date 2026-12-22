@@ -67,6 +67,7 @@ type fakeDnsZone struct {
 	signatureLifetime time.Duration
 	signatureBackdate time.Duration
 	versionCount      int
+	aliasMaxCount     int
 	mailbox           string
 	primary           string
 
@@ -153,7 +154,7 @@ func (self *fakeDnsZone) answer(reply *dns.Msg, version *fakeDnsVersion, now tim
 	name := dns.CanonicalName(question.Name)
 	reply.Authoritative = true
 	// a CNAME is followed while its target stays in the zone; the asker follows the rest
-	for range fakeDnsAliasMaxCount {
+	for range self.aliasMaxCount {
 		cut := version.cutAbove(self.origin, name)
 		if cut != "" && !(name == cut && question.Qtype == dns.TypeDS) {
 			if 0 < len(reply.Answer) {
@@ -199,9 +200,6 @@ func (self *fakeDnsZone) answer(reply *dns.Msg, version *fakeDnsVersion, now tim
 	}
 	return section.err
 }
-
-// How far an answer follows aliases inside one zone, as name servers bound it.
-const fakeDnsAliasMaxCount = 8
 
 // The records at owner, the apex's own SOA and DNSKEY included.
 func (self *fakeDnsZone) recordsAt(version *fakeDnsVersion, owner string, rrtype uint16) []dns.RR {

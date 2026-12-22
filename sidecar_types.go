@@ -171,7 +171,8 @@ type Sidecar struct {
 	closed  bool
 }
 
-// A first child enrollment api may have recorded: what the next try posts again.
+// A first child enrollment api may have recorded: what the next try posts again. With no result its mint got no answer,
+// and the next try mints with its keys.
 type sidecarUnansweredChild struct {
 	parentClientId Id
 	keys           *sidecarIdentityKeys
