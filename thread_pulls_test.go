@@ -222,6 +222,8 @@ func TestThreadDroppedStaysUntilAnotherPullRequest(t *testing.T) {
 		return open
 	}
 	for _, pull := range []string{"", "#7", "#8"} {
+		// the last drop is the one that counts
+		fixture.clock.Advance(time.Minute)
 		if pull != "" {
 			host.PullRequests = []ThreadPullRequest{{Id: pull, Branch: "export", Tip: tip, WaitsOn: ThreadWaitsOnReviewer}}
 			fixture.snapshot = host
