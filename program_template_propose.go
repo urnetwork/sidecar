@@ -77,11 +77,9 @@ func templateNameWords(name string) []string {
 	return words
 }
 
-// Whether a file is a test by its name, as the languages' own runners find them.
-func templateTestFile(name string) bool {
-	base := path.Base(name)
-	return strings.HasSuffix(base, "_test.go") || strings.HasPrefix(base, "test_") || strings.HasSuffix(base, "_test.py") || strings.Contains(base, ".test.") || strings.Contains(base, ".spec.") ||
-		strings.HasSuffix(base, "Test.kt") || strings.HasSuffix(base, "Tests.swift") || strings.Contains("/"+path.Dir(name)+"/", "/tests/") || strings.Contains("/"+path.Dir(name)+"/", "/fuzz/")
+// Whether a file is where properties and fuzz targets live, and no source that needs one.
+func templatePropertyFile(name string) bool {
+	return templateTestFile(name) || strings.Contains("/"+path.Dir(name)+"/", "/fuzz/")
 }
 
 // The places without a property, sorted by shape and file. languages are the ones the run has a property tool for.
@@ -94,12 +92,12 @@ func templateShapes(files map[string]string, languages map[string]bool, limit in
 		if language == "" || templateVendored(name) || !languages[language] {
 			continue
 		}
-		if templateTestFile(name) || strings.Contains(files[name], "#[cfg(test)]") {
+		if templatePropertyFile(name) || strings.Contains(files[name], "#[cfg(test)]") {
 			if templatePropertyUse().MatchString(files[name]) {
 				held.WriteString(files[name])
 				held.WriteByte('\n')
 			}
-			if templateTestFile(name) {
+			if templatePropertyFile(name) {
 				continue
 			}
 		}

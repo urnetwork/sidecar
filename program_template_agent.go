@@ -217,7 +217,16 @@ func templateAgentInstructions(request *ProgramTemplateFixRequest, checks []Prog
 	if request.Instructions != request.Goal {
 		commands := []string{}
 		for _, check := range checks {
-			commands = append(commands, "- "+check.Tool+": "+strings.Join(check.Command, " "))
+			if check.step() {
+				// the Harness fills these in and runs them itself
+				commands = append(commands, "- "+check.Tool+": run for you")
+				continue
+			}
+			steps := []string{}
+			for _, command := range append(slices.Clone(check.Setup), check.Command) {
+				steps = append(steps, strings.Join(command, " "))
+			}
+			commands = append(commands, "- "+check.Tool+": "+strings.Join(steps, " && "))
 		}
 		if len(commands) != 0 {
 			parts = append(parts, "Checks, with the command that runs each:\n"+strings.Join(commands, "\n"))

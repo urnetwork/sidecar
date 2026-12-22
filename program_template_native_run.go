@@ -24,6 +24,8 @@ type programTemplateNativeRun struct {
 	// What the run's agent used of the approval's budget and turns so far (program_template_native_fix.go).
 	usedNanoUsd uint64
 	usedTurns   int
+	// The run's agent, nil before its first attempt.
+	agent *programTemplateAgent
 }
 
 // One whole suite's check with the pin and the environment its caller verified.
