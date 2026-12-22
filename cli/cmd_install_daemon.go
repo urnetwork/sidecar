@@ -7,7 +7,7 @@
 // confirmed on /dev/tty, and stops, saying why, when a retire cannot land or a network's designations cannot be read,
 // since a designation left standing lists a dead indexer (CORE-M2-09). --purge then logs every network out, each
 // signing its SidecarRevoke{removed} first (CORE-M2-07), and stops with everything kept if one cannot; then the unit
-// goes and, with --purge, <state>.
+// goes and, with --purge, ur's item in the system's key store and <state>.
 //
 // A store indexer's store designation is no retire (owner decision 816; D-CORE-23; storage-daemon-migrate): it goes
 // only with the store's move (§11.12), so uninstall-daemon asks for the move first, walking `ur storage migrate`'s
@@ -22,7 +22,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/docopt/docopt-go"
@@ -147,11 +149,45 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 		if err != nil {
 			return err
 		}
+		if err := deleteUnlockItems(cli, stateDirectory); err != nil {
+			return err
+		}
 		if err := os.RemoveAll(stateDirectory); err != nil {
 			return err
 		}
 	}
 	cli.printf("the daemon unit of instance %s is removed\n", cli.instance)
+	return nil
+}
+
+// Deletes ur's items from the system's key store, while the state that names them is still there. The daemon has stopped
+// and signed out by then; a store that is locked or fails keeps the state, so running it again finishes.
+func deleteUnlockItems(cli *urCli, stateDirectory string) error {
+	backend, err := sidecar.NewSidecarOsBackend(stateDirectory)
+	if err != nil {
+		return err
+	}
+	names, err := sidecar.SidecarUnlockItemNames(backend, sidecar.DefaultSidecarSettings().KeychainSettings)
+	if err != nil {
+		// a state too broken to name its items is no reason to keep it: an item without its state opens nothing
+		cli.printf("ur's item in the system's key store could not be found from its state: %s\n", err)
+		return nil
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	store, err := cli.systemKeyStore(stateDirectory)
+	if err != nil {
+		return fmt.Errorf("uninstall stopped: the system's key store did not open, and %s is kept until ur's item in it is deleted: %w", stateDirectory, err)
+	}
+	if store == nil {
+		return nil
+	}
+	for _, name := range names {
+		if status := store.DeleteSecret(name); status != sidecar.SidecarKeyStoreOk && status != sidecar.SidecarKeyStoreAbsent {
+			return fmt.Errorf("uninstall stopped: ur's item in the system's key store was not deleted, %v, and %s is kept: unlock the key store and run it again", status, stateDirectory)
+		}
+	}
 	return nil
 }
 
@@ -379,8 +415,56 @@ func moveHeldStores(ctx context.Context, cli *urCli, networks []string) error {
 	return nil
 }
 
+// Whether this device still holds a store of its own beside the one it uses now, as an island after ur storage join until
+// ur storage migrate has moved every repo of it (§11.13.1), and the bytes on this disk that would go with the state.
+func unmovedStore(ctx context.Context, cli *urCli, network *urNetworkStatus) (bool, int64, error) {
+	wizard := &urStorageWizard{cli: cli, network: network.NetworkId.String()}
+	migrations, err := wizard.list(ctx)
+	if err != nil {
+		return false, 0, err
+	}
+	freed := map[sidecar.Id]bool{}
+	for _, migration := range migrations {
+		for _, repo := range migration.Repos {
+			freed[repo.RepoId] = freed[repo.RepoId] || repo.Step == string(sidecar.SidecarMigrationStepFreed)
+		}
+	}
+	unmoved := slices.ContainsFunc(migrations, func(migration *sidecar.DaemonStorageMigration) bool {
+		if migration.Holder != nil || migration.Source.HolderId == nil || network.SidecarId == nil || *migration.Source.HolderId != *network.SidecarId {
+			return false
+		}
+		return !urStorageMigrationEnded(migration) ||
+			slices.ContainsFunc(migration.Repos, func(repo *sidecar.DaemonStorageMigrationRepo) bool { return !freed[repo.RepoId] })
+	})
+	if !unmoved {
+		return false, 0, nil
+	}
+	stateDirectory, err := cli.stateDirectory(cli.instance)
+	if err != nil {
+		return false, 0, err
+	}
+	byteCount := int64(0)
+	err = filepath.WalkDir(filepath.Join(stateDirectory, "net", network.NetworkId.String(), "store"), func(path string, entry fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			// the daemon runs, and removes a file of its own as it goes
+			return nil
+		}
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if info, err := entry.Info(); err == nil {
+			byteCount += info.Size()
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	})
+	return true, byteCount, err
+}
+
 // The stores this device holds, an island or the network store, which --purge would delete: each named with its size
-// and its export offered, then the person's confirmation of the loss on /dev/tty, asked once for them all. True where
+// and its export offered, then the person's confirmation of the loss on /dev/tty, asked once for them all; a store it
+// used before it joined another's, and has not moved whole, is one of them, its move offered. True where
 // none is held or the person confirmed; false for a no. An error, the purge stopping, where a network's storage cannot
 // be read, since a store is never deleted unseen.
 func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetworkStatus) (bool, error) {
@@ -401,6 +485,20 @@ func confirmHeldStoresLoss(ctx context.Context, cli *urCli, networks []urNetwork
 		}
 		state := reply.Storage
 		if state == nil || !state.HolderThis || (state.Mode != "island" && state.Mode != "network") {
+			// a store it held before it joined the one it uses now stays here until its move
+			unmoved, byteCount, err := unmovedStore(ctx, cli, &network)
+			if err != nil {
+				if isNothingEnrolled(err) {
+					continue
+				}
+				return false, fmt.Errorf("uninstall stopped: network %s's migrations could not be read, and a store this device holds is never deleted unseen: %w", network.NetworkId, err)
+			}
+			if unmoved {
+				cli.printf("network %s: this device still holds the store it used before, %s, which has not moved whole; --purge deletes it. To keep it, first run: ur storage migrate --network=%s\n",
+					network.NetworkId, urStorageSizeText(byteCount), network.NetworkId)
+				held = append(held, network.NetworkId.String())
+				total += byteCount
+			}
 			continue
 		}
 		what := "its island"

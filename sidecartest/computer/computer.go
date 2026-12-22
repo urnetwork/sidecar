@@ -12,6 +12,8 @@
 //
 //	person   a program runs as the computer's person, uid 1000. It may write in the home folder, /tmp and /run/user, and
 //	         is refused elsewhere, as the kernel would refuse it.
+//	others   more people (Others), uid 1001 and on, each with a home, a session folder and units of their own. A command
+//	         names who starts it, and none reaches a folder another keeps closed.
 //	root     what sudo starts, and nothing else, may write anywhere. sudo here is a script with a policy (Sudo): a
 //	         password on the terminal, none, or a refusal.
 //	terminal OpenTerminal starts a program at a terminal a test reads and types at.
@@ -28,6 +30,7 @@
 package computer
 
 import (
+	"cmp"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
@@ -126,6 +129,8 @@ type Args struct {
 	Family Family
 	// The person's account name; empty takes dana.
 	Person string
+	// More people with an account on the computer, each with a home folder of their own.
+	Others []string
 	// Names in /etc/hosts and their addresses; localhost is there already.
 	Hosts map[string]string
 	// Certificates the computer trusts beside none others, in PEM.
@@ -145,6 +150,9 @@ type Args struct {
 	Lends []string
 	// Added to the machine's wall clock: a computer whose clock is wrong.
 	ClockOffset time.Duration
+	// Lets SetClockOffset move the clock later, for the programs that run then too. Theirs then answers each question
+	// with a stop of the program, as any ClockOffset's does.
+	ClockMoves bool
 }
 
 // A program that was started.
@@ -155,6 +163,8 @@ type Exec struct {
 	Path string
 	Argv []string
 	Dir  string
+	// Whose it was: who started it, or whose sudo did.
+	Person string
 	// Whether it ran as root.
 	Root bool
 }
@@ -174,7 +184,9 @@ type Write struct {
 	Kind string
 	// The path in the computer, a rename's or link's new name.
 	Path string
-	Root bool
+	// Whose program asked, and whether as root.
+	Person string
+	Root   bool
 	// The computer refused it, since the person may not write there or a test's Refuse said so.
 	Refused bool
 }
@@ -190,14 +202,14 @@ type Computer struct {
 	settings *Settings
 	view     *view
 	family   Family
-	person   string
 	password string
 	// The folder the supervisors' own files are in, outside the root.
 	control string
 	// A folder with a short name on the machine, for the sockets whose own is too long for a socket's address; made when
 	// the first one is.
 	sockets string
-	offset  time.Duration
+	// Whether programs ask the computer for the wall clock.
+	clocked bool
 
 	stateLock sync.Mutex
 	execs     []Exec
@@ -207,6 +219,9 @@ type Computer struct {
 	refusals  []*Refusal
 	running   map[*Process]bool
 	started   int
+	offset    time.Duration
+	// Who each process ran as, by its id, for a socket's other end; one that has ended stays.
+	identities map[int]uint32
 }
 
 type execHook struct {
@@ -238,8 +253,20 @@ func (self *Refusal) Acted() int {
 //go:embed systemctl.py
 var systemctlProgram []byte
 
-// The person's uid and gid, which are the test's own.
+// The first person's uid and gid, which are the test's own.
 const personId = 1000
+
+// Someone with an account on a computer.
+type account struct {
+	name string
+	id   uint32
+	home string
+}
+
+// Their session's folder.
+func (self *account) session() string {
+	return fmt.Sprintf("/run/user/%d", self.id)
+}
 
 // The package managers' programs, each with the families that have it.
 var managerPrograms = map[string][]Family{
@@ -284,9 +311,17 @@ func newComputer(args *Args) (*Computer, error) {
 	if entries, err := os.ReadDir(directory); err != nil || 0 < len(entries) {
 		return nil, fmt.Errorf("%w: %s is not an empty folder: %w", ErrArgs, directory, err)
 	}
-	person := args.Person
-	if person == "" {
-		person = "dana"
+	accounts := []*account{}
+	for i, name := range append([]string{cmp.Or(args.Person, "dana")}, args.Others...) {
+		if name == "root" || strings.Trim(name, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" || name == "" ||
+			slices.ContainsFunc(accounts, func(other *account) bool { return other.name == name }) {
+			return nil, fmt.Errorf("%w: an account named %q", ErrArgs, name)
+		}
+		home := "/home/" + name
+		if args.Family == Macos {
+			home = "/Users/" + name
+		}
+		accounts = append(accounts, &account{name: name, id: uint32(personId + i), home: home})
 	}
 	policy := args.Sudo
 	if policy == "" {
@@ -295,17 +330,15 @@ func newComputer(args *Args) (*Computer, error) {
 	self := &Computer{
 		settings: settings,
 		family:   args.Family,
-		person:   person,
 		password: args.Password,
 		control:  filepath.Join(directory, "c"),
+		clocked:  args.ClockMoves || args.ClockOffset != 0,
 		offset:   args.ClockOffset,
 		running:  map[*Process]bool{},
+
+		identities: map[int]uint32{},
 	}
-	home := "/home/" + person
-	if args.Family == Macos {
-		home = "/Users/" + person
-	}
-	self.view = &view{root: filepath.Join(directory, "r"), home: home, scratch: self.control, linkCount: settings.LinkCount}
+	self.view = &view{root: filepath.Join(directory, "r"), accounts: accounts, scratch: self.control, linkCount: settings.LinkCount}
 	if err := os.Mkdir(self.control, 0o700); err != nil {
 		return nil, err
 	}
@@ -326,7 +359,25 @@ func newComputer(args *Args) (*Computer, error) {
 
 // The home folder's path in the computer.
 func (self *Computer) Home() string {
-	return self.view.home
+	return self.view.accounts[0].home
+}
+
+// Another person's home folder; empty for a name that has no account here.
+func (self *Computer) HomeOf(person string) string {
+	if account := self.account(person); account != nil {
+		return account.home
+	}
+	return ""
+}
+
+// The account of a name, an empty one the person's; nil where there is none.
+func (self *Computer) account(name string) *account {
+	for i, account := range self.view.accounts {
+		if account.name == name || i == 0 && name == "" {
+			return account
+		}
+	}
+	return nil
 }
 
 // Where a path of the computer is on the machine. A link in it is not followed.
@@ -399,6 +450,18 @@ func (self *Computer) Readlink(name string) (string, error) {
 func (self *Computer) Exists(name string) bool {
 	_, err := os.Lstat(self.Host(name))
 	return err == nil
+}
+
+// Moves the computer's wall clock to offset from the machine's, for the programs running and those to come. What waits
+// for a time to pass waits as long as before: only the date changes. An error where Args did not ask for a clock.
+func (self *Computer) SetClockOffset(offset time.Duration) error {
+	if !self.clocked {
+		return fmt.Errorf("%w: a computer whose clock moves needs ClockMoves", ErrArgs)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.offset = offset
+	return nil
 }
 
 // Every file, folder and link below a folder of the computer's own, by path: a link with its target, a file with its
@@ -568,9 +631,11 @@ var errorNumbers = map[string]int{"EIO": 5, "EACCES": 13, "ENOSPC": 28, "EROFS":
 type Command struct {
 	// The program, a path or a name PATH finds, and its arguments. Required.
 	Argv []string
-	// Its whole environment; nil takes Environ.
+	// Who starts it: one of Others, or empty for the person.
+	Person string
+	// Its whole environment; nil takes that person's (EnvironOf).
 	Env []string
-	// Its folder in the computer; empty is the home folder.
+	// Its folder in the computer; empty is that person's home folder.
 	Dir   string
 	Stdin io.Reader
 	// The terminal it runs at, a pseudo-terminal's program side: its session's own, and its input and output. Stdin is
@@ -589,11 +654,20 @@ type Result struct {
 // The environment a person's shell has: HOME, PATH and the few names programs read, and the certificates' file. One of
 // more's names takes the place of the same name here.
 func (self *Computer) Environ(more ...string) []string {
+	return self.EnvironOf("", more...)
+}
+
+// The same for another person's shell; nil for a name that has no account here.
+func (self *Computer) EnvironOf(person string, more ...string) []string {
+	account := self.account(person)
+	if account == nil {
+		return nil
+	}
 	environ := []string{}
 	named := func(pair string) string { return strings.SplitN(pair, "=", 2)[0] + "=" }
 	for _, pair := range []string{
-		"HOME=" + self.Home(), "USER=" + self.person, "LOGNAME=" + self.person, "SHELL=/bin/sh", "LANG=C.UTF-8", "TERM=xterm-256color",
-		"PATH=/usr/local/bin:/usr/bin:/bin", "TMPDIR=/tmp", fmt.Sprintf("XDG_RUNTIME_DIR=/run/user/%d", personId),
+		"HOME=" + account.home, "USER=" + account.name, "LOGNAME=" + account.name, "SHELL=/bin/sh", "LANG=C.UTF-8", "TERM=xterm-256color",
+		"PATH=/usr/local/bin:/usr/bin:/bin", "TMPDIR=/tmp", "XDG_RUNTIME_DIR=" + account.session(),
 		"SSL_CERT_FILE=" + certificatesPath, "CURL_CA_BUNDLE=" + certificatesPath, "NODE_EXTRA_CA_CERTS=" + certificatesPath,
 	} {
 		if !slices.ContainsFunc(more, func(other string) bool { return strings.HasPrefix(other, named(pair)) }) {
@@ -619,8 +693,22 @@ func (self *Computer) layOut(args *Args, lacks map[string]bool, policy SudoPolic
 	if err := os.Chmod(self.view.root, 0o755); err != nil {
 		return err
 	}
-	for _, folder := range []string{self.Home(), "/usr/local/bin", "/usr/local/lib", "/usr/local/sbin", "/usr/local/share", "/etc", "/var/lib", "/var/cache", "/var/log", "/var/tmp",
-		"/tmp", "/root", "/opt", "/srv", "/mnt", "/run/lock", fmt.Sprintf("/run/user/%d", personId), "/usr/lib/computer"} {
+	private := []string{"/root"}
+	homes := []string{}
+	passwd := &strings.Builder{}
+	group := &strings.Builder{}
+	passwd.WriteString("root:x:0:0:root:/root:/bin/sh\n")
+	group.WriteString("root:x:0:\n")
+	for _, account := range self.view.accounts {
+		private = append(private, account.session())
+		homes = append(homes, account.home)
+		fmt.Fprintf(passwd, "%s:x:%d:%d::%s:/bin/sh\n", account.name, account.id, account.id, account.home)
+		fmt.Fprintf(group, "%s:x:%d:\n", account.name, account.id)
+	}
+	passwd.WriteString("nobody:x:65534:65534::/:/bin/false\n")
+	group.WriteString("nogroup:x:65534:\n")
+	for _, folder := range append(append([]string{"/usr/local/bin", "/usr/local/lib", "/usr/local/sbin", "/usr/local/share", "/etc", "/var/lib", "/var/cache", "/var/log", "/var/tmp",
+		"/tmp", "/opt", "/srv", "/mnt", "/run/lock", "/usr/lib/computer"}, private...), homes...) {
 		if err := self.folder(folder); err != nil {
 			return err
 		}
@@ -630,7 +718,7 @@ func (self *Computer) layOut(args *Args, lacks map[string]bool, policy SudoPolic
 			return err
 		}
 	}
-	for _, folder := range []string{"/root", fmt.Sprintf("/run/user/%d", personId)} {
+	for _, folder := range private {
 		if err := os.Chmod(self.Host(folder), 0o700); err != nil {
 			return err
 		}
@@ -673,10 +761,10 @@ func (self *Computer) layOut(args *Args, lacks map[string]bool, policy SudoPolic
 		fmt.Fprintf(hosts, "%s\t%s\n", args.Hosts[name], name)
 	}
 	files := map[string]string{
-		"/etc/passwd":                     fmt.Sprintf("root:x:0:0:root:/root:/bin/sh\n%s:x:%d:%d::%s:/bin/sh\nnobody:x:65534:65534::/:/bin/false\n", self.person, personId, personId, self.Home()),
-		"/etc/group":                      fmt.Sprintf("root:x:0:\n%s:x:%d:\nnogroup:x:65534:\n", self.person, personId),
+		"/etc/passwd":                     passwd.String(),
+		"/etc/group":                      group.String(),
 		"/etc/hosts":                      hosts.String(),
-		"/etc/hostname":                   self.person + "-" + string(self.family) + "\n",
+		"/etc/hostname":                   self.view.accounts[0].name + "-" + string(self.family) + "\n",
 		"/etc/resolv.conf":                "",
 		"/etc/shells":                     "/bin/sh\n",
 		"/etc/machine-id":                 strings.Repeat("0", 31) + "1\n",
@@ -708,7 +796,7 @@ func (self *Computer) layOut(args *Args, lacks map[string]bool, policy SudoPolic
 		programs = map[string][]byte{}
 	}
 	if policy != SudoAbsent && programs[sudoPath] == nil {
-		programs[sudoPath] = []byte(sudoScript(policy, self.person))
+		programs[sudoPath] = []byte(sudoScript(policy, self.view.accounts))
 	}
 	for _, name := range []string{"/usr/bin/systemctl", "/usr/bin/loginctl"} {
 		if args.Units && programs[name] == nil {
@@ -806,11 +894,15 @@ func (self *Computer) layOutManager() error {
 
 // The computer's sudo: it reads the options ur, install.sh and uninstall.sh use, does what its policy says, and starts
 // the program as root with sudo's own PATH.
-func sudoScript(policy SudoPolicy, person string) string {
+func sudoScript(policy SudoPolicy, accounts []*account) string {
+	ids := ""
+	for _, account := range accounts {
+		ids += fmt.Sprintf("%s) id=%d ;;\n", account.name, account.id)
+	}
 	ask := ""
 	switch policy {
 	case SudoDenied:
-		ask = "echo '" + person + " is not in the sudoers file.' >&2\nexit 1\n"
+		ask = "echo \"$person is not in the sudoers file.\" >&2\nexit 1\n"
 	case SudoPassword:
 		ask = `if [ ! -e "$stamp" ]; then
 	[ "$quiet" = 0 ] || { echo 'sudo: a password is required' >&2; exit 1; }
@@ -818,7 +910,7 @@ func sudoScript(policy SudoPolicy, person string) string {
 	tries=0
 	while :; do
 		stty -echo < /dev/tty
-		printf '[sudo] password for ` + person + `: ' > /dev/tty
+		printf '[sudo] password for %s: ' "$person" > /dev/tty
 		IFS= read -r answer < /dev/tty || answer=
 		stty echo < /dev/tty
 		echo > /dev/tty
@@ -833,7 +925,11 @@ fi
 	}
 	return `#!/bin/sh
 # the computer's sudo (sidecartest/computer)
-stamp="${XDG_RUNTIME_DIR:-/run/user/1000}/sudo-stamp"
+person=${LOGNAME:-` + accounts[0].name + `}
+case "$person" in
+` + ids + `*) echo "sudo: no account $person" >&2; exit 1 ;;
+esac
+stamp="/run/user/$id/sudo-stamp"
 quiet=0
 validate=0
 while [ "$#" -gt 0 ]; do
@@ -864,7 +960,7 @@ case "$1" in
 	;;
 esac
 [ -n "$program" ] || { echo "sudo: $1: command not found" >&2; exit 1; }
-export SUDO_USER=` + person + ` SUDO_UID=1000 USER=root LOGNAME=root
+export SUDO_USER="$person" SUDO_UID="$id" USER=root LOGNAME=root
 exec ` + asRootPath + ` "$program" "$@"
 `
 }

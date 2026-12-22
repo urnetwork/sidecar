@@ -59,6 +59,8 @@ type runSessionKey struct {
 type mcpCallerProcess struct {
 	// the nearest ancestor that is no shell; zero when the ancestry could not be read
 	harness sidecar.ProcessIdentity
+	// its program's name
+	program string
 	// every ancestor, the caller itself first
 	ancestors []sidecar.ProcessIdentity
 }
@@ -138,7 +140,7 @@ func (self *RunBinder) callerProcessOfPid(pid int) mcpCallerProcess {
 		caller.ancestors = append(caller.ancestors, ancestor.Identity)
 	}
 	if harness := sidecar.HarnessProcessOf(ancestors, ingest.ShellNames); harness != nil {
-		caller.harness = harness.Identity
+		caller.harness, caller.program = harness.Identity, hookProgramName(harness.Name)
 	}
 	return caller
 }

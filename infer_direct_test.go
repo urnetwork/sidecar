@@ -749,10 +749,10 @@ func TestDirectBrokenAnswerNamesItsExit(t *testing.T) {
 	turn.CutAfterDeltas = 1
 	world.provider.Script(turn)
 	call := world.call("hello")
-	call.Egress = "exit:home"
+	call.Egress = sidecar.ModelEgressAuto
 	_, err := world.infer(call)
 	var failure *sidecar.InferError
-	if !errors.As(err, &failure) || failure.Code != sidecar.InferErrorEngineFailed || !strings.Contains(failure.Error(), "the call left by exit:home") {
+	if !errors.As(err, &failure) || failure.Code != sidecar.InferErrorEngineFailed || !strings.Contains(failure.Error(), "the call left by auto") {
 		t.Fatalf("a cut answer reads %v", err)
 	}
 }

@@ -123,6 +123,9 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		}
 	}
 
+	if err := self.awaitUnlockReconciled(ctx); err != nil {
+		return err
+	}
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	knownNetworkId := self.enrolledNetworkId()
@@ -303,6 +306,46 @@ func (self *Sidecar) Paired() bool {
 	}
 	record, ok := self.networkRecordOf(*networkId)
 	return ok && record.Child
+}
+
+// Holds the committed enrollment for a short local check: the function ends the hold, and false says an enrollment, a
+// pairing or a logout has it. Those may be waiting for the caller's own work to end, so a check never waits for them.
+// It does wait for another check, whose hold is as short as its own: a Harness reads its instructions, its memory and
+// its approvals at once, and none of them may be refused for another's sake. A check starts no other within its hold.
+func (self *Sidecar) lockEnrollCheck() (func(), bool) {
+	self.enrollCheckLock.Lock()
+	if !self.enrollLock.TryLock() {
+		self.enrollCheckLock.Unlock()
+		return nil, false
+	}
+	return func() {
+		self.enrollLock.Unlock()
+		self.enrollCheckLock.Unlock()
+	}, true
+}
+
+// Waits while the instance is open and the run loop has yet to take the Sidecar out of Locked, which it does after
+// Unlock has returned: an enrollment right after an unlock meets an unlocked Sidecar. An instance that is not open,
+// and an open one whose keychain the loop found locked, answer at once, and the checks refuse them.
+func (self *Sidecar) awaitUnlockReconciled(ctx context.Context) error {
+	for self.done != nil {
+		state, stateChanged := self.state.Get()
+		reconciled, reconciledChanged := self.reconciledInstanceState.Get()
+		instanceState, instanceChanged := self.instance.State()
+		if state != SidecarStateLocked || instanceState != SidecarInstanceOpen || reconciled == SidecarInstanceOpen {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-self.done:
+			return ErrSidecarClosed
+		case <-stateChanged:
+		case <-reconciledChanged:
+		case <-instanceChanged:
+		}
+	}
+	return nil
 }
 
 // Why this sidecar cannot enroll now, or nil. Runs under enrollLock.
