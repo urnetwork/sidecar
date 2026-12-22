@@ -521,6 +521,18 @@ func TestEnclaveLaunchSavedPolicy(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		document, err := ParseAclPolicy([]byte(policy))
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys, err := AclPolicyRuleKeys(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rules := &protocol.ConfigRuleTable{Rules: []*protocol.ConfigRuleId{{CanonicalSha256: keys[0].CanonicalSha256[:], RuleId: NewId().Bytes()}}}
+		if head, err = head.WithFile(ConfigHeadRulesPath, testConfigMarshal(t, rules)); err != nil {
+			t.Fatal(err)
+		}
 		sign := func(purpose string, kind bridge.SignedType, body []byte) (*bridge.Signed, error) {
 			return &bridge.Signed{Body: body, SignerId: net.owner.sidecarId.Bytes(), Signature: net.owner.signingKey().Sign(purpose, kind, body), Type: uint32(kind)}, nil
 		}
