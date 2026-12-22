@@ -435,6 +435,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	}
 	reviews := newHarnessStepReviews(ctx, self.harness.settings.MentorConsultCount)
 	defer func() { reviews.close() }()
+	defer self.closePlanCard()
 	first := paused == nil
 	if first {
 		self.progress = harnessProgress{}

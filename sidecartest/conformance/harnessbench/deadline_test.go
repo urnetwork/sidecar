@@ -59,6 +59,10 @@ func TestDeadlineTrialsUseIndependentWindows(t *testing.T) {
 			t.Fatalf("%q estimates %+v", kind, rows)
 		}
 	}
+	// a first pass that takes twice its estimate proposes that correction, and tries a closer watch on drift
+	if want := (DeadlineProposal{DriftTurns: 2, EstimatePercent: 200, WrapPercent: 15}); report.Proposal != want {
+		t.Fatalf("the report proposes %+v", report.Proposal)
+	}
 	trial := report.Tasks[0].Trial
 	obs, err := source(t.Context(), trial.Trial)
 	if err != nil {
@@ -82,27 +86,18 @@ func TestDeadlineTrialsUseIndependentWindows(t *testing.T) {
 }
 
 // Two misses of one size in opposite directions have no bias and all their
-// error. A model's clock changes only on an admitted measurement.
-func TestDeadlineEstimatesAndClock(t *testing.T) {
+// error. Every task has one kind, except those that only read an intent.
+func TestDeadlineEstimatesByKind(t *testing.T) {
 	report := &DeadlineReport{Estimates: map[DeadlineKind]map[bool]DeadlineEstimate{}}
 	first := time.Minute
 	for _, bias := range []time.Duration{20 * time.Second, -20 * time.Second} {
-		task := DeadlineTask{Trial: DeadlineTrial{Trial: CalibrationRequest{TaskId: "HB-14"}, Frame: DeadlineTiers}, FirstPass: &first, Bias: bias, AbsoluteError: 20 * time.Second}
-		if err := report.addEstimate(task, first-bias); err != nil {
+		task := DeadlineTask{Trial: DeadlineTrial{Trial: CalibrationRequest{TaskId: "HB-14"}, Frame: DeadlineTiers}, FirstPass: &first, Bias: bias, AbsoluteError: 20 * time.Second, estimated: true}
+		if err := report.addEstimate(task); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if row := report.Estimates[DeadlineKindEnclave][true]; row.Runs != 2 || row.MeanBias != 0 || row.MeanError != 20*time.Second {
 		t.Fatalf("estimates %+v", row)
-	}
-	for _, test := range []struct {
-		decision SettingDecision
-		clock    string
-	}{{SettingDecision{Enabled: true, Measured: true}, "phase"}, {SettingDecision{Enabled: true}, ""}, {SettingDecision{Measured: true}, ""}} {
-		report.Decisions = map[string]SettingDecision{"phase_only": test.decision}
-		if clock := report.DeadlineClock(); clock != test.clock {
-			t.Fatalf("%+v set the clock %q", test.decision, clock)
-		}
 	}
 	for _, task := range taskDefinitionRows() {
 		if kind := deadlineKindOf(task.id); (kind == "") != task.intent || task.requiredProfile == ProfileEnclave && kind != DeadlineKindEnclave && task.id != "HB-41" {
