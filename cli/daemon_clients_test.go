@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -458,5 +459,27 @@ func TestDaemonSealsToTheConfigItOnlyReads(t *testing.T) {
 	}
 	if _, err := running.ConfigFollower().CurrentConfigKey(world.ctx); errors.Is(err, sidecar.ErrGkmNotWriter) {
 		t.Fatalf("a tagged sidecar's key for its own statements: %v", err)
+	}
+}
+
+// git runs a mount's hooks in a cleaned environment, so the hook is told where its daemon's socket is: without it a
+// push to a mount finds no daemon wherever the socket is under the session's own directory (STORE-1 island).
+func TestUrGitHookIsToldWhereTheDaemonsSocketIs(t *testing.T) {
+	directory := t.TempDir()
+	name := "XDG_RUNTIME_DIR"
+	if runtime.GOOS == "darwin" {
+		name = "TMPDIR"
+	}
+	t.Setenv(name, directory)
+	command, environment := urDaemonGitHookCommand("/opt/ur/bin/ur", "work")
+	if !slices.Equal(command, []string{"/opt/ur/bin/ur", "git-hook"}) {
+		t.Fatalf("the hook runs %q", command)
+	}
+	want := []string{"UR_INSTANCE=work", name + "=" + directory}
+	if runtime.GOOS == "windows" {
+		want = want[:1]
+	}
+	if !slices.Equal(environment, want) {
+		t.Fatalf("the hook runs in %q, want %q", environment, want)
 	}
 }

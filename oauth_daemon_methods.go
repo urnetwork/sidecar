@@ -91,7 +91,7 @@ func DaemonConnectionMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return answer(sidecar.ConnectionViews(ctx))
+				return answer(SettledConnectionRead(ctx, sidecar, sidecar.ConnectionViews))
 			},
 		},
 		{
@@ -102,7 +102,7 @@ func DaemonConnectionMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return answer(sidecar.ConnectionServices(ctx))
+				return answer(SettledConnectionRead(ctx, sidecar, sidecar.ConnectionServices))
 			},
 		},
 		{
@@ -114,7 +114,7 @@ func DaemonConnectionMethods() []*DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				return answer(sidecar.ConnectionViewByLabel(ctx, params.Label))
+				return answer(daemonConnectionView(ctx, sidecar, params.Label))
 			},
 		},
 		{
@@ -202,9 +202,16 @@ func daemonConnectionOrigin(call *DaemonCall) SidecarActOrigin {
 	return SidecarActUnconfirmed
 }
 
+// The member's connection labeled label.
+func daemonConnectionView(ctx context.Context, sidecar *Sidecar, label string) (*ConnectionView, error) {
+	return SettledConnectionRead(ctx, sidecar, func(ctx context.Context) (*ConnectionView, error) {
+		return sidecar.ConnectionViewByLabel(ctx, label)
+	})
+}
+
 // The plan for the member's connection labeled label, its repo found by the consenting member's read.
 func daemonConnectionDisconnectPlan(ctx context.Context, sidecar *Sidecar, label string) (*ConnectionDisconnectPlan, error) {
-	view, err := sidecar.ConnectionViewByLabel(ctx, label)
+	view, err := daemonConnectionView(ctx, sidecar, label)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +380,7 @@ func daemonConnectionConnect(ctx context.Context, call *DaemonCall, sidecar *Sid
 		args.OwnDefinition, args.OwnClientSecret = definition, secret
 		args.Features = daemonConnectionFeatureNames(definition)
 	case ConnectPurposeAddFeature, ConnectPurposeUseHere:
-		view, err := sidecar.ConnectionViewByLabel(ctx, params.Label)
+		view, err := daemonConnectionView(ctx, sidecar, params.Label)
 		if err != nil {
 			return nil, err
 		}

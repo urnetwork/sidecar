@@ -70,7 +70,12 @@ func TestComputeOverrunStopPreview(t *testing.T) {
 	source.Models.DirectPaused = []string{"saygm"}
 	alternate := &testComputeOverrunAlternate{catalog: catalog}
 	preview := func() *ComputeProviderStopPreview {
-		return source.preview(t.Context(), "saygm", policy, catalog, alternate)
+		// a refused preview names what is missing, and a complete one has no error
+		found, err := source.preview(t.Context(), "saygm", policy, catalog, alternate)
+		if (found == nil) != (err != nil) {
+			t.Fatalf("the preview %+v and its reason %v do not match", found, err)
+		}
+		return found
 	}
 	found := preview()
 	if !found.Complete("saygm") || !slices.Equal(found.Models, []string{"saygm-glm-5.2-high", "saygm-glm-5.2-low"}) || found.Moves[0].Destination == nil || *found.Moves[0].Destination != "engy" || found.Moves[1].Destination != nil {
@@ -107,8 +112,8 @@ func TestComputeOverrunStopPreview(t *testing.T) {
 		t.Fatal("moved below a hardware-only floor")
 	}
 	source.Choices.TeeOnly = false
-	status.StopPreview = source.preview(t.Context(), "saygm", policy, catalog, nil)
-	if !status.StopPreview.Complete("saygm") || status.StopPreview.Moves[0].Destination != nil || status.confirmsStop(decision) {
+	status.StopPreview, err = source.preview(t.Context(), "saygm", policy, catalog, nil)
+	if err != nil || !status.StopPreview.Complete("saygm") || status.StopPreview.Moves[0].Destination != nil || status.confirmsStop(decision) {
 		t.Fatal("a destination changed without requiring a fresh confirmation")
 	}
 	policy.Direct.Providers[0].Models = append(policy.Direct.Providers[0].Models, &ComputePolicyDirectModel{Model: "unlisted", ProviderModelId: "missing"})

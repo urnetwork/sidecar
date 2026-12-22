@@ -7,7 +7,8 @@
 //
 //	gate     SetAccountPassed and SetTechnicalPassed: a check not passed refuses with ErrFakeTeeGate, so no call is
 //	         admitted. The technical check also holds the signed line to the routes the provider serves
-//	quote    one stable contract a model: its worst case in units of a micro-USD
+//	quote    one stable contract a model: its worst case in the account's units, a micro-USD each, or a nano-USD where the
+//	         account is one of gamma (computeservice.ComputeChutesGammaUnit)
 //	billing  the TEE half's usage records, found by the nonce the operation bound. A call the provider refused is vouched
 //	         unserved; one it holds no record of is an error, which leaves the operation open for recovery
 //
@@ -34,8 +35,8 @@ var (
 	ErrFakeTeeOperation = errors.New("computetest: no billing record of this operation")
 )
 
-// The unit the account is billed in, a micro-USD, in nano-USD.
-const fakeTeeUnitNanoUsd = 1000
+// A micro-USD, which every charge is counted in, in nano-USD.
+const fakeTeeMicroNanoUsd = 1000
 
 // The settings (QD-702).
 type FakeTeeAuthoritySettings struct {
@@ -67,6 +68,8 @@ type FakeTeeAuthority struct {
 	service  *FakeTeeService
 	account  computeservice.ComputeTeeEligibility
 	until    time.Time
+	// the account's unit, in nano-USD, a divisor of a micro-USD
+	unitNanoUsd int64
 
 	stateLock sync.Mutex
 	// until when each check stands, zero where it has not passed
@@ -92,6 +95,11 @@ func NewFakeTeeAuthority(args *FakeTeeAuthorityArgs) (*FakeTeeAuthority, error) 
 		account: computeservice.ComputeTeeEligibility{AccountId: args.AccountId, UnitId: args.UnitId},
 		until:   args.Service.clock.Now().Add(settings.QuoteLifetime).UTC().Truncate(time.Millisecond),
 		bound:   map[sidecar.Id]computeservice.ComputeTeeLookup{},
+
+		unitNanoUsd: fakeTeeMicroNanoUsd,
+	}
+	if args.UnitId == computeservice.ComputeChutesGammaUnit {
+		authority.unitNanoUsd = 1
 	}
 	authority.SetAccountPassed(true)
 	authority.SetTechnicalPassed(true)
@@ -186,6 +194,11 @@ func (self *FakeTeeAuthority) model(modelId string) (*FakeInferenceModel, error)
 	return served.Model, nil
 }
 
+// A charge in the account's units.
+func (self *FakeTeeAuthority) units(microUsd int64) int64 {
+	return microUsd * fakeTeeMicroNanoUsd / self.unitNanoUsd
+}
+
 func (self *FakeTeeAuthority) contract(modelId string) string {
 	return self.service.slug + " contract " + modelId
 }
@@ -200,7 +213,7 @@ func (self *FakeTeeAuthority) Quote(ctx context.Context, modelId string, catalog
 	worst := &FakeInferenceUsage{InputTokens: uint64(served.ContextWindow), OutputTokens: uint64(served.MaxOutput)}
 	return computeservice.ComputeTeeQuote{
 		ContractId: self.contract(modelId), BillingScope: self.service.slug + " " + modelId, Until: self.until,
-		ReserveUnits: served.chargeMicro(worst), NanoUsdPerUnit: fakeTeeUnitNanoUsd,
+		ReserveUnits: self.units(served.chargeMicro(worst)), NanoUsdPerUnit: self.unitNanoUsd,
 	}, nil
 }
 
@@ -250,7 +263,7 @@ func (self *FakeTeeAuthority) Lookup(ctx context.Context, lookup computeservice.
 	if err := records.Name(record.ProviderRequestId, lookup.OpKey[:]); err != nil {
 		return computeservice.ComputeTeeBill{}, err
 	}
-	return computeservice.ComputeTeeBill{Lookup: lookup, Usage: fakeTeeComputeUsage(record), Units: record.ChargeMicroUsd}, nil
+	return computeservice.ComputeTeeBill{Lookup: lookup, Usage: fakeTeeComputeUsage(record), Units: self.units(record.ChargeMicroUsd)}, nil
 }
 
 // See computeservice.ComputeTeeAuthority: the contract's price of usage, worked out apart from the record's charge.
@@ -263,9 +276,9 @@ func (self *FakeTeeAuthority) Price(ctx context.Context, contractId string, usag
 	if contractId != self.contract(usage.ModelId) {
 		return 0, fmt.Errorf("%w: contract %q", ErrFakeTeeOperation, contractId)
 	}
-	return served.chargeMicro(&FakeInferenceUsage{
+	return self.units(served.chargeMicro(&FakeInferenceUsage{
 		InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, CachedInputTokens: usage.CachedInputTokens, ReasoningTokens: usage.ReasoningTokens,
-	}), nil
+	})), nil
 }
 
 // See computeservice.ComputeTeeAuthority: the record of the provider's own id.
