@@ -636,10 +636,30 @@ func (self *EnclaveLimitError) Unwrap() error {
 	return self.refused
 }
 
-// err, as an *EnclaveLimitError where the broker refused at a limit this build knows and said when a day's one ends.
+// The provider has no machine a create or a start may run on, which left nothing behind: none free, or none that the
+// signed compute policy pins (QD-1698).
+type EnclaveCapacityError struct {
+	refused *ComputeServiceError
+}
+
+// What happened and what to do about it, in the person's words.
+func (self *EnclaveCapacityError) Error() string {
+	return "the provider has no machine open to a new enclave, so nothing started; try again later or choose another provider"
+}
+
+// The broker's own refusal.
+func (self *EnclaveCapacityError) Unwrap() error {
+	return self.refused
+}
+
+// err, as an *EnclaveCapacityError where the broker has no machine for the start, and as an *EnclaveLimitError where it
+// refused at a limit this build knows and said when a day's one ends.
 func enclaveLimitRefused(err error, now time.Time) error {
 	var refused *ComputeServiceError
-	if !errors.As(err, &refused) || refused.Code != "rate_limited" {
+	if errors.As(err, &refused) && refused.Code == "capacity" {
+		return &EnclaveCapacityError{refused: refused}
+	}
+	if refused == nil || refused.Code != "rate_limited" {
 		return err
 	}
 	limit := &EnclaveLimitError{Reason: refused.Reason, refused: refused}
@@ -656,7 +676,8 @@ func enclaveLimitRefused(err error, now time.Time) error {
 // Whether err is a refusal of the broker's that started nothing, so the same start may be asked for again.
 func enclaveStartRefused(err error) bool {
 	var limit *EnclaveLimitError
-	return errors.As(err, &limit) || enclaveBalanceRefused(err)
+	var capacity *EnclaveCapacityError
+	return errors.As(err, &limit) || errors.As(err, &capacity) || enclaveBalanceRefused(err)
 }
 
 // The exact review and action that reached the approval gate.
