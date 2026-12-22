@@ -207,6 +207,9 @@ func (self *urHarnessConsolePicker) layout(size urHarnessConsoleSize) urHarnessC
 		if view.Baseline != "" {
 			title += " · " + view.Baseline
 		}
+		if view.RemoteUnavailable != "" {
+			title += " · no remote model: " + view.RemoteUnavailable
+		}
 		write(1, title, false)
 	}
 	top := 1

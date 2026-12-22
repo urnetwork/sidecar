@@ -333,6 +333,27 @@ func TestInferPickerWarningOnce(t *testing.T) {
 	}
 }
 
+// A picker with no remote model to pick keeps the device's own and says why, for the type and under Show all alike. One
+// usable remote model leaves nothing to say (§6.3).
+func TestInferPickerSaysWhyNoRemoteModel(t *testing.T) {
+	const why = "no remote model meets the assurance floor AP from an allowed provider"
+	remote := &InferModelsEntry{Name: "chutes-worker-high", Provider: "chutes", Kind: InferCatalogKindTee, Label: ComputeLabelAp, Signed: true, Unavailable: "refused"}
+	listing := &InferModelsListing{Recommended: "local-worker-off", RemoteUnavailable: why, Entries: []*InferModelsEntry{
+		{Name: "local-worker-off", Provider: "local", Kind: InferCatalogKindLocal, Label: ComputeLabelLocal, Signed: true}, remote,
+	}}
+	for _, row := range []struct {
+		all    bool
+		reason string
+		want   string
+	}{{false, "refused", why}, {true, "refused", why}, {false, "", ""}} {
+		remote.Unavailable = row.reason
+		view, err := BuildInferPicker(listing, nil, PickerFiles, row.all, "")
+		if err != nil || view.RemoteUnavailable != row.want || view.Entry("local-worker-off") == nil {
+			t.Fatalf("all %t with the remote model %q: %+v, %v", row.all, row.reason, view, err)
+		}
+	}
+}
+
 // Display prices only from an authenticated remote model. The tag's frozen
 // weight remains independent of this currently offered price.
 func TestInferPickerPricesAndRanks(t *testing.T) {

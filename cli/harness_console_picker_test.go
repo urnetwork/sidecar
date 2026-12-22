@@ -196,3 +196,14 @@ func TestUrHarnessConsolePickerFoot(t *testing.T) {
 		t.Fatalf("a short window lost its list: %q", rows)
 	}
 }
+
+// A type with no remote model to pick says why above the device's own.
+func TestUrHarnessConsolePickerSaysWhyNoRemoteModel(t *testing.T) {
+	const why = "below the network's assurance floor AP"
+	view := &urHarnessConsolePicker{view: &sidecar.InferPicker{Task: sidecar.PickerFiles, Title: "Recommended for Files and data", RemoteUnavailable: why,
+		Rows: []*sidecar.InferPickerRow{{Id: "device", Name: "device", Group: "On this device", Price: "Local · free", Local: true, Free: true}}}}
+	rows := view.layout(urHarnessConsoleSize{columns: 160, rows: 12}).rows
+	if rows[1] != "Recommended for Files and data · no remote model: "+why || !strings.Contains(rows[2], "Local · free") {
+		t.Fatalf("the picker reads %q over %q", rows[1], rows[2])
+	}
+}
