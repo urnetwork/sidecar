@@ -125,7 +125,7 @@ func (self *ProgramSettings) importNotice(ctx context.Context, name string) (*Pr
 		return nil, nil, false, err
 	}
 	// The warning stands without a fix. A release or a policy this device can't verify now offers none.
-	if fixed, err := currentFeaturedReview(host, ref.Name); err == nil && fixed.Pin.Commit != ref.Fields.Commit {
+	if fixed, err := currentFeaturedReview(self.ImportHost, ref.Name); err == nil && fixed.Pin.Commit != ref.Fields.Commit {
 		notice.Update = fixed.Pin.Commit
 	}
 	return notice, store, scope.CanApprove, nil
