@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -22,6 +23,22 @@ type AttachedHarnessModel struct {
 // to a single token before any model is offered.
 func attachedModelToken(token string) bool {
 	return token != "" && token[0] != '-' && strings.Trim(token, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:") == ""
+}
+
+// A full Claude model id: its family, its version and perhaps a release date.
+var attachedClaudeModelId = regexp.MustCompile(`^claude-([a-z])([a-z]*)((?:-[0-9]{1,2})+)(?:-[0-9]{8})?$`)
+
+// The name a person knows a model by, as the vendor writes it: "Opus 5.5" for
+// claude-opus-5-5 (§7.12). An id with no known form stays as it is.
+func attachedModelName(binary, id string) string {
+	if binary != "claude" {
+		return id
+	}
+	parts := attachedClaudeModelId.FindStringSubmatch(id)
+	if parts == nil {
+		return id
+	}
+	return strings.ToUpper(parts[1]) + parts[2] + " " + strings.ReplaceAll(parts[3][1:], "-", ".")
 }
 
 // Narrow the reported efforts to the models and paths that can switch
@@ -46,7 +63,7 @@ func attachedDeliveryModels(relay *AttachedHarnessRelay, hook *AttachedHarnessHo
 	if current == "" {
 		current = "current"
 	}
-	fallback := []*attachedModel{{Id: hook.Model, Name: hook.Model, By: "current", Efforts: []string{current}}}
+	fallback := []*attachedModel{{Id: hook.Model, Name: attachedModelName(relay.Binary, hook.Model), By: "current", Efforts: []string{current}}}
 	if len(hook.Models) == 0 {
 		return fallback
 	}
@@ -56,8 +73,8 @@ func attachedDeliveryModels(relay *AttachedHarnessRelay, hook *AttachedHarnessHo
 			return fallback
 		}
 		row := &attachedModel{Id: entry.Id, Name: entry.Name}
-		if row.Name == "" {
-			row.Name = row.Id
+		if row.Name == "" || row.Name == row.Id {
+			row.Name = attachedModelName(relay.Binary, row.Id)
 		}
 		switch relay.Binary {
 		case "codex":

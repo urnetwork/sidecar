@@ -24,7 +24,7 @@ func (self *InferPicker) addAttached(entry *InferModelsEntry, all bool) {
 	}
 	id := "attached+" + choice.Id
 	self.Rows = append(self.Rows, &InferPickerRow{
-		Id: id, Name: choice.Display(), Group: "Attached sessions", Worker: entry, WholeTask: true,
+		Id: id, Name: choice.Display(), Group: "In your harnesses", Worker: entry, WholeTask: true,
 		Privacy: "The harness provider sees the task", Price: "Your plan", Disabled: disabled,
 		Tag: PickerTag{Task: self.Task, Combination: id},
 	})
