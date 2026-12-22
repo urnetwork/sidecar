@@ -180,7 +180,9 @@ func (self *FakeValidatingResolver) verifyEntry(entry *fakeResolverEntry, zone *
 		if err != nil {
 			return err
 		}
-		if int(signature.Labels) < dns.CountLabel(name) {
+		// a signature does not count a wildcard's own label (RFC 4034 section 3.1.3), so one that leaves out only the
+		// asterisk of the name asked for is that name's and expanded nothing
+		if int(signature.Labels) < dns.CountLabel(strings.TrimPrefix(name, "*.")) {
 			// a wildcard answered: nothing closer may exist
 			labels := dns.SplitDomainName(name)
 			closer := dns.Fqdn(strings.Join(labels[len(labels)-int(signature.Labels)-1:], "."))
