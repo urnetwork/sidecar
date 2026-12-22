@@ -30,10 +30,12 @@ type testActAuthority struct {
 	stateLock sync.Mutex
 	pin       *bridge.AuthPin
 	// the types the log covers for a signer with a live key
-	covered   map[bridge.SignedType]bool
-	liveKeys  []*bridge.KeyRow
-	sidecars  map[Id]*AclSidecar
-	consents  map[[2]Id]bool
+	covered  map[bridge.SignedType]bool
+	liveKeys []*bridge.KeyRow
+	sidecars map[Id]*AclSidecar
+	consents map[[2]Id]bool
+	// the members the log holds; none unless a test names them
+	roles     map[Id]bridge.MemberRole
 	callbacks *CallbackList[SidecarAuthorityEntryFunction]
 }
 
@@ -76,6 +78,13 @@ func (self *testActAuthority) Consented(sidecarId Id, memberId Id) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.consents[[2]Id{sidecarId, memberId}]
+}
+
+func (self *testActAuthority) MemberRole(memberId Id) (bridge.MemberRole, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	role, known := self.roles[memberId]
+	return role, known
 }
 
 func (self *testActAuthority) CurrentBinding(memberId Id) *bridge.RecoveryBindingRow {
