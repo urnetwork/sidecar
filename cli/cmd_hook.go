@@ -233,7 +233,7 @@ func runUrHookWait(ctx context.Context, cli *urCli, harness, session string, fol
 		stop()
 		if err != nil || reply == nil || reply.Version != request.Attached.Version || reply.Session == "" || session != "" && reply.Session != session ||
 			int64(len(reply.Text)) > cli.ingest.PayloadByteCount || reply.Decision != "" {
-			return errors.New("the attached session is no longer available")
+			return errors.New("the connected harness's session is no longer available")
 		}
 		session = reply.Session
 		// QD-2155. A companion never relays or displays the reviewed body.

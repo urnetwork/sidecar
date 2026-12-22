@@ -18,7 +18,9 @@ import (
 type EnclaveFirstIntervalAttribution func(context.Context, EnclaveIncarnation, time.Time) (controller.ComputeEnclaveChargeSource, error)
 
 // EnclaveFirstIntervalAccounting implements EnclaveFirstHold over the orchestrator's granted Env.
-// It leaves rebuild publication to the ledger's separately configured recovery path.
+// The first hold rebuilds an absent or marked projection, as a call's hold does: an enclave may be
+// the first thing a network's credits pay for, and a refused first hold fails its incarnation.
+// A transfer leaves the rebuild to the meter's next hold.
 type EnclaveFirstIntervalAccounting struct {
 	store       *EnclaveStore
 	settings    *model.ComputeLedgerSettings
@@ -34,6 +36,21 @@ func NewEnclaveFirstIntervalAccounting(env operator.Env, settings *model.Compute
 	return &EnclaveFirstIntervalAccounting{
 		store: NewEnclaveStore(env), settings: settings, attribution: attribution,
 	}, nil
+}
+
+// The ledger's own refusal of a first interval, kept so the broker answers the device with its reason.
+type enclaveHoldRefusedError struct {
+	refusal *controller.ComputeRefusal
+}
+
+// The reason alone, one of the ledger's closed set.
+func (self *enclaveHoldRefusedError) Error() string {
+	return fmt.Sprintf("%v: %s", ErrEnclaveFirstHold, self.refusal.Reason)
+}
+
+// A refused hold is a failed first hold.
+func (self *enclaveHoldRefusedError) Unwrap() error {
+	return ErrEnclaveFirstHold
 }
 
 // Hold reserves the entire first interval before the orchestrator can dispatch the provider call.
@@ -53,9 +70,14 @@ func (self *EnclaveFirstIntervalAccounting) Hold(ctx context.Context, record *En
 		Source: source, At: window.CreatedTime, PricePerHourNanoUsd: window.PricePerHourNanoUsd,
 		Mode:    model.ComputeIntervalHoldRequested,
 		Indexer: record.Role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER,
+		// The interval counts to no budget. A network whose policy names its own has its calls refused, not miscounted.
+		Budgets: computeTopupBudgets(self.settings, false),
 	})
 	if err != nil {
 		return err
+	}
+	if answer != nil && answer.ComputeHoldAnswer != nil && !answer.Admitted && answer.Refusal != nil {
+		return &enclaveHoldRefusedError{refusal: answer.Refusal}
 	}
 	if answer == nil || answer.ComputeHoldAnswer == nil || !answer.Admitted || answer.Finished ||
 		answer.IntervalRowPending || answer.AffordableSeconds != int64(self.settings.EnclaveInterval/time.Second) {

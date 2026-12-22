@@ -6,10 +6,12 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Match within each rule, including repeated findings at one location.
@@ -29,16 +31,17 @@ func (self *templateRunResult) markFixed(checks []ProgramTemplateCheck, base, ca
 		}
 		remaining := map[string]int{}
 		for _, finding := range candidate[i].findings {
-			remaining[finding]++
+			remaining[templateFindingKey(finding)]++
 		}
 		for _, finding := range base[i].findings {
 			if index >= len(self.observations) || self.observations[index].Rule != rule {
 				return errTemplateReport
 			}
-			if remaining[finding] == 0 {
+			key := templateFindingKey(finding)
+			if remaining[key] == 0 {
 				self.observations[index].Fixed = true
 			} else {
-				remaining[finding]--
+				remaining[key]--
 			}
 			index++
 		}
@@ -113,6 +116,34 @@ func (self *ProgramScheduler) currentTemplate(ctx context.Context, start *Progra
 	return ctx.Err()
 }
 
+// Every run finishes on the repository's whole test suite (§41.8), and only
+// the CI gate lists it among its own checks. Any other template's run takes the
+// gate's from the same release, for the languages found, by the same pins.
+func (preview *ProgramTemplatePreview) addSuite(repo *ProgramTemplateRepository) {
+	if slices.ContainsFunc(preview.Checks, func(check ProgramTemplateCheck) bool { return check.Whole }) {
+		return
+	}
+	gate := releaseTemplate("ci-gate")
+	if gate == nil {
+		return
+	}
+	suite := &ProgramTemplatePreview{}
+	suite.detectChecks(gate.Template, repo)
+	preview.suites = map[string]bool{}
+	for _, check := range suite.Checks {
+		if check.Whole {
+			preview.Checks = append(preview.Checks, check)
+			preview.suites[templateCheckName(check)] = true
+		}
+	}
+	preview.Unsupported = append(preview.Unsupported, suite.Unsupported...)
+	preview.MissingPins = append(preview.MissingPins, suite.MissingPins...)
+	if preview.ToolPins == nil {
+		preview.ToolPins = map[string]ProgramSha256{}
+	}
+	maps.Copy(preview.ToolPins, suite.ToolPins)
+}
+
 // An installed baseline or an earlier proposal is ordinary repository
 // data. Never repeat the installer or generate a new proposal on a timer.
 func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Program, repo *ProgramTemplateRepository, card *ProgramTemplateApproval) (*ProgramTemplatePreview, error) {
@@ -130,6 +161,7 @@ func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Progr
 	}
 	preview := &ProgramTemplatePreview{}
 	preview.detectChecks(template, repo)
+	preview.addSuite(repo)
 	if len(preview.Checks) == 0 || len(preview.Unsupported) != 0 || len(preview.MissingPins) != 0 {
 		return nil, ErrProgramTemplateUnavailable
 	}
@@ -143,6 +175,32 @@ func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Progr
 	return preview, nil
 }
 
+// The latest end of one occurrence. A schedule's own window sets it. One with
+// no window, as every template's default trigger is, takes the person's default
+// for any run, and the harness's while their settings can't be read (§29.10,
+// §35.5). Settings that read wrong never lengthen a run.
+func (self *ProgramScheduler) templateDeadline(ctx context.Context, start *ProgramScheduledStart) (time.Time, error) {
+	if !start.Deadline.IsZero() {
+		return start.Deadline, nil
+	}
+	settings := self.runner.settings.Harness
+	if settings == nil {
+		settings = DefaultHarnessSettings()
+	}
+	limit := settings.Deadline.Default
+	standing, err := self.runner.HarnessInstructions(ctx)
+	switch {
+	case errors.Is(err, errHarnessDeadlineDefaults), errors.Is(err, ErrHarnessInstructionsInvalid), errors.Is(err, ErrHarnessConfigUnreadable):
+		return time.Time{}, err
+	case err == nil && standing.Deadline != nil:
+		limit = time.Duration(standing.Deadline.DefaultMinutes) * time.Minute
+	}
+	if limit <= 0 {
+		return time.Time{}, ErrProgramStandingNotCovered
+	}
+	return clockOrReal(self.Clock).Now().Add(limit), ctx.Err()
+}
+
 // Detect the current repository again. Load only the checks from the
 // installed release, pins supplied by the release reader, and privately
 // verified health. Lost authority keeps the work in its private tree.
@@ -151,14 +209,12 @@ func (self *ProgramScheduler) runTemplateChecks(ctx context.Context, start *Prog
 	if err != nil {
 		return err
 	}
-	if !start.Deadline.IsZero() {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, start.Deadline)
-		defer cancel()
+	deadline, err := self.templateDeadline(ctx, start)
+	if err != nil {
+		return err
 	}
-	if _, ok := ctx.Deadline(); !ok {
-		return ErrProgramStandingNotCovered
-	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	settings := &self.Standing.program
 	if settings.TemplateHost == nil {
 		return ErrProgramTemplateUnavailable
@@ -236,7 +292,7 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 		}
 	}()
 	run := &templateRun{settings: self, approval: start.Approval, template: program.Template, health: start.Version.health,
-		work: work, checks: slices.Clone(preview.Checks), pins: maps.Clone(preview.ToolPins),
+		work: work, checks: slices.Clone(preview.Checks), suites: maps.Clone(preview.suites), pins: maps.Clone(preview.ToolPins),
 		instructions: program.Agents[0].Spec.Instructions,
 		recheck: func(ctx context.Context) (uint64, int, error) {
 			if err := current(ctx); err != nil {

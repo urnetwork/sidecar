@@ -32,7 +32,7 @@
           "-json",
           "./..."
         ],
-        "reader": "json",
+        "reader": "deadcode",
         "config": [],
         "whole": false,
         "seconds": 600,

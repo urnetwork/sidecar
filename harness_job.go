@@ -29,6 +29,8 @@ type harnessJobs struct {
 // A single execution, still tied to its originating tool call after promotion.
 type harnessJob struct {
 	schedule   *programScheduledRun
+	entered    bool
+	limited    bool
 	early      *harnessEarlyRead
 	agent      *harnessAgent
 	call       *HarnessPiToolCall
@@ -111,20 +113,72 @@ func (self *harnessJobs) fillWithLock(limit int) {
 	}
 }
 
-// This point is reached only after the ordinary approval, tier, profile
-// and key checks, directly before Execute. A parked call never starts a job.
-func (self *harnessJob) begin(ctx context.Context) error {
-	// A queued or promoted call may outlive the reporting turn. Acquire
-	// its reservation before publishing an id or admitting work.
+// A queued or promoted call may outlive the reporting turn. Acquire its
+// reservation once, before publishing an id or admitting work.
+func (self *harnessJob) enter() error {
+	if self.entered {
+		return nil
+	}
 	schedule := self.agent.run.schedule
 	if err := schedule.enter(); err != nil {
 		return err
 	}
-	self.schedule = schedule
+	self.schedule, self.entered = schedule, true
+	return nil
+}
+
+// Publish a call that waits for room on a host, which holds no slot yet, so
+// that a full host holds up neither the batch nor the turn (K-97).
+func (self *harnessJob) hold() error {
+	if err := self.enter(); err != nil {
+		return err
+	}
+	jobs := &self.agent.jobs
+	jobs.stateLock.Lock()
+	if self.queuedAt.IsZero() {
+		self.queuedAt = self.agent.harness.clock.Now()
+	}
+	if self.id == "" {
+		self.why = "queued"
+		self.publishWithLock()
+	}
+	event := self.eventWithLock()
+	jobs.stateLock.Unlock()
+	self.emitUpdate(event)
+	return nil
+}
+
+// Give up the slot of a call its host stopped to recover memory. The same
+// job keeps its keys and waits for room again.
+func (self *harnessJob) requeue() {
+	jobs := &self.agent.jobs
+	limit := self.agent.harness.jobLimit()
+	jobs.stateLock.Lock()
+	if self.slot {
+		self.slot = false
+		jobs.active -= 1
+		self.ready = make(chan struct{})
+		self.queuedAt, self.started = self.agent.harness.clock.Now(), time.Time{}
+		self.snapshot, self.partial = nil, ""
+		jobs.fillWithLock(limit)
+	}
+	event := self.eventWithLock()
+	jobs.stateLock.Unlock()
+	self.emitUpdate(event)
+}
+
+// This point is reached only after the ordinary approval, tier, profile
+// and key checks, directly before Execute. A parked call never starts a job.
+func (self *harnessJob) begin(ctx context.Context) error {
+	if err := self.enter(); err != nil {
+		return err
+	}
 	jobs := &self.agent.jobs
 	settings := self.agent.harness.settings
 	jobs.stateLock.Lock()
-	self.queuedAt = self.agent.harness.clock.Now()
+	if self.queuedAt.IsZero() {
+		self.queuedAt = self.agent.harness.clock.Now()
+	}
 	limit := self.agent.harness.jobLimit()
 	preempt := jobs.enqueueWithLock(self, limit)
 	jobs.fillWithLock(limit)
@@ -148,7 +202,8 @@ func (self *harnessJob) begin(ctx context.Context) error {
 		return err
 	}
 	jobs.stateLock.Lock()
-	timed := self.id == ""
+	timed := self.id == "" && !self.limited
+	self.limited = self.limited || timed
 	event = self.eventWithLock()
 	jobs.stateLock.Unlock()
 	self.emitUpdate(event)

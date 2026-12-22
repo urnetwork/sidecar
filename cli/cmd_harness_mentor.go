@@ -34,6 +34,10 @@ func runUrHarnessMentor(ctx context.Context, cli *urCli, options docopt.Opts) er
 	where := "new runs on cheaper models with the same privacy label"
 	if agent != "" {
 		where = fmt.Sprintf("new runs of agent %q", agent)
+		if model == "none" {
+			// off reaches the run in progress, and a new pairing waits for the next one
+			where = fmt.Sprintf("agent %q, its open run included", agent)
+		}
 	}
 	if program != "" {
 		where = fmt.Sprintf("new runs of program %q", program)

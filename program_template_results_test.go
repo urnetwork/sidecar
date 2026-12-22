@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -51,6 +52,8 @@ func TestProgramTemplateReaderVerdicts(t *testing.T) {
 	bazel := `{"id":{"testSummary":{"label":"//api:unit"}},"testSummary":{"overallStatus":"FLAKY"}}
 {"finished":{"exitCode":{"code":0}}}
 `
+	// deadcode exits zero and nests every function of a package in one object
+	deadcode := `[{"Name":"api","Path":"example/api","Funcs":[{"Name":"stale","Position":{"File":"api/user.go","Line":7,"Col":6},"Generated":false,"Marker":false},{"Name":"T.unused","Position":{"File":"api/user.go","Line":19,"Col":10},"Generated":false,"Marker":false}]}]`
 	mutation := `{"schemaVersion":"1","files":{"x.go":{"mutants":[{"id":"1","status":"Killed","location":{"start":{"line":1}}},{"id":"2","status":"Survived","location":{"start":{"line":2}}}]}}}`
 	for _, row := range []struct {
 		reader string
@@ -72,6 +75,11 @@ func TestProgramTemplateReaderVerdicts(t *testing.T) {
 		{reader: "bazel", output: strings.Split(bazel, "\n")[0], want: -1},
 		{reader: "golangci", output: `{"Issues":[{"FromLinter":"errcheck"},{"FromLinter":"errcheck"},{"FromLinter":"errcheck"}]}`, want: 3},
 		{reader: "json", output: `[{"name":"unused"},{"name":"stale"}]`, want: 2},
+		{reader: "deadcode", output: deadcode, want: 2},
+		{reader: "deadcode", output: `null`},
+		{reader: "deadcode", output: deadcode[:len(deadcode)-4], want: -1},
+		{reader: "deadcode", output: `null`, exit: 1, want: -1},
+		{reader: "deadcode", output: `[{"Name":"api","Path":"example/api","Funcs":[]}]`, want: -1},
 		{reader: "mutation", output: mutation, want: 1},
 		{reader: "mutation", output: strings.Replace(mutation, "Survived", "unknown", 1), want: -1},
 		{reader: "mutation", output: strings.Replace(mutation, `"line":2`, `"line":1`, 1), want: -1},
@@ -86,6 +94,91 @@ func TestProgramTemplateReaderVerdicts(t *testing.T) {
 		} else if err != nil || len(result.findings) != row.want {
 			t.Errorf("%s got %+v %v want %d", row.reader, result, err, row.want)
 		}
+	}
+}
+
+// A fix moves what is below it. A finding left alone is the same finding on
+// its new line, and one on another file or with other words is a new one.
+func TestProgramTemplateFindingMoves(t *testing.T) {
+	report := func(findings ...string) *templateMachineReport {
+		return &templateMachineReport{findings: findings}
+	}
+	golangci := func(file string, line string) string {
+		return `{"FromLinter":"errcheck","Text":"unchecked error","SourceLines":["\tparse()"],"Pos":{"Filename":"` + file + `","Offset":9` + line + `,"Line":` + line + `,"Column":2}}`
+	}
+	for _, row := range []struct {
+		before string
+		moved  string
+		other  string
+	}{
+		{before: golangci("api/user.go", "42"), moved: golangci("api/user.go", "44"), other: golangci("api/team.go", "42")},
+		{before: "SA4006 api/user.go:42 error suppressions=0", moved: "SA4006 api/user.go:44 error suppressions=0", other: "SA4006 api/team.go:42 error suppressions=0"},
+		{before: "web/user.ts(4,2): error TS2304: name", moved: "web/user.ts(9,2): error TS2304: name", other: "web/user.ts(4,2): error TS2322: name"},
+		{before: `web/user.ts {"ruleId":"no-var","line":4,"message":"var"}`, moved: `web/user.ts {"ruleId":"no-var","line":5,"message":"var"}`, other: `web/team.ts {"ruleId":"no-var","line":4,"message":"var"}`},
+	} {
+		base := report(row.before, row.before)
+		if err := report(row.moved).against(base, nil); err != nil {
+			t.Errorf("a moved finding is new: %v", err)
+		}
+		if report(row.other).against(base, nil) == nil {
+			t.Errorf("another finding %s passes for %s", row.other, row.before)
+		}
+		if report(row.moved, row.moved, row.moved).against(base, nil) == nil {
+			t.Errorf("a third %s passes for two", row.moved)
+		}
+	}
+}
+
+// Only a suite that passed without a base test had it removed. One that broke
+// before it got there is a failure to fix.
+func TestProgramTemplateLostTest(t *testing.T) {
+	base := []*templateMachineReport{{}, {tests: map[string]bool{"api/Parse": true, "api/Read": true}}}
+	for _, row := range []struct {
+		report *templateMachineReport
+		lost   bool
+	}{
+		{report: &templateMachineReport{tests: map[string]bool{"api/Parse": true}}, lost: true},
+		{report: &templateMachineReport{tests: map[string]bool{"api/Parse": true}, findings: []string{"api"}}},
+		{report: &templateMachineReport{tests: map[string]bool{"api/Parse": true, "api/Read": true, "api/New": true}}},
+	} {
+		err := templateLostTest(base, []*templateMachineReport{{}, row.report})
+		if (err != nil) != row.lost || err != nil && !strings.Contains(err.Error(), "removes the test api/Read") {
+			t.Errorf("%+v is refused with %v", row.report, err)
+		}
+	}
+}
+
+// The end of a run states the counts by the linter which found them, whatever
+// tool ran it, and leaves out a rule the person paused.
+func TestProgramTemplateFailedChecks(t *testing.T) {
+	checks := []ProgramTemplateCheck{{Language: "Go", Tool: "golangci-lint", Reader: "golangci"}, {Language: "Go", Tool: "deadcode", Reader: "deadcode"}, {Language: "Go", Tool: "staticcheck", Reader: "json-lines"}}
+	issue := `{"FromLinter":"errcheck","Text":"unchecked error"}`
+	reports := []*templateMachineReport{{findings: []string{issue, issue, issue}}, {findings: []string{"stale", "unused"}}, {findings: []string{"paused"}}}
+	if got := templateFailedChecks(checks, reports, map[string]bool{"Go/staticcheck": true}); got != "errcheck 3, deadcode 2" {
+		t.Fatalf("the failed checks read %q", got)
+	}
+}
+
+// A cap on what a linter prints hides findings before the reader counts them,
+// so every invocation in the release turns its tool's own caps off (§41.10).
+func TestProgramTemplateDisplayCapsOff(t *testing.T) {
+	caps := map[string][]string{
+		"golangci-lint": {"--max-issues-per-linter=0", "--max-same-issues=0"},
+		"biome":         {"--max-diagnostics=none"},
+	}
+	checked := map[string]int{}
+	for _, program := range readTemplateRelease(templateRelease) {
+		for _, check := range program.Template.Checks {
+			for _, flag := range caps[check.Command[0]] {
+				checked[check.Command[0]]++
+				if !slices.Contains(check.Command, flag) {
+					t.Errorf("%s runs %s without %s", program.Name, check.Tool, flag)
+				}
+			}
+		}
+	}
+	if checked["golangci-lint"] == 0 || checked["biome"] == 0 {
+		t.Fatal("the release runs neither linter", checked)
 	}
 }
 

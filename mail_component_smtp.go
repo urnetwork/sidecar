@@ -25,7 +25,6 @@ import (
 	"github.com/urnetwork/connect"
 
 	"github.com/urnetwork/sidecar/protocol"
-	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Registers the desktop sender factory with the mail component.
@@ -98,18 +97,10 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 	prover := sidecar.settings.Connect.SmtpProver
 	memberKey := func(id Id) []byte {
 		_, _, state, err := client.state()
-		if err != nil || !state.ConsentedFor(client.sidecarId, memberId) || !state.ConsentedFor(id, memberId) {
+		if err != nil || !state.ConsentedFor(client.sidecarId, memberId) {
 			return nil
 		}
-		device := state.sidecarState(id)
-		if device == nil || device.facts == nil {
-			return nil
-		}
-		key := device.facts.IdentityKey
-		if len(key) != bridge.SigningPublicKeyByteCount {
-			return nil
-		}
-		return bytes.Clone(key)
+		return mailMemberDeviceKey(state, id, memberId)
 	}
 	consented := func() bool {
 		return run.ctx.Err() == nil && client.smtpEnabledLocally() && memberKey(client.sidecarId) != nil

@@ -11,9 +11,13 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 )
+
+// How a linter names itself in golangci-lint's report.
+var templateLinterName = regexp.MustCompile(`^[A-Za-z][\w-]{0,63}$`)
 
 // A report carries only parsed observations about that one check.
 type templateMachineReport struct {
@@ -251,6 +255,87 @@ func templateRunnerReport(reader string, data []byte, exit int) (*templateMachin
 	return result, nil
 }
 
+// The first test id of the base suite that a passing candidate suite no longer
+// has. A suite that failed, or never reached a package, also misses ids: its
+// own findings go back as a failure and nobody is told a test was removed.
+func templateLostTest(base, candidate []*templateMachineReport) error {
+	for i, report := range candidate {
+		if report == nil || len(report.findings) != 0 || i >= len(base) || base[i] == nil {
+			continue
+		}
+		for _, name := range slices.Sorted(maps.Keys(base[i].tests)) {
+			if _, exists := report.tests[name]; !exists {
+				return fmt.Errorf("Refused: your change removes the test %s. Restore it and fix the finding, or leave it and say why.", name)
+			}
+		}
+	}
+	return nil
+}
+
+// The failed checks of the finished work with what each counted, by the
+// linter that found it where one tool runs several: "errcheck 3, deadcode 2".
+func templateFailedChecks(checks []ProgramTemplateCheck, reports []*templateMachineReport, paused map[string]bool) string {
+	var names []string
+	counts := map[string]int{}
+	for i, report := range reports {
+		if i >= len(checks) || report == nil || paused[templateCheckName(checks[i])] {
+			continue
+		}
+		for _, finding := range report.findings {
+			name := checks[i].Tool
+			var issue struct{ FromLinter string }
+			if checks[i].Reader == "golangci" && json.Unmarshal([]byte(finding), &issue) == nil && templateLinterName.MatchString(issue.FromLinter) {
+				name = issue.FromLinter
+			}
+			if counts[name] == 0 {
+				names = append(names, name)
+			}
+			counts[name]++
+		}
+	}
+	for i, name := range names {
+		names[i] = fmt.Sprintf("%s %d", name, counts[name])
+	}
+	return strings.Join(names, ", ")
+}
+
+// A place in a tool's text output, after the file's extension.
+var templateTextPlace = regexp.MustCompile(`(\.\w+)(?::\d+(?::\d+)?|\(\d+,\d+\))`)
+
+// What stays the same about a finding when a fix adds or removes a line above
+// it: its rule, its file and its words. Numbers in the machine forms are lines,
+// columns and offsets, and rustc's rendered text draws them again.
+func templateFindingKey(finding string) string {
+	start := strings.IndexByte(finding, '{')
+	var value any
+	if start < 0 || json.Unmarshal([]byte(finding[start:]), &value) != nil {
+		return templateTextPlace.ReplaceAllString(finding, "$1")
+	}
+	raw, err := json.Marshal(templateFindingWords(value))
+	if err != nil {
+		return finding
+	}
+	return finding[:start] + string(raw)
+}
+
+// Drop every number, at any depth of a finding's decoded object.
+func templateFindingWords(value any) any {
+	switch value := value.(type) {
+	case float64:
+		return nil
+	case []any:
+		for i := range value {
+			value[i] = templateFindingWords(value[i])
+		}
+	case map[string]any:
+		delete(value, "rendered")
+		for name := range value {
+			value[name] = templateFindingWords(value[name])
+		}
+	}
+	return value
+}
+
 // Compare multisets of findings and exact base suite names. An additional
 // regression test must first demonstrate its failure on the unchanged base.
 func (self *templateMachineReport) against(base *templateMachineReport, failedOnBase map[string]bool) error {
@@ -275,13 +360,14 @@ func (self *templateMachineReport) against(base *templateMachineReport, failedOn
 	}
 	remaining := map[string]int{}
 	for _, finding := range base.findings {
-		remaining[finding]++
+		remaining[templateFindingKey(finding)]++
 	}
 	for _, finding := range self.findings {
-		if remaining[finding] == 0 {
+		key := templateFindingKey(finding)
+		if remaining[key] == 0 {
 			return fmt.Errorf("new finding %s", finding)
 		}
-		remaining[finding]--
+		remaining[key]--
 	}
 	return nil
 }
