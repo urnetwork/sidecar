@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +45,25 @@ type fakeMcpNetwork struct {
 	gatewayRequestIds map[string]bool
 	// the served set of web_search hashes (DESIGN-COMPUTE §24.9), over the store, built at its first use
 	served *sidecar.SessionServedHashes
+	// what is told of attached harnesses' own files (DESIGN-COMPUTE §37.13); nil keeps nothing
+	stores ingestStoreNetwork
+}
+
+// Tells the test's stores of a session, as Sidecar.NoteHarnessStoreSession does.
+func (self *fakeMcpNetwork) NoteHarnessStoreSession(session *sidecar.HarnessStoreSession) error {
+	if self.stores == nil {
+		return nil
+	}
+	return self.stores.NoteHarnessStoreSession(session)
+}
+
+// Opens a transcript at the revision the test's stores say, as Sidecar.OpenHarnessTranscript does.
+func (self *fakeMcpNetwork) OpenHarnessTranscript(name string) (*os.File, uint64, error) {
+	if self.stores == nil {
+		file, err := os.Open(name)
+		return file, 0, err
+	}
+	return self.stores.OpenHarnessTranscript(name)
 }
 
 // The network's served set, as Sidecar.SessionServedHashes builds it: over the network's store, so a restart reads it.

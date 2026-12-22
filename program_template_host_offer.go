@@ -23,7 +23,7 @@ type programTemplateOffer struct {
 func (self *ProgramTemplateOffer) valid(owner ProgramTemplateOwner, repository, task string) bool {
 	if self == nil || self.Owner != owner || self.Revision == (Id{}) || self.Repository != repository || self.Task != task ||
 		!templatePath(repository) || !programPlainText(task, false) || !programPlainText(self.Base, false) || self.Base == "" ||
-		len(self.Files) == 0 || self.Actions && !self.Hosted || self.RunnerId == (Id{}) && self.Runner != "" ||
+		len(self.Files) == 0 || (self.Actions || self.Connection != (Id{})) && !self.Hosted || self.RunnerId == (Id{}) && self.Runner != "" ||
 		self.Cell != (ProgramTemplateCell{}) && (self.Cell.Model != self.Model || self.Cell.Template != "" || self.Cell.Manifest != "") {
 		return false
 	}
@@ -103,7 +103,7 @@ func (self *programTemplateHost) TemplateRepository(ctx context.Context, reposit
 	}
 	v := held.snapshot
 	repo := &ProgramTemplateRepository{Base: v.Base, Files: maps.Clone(v.Files), Model: v.Model, Zone: v.Zone, RunnerId: v.RunnerId,
-		Runner: v.Runner, CreatePriceNanoUsd: v.CreatePriceNanoUsd, Hosted: v.Hosted, Actions: v.Actions, Cell: v.Cell}
+		Runner: v.Runner, CreatePriceNanoUsd: v.CreatePriceNanoUsd, Hosted: v.Hosted, Actions: v.Actions, Cell: v.Cell, Connection: v.Connection}
 	repo.ReleaseTool = func(tool, version string) (ProgramSha256, bool) {
 		digest, ok := v.ToolPins[tool+"@"+version]
 		return digest, ok && digest != (ProgramSha256{})

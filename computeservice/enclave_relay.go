@@ -120,6 +120,10 @@ func (self *EnclaveBroker) exchange(req *ComputeRequest, id sidecar.Id) {
 		return
 	}
 	defer func() { r.lock.Lock(); room.polling = false; r.lock.Unlock() }()
+	// the poll below hands each thing over once, in an answer it may hold as long as the server gives one
+	if !req.Hold() {
+		return
+	}
 	post := &protocol.EnclaveVmEvidencePost{}
 	if !enclaveBody(req, post) {
 		return
@@ -228,6 +232,10 @@ func (self *EnclaveBroker) evidence(req *ComputeRequest, row *EnclaveRecord) {
 	}
 	if req.Caller.SidecarId != row.SponsorSidecarId || (row.State != enclaveCreating && row.State != enclaveAttesting) || row.VmGone {
 		req.RefuseCode(ComputeRefusalScope)
+		return
+	}
+	// a room may take minutes to boot, and answers the one nonce it is asked
+	if !req.Hold() {
 		return
 	}
 	r := &self.relay
