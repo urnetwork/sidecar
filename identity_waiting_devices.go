@@ -17,8 +17,6 @@ package sidecar
 import (
 	"context"
 	"errors"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // What the reading of api's list is held to.
@@ -120,13 +118,6 @@ func (self *Sidecar) openWaitingDevicesPass(ctx context.Context) error {
 		self.emitEvent(SidecarEvent{Kind: SidecarEventApprovalPending, SidecarId: &sidecarId, ApprovalId: &itemId})
 	}
 	return errors.Join(errs...)
-}
-
-// Whether each member's own device lets in that member's others: the network's self_admit, on where the authority names
-// no settings.
-func sidecarSelfAdmits(authority SidecarAuthority) bool {
-	proposals, ok := authority.(SidecarAuthorityProposals)
-	return !ok || proposals.Settings().GetSelfAdmit() != uint32(protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF)
 }
 
 // Whether an admission of sidecarId was asked about here before, decided or not.

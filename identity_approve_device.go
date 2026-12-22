@@ -65,7 +65,7 @@ func (self *Sidecar) memberDeviceAdmissionRequest(ctx context.Context, target Id
 	}
 	admits := self.admitsFor(authority, target, memberId, nil)
 	if !admits && !self.admitsInvitee(authority, memberId) {
-		return nil, nil, ErrSidecarApprovalAuthority
+		return nil, nil, self.admissionRefusal(authority, memberId)
 	}
 	if self.StorageMode() == StorageModeIsland {
 		return nil, nil, ErrDeviceAdmissionIsland
@@ -115,7 +115,7 @@ func (self *Sidecar) memberDeviceAdmissionRequest(ctx context.Context, target Id
 		request.inviteId = &record.InviteJoin.InviteId
 		request.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
 	} else if !admits {
-		return nil, nil, ErrSidecarApprovalAuthority
+		return nil, nil, self.admissionRefusal(authority, memberId)
 	}
 	return request,
 		&DeviceAdmissionPreview{SafetyNumber: number, NetworkId: identity.NetworkId, MemberId: memberId}, nil
