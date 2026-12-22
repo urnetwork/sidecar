@@ -710,8 +710,13 @@ message EnclavePublicKeys {
 }
 message EnclaveEvidenceAnswer {
   bytes evidence = 1; repeated bytes gpu_evidence = 2; EnclavePublicKeys keys = 3; Signed setup_statement = 4;
-  bytes event_log = 5; bytes certificate_table = 6; bytes identity_public_key = 7;
+  bytes event_log = 5; bytes certificate_table = 6; bytes identity_public_key = 7; EnclaveVtpmQuote vtpm_quote = 8;
 }
+message EnclaveVtpmQuote {
+  bytes ak_certificate = 1; repeated bytes ak_chain = 2; bytes attest = 3; bytes signature = 4;
+  repeated EnclaveVtpmPcr pcrs = 5;
+}
+message EnclaveVtpmPcr { uint32 index = 1; bytes value = 2; }
 message EnclaveProvisionBundle {
   string auth_key = 1; bytes genesis_sha256 = 2; AuthPin head = 3; bytes enclave_settings = 4; bytes harness_config = 5;
   bytes sidecar_id = 6;
@@ -753,6 +758,12 @@ message EnclaveReadyReport {
   bool cards_taken_over = 4;
   bool mail_receiver_up = 5;
   bool search_up = 6;
+}
+// §6.3's enclave section, the catalog's machines (§11.3), a design addition of §6.3's "The enclave section"
+message EnclaveCatalogSection { repeated EnclaveCatalogShape shapes = 1; }
+message EnclaveCatalogShape {
+  string provider = 1; string shape_id = 2; string cpu = 3; string label = 4; int64 hour_nano_usd = 5;
+  string region_claim = 6;
 }
 
 // sidecar/protocol/infer.proto

@@ -221,7 +221,7 @@ func (self *EnclaveTools) Cards(ctx context.Context, name string) ([]*EnclaveToo
 			card.Incarnation = last.Incarnation
 			if launch, e := self.core.EnclaveLauncher(); e == nil && launch != nil {
 				if inspect, ok := launch.host.(EnclaveInspector); ok {
-					info, e := inspect.InspectEnclave(ctx, file.EnclaveId, last.Incarnation)
+					info, e := enclaveInspect(ctx, inspect, file.EnclaveId, last.Incarnation)
 					if e != nil && !errors.Is(e, ErrEnclaveSettingsUnavailable) {
 						return nil, e
 					}

@@ -168,6 +168,23 @@ func ConfigRowEnclaveAdmission(row *bridge.SidecarRow) (*ConfigEnclaveAdmission,
 	return enclave, true
 }
 
+// The agents' enclave's incarnations admitted under its own tag, enclaveTagId, revoked tombstones included, whose
+// admission interval reached past sinceMs, in id order: whose calls its own budget counts together (DESIGN-COMPUTE §9.4).
+func (self *ConfigState) AgentsEnclaveIncarnationIds(enclaveTagId Id, sinceMs int64) []Id {
+	ids := []Id{}
+	for sidecarId, row := range self.sidecars {
+		if row.GetNotAfter() <= sinceMs {
+			continue
+		}
+		enclave, ok := ConfigRowEnclaveAdmission(row)
+		if ok && enclave.Agents && enclave.EnclaveTagId == enclaveTagId {
+			ids = append(ids, sidecarId)
+		}
+	}
+	slices.SortFunc(ids, Id.Cmp)
+	return ids
+}
+
 // Whether an admission names tag:enclave or a tag an enclave admission claimed, so the enclave rules judge it.
 func (self *ConfigState) configNamesEnclaveTag(admission *configAdmission) bool {
 	enclaveTag := EnclaveTagAtom()
