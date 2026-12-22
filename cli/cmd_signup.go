@@ -9,10 +9,9 @@
 // anything is sent, and the wallet key is stored before the network is asked for (cmd_signup_wallet.go). A run that
 // failed on the way is finished by running the command again: it signs in with the stored wallet and mints the key.
 //
-// Secrets never pass through argv or stdout: the wallet key and the agent key are written to files under the
-// instance's state directory, mode 0600, and ur prints their paths. The design keeps the wallet key in the keychain;
-// until the second pass's keychain is on main, a file stands in (finish after the second pass merges: move both into
-// the keychain through the daemon, as `ur login`'s key is held).
+// Secrets never pass through argv or stdout: the wallet key goes to the system's key store (cmd_signup_wallet.go) and
+// the agent key, which other programs read, to a file under the instance's state directory, mode 0600. ur prints where
+// each is.
 
 package main
 
@@ -537,7 +536,12 @@ func runUrSignup(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if _, err := os.Lstat(keyPath); !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("this instance has an agent already (%s); use another instance with UR_INSTANCE", keyPath)
 	}
-	if args.WalletSecret, args.WalletStored, err = urAgentWalletKey(files); err != nil {
+	store, err := cli.systemKeyStore(stateDirectory)
+	if err != nil {
+		return fmt.Errorf("the system's key store, which keeps the agent's wallet key, did not open: %w", err)
+	}
+	var wallet *urAgentWallet
+	if wallet, args.WalletSecret, args.WalletStored, err = urAgentWalletKey(files, store); err != nil {
 		return err
 	}
 
@@ -551,14 +555,14 @@ func runUrSignup(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err == nil {
 		err = files.write(urAgentKeyName, []byte(result.ApiKey+"\n"))
 	}
-	walletPath := filepath.Join(files.directory, urAgentWalletName)
+	walletPlace := wallet.keyPlace(filepath.Join(files.directory, urAgentWalletName))
 	if err != nil {
 		// the network may stand, paid for, behind a failure here
-		return fmt.Errorf("%w\nThe agent's wallet %s is kept in %s: run ur signup --agent again to go on with it",
-			err, urAgentAddress(args.WalletSecret), walletPath)
+		return fmt.Errorf("%w\nThe key of the agent's wallet %s is kept in %s: run ur signup --agent again to go on with it",
+			err, wallet.WalletAddress, walletPlace)
 	}
 	fmt.Fprintf(cli.stdout, "network: %s (%s), agent only: no person needed\n", result.NetworkName, result.NetworkId)
-	fmt.Fprintf(cli.stdout, "wallet: %s, its key in %s\n", result.WalletAddress, walletPath)
+	fmt.Fprintf(cli.stdout, "wallet: %s, its key in %s\n", result.WalletAddress, walletPlace)
 	fmt.Fprintf(cli.stdout, "agent key: %s, in %s\n", result.ApiKeyId, keyPath)
 	if result.Transaction != "" {
 		fmt.Fprintf(cli.stdout, "bought %s, settlement %s\n", args.BuySkuId, result.Transaction)

@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -207,8 +209,8 @@ func testAgentWalletKey(t *testing.T) ed25519.PrivateKey {
 	return key
 }
 
-// Runs ur signup --agent for the instance whose state is in state, its host table naming apiUrl: its exit code, stdout
-// and stderr. change edits the ur first.
+// Runs ur signup --agent for the instance whose state is in state, on a host with no key store, its host table naming
+// apiUrl: its exit code, stdout and stderr. change edits the ur first.
 func runTestAgentSignup(t *testing.T, apiUrl string, state string, change func(cli *urCli), args ...string) (int, string, string) {
 	t.Helper()
 	cli, stdout, stderr := newTestUrCli(filepath.Join(t.TempDir(), "none"))
@@ -217,6 +219,7 @@ func runTestAgentSignup(t *testing.T, apiUrl string, state string, change func(c
 		return nil
 	}
 	cli.stateDirectory = func(string) (string, error) { return state, nil }
+	cli.systemKeyStore = func(string) (sidecar.SidecarKeyStore, error) { return nil, nil }
 	if change != nil {
 		change(cli)
 	}
@@ -415,5 +418,106 @@ func TestUrAgentSignupRunsOnce(t *testing.T) {
 	unlock()
 	if code, _, stderr := runTestAgentSignup(t, server.URL, state, nil); code != urExitOk {
 		t.Fatalf("after it: exit %d: %s", code, stderr)
+	}
+}
+
+// The agent's wallet key goes to the host's key store and to no file, and a run that failed goes on with it from
+// there; a host with no key store keeps it in a file only its user reads.
+func TestUrAgentSignupKeepsTheWalletKeyInTheKeyStore(t *testing.T) {
+	for _, hasStore := range []bool{true, false} {
+		api := &urAgentSignupTestApi{t: t, fault: urAgentSignupTestKeyRefused}
+		server := httptest.NewServer(api)
+		defer server.Close()
+		state := filepath.Join(t.TempDir(), "state")
+		store := sidecar.NewSidecarMemoryKeyStore()
+		change := func(cli *urCli) {
+			if hasStore {
+				cli.systemKeyStore = func(string) (sidecar.SidecarKeyStore, error) { return store, nil }
+			}
+		}
+		if code, _, stderr := runTestAgentSignup(t, server.URL, state, change); code == urExitOk || !strings.Contains(stderr, "run ur signup --agent again") {
+			t.Fatalf("key store %v: exit %d: %s", hasStore, code, stderr)
+		}
+		code, stdout, stderr := runTestAgentSignup(t, server.URL, state, change)
+		if code != urExitOk || len(api.creates) != 1 || strings.Contains(stdout, "the system's key store") != hasStore {
+			t.Fatalf("key store %v: exit %d, %d sign-ups, %q: %s", hasStore, code, len(api.creates), stdout, stderr)
+		}
+		wallet, err := readUrAgentWallet(urAgentFiles(state))
+		if err != nil || wallet == nil {
+			t.Fatalf("key store %v: no wallet: %v", hasStore, err)
+		}
+		kept := sidecar.SidecarKeyStore(nil)
+		if hasStore {
+			kept = store
+		}
+		key, err := wallet.key(kept)
+		if err != nil || urAgentAddress(key) != testAgentCreateAddress(api.creates[0]) {
+			t.Fatalf("key store %v: the key kept is not the network's wallet's: %v", hasStore, err)
+		}
+		secret := base64.StdEncoding.EncodeToString(key)
+		holding := []string{}
+		if err := filepath.WalkDir(state, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			content, err := os.ReadFile(path)
+			if strings.Contains(string(content), secret) || strings.Contains(string(content), string(key)) {
+				holding = append(holding, entry.Name())
+			}
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if hasStore {
+			if len(holding) != 0 {
+				t.Errorf("the wallet key is in the key store and in %v", holding)
+			}
+			continue
+		}
+		if len(holding) != 1 || holding[0] != urAgentWalletName {
+			t.Fatalf("with no key store the wallet key is in %v", holding)
+		}
+		info, err := os.Stat(filepath.Join(state, urAgentDirectoryName, urAgentWalletName))
+		if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+			t.Errorf("the wallet's file %v: %v", info, err)
+		}
+	}
+}
+
+// A key store that is locked, or does not open, refuses the sign-up before anything is sent, and no file stands in for
+// it; one that locks after the wallet was made keeps the wallet.
+func TestUrAgentSignupNeedsAnOpenKeyStore(t *testing.T) {
+	api := &urAgentSignupTestApi{t: t}
+	server := httptest.NewServer(api)
+	defer server.Close()
+	state := filepath.Join(t.TempDir(), "state")
+	store := sidecar.NewSidecarMemoryKeyStore()
+	locked := func(cli *urCli) {
+		cli.systemKeyStore = func(string) (sidecar.SidecarKeyStore, error) { return &testLockedKeyStore{SidecarKeyStore: store}, nil }
+	}
+	broken := func(cli *urCli) {
+		cli.systemKeyStore = func(string) (sidecar.SidecarKeyStore, error) { return nil, errors.New("synthetic") }
+	}
+	for _, change := range []func(cli *urCli){locked, broken} {
+		code, _, stderr := runTestAgentSignup(t, server.URL, state, change)
+		wallet, err := readUrAgentWallet(urAgentFiles(state))
+		if code == urExitOk || !strings.Contains(stderr, "key store") || wallet != nil || err != nil || len(api.paths) != 0 {
+			t.Fatalf("exit %d, asked %v, wallet %+v %v: %s", code, api.paths, wallet, err, stderr)
+		}
+	}
+
+	open := func(cli *urCli) {
+		cli.systemKeyStore = func(string) (sidecar.SidecarKeyStore, error) { return store, nil }
+	}
+	api.fault = urAgentSignupTestKeyRefused
+	if code, _, _ := runTestAgentSignup(t, server.URL, state, open); code == urExitOk {
+		t.Fatal("the refused key was minted")
+	}
+	requests := len(api.paths)
+	if code, _, stderr := runTestAgentSignup(t, server.URL, state, locked); code == urExitOk || !strings.Contains(stderr, "unlock it") || len(api.paths) != requests {
+		t.Fatalf("locked: exit %d: %s", code, stderr)
+	}
+	if code, _, stderr := runTestAgentSignup(t, server.URL, state, open); code != urExitOk || len(api.creates) != 1 {
+		t.Fatalf("unlocked again: exit %d, %d sign-ups: %s", code, len(api.creates), stderr)
 	}
 }
