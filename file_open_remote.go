@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -80,6 +81,62 @@ func (self *Sidecar) AttachFileSession(host string, caller FileSessionCaller) (f
 	}, nil
 }
 
+// The person calls a session on another host by its agent, as the apps and the console name it. The host is remembered
+// past its link, so a file of a host that is away is still that host's.
+func (self *Sidecar) nameFileSession(host string, agentId Id) {
+	if host == "" || agentId == (Id{}) {
+		return
+	}
+	registry := self.editors()
+	registry.stateLock.Lock()
+	defer registry.stateLock.Unlock()
+	if registry.hostAgents == nil {
+		registry.hostAgents = map[Id]string{}
+	}
+	registry.hostAgents[agentId] = host
+}
+
+// Leads a file of an attached agent's to the agent's host. A repo's file is the same from every host, and stays here.
+func (self *Sidecar) fileHostArgs(args FileOpenArgs) FileOpenArgs {
+	id, err := ParseId(args.AgentId)
+	if err != nil || args.Host != "" || args.Node != "" || strings.HasPrefix(args.Path, "ur://") {
+		return args
+	}
+	registry := self.editors()
+	registry.stateLock.Lock()
+	defer registry.stateLock.Unlock()
+	if host := registry.hostAgents[id]; host != "" {
+		args.Host, args.AgentId = host, ""
+	}
+	return args
+}
+
+// Says which host is away, by the name the person gave it (§39.18).
+type fileHostAwayError struct{ name string }
+
+// Names the host that is offline.
+func (self *fileHostAwayError) Error() string { return self.name + " is offline" }
+
+// Still the one condition every caller asks for.
+func (self *fileHostAwayError) Is(target error) bool { return target == ErrFileHostAway }
+
+// A host known by its id alone has no name to say.
+func fileHostAway(label string) error {
+	if name, found := strings.CutPrefix(label, "enclave:"); found && name != "" {
+		return &fileHostAwayError{name: name}
+	}
+	return ErrFileHostAway
+}
+
+// The card of a file whose host is away says so in the place of its text (§39.14).
+func fileAwayCard(host, name string) (*FileCardResult, error) {
+	held, err := harnessWorkspacePath(name)
+	if err != nil || held != name || !indexNameAllowed(name) {
+		return nil, errHarnessDesignNotAllowed
+	}
+	return &FileCardResult{Cards: []*FileCard{{Name: path.Base(name), Path: name, Location: host, ReadOnly: fileHostAway(host).Error()}}}, nil
+}
+
 // The hosts this device reached a session on since it started, by the names
 // their person gave them. Their files are found over that session alone, so a
 // find of the person's own says it did not search them, away or not.
@@ -120,14 +177,14 @@ func (self *Sidecar) fileHosts() []string {
 func (self *Sidecar) fileSession(host string) (*fileSessionHost, error) {
 	identity := self.Identity()
 	if identity == nil {
-		return nil, ErrFileHostAway
+		return nil, fileHostAway(host)
 	}
 	registry := self.editors()
 	registry.stateLock.Lock()
 	entry := registry.hosts[host]
 	registry.stateLock.Unlock()
 	if entry == nil || entry.device != identity.SidecarId {
-		return nil, ErrFileHostAway
+		return nil, fileHostAway(host)
 	}
 	return entry, nil
 }
@@ -160,7 +217,7 @@ var errFileSaveUnconfirmed = errors.New("the host could not confirm the save. Ch
 func (self *fileRemoteTarget) request(ctx context.Context, method string, fields map[string]any, answer any) error {
 	live, err := self.owner.fileSession(self.host.label)
 	if err != nil || live != self.host {
-		return ErrFileHostAway
+		return fileHostAway(self.host.label)
 	}
 	command := NewHarnessRpcCommand(NewId().String(), method)
 	for _, key := range []string{"path", "query", "base", "text", "names_only", "offset"} {
@@ -184,7 +241,7 @@ func (self *fileRemoteTarget) request(ctx context.Context, method string, fields
 		if method == HarnessRpcFileSave {
 			return errFileSaveUnconfirmed
 		}
-		return ErrFileHostAway
+		return fileHostAway(self.host.label)
 	}
 	if response == nil || response.Id != command.Id || response.Command != command.Type {
 		return ErrHarnessRpcMalformed
@@ -200,7 +257,7 @@ func (self *fileRemoteTarget) request(ctx context.Context, method string, fields
 		if method == HarnessRpcFileSave {
 			return errFileSaveUnconfirmed
 		}
-		return ErrFileHostAway
+		return fileHostAway(self.host.label)
 	}
 	// A native controller can supply a response directly. Include
 	// its envelope in the same bound the stream codec applies.

@@ -725,7 +725,7 @@ func computeAgentBudgetOf(harness *Harness, agentId Id) *HarnessBudget {
 	if !ok || concrete.spec == nil {
 		return nil
 	}
-	return concrete.spec.Budget
+	return concrete.currentBudget()
 }
 
 // One of the three tools in one Harness.
@@ -873,6 +873,9 @@ func (self *computeHarnessTool) Execute(ctx context.Context, callId string, args
 	answer, err := ParseComputeBudgetRaiseReference(outcome.EffectRef)
 	if err != nil {
 		return nil, err
+	}
+	if ComputeBudgetPeriod(answer.GetPeriod()) == ComputeBudgetPeriodRun && call.agent != nil {
+		call.agent.raiseRunBudget(answer.GetAmount())
 	}
 	text := fmt.Sprintf("Your person approved: your budget for the %s is now %s.", computeBudgetPeriodWord(answer.GetPeriod()), ComputeMoneyText(int64(answer.GetAmount())))
 	if answer.GetDeviceOnly() {

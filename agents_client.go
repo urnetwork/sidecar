@@ -363,6 +363,27 @@ func (self *AgentsClient) readCard(ctx context.Context, place *agentsPlace, name
 	})
 }
 
+// readCard at place for one pass: each name is read once, and the pass answers it again from that read.
+func (self *AgentsClient) cardReader(ctx context.Context, place *agentsPlace) func(name AgentName) (*AgentCardRead, error) {
+	type answer struct {
+		read *AgentCardRead
+		err  error
+	}
+	answers := map[AgentName]*answer{}
+	return func(name AgentName) (*AgentCardRead, error) {
+		if place.agentsRepo == nil {
+			return nil, ErrAgentsRepoAbsent
+		}
+		held := answers[name]
+		if held == nil {
+			held = &answer{}
+			held.read, held.err = self.readCard(ctx, place, name)
+			answers[name] = held
+		}
+		return held.read, held.err
+	}
+}
+
 // One card as a person's views and the agent_* tools show it.
 type AgentCardView struct {
 	*AgentCardRead
@@ -408,13 +429,19 @@ func (self *AgentsClient) Cards(ctx context.Context, includeRetired bool) ([]*Ag
 
 // The verified cards in the member's repo selected by place.
 func (self *AgentsClient) cardsAt(ctx context.Context, place *agentsPlace, includeRetired bool) ([]*AgentCardView, error) {
+	return self.cardsRead(ctx, place, includeRetired, self.cardReader(ctx, place))
+}
+
+// cardsAt, each card as the pass's cardReader answers it.
+func (self *AgentsClient) cardsRead(ctx context.Context, place *agentsPlace, includeRetired bool,
+	readCard func(name AgentName) (*AgentCardRead, error)) ([]*AgentCardView, error) {
 	names, err := self.cardNames(ctx, place)
 	if err != nil {
 		return nil, err
 	}
 	views := []*AgentCardView{}
 	for _, name := range names {
-		read, err := self.readCard(ctx, place, name)
+		read, err := readCard(name)
 		if errors.Is(err, ErrAgentCardWithheld) {
 			continue
 		}
@@ -465,10 +492,15 @@ func (self *AgentsClient) AgentRepo(ctx context.Context, name AgentName) (Id, er
 	if err != nil {
 		return Id{}, err
 	}
+	return self.agentRepoRead(place, name, self.cardReader(ctx, place))
+}
+
+// AgentRepo at place, each card as the pass's cardReader answers it.
+func (self *AgentsClient) agentRepoRead(place *agentsPlace, name AgentName, readCard func(name AgentName) (*AgentCardRead, error)) (Id, error) {
 	visited := map[AgentName]bool{}
 	for next := name; next != "" && !visited[next] && len(visited) <= self.settings.AncestorWalkMaxCount; {
 		visited[next] = true
-		read, err := self.readCard(ctx, place, next)
+		read, err := readCard(next)
 		if err != nil {
 			return Id{}, err
 		}

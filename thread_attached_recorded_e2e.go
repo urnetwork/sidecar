@@ -86,6 +86,7 @@ type recordedFinishAdapter struct {
 
 var _ threadAttachedAdapter = (*recordedFinishAdapter)(nil)
 
+// The run as the session is given it, with its own copy of the step.
 func (self *recordedFinishAdapter) run(proof attachedFinishProof, step ThreadFinishStep) *RecordedFinishRun {
 	return &RecordedFinishRun{Id: proof.Run, Session: proof.Session, Step: copyThreadAttachedStep(step)}
 }
@@ -115,6 +116,8 @@ func (self *recordedFinishAdapter) head(destination string, branch string, tip s
 	return head, nil
 }
 
+// What the test says of the thread's branch and its host, in the session the thread is bound to. ErrThreadNoSession for a
+// fresh one, which a recording never opens.
 func (self *recordedFinishAdapter) inspectSite(ctx context.Context, target attachedFinishTarget, binding attachedFinishBinding) (*threadAttachedSite, error) {
 	if binding.Fresh {
 		// a recording opens no second session beside a busy one
@@ -152,10 +155,12 @@ func (self *recordedFinishAdapter) inspectSite(ctx context.Context, target attac
 	return site, nil
 }
 
+// Gives the run to the session.
 func (self *recordedFinishAdapter) start(ctx context.Context, proof attachedFinishProof, _ threadAttachedSite, step ThreadFinishStep) error {
 	return self.session.Start(ctx, self.run(proof, step))
 }
 
+// Asks authorize for the command first, as the session's hook does, and gives the session the command with the answer.
 func (self *recordedFinishAdapter) command(ctx context.Context, proof attachedFinishProof, step ThreadFinishStep, command threadAttachedCommand,
 	authorize func(ProcessIdentity, Id, string, string, []string) (bool, error)) error {
 	allowed, err := authorize(proof.Source.Process, proof.Run, proof.Session, proof.Directory, command.Args)
@@ -165,10 +170,12 @@ func (self *recordedFinishAdapter) command(ctx context.Context, proof attachedFi
 	return self.session.Command(ctx, self.run(proof, step), slices.Clone(command.Args), allowed)
 }
 
+// Asks whether the person accepted commit as the resolution of the run's conflict.
 func (self *recordedFinishAdapter) confirmResolution(ctx context.Context, proof attachedFinishProof, step ThreadFinishStep, commit EvsGitOid, _ EvsGitOid) error {
 	return self.session.Resolution(ctx, self.run(proof, step), commit.String())
 }
 
+// Has the session run the checks, and answers how many fail.
 func (self *recordedFinishAdapter) checks(ctx context.Context, proof attachedFinishProof, step ThreadFinishStep) (int, error) {
 	return self.session.Check(ctx, self.run(proof, step))
 }
@@ -194,6 +201,7 @@ func (self *recordedFinishAdapter) publish(ctx context.Context, proof attachedFi
 	return &ThreadFinishEvidence{Commit: &commit, Merged: true}, nil
 }
 
+// Tells the session that the run is over.
 func (self *recordedFinishAdapter) stop(proof attachedFinishProof) {
 	self.session.Stop(&RecordedFinishRun{Id: proof.Run, Session: proof.Session})
 }

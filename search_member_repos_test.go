@@ -23,18 +23,25 @@ func newTestMemberRepos(t *testing.T) (*memberSearchSource, Id, *recordReadLog) 
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{
 		Header: net.header(), RepoId: directoryId.Bytes(), Kind: protocol.RepoKind_REPO_KIND_DIRECTORY,
 	})
+	source, log := newTestMemberReposOf(t, net, net.owner, directoryId)
+	return source, directoryId, log
+}
+
+// The search source of one of net's devices, and the directory's log as its reader holds it.
+func newTestMemberReposOf(t *testing.T, net *testConfigNet, device testConfigDevice, directoryId Id) (*memberSearchSource, *recordReadLog) {
+	t.Helper()
 	host := newSearchTestSidecar(t, nil)
 	running := host.sidecar
 	if _, err := host.instance.createKeychain(net.networkId); err != nil {
 		t.Fatal(err)
 	}
 	running.networkId = &net.networkId
-	running.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: net.owner.sidecarId, IdentityPublicKey: net.owner.publicKey()}
+	running.identity = &SidecarIdentity{NetworkId: net.networkId, SidecarId: device.sidecarId, IdentityPublicKey: device.publicKey()}
 	client := &ConfigClient{args: &ConfigClientArgs{NetworkId: net.networkId}}
 	client.configLog.Store(net.log)
 	running.configFollower.Store(&SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)})
 	authority := newTestActAuthority()
-	authority.sidecars[net.owner.sidecarId] = net.log.State().Sidecar(net.owner.sidecarId)
+	authority.sidecars[device.sidecarId] = net.log.State().Sidecar(device.sidecarId)
 	t.Cleanup(running.InstallAuthority(authority))
 	member := &memberSearchHost{running: running, ctx: t.Context()}
 	search := running.searchOf()
@@ -45,11 +52,63 @@ func newTestMemberRepos(t *testing.T) (*memberSearchSource, Id, *recordReadLog) 
 	source := &memberSearchSource{
 		host: member, evs: &EvsClient{args: &EvsClientArgs{NetworkId: net.networkId}},
 		record: &SidecarRecord{
-			writer: &recordWriter{sidecarId: net.owner.sidecarId, authFunc: func() RecordAuthView { return NewRecordAuthView(net.log.State()) }},
+			writer: &recordWriter{sidecarId: device.sidecarId, authFunc: func() RecordAuthView { return NewRecordAuthView(net.log.State()) }},
 			reader: &RecordReader{logs: map[Id]*recordReadLog{directoryId: log}},
 		},
 	}
-	return source, directoryId, log
+	return source, log
+}
+
+// A device another member's admin admitted for Dana reads none of her vault until a device of hers confirms it, and
+// says so: the vault is listed as waiting for consent. Her secrets are never listed, nor is anybody else's vault.
+func TestMemberSearchListsAParkedDevicesOwnVaultAsConsentPending(t *testing.T) {
+	net := newTestConfigNet(t)
+	dana, laptop := net.consentedMember("dana")
+	_, benLaptop := net.consentedMember("ben")
+	create := func(signer testConfigDevice, label string, kind protocol.RepoKind) Id {
+		repoId := testConfigId(label)
+		net.mustPost(signer, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: kind})
+		return repoId
+	}
+	vault := create(laptop, "dana vault", protocol.RepoKind_REPO_KIND_VAULT)
+	secret := create(laptop, "dana secret", protocol.RepoKind_REPO_KIND_SECRET)
+	benVault := create(benLaptop, "ben vault", protocol.RepoKind_REPO_KIND_VAULT)
+	phone := net.device("dana phone", dana)
+	net.admitDevice(net.owner, phone, 0)
+	source, _ := newTestMemberReposOf(t, net, phone, testConfigId("directory repo"))
+	repos, err := source.Repos(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pending *SearchScopeRepo
+	for _, repo := range repos {
+		switch repo.RepoId {
+		case vault:
+			pending = repo
+		case secret, benVault:
+			t.Fatalf("a parked phone lists %+v", repo)
+		}
+	}
+	if pending == nil || !pending.ConsentPending || pending.Readable || len(pending.Refs) != 0 || !pending.valid() {
+		t.Fatalf("the parked phone's own vault is %+v of %d repos", pending, len(repos))
+	}
+	scoped, excluded := searchResolveScope(repos, &SearchRequest{})
+	reasons := map[Id]string{}
+	for _, exclusion := range excluded {
+		reasons[exclusion.RepoId] = exclusion.Reason
+	}
+	if len(scoped) != 0 || reasons[vault] != SearchExcludedConsentPending || reasons[secret] != "" || reasons[benVault] != "" {
+		t.Fatalf("its search covers %d refs and leaves out %+v", len(scoped), excluded)
+	}
+
+	net.mustPost(laptop, bridge.SignedType_SIGNED_OWNER_CONFIRM, &protocol.OwnerConfirm{Header: net.header(), SidecarId: phone.sidecarId.Bytes()})
+	acl, err := net.log.State().Acl()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !acl.ConsentedFor(phone.sidecarId, dana) || memberSearchConsentPending(acl, phone.sidecarId, acl.Repo(vault)) || pending.valid() {
+		t.Fatal("the vault still waits for consent once Dana confirmed her phone")
+	}
 }
 
 // The directory as the source lists it, failing the test where it lists none.

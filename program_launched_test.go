@@ -11,11 +11,13 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// The person's prompt and two agents under it export as one program of three, each launched agent with its own model,
-// tools and instructions and the launch's edge, and the history's runs name the same three. An agent of a private run
-// and another session's are in neither, and the vault keeps its one version (MERGE-13; QD-1647).
+// The person's prompt and three agents under it export as one program of four, each launched agent with its own model,
+// tools and instructions, none where the launch gave none, and the launch's edge, and the history's runs name the same
+// four. An agent of a private run and another session's are in neither, and the vault keeps its one version (MERGE-13;
+// QD-1647).
 func TestProgramExportNamesLaunchedAgents(t *testing.T) {
 	host := newTestProgramHost(t)
+	sidecar.UnreviewedLaunchesForTest(host.harness)
 	lead, _ := host.newSession("lead")
 	id := *sidecar.HarnessAgentProgramForTest(lead)
 	host.prompt(lead, testProgramPersonPid, true, sidecar.HarnessPromptModePrompt, "Plan the quarterly report")
@@ -30,6 +32,7 @@ func TestProgramExportNamesLaunchedAgents(t *testing.T) {
 	}
 	researcher := launch(lead, &sidecar.HarnessLaunchSpec{Name: "researcher", Model: testProgramModel, Instructions: "Collect the sales figures."})
 	checker := launch(researcher, &sidecar.HarnessLaunchSpec{Name: "checker", Model: testProgramModel, Instructions: "Check each figure.", Paths: []string{"figures"}})
+	launch(lead, &sidecar.HarnessLaunchSpec{Name: "helper", Model: testProgramModel})
 	private := launch(lead, &sidecar.HarnessLaunchSpec{Name: "diary", Model: testProgramModel, Instructions: "Read the person's notes."})
 	if err := host.runs.Mark(t.Context(), private.Run().Id(), "private"); err != nil {
 		t.Fatal(err)
@@ -46,7 +49,7 @@ func TestProgramExportNamesLaunchedAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"lead": stored.Agents[0].Spec.Instructions, "researcher": "Collect the sales figures.", "checker": "Check each figure."}
+	want := map[string]string{"lead": stored.Agents[0].Spec.Instructions, "researcher": "Collect the sales figures.", "checker": "Check each figure.", "helper": ""}
 	if len(program.Agents) != len(want) || program.Entry != "lead" || program.Name != stored.Name {
 		t.Fatalf("the exported definition: %+v", program)
 	}
@@ -55,7 +58,8 @@ func TestProgramExportNamesLaunchedAgents(t *testing.T) {
 			t.Errorf("exported agent %+v", agent.Spec)
 		}
 	}
-	edges := []sidecar.ProgramEdge{{From: "lead", To: "researcher", Kind: sidecar.ProgramEdgeLaunches}, {From: "researcher", To: "checker", Kind: sidecar.ProgramEdgeLaunches}}
+	edges := []sidecar.ProgramEdge{{From: "lead", To: "researcher", Kind: sidecar.ProgramEdgeLaunches}, {From: "researcher", To: "checker", Kind: sidecar.ProgramEdgeLaunches},
+		{From: "lead", To: "helper", Kind: sidecar.ProgramEdgeLaunches}}
 	if !slices.Equal(program.Edges, edges) {
 		t.Errorf("exported edges %+v", program.Edges)
 	}

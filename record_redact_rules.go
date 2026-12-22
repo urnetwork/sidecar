@@ -46,11 +46,13 @@ var redactRules = []*redactRule{
 		keywords: []string{"-----begin"},
 		pattern:  "(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[\\s\\S-]{64,}?KEY(?: BLOCK)?-----",
 	},
-	// one a payload cut before its END: the header and the base64 that follows it
+	// one a payload cut before its END: the header and the base64 that follows it. It stops at the five hyphens of an
+	// END line, which it takes, since what follows a whole block is not the key's.
 	{
 		id:       "private-key",
 		keywords: []string{"-----begin"},
-		pattern:  "(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----[A-Za-z0-9+/=\\s:,-]{16,}",
+		pattern: "(?i)-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----(?:-{0,4}[A-Za-z0-9+/=\\s:,]){16,}" +
+			"(?:-----END[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----)?",
 	},
 	// §16.7's JWTs, gitleaks' jwt
 	{
