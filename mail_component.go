@@ -27,6 +27,8 @@
 //	outcomes  while mail is on, once an OutcomeSweepInterval, the member's or/ records past their 30 days are removed
 //	          (§15.7; MAIL-M9-02); and a send watch reads or/ as it changes, raising mail_send for each outcome that
 //	          changed (§15.10's step 4; QD-1122, mail_send_result.go)
+//	enclave   on a standing agents' enclave the pass binds and ends there: it reads its sponsor's mail, one of whose
+//	          devices it is, and does nothing else of mail's (DESIGN-COMPUTE §11.4; mailReaderOf)
 //	idle      Active while mail is on, so a daemon with mail on never idles out (§5.8); `ur status` says so and
 //	          prompts for a mail indexer until one stands (§15.6)
 //
@@ -145,6 +147,8 @@ type mailComponentSeams struct {
 	eligible func() bool
 	// serves the receiver's MTA-STS system publish; nil serves through the client's Sidecar
 	mtaSts mailMtaStsPublisher
+	// reads the block sets a receiver starts with; nil reads them from the bound network
+	loadBlocks func(ctx context.Context)
 }
 
 // "mail".
@@ -348,6 +352,40 @@ func (self *MailClient) bindForegroundFill(foreground *sidecarForeground, grant 
 	return &binding
 }
 
+// Enabled for the place of a device that holds no mail: it asks the network's status where nothing read one since this
+// client opened. An app opened cold for one fill is asked before its first pass, and would else take its network's mail
+// for off, or for its own, when it is on another device. False where the status does not read, which is asked again.
+func (self *MailClient) enabledForPlace(ctx context.Context) bool {
+	if self.Enabled() {
+		return true
+	}
+	api := func() MailApi {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.enabledNetworkRead {
+			return nil
+		}
+		if self.binding != nil && self.binding.Api != nil {
+			return self.binding.Api
+		}
+		// a fill binds its readers alone, and the generation it runs in has the api
+		if run, ok := self.componentRun.(*mailComponentRun); ok && run != nil && run.env != nil && run.env.SidecarApi != nil {
+			return run.env.SidecarApi
+		}
+		return nil
+	}()
+	if api == nil {
+		return false
+	}
+	sequence := self.currentEnableSequence()
+	status, err := api.MailStatus(ctx)
+	if err != nil || status == nil {
+		return false
+	}
+	self.takeNetworkStatus(sequence, status)
+	return self.Enabled()
+}
+
 // Ends the component for good: the running generation's parts, then what the client built.
 func (self *MailClient) Close() {
 	run := func() *mailComponentRun {
@@ -545,6 +583,12 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 		self.setReceiverStatus(run, MailClientReceiverStatus{Problem: "mail has nothing to work on yet"})
 		self.setSenderStatus(run, MailClientSenderStatus{Problem: "mail has nothing to work on yet"})
 		return false
+	}
+	if state := binding.Engine.State(); state != nil && state.AgentsEnclaveStanding(self.sidecarId, self.clock.Now().UnixMilli()) {
+		// its Harness reads its sponsor's mail through the binding, and the rest of the pass is an untagged device's
+		self.setReceiverStatus(run, MailClientReceiverStatus{Problem: "an agents' enclave receives no mail"})
+		self.setSenderStatus(run, MailClientSenderStatus{Problem: "an agents' enclave sends no mail"})
+		return true
 	}
 	if binding.Api != nil {
 		sequence := self.currentEnableSequence()
@@ -1029,6 +1073,9 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 			}
 		}
 	}()
+	// Read before the first listen: a device that starts again would otherwise take a blocked sender's mail until the
+	// pass after this one.
+	self.loadFirstMailBlocks(receiverCtx)
 	var pending *ApprovalPendingError
 	if err := receiver.Start(receiverCtx); err != nil && !errors.As(err, &pending) && self.log.V(1).Enabled() {
 		self.log.Infof("[mail]the receiver's first listen did not go through; it asks again: %T", err)

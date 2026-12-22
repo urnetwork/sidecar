@@ -26,6 +26,7 @@
 //	ComputeEnclaveReserveFactsInTx      the enclave's newest incarnation as ENC's compute_enclave holds it: its role,
 //	                                    sponsor, shape, price and state, what a month is priced and checked by
 //	ComputeIndexerEnclavesInTx          the same of each of a network's indexer enclaves, newest first
+//	ComputeEnclaveMonthOffWait          the wait for a change of the enclave under way, before the person's choice is set
 //	ComputeEnclaveMonthOffSetInTx       whether its person turned the enclave's month off, which a month's end never says
 //
 // And both (ComputeReservedInTx): what a network's open reserves have yet to pay for, which the projection and the
@@ -655,6 +656,26 @@ func computeEnclaveMonthMigrations() []*operator.Migration {
 		Id:  "compute_enclave_month_off",
 		Sql: `ALTER TABLE compute_enclave ADD COLUMN month_off boolean NOT NULL DEFAULT false`,
 	}}
+}
+
+// Waits, no longer than wait, for a change that holds enclaveId's newest incarnation, where recording off would change
+// it, and holds nothing after. ENC keeps the row locked through a call to the provider, a room's create or delete, so
+// the caller runs this before it takes the network fence, which must not be held that long.
+func ComputeEnclaveMonthOffWait(env operator.Env, ctx context.Context, wait time.Duration, networkId operator.Id, enclaveId operator.Id, off bool) error {
+	db, err := env.Db()
+	if err != nil {
+		return err
+	}
+	return db.Tx(ctx, func(tx operator.DbTx) error {
+		_, err := tx.Exec(ctx, `
+			SELECT 1 FROM compute_enclave
+			WHERE network_id = $1 AND enclave_id = $2 AND month_off <> $3 AND incarnation = (
+				SELECT max(incarnation) FROM compute_enclave WHERE network_id = $1 AND enclave_id = $2
+			)
+			FOR SHARE
+		`, networkId, enclaveId, off)
+		return err
+	}, operator.DbIsolationReadCommitted, operator.DbLockTimeout(wait))
 }
 
 // Records in tx whether enclaveId's person turned its month off, on its newest incarnation, which the next takes it

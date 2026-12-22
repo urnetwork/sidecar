@@ -7,6 +7,8 @@ Description=URnetwork sidecar daemon, instance work
 Type=simple
 ExecStart="/opt/urnetwork/bin/ur" "daemon" "--instance" "work" "--unit"
 Restart=on-failure
+KillMode=mixed
+TimeoutStopSec=690
 
 [Install]
 WantedBy=default.target

@@ -99,7 +99,7 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 	if target.scopeLock == nil {
 		target.scopeLock = new(sync.Mutex)
 	}
-	if target.EnclaveId == (Id{}) || target.writer == (Id{}) || target.scope == nil || !target.currentScope() ||
+	if target.EnclaveId == (Id{}) || target.writer == (Id{}) || target.scope == nil || !target.standing() ||
 		dial == nil || !strings.HasPrefix(target.Name, "enclave:") || !sshLaunchAllowed(ctx, target.writer, session, origin, probe) {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -143,20 +143,20 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 	if command != nil {
 		grant.login = command.user
 	}
-	if grant.verify() != nil || !target.currentScope() {
+	if grant.verify() != nil || !target.standing() {
 		return nil, ErrHarnessRpcRefused
 	}
 	// Carry the already verified admission only to the private
 	// connection, never to the caller or to a public socket.
 	allowed := func() bool {
-		return target.currentScope() && grant.verify() == nil && (command == nil || command.allowed(ctx, target.writer, session, origin, probe))
+		return target.standing() && grant.verify() == nil && (command == nil || command.allowed(ctx, target.writer, session, origin, probe))
 	}
 	private := context.WithValue(ctx, sshEnclaveWindowKey{}, &sshEnclaveWindow{core: self, network: target.NetworkId, device: target.writer, allowed: allowed})
 	conn, err := dial(private, target.NetworkId, target.writer)
 	if err != nil {
 		return nil, err
 	}
-	if conn == nil || !target.currentScope() || grant.verify() != nil {
+	if conn == nil || !target.standing() || grant.verify() != nil {
 		if conn != nil {
 			conn.Close()
 		}

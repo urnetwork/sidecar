@@ -18,7 +18,8 @@ import (
 
 const urThreadsUsage = `  ur threads [--network=<net>]
   ur threads finish (<id> | --all [--repo=<dir>]) [--network=<net>]
-  ur threads (drop | restore) <id> [--network=<net>]
+  ur threads drop <id> [--not-a-question] [--network=<net>]
+  ur threads restore <id> [--network=<net>]
   ur threads (add | remove) <dir> [--network=<net>]
   ur threads folders [--network=<net>]`
 
@@ -98,7 +99,7 @@ func runUrThreads(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	case on("finish") || on("drop") || on("restore"):
 		id, _ := options.String("<id>")
-		choice := &sidecar.ThreadChoice{Id: id, All: on("--all")}
+		choice := &sidecar.ThreadChoice{Id: id, All: on("--all"), NotOpen: on("--not-a-question")}
 		for _, verb := range []string{sidecar.ThreadFinish, sidecar.ThreadDrop, sidecar.ThreadRestore} {
 			if on(verb) {
 				choice.Verb = verb

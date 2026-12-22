@@ -127,7 +127,7 @@ func (self *Sidecar) planPageSignIn(ctx context.Context) (*PlanSigninDeviceCode,
 		return nil, ErrPlanSigninDark
 	}
 	choice, err := self.modelPlanChoice(ctx, PlanIdGrok)
-	if err != nil || choice == ModelEgressDevice {
+	if err != nil || choice.onLeg(self.modelEgressPage()) == ModelEgressDevice {
 		return nil, ErrServiceEgressUnavailable
 	}
 	return signin.BeginDeviceCode(ctx, &PlanSigninArgs{Origin: SidecarActConfirmed, PlanId: PlanIdGrok, Egress: choice, NoticeAccepted: true})

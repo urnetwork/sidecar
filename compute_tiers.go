@@ -6,7 +6,10 @@ package sidecar
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
+
+	"github.com/urnetwork/connect"
 )
 
 // A network or compute plan, in the order the plan sheet displays it.
@@ -80,6 +83,39 @@ type ComputeAction struct {
 	Onboarding    bool   `json:"onboarding,omitempty"`
 	CanBuyCredits bool   `json:"can_buy_credits,omitempty"`
 	CanLink       bool   `json:"can_link,omitempty"`
+	// How the app's build reached the device (connect.ClientDistribution*), and for a store's build the storefront
+	// the store reports, as "USA". Where the distribution is given it decides both answers above, which are then not
+	// read, so that every app follows one list (§48.7).
+	Distribution string `json:"distribution,omitempty"`
+	Storefront   string `json:"storefront,omitempty"`
+}
+
+// Apple's names of the storefront where a link to web checkout is allowed, the United States since the 2025 ruling:
+// StoreKit's three letters, and the two of the other clients.
+var computeLinkStorefronts = []string{"USA", "US"}
+
+// Whether a build may sell credits, which only URnetwork's own checkout does, so also whether it may link to that
+// checkout (§48.7, D-TIER-13): the builds that take Stripe and crypto for Pro, and a store's build only where its
+// store allows the link. A build that says nothing known sells none.
+func ComputeBuildSellsCredits(distribution string, storefront string) bool {
+	switch distribution {
+	case connect.ClientDistributionWeb, connect.ClientDistributionMacDirect, connect.ClientDistributionWindows,
+		connect.ClientDistributionLinux, connect.ClientDistributionLinuxAppimage, connect.ClientDistributionLinuxFlatpak,
+		connect.ClientDistributionAndroidDirect, connect.ClientDistributionSolanaDapp, connect.ClientDistributionEthosDapp:
+		return true
+	case connect.ClientDistributionAppStore:
+		return slices.Contains(computeLinkStorefronts, storefront)
+	}
+	return false
+}
+
+// Whether the device can buy credits, and whether it may link to web checkout.
+func (self *ComputeAction) sells() (credits bool, link bool) {
+	if self.Distribution == "" {
+		return self.CanBuyCredits, self.CanLink
+	}
+	sold := ComputeBuildSellsCredits(self.Distribution, self.Storefront)
+	return sold, sold
 }
 
 // The chosen sheet and what to show there. Empty sheet means no prompt.
@@ -120,6 +156,7 @@ func (self *ComputeTiers) Upsell(action ComputeAction) *ComputeUpsell {
 	if self == nil || action.Onboarding || action.Reason != "balance" {
 		return answer
 	}
+	canBuyCredits, canLink := action.sells()
 	current := ""
 	if self.Period != nil && self.Period.State != "ended" {
 		current = self.Period.Tier
@@ -132,7 +169,7 @@ func (self *ComputeTiers) Upsell(action ComputeAction) *ComputeUpsell {
 		if 0 < row.BlockNanoUsd && row.BlockNanoUsd <= row.CapNanoUsd-row.PeriodBlocksNanoUsd {
 			return answer
 		}
-		answer.RaiseCap = self.MayBuy && action.CanLink
+		answer.RaiseCap = self.MayBuy && canLink
 	}
 	answer.Plan = plan
 	switch {
@@ -142,7 +179,7 @@ func (self *ComputeTiers) Upsell(action ComputeAction) *ComputeUpsell {
 		answer.Sheet = "tiers"
 	case current != ComputeTierUltra.String():
 		answer.Sheet = "upgrade"
-	case action.CanBuyCredits:
+	case canBuyCredits:
 		answer.Sheet = "credits"
 	default:
 		answer.Sheet = "renewal"

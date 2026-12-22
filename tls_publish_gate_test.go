@@ -178,6 +178,11 @@ func (self *tlsPublishGateBackend) clientCertificateDirectory() (string, error) 
 	return self.directory, nil
 }
 
+// These publishes are for members; none asks for a guest link.
+func (self *tlsPublishGateBackend) guestLink(name string, host string, serverName string, port int, lifetime time.Duration, now time.Time) (string, error) {
+	return "", ErrTlsLinkToken
+}
+
 func (self *tlsPublishGateBackend) now() time.Time {
 	return self.world.clock.Now()
 }
