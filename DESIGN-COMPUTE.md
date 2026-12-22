@@ -3039,6 +3039,8 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 
 **Delivery.** The sdk passes each event as a JSON string to a gomobile listener (`SidecarHarnessListener.OnEvent(json)`); the CLI renders them (7.11) or prints them raw with `ur harness --json`; RPC mode writes them as JSON lines (7.10). Text deltas are batched to at most 30 events a second per agent, so a phone's UI thread is not flooded; `message_end` carries the whole message, so a dropped update loses nothing. A tool result whose `details` carry `keep: false` (web search, §21.6) is held in memory only and never written to the app's own storage.
 
+**ur.io's dialogs (settled for the build, 2026-12-22).** The bot tab draws an agent's waiting dialogs from the agent itself (`harness_agents` lists them), never from an event's words, so a page that reloads shows them again. `select`, `confirm` and `input` are answered with `harness_respond_ui` to the agent that asked and no other. A continuation's confirmation stays with the apps' native review, and the page's own Harness has no `connect` handler, so both are refused there. A `disclosure` card shows §2.8's whole text, read with `disclosure_list` from the newest verified policy in the page's language; "I have read this" sends `disclosure_ack` with the digest of exactly the text shown, and a text that moved since answers `changed`, records nothing and is shown anew. A `ui_response` still only declines one. The page acknowledges as any of the member's approval-capable devices does ([owner decision 794](DESIGN.md#od-794)), and a Worker that takes the network over is never sent an acknowledgment again.
+
 ### 7.7 Sessions and the record
 
 A Harness run is a run in the sidecar product's record, recorded natively rather than through hooks (DESIGN §16.7's table gains a row, Appendix D):
@@ -15108,6 +15110,26 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
           Escape goes to the prompt, leaving the call parked and the prompt in Needs you (CO-63)
 ```
 
+**On ur.io (settled for the build, 2026-12-22).** "ur.io's page" above is the key origin's frame, not the page that frames it. The dialog is drawn in `https://sidecar.ur.io`'s own document, laid over the ur.io page while it is open, so ur.io's own scripts read neither the request nor a value (DESIGN §18.8):
+
+```text
+drawn     by the frame's loader, node by node with text alone, no markup and no style element, so the key
+          origin's Content-Security-Policy stays as it is; its words in ur.io's six languages
+page      learns that a dialog is open, waits for its confirmation, or waits in another tab, and nothing of the
+          call, its agent, its fields or its destination; it can ask for, answer or decline none of it
+value     goes from the frame to its own Worker's Sidecar and nowhere else: never over the channel between the
+          network's tabs, and never to a Worker that takes the network over; a tab that does not hold the
+          network says that one waits in the other
+submit    takes this browser's own presence key (DESIGN §16.7), whose ceremony runs in the top-level page on the
+          person's click, as every ceremony of the page's does; what it signs binds the request and how each
+          value may be kept, never a value or a digest of one
+ready     only while the page stands as the member's own approval-capable device and this browser holds a live
+          presence key; otherwise the call is refused at once and names a device that can answer. The bot tab
+          offers to set the key up
+ends      with the page's admission, its sign-out, its Worker or the frame: the fields are cleared, and the call
+          reads declined
+```
+
 ### 37.16 Filling, and `ur bash`
 
 A value goes into its call alone, put there by ur's own code at execution, and only to the destination its dialog showed (R-HUMAN-4, R-HUMAN-5; D-HUMAN-3):
@@ -19080,6 +19102,8 @@ pinned       a pinned commit, the diff from its last pin read by a person, and a
 **Delisting** (D-IMP-14; Q-IMP-5, CO-101, item 6). A featured entry can be pulled between releases, for a security problem (a daily scan's finding among them), an ownership change or a dead repo, never for a licence change (CO-102, below). Some signs pull it from the panel at once, before a person's review ends: an owner change or a rename, a new compiled binary or install script upstream, an advisory against the repo or a tool it installs, a sudden jump in its stars or installs, look-alikes trending under its name, or its removal from an official directory. The delisting rides the signed policy, a policy update: the entry's name, the commits it covers, the reason in words, what to do about it and the date. The panel drops the entry at once. Each device reads the policy as it always does and matches its own imports itself, at the commits the delisting covers. A match shows a warning, and the import keeps running until the person acts, as the owner chose: "Each device shows a warning, and the import keeps running until you act." The warning sits on the import's page and on its rows in Programs and Harnesses: "<name> was pulled from Featured skills on <date>: a security problem in the version you have.", with Remove; Update, where a later release features a fixed commit; and Keep. Keep is the person's act, on an approval-capable device, and names the reason they were shown; it ends that delisting's warning (K-127). URnetwork can't read who had it, and learns nothing: no device reports a match (IC-38).
 
 **Licences, at install and at upgrade** (CO-102). The owner's rule: "i don't see why we have any responsibility for retroactice license changes. as long as the license matches the expected at install or upgrade time, that is all that matters." So a licence is checked only when a tree is installed or upgraded, against the expected licence: for a featured skill, its signed values' licence for each folder, which the tree digest covers; for a link import, the licence its review showed and the person approved. Fetch checks it before anything is placed (43.9). After install an upstream licence change is not URnetwork's to act on: installed copies get no warning, no stop, no pull and no delisting, and the daily scan notes the change for the next pin advance. A featured pin advances past a licence change only when a release accepts the new licence through the licence gate, as new expected values, and a device refuses a new pin whose licence differs from its signed expected value. A link import's update that meets a changed licence stops and shows it, for a fresh review that records it as the new expected licence, or the person stays on the current pin (43.16). A featured entry stays installable at its pin, whose licence matched; dropping it from a later release is an editorial choice, never a pull.
+
+**On ur.io (settled for the build, 2026-12-22).** The bot tab's panel reads the release's list in the page Worker (`program_featured`), in the one order every surface has, each delisting taken from the verified policy, and contacts none of the skills' repositories. A page holds no import provider, whose enclave work and approvals the desktop's daemon owns, so its cards carry no price, Get is closed there, and each skill's page names the two ways that work: Featured skills in the app, and `ur import <name>`. Import from a link stays off the page for the same reason.
 
 ### 43.15 The featured twenty
 

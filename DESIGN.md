@@ -24899,6 +24899,10 @@ messages    postMessage, accepted only when event.origin is exactly https://ur.i
             start, answer, pause and resume (owner decision 816), sign-out); replies carry plaintext views
             only, search hits as display fields and states, and an export's sealed files, which the page writes
             (Islands, below); GetSecret's strings never leave the Worker
+private     from M13a the frame's document draws one thing, ur's own dialog for a human-only input
+input       (DESIGN-COMPUTE.md §37.15), over the ur.io page while one is open: no message from the page reaches
+            it, what is typed goes to the frame's own Worker alone and never over the channel, and the page
+            hears only that a dialog is open and the presence ceremony to run
 storage     one IndexedDB database per network, urnetwork-sidecar-v1-<network_id>, each its own sidecar
             instance with its own instance document and WebCrypto root key, so two networks' page Workers
             share nothing and the instance row's Web Lock covers everything a Worker writes (owner decision
