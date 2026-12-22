@@ -876,10 +876,12 @@ func (self *scrubShare) sweep(ctx context.Context, vault Id, redacted map[string
 			// not shared, or nobody's list has it confirmed: this device's own confirmation comes first
 			continue
 		}
-		placeCount := max(self.confirms.progress(value, holders).PlaceCount, len(result.places[id]))
+		told := self.confirms.progress(value, holders)
+		placeCount, reasoningCount := max(told.PlaceCount, len(result.places[id])), max(told.ReasoningCount, result.reasoningCounts[id])
 		for _, chunk := range chunks {
 			sweeps = append(sweeps, &protocol.RedactionSweep{
-				DecisionId: value.head.entryId.Bytes(), ConfirmIds: raw(confirmIds), ErasureIds: raw(chunk), PlaceCount: uint32(placeCount),
+				DecisionId: value.head.entryId.Bytes(), ConfirmIds: raw(confirmIds), ErasureIds: raw(chunk),
+				PlaceCount: uint32(placeCount), ReasoningCount: uint32(reasoningCount),
 			})
 		}
 	}

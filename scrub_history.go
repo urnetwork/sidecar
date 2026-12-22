@@ -72,6 +72,8 @@ type scrubHistory struct {
 	sameAsSha256 []byte
 	// Counts the matches of each entry of the list by its id, and under "" those a rule redacts with none.
 	hits map[string]int
+	// Counts the private reasoning a rewrite took out.
+	dropped *int
 }
 
 // Applies the list to an earlier body without opening questions, adding
@@ -212,6 +214,9 @@ func (self scrubHistory) projectHistoryJson(data []byte) ([]byte, int, error) {
 					}
 					if !self.preview {
 						count++
+					}
+					if self.dropped != nil {
+						*self.dropped++
 					}
 					continue
 				}

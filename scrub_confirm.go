@@ -40,6 +40,8 @@ type scrubSweep struct {
 	confirmIds map[Id]bool
 	erasureIds []Id
 	placeCount int
+	// the entries of the value's runs that a provider's encrypted reasoning went from
+	reasoningCount int
 	// evs's time for the push that held it
 	pushTimeMillis int64
 }
@@ -107,7 +109,7 @@ func scrubConfirmFold(entries []*RecordReadEntry, enclave func(sidecarId Id) boo
 				continue
 			}
 			for _, row := range body.GetSweeps() {
-				sweep := &scrubSweep{confirmIds: map[Id]bool{}, placeCount: int(row.GetPlaceCount()), pushTimeMillis: entry.PushTimeMillis}
+				sweep := &scrubSweep{confirmIds: map[Id]bool{}, placeCount: int(row.GetPlaceCount()), reasoningCount: int(row.GetReasoningCount()), pushTimeMillis: entry.PushTimeMillis}
 				for _, id := range row.GetConfirmIds() {
 					sweep.confirmIds[Id(id)] = true
 				}
@@ -172,6 +174,7 @@ func (self *scrubConfirms) progress(value *scrubShareValue, holders []scrubHolde
 	for _, decisionId := range value.redactIds {
 		for _, sweep := range self.sweeps[decisionId] {
 			progress.PlaceCount = max(progress.PlaceCount, sweep.placeCount)
+			progress.ReasoningCount = max(progress.ReasoningCount, sweep.reasoningCount)
 			for _, erasureId := range sweep.erasureIds {
 				owed[erasureId] = true
 			}

@@ -39,6 +39,8 @@ type RecordRedactedView struct {
 	TimeMillis      int64
 	// Approver for the person's decision, observed for a rule's.
 	Source RecordSource
+	// A provider's encrypted reasoning, in which no value can be found, went from the entry as well.
+	ReasoningDropped bool
 	// the kind-63 entry's own commitment, which a further replacement names it by
 	commitment []byte
 	// The replacement of an entry whose kind a decision is read from, which RecordReadEntry.Body does not hold: for a
@@ -73,6 +75,8 @@ type recordRedactedRow struct {
 	originalId Id
 	// The erasure of what it replaces.
 	erasureId Id
+	// Whether a provider's encrypted reasoning went from the entry's body, by this replacement or an earlier one.
+	reasoningDropped bool
 	// The replacement as its kind stores it: held, or a view of the entry's own blob where that is large.
 	body     []byte
 	bodyBlob BlobSource
@@ -109,6 +113,7 @@ func recordRedactedRowOf(entry *RecordReadEntry) *recordRedactedRow {
 		entry: entry, rootLogId: recordIdOf(first.GetRepoId()), rootId: recordIdOf(first.GetObjectId()),
 		rootCommitment: bytes.Clone(first.GetCommitment()), kind: RecordKind(body.GetOriginalKind()),
 		originalId: recordIdOf(body.GetOriginal().GetObjectId()), erasureId: recordIdOf(body.GetErasureId()),
+		reasoningDropped: body.GetReasoningDropped(),
 	}
 	// a replacement a vault merge brought along stands for an entry of its own source alone; one written in this log
 	// may stand for any entry the log holds, a merged one too
@@ -251,7 +256,8 @@ func (self *recordReadLog) showRedactedWithLock(rootId Id) {
 		root.Redacted = &RecordRedactedView{
 			EntryId: tip.entry.EntryId, WriterSidecarId: recordIdOf(header.GetWriterSidecarId()),
 			TimeMillis: header.GetTimeMillis(), Source: RecordSource(header.GetSource()),
-			commitment: bytes.Clone(header.GetBodyCommitment()),
+			ReasoningDropped: tip.reasoningDropped,
+			commitment:       bytes.Clone(header.GetBodyCommitment()),
 		}
 		if _, inPlace := recordRedactedKind(tip.kind); inPlace {
 			root.Body, root.BodyBlob = bytes.Clone(tip.body), tip.bodyBlob
@@ -392,8 +398,9 @@ type recordRewriteRow struct {
 	// what a replacement of it names: what holds its body, and the entry itself where that is a replacement already
 	original *protocol.ContentRef
 	first    *protocol.ContentRef
-	// when the replacement was written, 0 for none
-	redactedMillis int64
+	// when the replacement was written, 0 for none, and whether encrypted reasoning went from the entry
+	redactedMillis   int64
+	reasoningDropped bool
 }
 
 // Every entry of logId whose body a redaction may have to rewrite, in read order: one that stands, or that a replacement
@@ -428,6 +435,7 @@ func (self *RecordReader) rewriteRows(logId Id) []*recordRewriteRow {
 		}
 		if redacted := entry.Redacted; redacted != nil {
 			row.tipId, row.redactedMillis, row.first = redacted.EntryId, redacted.TimeMillis, whole
+			row.reasoningDropped = redacted.ReasoningDropped
 			row.original = &protocol.ContentRef{RepoId: logId.Bytes(), ObjectId: redacted.EntryId.Bytes(), Commitment: bytes.Clone(redacted.commitment)}
 		}
 		rows = append(rows, row)

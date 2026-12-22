@@ -23,6 +23,8 @@ type RedactionProgress struct {
 	Done bool `json:"done,omitempty"`
 	// the entries of the person's history the value was replaced in, so far
 	PlaceCount int `json:"place_count"`
+	// the entries a provider's encrypted reasoning went from, since the value may have been in it and nothing can tell
+	ReasoningCount int `json:"reasoning_count,omitempty"`
 	// the devices and enclaves that hold that history now
 	DeviceCount int `json:"device_count"`
 	// those that have not confirmed yet
@@ -30,7 +32,7 @@ type RedactionProgress struct {
 	// entries that hold the value and are of a kind no replacement takes, which keep the redaction open: known to the
 	// device that rewrites alone
 	LeftCount int `json:"left_count,omitempty"`
-	// the versions of the value's decision whose rewrite this device's own scan finished
+	// a whole scan of the history found the value nowhere, past every confirmation there is
 	swept bool
 }
 
@@ -63,6 +65,17 @@ func (self *RedactionProgress) Text() string {
 		return fmt.Sprintf("Redacting: %s cannot be rewritten", noun(self.LeftCount, "place"))
 	}
 	return "Redacting"
+}
+
+// What else the redaction took out of history (§37.9's reasoning row), empty for nothing.
+func (self *RedactionProgress) ReasoningText() string {
+	switch self.ReasoningCount {
+	case 0:
+		return ""
+	case 1:
+		return "A model provider's encrypted reasoning was dropped from 1 place, since it may have held this text."
+	}
+	return fmt.Sprintf("A model provider's encrypted reasoning was dropped from %d places, since it may have held this text.", self.ReasoningCount)
 }
 
 // The holder's name, or the start of its id.

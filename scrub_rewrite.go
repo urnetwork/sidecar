@@ -118,6 +118,9 @@ type scrubRewritten struct {
 	// by value: the entries it was found in, and those among them no replacement takes
 	places map[string]map[Id]bool
 	left   map[string]map[Id]bool
+	// the entries encrypted reasoning went from, those of earlier passes too
+	reasoning       map[Id]bool
+	reasoningCounts map[string]int
 	// a body it needs is not whole here yet: the next pass reads it again
 	unsettled bool
 	// the erasures it made
@@ -143,6 +146,8 @@ type scrubRewritePiece struct {
 type scrubRewriteJob struct {
 	row  *recordRewriteRow
 	body []byte
+	// encrypted reasoning went from the entry, now or before
+	reasoning bool
 }
 
 // One pass over the vault.
@@ -271,7 +276,7 @@ func (self *scrubRewrite) run(ctx context.Context, list *RedactionList, values m
 	pass := &scrubRewritePass{
 		scrubRewrite: self, ctx: ctx, list: list, values: values, enclave: enclave,
 		rows: map[Id]*recordRewriteRow{}, marks: reader.redactedMarks(self.vault, settings.RewriteBodyCount, markers),
-		result: &scrubRewritten{places: map[string]map[Id]bool{}, left: map[string]map[Id]bool{}},
+		result: &scrubRewritten{places: map[string]map[Id]bool{}, left: map[string]map[Id]bool{}, reasoning: map[Id]bool{}, reasoningCounts: map[string]int{}},
 		nodes:  map[Id]*scrubRewriteNode{}, pieces: map[Id]*scrubRewritePiece{}, runs: map[Id]*scrubRewriteRun{},
 		opaque: map[Id]bool{}, targets: map[Id]bool{}, nodeHashes: map[Id][]byte{},
 	}
@@ -282,6 +287,9 @@ func (self *scrubRewrite) run(ctx context.Context, list *RedactionList, values m
 	looks := map[Id]bool{}
 	for _, row := range reader.rewriteRows(self.vault) {
 		pass.rows[row.rootId] = row
+		if row.reasoningDropped {
+			pass.result.reasoning[row.rootId] = true
+		}
 		if row.redactedMillis != 0 && row.runId != (Id{}) {
 			pass.held(row.runId, row.timeMillis, row.redactedMillis)
 		}
@@ -308,6 +316,9 @@ func (self *scrubRewrite) run(ctx context.Context, list *RedactionList, values m
 		// how far it came is in the vault, not here: the next pass looks through it all again
 		self.scanned = nil
 		return pass.result, err
+	}
+	for id := range values {
+		pass.result.reasoningCounts[id] = pass.reasoningCount(id)
 	}
 	pass.result.finished = unread == 0 && !pass.result.unsettled
 	for _, left := range pass.result.left {
@@ -711,7 +722,8 @@ func (self *scrubRewritePass) rewriteKinds(takes func(row *recordRewriteRow) boo
 		jobs := []*scrubRewriteJob{}
 		if err := self.record.reader.visitBodies(self.ctx, self.vault, settings.RewriteBodyCount, wants, func(entryId Id, body []byte) error {
 			row := self.rows[entryId]
-			history := scrubHistory{RedactionList: self.list, parts: parts[entryId], sameAsSha256: hashes[entryId]}
+			dropped := 0
+			history := scrubHistory{RedactionList: self.list, parts: parts[entryId], sameAsSha256: hashes[entryId], dropped: &dropped}
 			clean, err := history.rewrite(row.kind, body)
 			switch {
 			case errors.Is(err, errScrubUnmatched):
@@ -727,7 +739,10 @@ func (self *scrubRewritePass) rewriteKinds(takes func(row *recordRewriteRow) boo
 				self.result.unsettled = true
 				return nil
 			}
-			jobs = append(jobs, &scrubRewriteJob{row: row, body: clean})
+			if 0 < dropped {
+				self.result.reasoning[entryId] = true
+			}
+			jobs = append(jobs, &scrubRewriteJob{row: row, body: clean, reasoning: self.result.reasoning[entryId]})
 			if row.kind == RecordKindSessionEntry {
 				node := &protocol.SessionEntryBody{}
 				if err := proto.Unmarshal(clean, node); err != nil {
@@ -754,6 +769,23 @@ func (self *scrubRewritePass) commit(jobs []*scrubRewriteJob) error {
 		}
 	}
 	return nil
+}
+
+// How many entries encrypted reasoning went from in the runs that held value id.
+func (self *scrubRewritePass) reasoningCount(id string) int {
+	runs := map[Id]bool{}
+	for entryId := range self.result.places[id] {
+		if row := self.rows[entryId]; row != nil && row.runId != (Id{}) {
+			runs[row.runId] = true
+		}
+	}
+	count := 0
+	for entryId := range self.result.reasoning {
+		if row := self.rows[entryId]; self.result.places[id][entryId] || row != nil && runs[row.runId] {
+			count += 1
+		}
+	}
+	return count
 }
 
 // The source of what this pass writes: the person's where a value it takes out is theirs to decide, else a rule's.
@@ -789,6 +821,7 @@ func (self *scrubRewritePass) replace(jobs []*scrubRewriteJob, alone []Id) error
 			Kind: RecordKindRedacted, Source: source, NoSession: true, LogId: &self.vault,
 			Body: &protocol.RedactedBody{
 				Original: job.row.original, OriginalKind: uint32(job.row.kind), Body: job.body, ErasureId: erasureId.Bytes(), First: job.row.first,
+				ReasoningDropped: job.reasoning,
 			},
 		})
 		if err != nil {

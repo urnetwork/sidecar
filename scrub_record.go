@@ -284,21 +284,25 @@ func (self *scrubRecordCheck) validReplacement(row *protocol.RedactedBody, heade
 	}
 	kind := self.previous.Kind()
 	original := self.previous.Body
+	droppedBefore := false
 	if kind == RecordKindRedacted {
 		previous := &protocol.RedactedBody{}
 		if proto.Unmarshal(self.previous.CommittedBody(), previous) != nil || bytes.Equal(previous.ErasureId, row.ErasureId) ||
 			!proto.Equal(row.First, recordRedactedFirst(previous)) {
 			return false
 		}
-		kind, original = RecordKind(previous.OriginalKind), previous.Body
+		kind, original, droppedBefore = RecordKind(previous.OriginalKind), previous.Body, previous.ReasoningDropped
 	} else if row.First != nil {
 		return false
 	}
 	if uint32(kind) != row.OriginalKind {
 		return false
 	}
-	body, err := self.history.rewrite(kind, original)
-	return err == nil && bytes.Equal(body, row.Body)
+	dropped := 0
+	history := self.history
+	history.dropped = &dropped
+	body, err := history.rewrite(kind, original)
+	return err == nil && bytes.Equal(body, row.Body) && row.ReasoningDropped == (droppedBefore || 0 < dropped)
 }
 
 // Nothing in a body matches, so nothing replaces it.

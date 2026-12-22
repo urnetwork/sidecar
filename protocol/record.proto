@@ -1141,6 +1141,7 @@ message RedactedBody {                      // redacted: replacement for one sig
   bytes body = 3;                           // rewritten body of original_kind
   bytes erasure_id = 4;                     // the following reason-5 erasure
   ContentRef first = 5;                     // the first entry, where original is itself a replacement
+  bool reasoning_dropped = 6;               // a provider's encrypted reasoning went from the body as well
 }
 message RedactionConfirmBody {              // redaction_confirm: one holder's word on a redaction, or its rewriter's
   repeated bytes decision_ids = 1;          // <= 256 redaction entries this holder applies to all it writes after this
@@ -1152,4 +1153,5 @@ message RedactionSweep {                    // one decision's rewrite of the who
   repeated bytes confirm_ids = 2;           // <= 256 holders' confirmations of it that the sweep read past
   repeated bytes erasure_ids = 3;           // <= 256 the erasures it made
   uint32 place_count = 4;                   // the entries it rewrote
+  uint32 reasoning_count = 5;               // the entries of their runs that encrypted reasoning went from
 }
