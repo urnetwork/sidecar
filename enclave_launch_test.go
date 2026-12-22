@@ -508,3 +508,34 @@ func TestEnclaveLaunchNoPolicyProof(t *testing.T) {
 		t.Fatal("stale grant reached spend")
 	}
 }
+
+// A policy an Owner saved replaces the rules a network starts with, so nobody creates an enclave until it names
+// compute:enclave, and the refusal says that it is the policy's.
+func TestEnclaveLaunchSavedPolicy(t *testing.T) {
+	for policy, allowed := range map[string]bool{
+		`{"grants": [{"src": ["autogroup:member"], "dst": ["mail:*"], "allow": ["listen"]}]}`:          false,
+		`{"grants": [{"src": ["autogroup:member"], "dst": ["compute:enclave"], "allow": ["create"]}]}`: true,
+	} {
+		net := newTestEnclaveLaunch(t, true).net
+		head, err := testConfigHead(t, net.testConfigNet).WithFile(ConfigHeadPolicyPath, []byte(policy))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sign := func(purpose string, kind bridge.SignedType, body []byte) (*bridge.Signed, error) {
+			return &bridge.Signed{Body: body, SignerId: net.owner.sidecarId.Bytes(), Signature: net.owner.signingKey().Sign(purpose, kind, body), Type: uint32(kind)}, nil
+		}
+		if head, err = configHeadWithAuthFeatures(head, sign, AuthFeatureEnclaves|AuthFeatureComputePolicy); err != nil {
+			t.Fatal(err)
+		}
+		settings, _, err := head.ServiceSettings()
+		if err != nil {
+			t.Fatal(err)
+		}
+		net.source.settings[[sha256.Size]byte(testConfigHeadSha256(net.log.State().Base().GetConfigVersion()+1))] = settings
+		net.writerFold(net.owner, head, net.n)
+		rule, err := net.log.State().CathedralLaunchRule(net.owner.sidecarId, "cpu-1", false, time.UnixMilli(net.timeMs))
+		if allowed && (err != nil || rule == (Id{})) || !allowed && !errors.Is(err, ErrSidecarActionPolicy) {
+			t.Errorf("under %s: rule %v, %v", policy, rule, err)
+		}
+	}
+}
