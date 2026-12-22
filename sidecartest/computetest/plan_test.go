@@ -281,6 +281,60 @@ func TestFakePlanIssuerReuseEndsLogin(t *testing.T) {
 	}
 }
 
+// A stop holds a plan's renewal once it is applied: released, the answer arrives; dropped, it is lost and the token spent.
+func TestFakePlanIssuerStopHoldsRenewal(t *testing.T) {
+	issuer, _, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
+	clientId := testFakePlanRegister(t, issuer, client, fakePlanTestPerson, "first-host", http.StatusCreated)
+	token := testFakePlanBrowserTokens(t, issuer, client, clientId).Refresh
+	for _, dropped := range []bool{false, true} {
+		stop := issuer.Oauth().StopAfterApplying(&FakeOauthStopMatch{GrantType: FakeOauthGrantRefreshToken})
+		type answer struct {
+			status int
+			err    error
+		}
+		answered := make(chan answer, 1)
+		go func() {
+			response, err := client.PostForm(issuer.TokenEndpoint(), url.Values{
+				"grant_type": {FakeOauthGrantRefreshToken}, "client_id": {clientId}, "refresh_token": {token},
+			})
+			if err != nil {
+				answered <- answer{err: err}
+				return
+			}
+			response.Body.Close()
+			answered <- answer{status: response.StatusCode}
+		}()
+		select {
+		case <-stop.Reached():
+		case early := <-answered:
+			t.Fatalf("the renewal went past the stop: %+v", early)
+		case <-t.Context().Done():
+			t.Fatal(t.Context().Err())
+		}
+		if held := stop.Presentation(); held == nil || held.Token != token || !held.Accepted {
+			t.Fatalf("the stop held %+v", held)
+		}
+		grant, _ := issuer.Oauth().Grant(token)
+		if grant == nil || grant.Ended || grant.RefreshToken == token {
+			t.Fatalf("the renewal was not applied before the stop: %+v", grant)
+		}
+		if dropped {
+			stop.Drop()
+		} else {
+			stop.Release()
+		}
+		if end := <-answered; (end.err != nil) != dropped || !dropped && end.status != http.StatusOK {
+			t.Fatalf("dropped %t: the renewal answered %+v", dropped, end)
+		}
+		if !dropped {
+			token = grant.RefreshToken
+		}
+	}
+	if reused := testFakePlanRefresh(t, issuer, client, clientId, token, http.StatusBadRequest); reused.Error != FakePlanRefreshTokenReused {
+		t.Fatalf("a token whose answer was lost was answered %q", reused.Error)
+	}
+}
+
 func TestFakePlanIssuerRevocationAndExpiry(t *testing.T) {
 	settings := DefaultFakePlanIssuerSettings()
 	issuer, clock, client := newTestFakePlanIssuer(t, FakePlanChatGpt, settings, nil)
