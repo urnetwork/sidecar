@@ -9,7 +9,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"errors"
 	"strings"
 	"unicode/utf8"
 )
@@ -104,15 +103,15 @@ func (self *AttachedHarnessHost) claimSession(ctx context.Context, vault *attach
 		}
 		return self.eligible(ctx, current, relay)
 	}
-	// The policy refusal follows the authenticated grant and process
-	// checks. It permits closing an exact waiting thread, never a write
-	// to the lease or receipt of a new task.
+	// A policy refusal follows the authenticated grant and process checks.
+	// The lease only names the device that speaks for this open session, so
+	// it outlives a policy that refuses the session new tasks: that device
+	// must answer what waits, and take tasks again once the policy allows it.
+	// Each task still needs the full gate (holdsSession).
 	bound.attached = func(ctx context.Context) bool {
 		err := currentGate(ctx)
-		refusal, blocked := errors.AsType[*AttachedModelRefusal](err)
-		return err == nil || blocked && refusal.binary == claim.harness
+		return err == nil || attachedPolicyRefusal(claim.harness, err)
 	}
-	bound.attachedAdmit = func(ctx context.Context) bool { return currentGate(ctx) == nil }
 	lease, err := self.claims.acquireIn(ctx, id, &bound)
 	if err != nil {
 		return nil, err
