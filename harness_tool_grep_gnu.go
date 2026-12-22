@@ -183,8 +183,10 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 		output.refNotices(*plan)
 	}
 	result := harnessGnuGrepResult(output, printer.exitCode(output.failed), args.Quiet)
-	if access != nil && access.Secret != nil && access.Secret([]byte(result.Text)) {
-		return nil, errHarnessDesignSecret
+	if access != nil {
+		if err := self.withheld(ctx, access, result.Text, nil); err != nil {
+			return nil, err
+		}
 	}
 	return result, nil
 }

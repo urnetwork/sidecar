@@ -14,14 +14,7 @@ import (
 )
 
 // The private values the provider and the owner pass each other, by name for a world outside this package.
-type (
-	ProgramImportBindingForTest    = programImportBinding
-	ProgramImportProtectionForTest = programImportProtection
-	ProgramImportBranchForTest     = programImportBranch
-	ProgramPullProposalForTest     = programPullProposal
-	ProgramPullViewForTest         = programPullView
-	ProgramPullPermitForTest       = programPullPermit
-)
+type ProgramImportBindingForTest = programImportBinding
 
 // The provider's room image: its payload root, which RoomImage must answer too, and the skills it ships.
 type ProgramImportImageForTest struct {
@@ -92,16 +85,9 @@ type ProgramImportPaymentsForTest struct {
 	WakeByRun func(tools *EnclaveTools) func(ctx context.Context) error
 }
 
-// One repository as the provider's git endpoint proves it.
-type ProgramImportRepositoryForTest interface {
-	Protection(ctx context.Context, ref string) (*ProgramImportProtectionForTest, error)
-	// Answers the run's branch, the connection its pull request would use, zero for none, and the model names whose
-	// attribution lines are stripped.
-	Branch(ctx context.Context, run ProgramImportExecution, ref string, tip EvsGitOid) (*ProgramImportBranchForTest, Id, []string, error)
-	Stage(ctx context.Context, oldTip EvsGitOid, proposal ProgramPullProposalForTest, commits [][]byte) error
-	Read(ctx context.Context, proposal ProgramPullProposalForTest) (*ProgramPullViewForTest, error)
-	Push(ctx context.Context, proposal ProgramPullProposalForTest, permit ProgramPullPermitForTest) error
-}
+// The person's device answers for an import's repository, so no room does. The name stands for the test rooms that still
+// refuse one.
+type ProgramImportRepositoryForTest interface{}
 
 // A world's rooms, each method the provider's of the same meaning.
 type ProgramImportRoomsForTest interface {
@@ -115,7 +101,6 @@ type ProgramImportRoomsForTest interface {
 	BindImportPayments(ctx context.Context, binding ProgramImportBindingForTest, payments ProgramImportPaymentsForTest) error
 	// Gives the room the settings its guest's Sidecar runs the import under (SetProgramImportGuestForTest).
 	BindImportRuntime(ctx context.Context, binding ProgramImportBindingForTest, settings *ProgramSettings) error
-	ImportRepository(ctx context.Context, binding ProgramImportBindingForTest, repoId Id) (ProgramImportRepositoryForTest, error)
 }
 
 // Answers source with rooms as its import provider. Install the answer in source's place.
@@ -332,15 +317,6 @@ func (self *programImportRoomsSource) bindImportRuntime(ctx context.Context, bin
 	return self.rooms.BindImportRuntime(ctx, binding, settings)
 }
 
-// See programImportRuntimeProvider.
-func (self *programImportRoomsSource) importRepository(ctx context.Context, binding programImportBinding, repoId Id) (programImportRepository, error) {
-	repository, err := self.rooms.ImportRepository(ctx, binding, repoId)
-	if err != nil || repository == nil {
-		return nil, err
-	}
-	return &programImportRoomsRepository{repository: repository}, nil
-}
-
 // See programImportLease.
 type programImportRoomsLease struct {
 	lease ProgramImportLeaseForTest
@@ -354,34 +330,4 @@ func (self *programImportRoomsLease) setupGuest(ctx context.Context, target Encl
 // See programImportLease.
 func (self *programImportRoomsLease) rollback(ctx context.Context) error {
 	return self.lease.Rollback(ctx)
-}
-
-// See programImportRepository.
-type programImportRoomsRepository struct {
-	repository ProgramImportRepositoryForTest
-}
-
-// See programImportRepository.
-func (self *programImportRoomsRepository) protection(ctx context.Context, ref string) (*programImportProtection, error) {
-	return self.repository.Protection(ctx, ref)
-}
-
-// See programImportRepository.
-func (self *programImportRoomsRepository) branch(ctx context.Context, run ProgramImportExecution, ref string, tip EvsGitOid) (*programImportBranch, Id, []string, error) {
-	return self.repository.Branch(ctx, run, ref, tip)
-}
-
-// See programImportRepository.
-func (self *programImportRoomsRepository) stage(ctx context.Context, oldTip EvsGitOid, proposal programPullProposal, commits [][]byte) error {
-	return self.repository.Stage(ctx, oldTip, proposal, commits)
-}
-
-// See programImportRepository.
-func (self *programImportRoomsRepository) read(ctx context.Context, proposal programPullProposal) (*programPullView, error) {
-	return self.repository.Read(ctx, proposal)
-}
-
-// See programImportRepository.
-func (self *programImportRoomsRepository) push(ctx context.Context, proposal programPullProposal, permit programPullPermit) error {
-	return self.repository.Push(ctx, proposal, permit)
 }

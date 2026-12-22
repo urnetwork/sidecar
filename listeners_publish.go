@@ -600,7 +600,10 @@ func (self *listenersPublisher) applyHook(now time.Time) {
 				defer self.stateLock.Unlock()
 				self.failedHookCount += 1
 			}()
-			self.args.log.Warningf("[listeners] the hook did not take the listed set; it is tried again")
+			if self.hookRetryAt.IsZero() {
+				// once until it takes one: a phone with no VPN component refuses each retry for as long as its app runs
+				self.args.log.Warningf("[listeners] the hook did not take the listed set; it is tried again")
+			}
 			self.hookRetryAt = now.Add(self.args.settings.HookRetryInterval)
 			return
 		}

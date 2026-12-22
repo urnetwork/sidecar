@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -46,6 +47,9 @@ type PrivacyCaptureSettings struct {
 	FrameHeldByteCount int64
 	// The longest text a client registers of itself at api, which the exchange then tells the network's other clients. 4096.
 	PeerTextMaxByteCount int
+	// About how long a chunk is where response bodies are held by their chunks (HoldChunks): one is at least a quarter of
+	// it, unless its body ends, and at most eight times. 1 KiB.
+	ChunkByteCount int
 }
 
 // A new instance on every call.
@@ -55,6 +59,7 @@ func DefaultPrivacyCaptureSettings() *PrivacyCaptureSettings {
 		SecretMinByteCount:   16,
 		FrameHeldByteCount:   256 * 1024 * 1024,
 		PeerTextMaxByteCount: 4096,
+		ChunkByteCount:       1024,
 	}
 }
 
@@ -134,6 +139,16 @@ type PrivacyItem struct {
 	Body []byte
 	// When set, read in place of Body: a large object streams through the scan.
 	Open func() (io.ReadCloser, error)
+	// When set, the body in place of Body (HoldChunks).
+	chunked *privacyChunkedBody
+}
+
+// The body of an item that is not a stream.
+func (self *PrivacyItem) heldBody() []byte {
+	if self.chunked != nil {
+		return self.chunked.bytes()
+	}
+	return self.Body
 }
 
 // What a needle is.
@@ -198,6 +213,8 @@ type privacyCredentialRule struct {
 	kindPrefix   string
 	class        PrivacyClass
 	sourcePrefix string
+	// what an item must also say, as a request's head its route, nil for every item
+	says *regexp.Regexp
 }
 
 type PrivacyCapture struct {
@@ -231,6 +248,8 @@ type PrivacyCapture struct {
 	withoutForms []string
 	// The forwarding scenario verifies an intended six-digit confirmation code as an application value.
 	mailForwardCode bool
+	// set where response bodies are held by their chunks (HoldChunks)
+	chunks *privacyChunks
 }
 
 // A capture on the default settings.
@@ -342,12 +361,18 @@ func (self *PrivacyCapture) Declare(rowId string, kind string, class PrivacyClas
 // caller's bearer in the traffic of the server that checks it, a token in the answer that mints it. The same secret in
 // a log, a store, a push or another server's traffic is still a finding.
 func (self *PrivacyCapture) ExpectCredential(kindPrefix string, class PrivacyClass, sourcePrefix string) error {
+	return self.ExpectCredentialAt(kindPrefix, class, sourcePrefix, nil)
+}
+
+// As ExpectCredential, in the items that say what says matches alone: a request's head begins with its method and its
+// route, so a server that takes a credential on some routes takes it on no other.
+func (self *PrivacyCapture) ExpectCredentialAt(kindPrefix string, class PrivacyClass, sourcePrefix string, says *regexp.Regexp) error {
 	if kindPrefix == "" || sourcePrefix == "" || !class.Valid() {
 		return fmt.Errorf("a credential rule names a secret's kind, a capture class and a server: %q, %q, %q", kindPrefix, class, sourcePrefix)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.credentialRules = append(self.credentialRules, &privacyCredentialRule{kindPrefix: kindPrefix, class: class, sourcePrefix: sourcePrefix})
+	self.credentialRules = append(self.credentialRules, &privacyCredentialRule{kindPrefix: kindPrefix, class: class, sourcePrefix: sourcePrefix, says: says})
 	return nil
 }
 
@@ -397,7 +422,7 @@ func (self *PrivacyCapture) Bodies(class PrivacyClass, name string) [][]byte {
 	bodies := [][]byte{}
 	for _, item := range slices.Concat(self.items, self.frames) {
 		if item.Class == class && item.Name == name && item.Open == nil {
-			bodies = append(bodies, item.Body)
+			bodies = append(bodies, item.heldBody())
 		}
 	}
 	return bodies
@@ -525,12 +550,13 @@ func (self *PrivacyCapture) matchItems(items []*PrivacyItem) (findings []*Privac
 		credentialRules = slices.Clone(self.credentialRules)
 	}()
 	classItemCounts = map[PrivacyClass]int{}
-	declared := func(finding *PrivacyFinding) bool {
+	declared := func(item *PrivacyItem, finding *PrivacyFinding) bool {
 		return slices.ContainsFunc(declarations, func(declaration *privacyDeclaration) bool {
 			return declaration.kind == finding.Needle && declaration.class == finding.Class
 		}) || slices.ContainsFunc(credentialRules, func(rule *privacyCredentialRule) bool {
 			return finding.NeedleKind == privacyNeedleSecret && finding.Class == rule.class &&
-				strings.HasPrefix(finding.Needle, rule.kindPrefix) && strings.HasPrefix(finding.Source, rule.sourcePrefix)
+				strings.HasPrefix(finding.Needle, rule.kindPrefix) && strings.HasPrefix(finding.Source, rule.sourcePrefix) &&
+				(rule.says == nil || rule.says.Match(item.Body))
 		})
 	}
 	for _, item := range items {
@@ -539,7 +565,7 @@ func (self *PrivacyCapture) matchItems(items []*PrivacyItem) (findings []*Privac
 			continue
 		}
 		for _, finding := range matcher.scanItem(item) {
-			if !declared(finding) {
+			if !declared(item, finding) {
 				findings = append(findings, finding)
 			}
 		}
