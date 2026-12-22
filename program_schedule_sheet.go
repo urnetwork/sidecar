@@ -540,7 +540,7 @@ func (self *ProgramSchedules) List(ctx context.Context) ([]*ProgramListSchedule,
 			}
 			times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), time.UnixMilli(body.GetLastTimeMillis()), now)
 			row.NextRun = times.next
-			if !times.due.IsZero() && !now.After(times.due.Add(time.Duration(body.GetCatchUpMinutes())*time.Minute)) {
+			if !times.due.IsZero() && !now.After(times.due.Add(max(time.Duration(body.GetCatchUpMinutes())*time.Minute, self.standing.program.ScheduleStartGrace))) {
 				row.NextRun = times.due
 			}
 			// The runner refuses this start until the person approves the program as it is now.
