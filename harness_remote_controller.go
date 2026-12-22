@@ -258,7 +258,7 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, live bool) (*RemoteHarnessList, error) {
 	selected := ""
 	if enclave != "" {
-		selected = "enclave:" + enclave
+		selected = self.namedRemoteHarness(ctx, "enclave:"+enclave)
 	}
 	return self.remoteHarnessSnapshot(ctx, selected, live)
 }

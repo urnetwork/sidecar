@@ -97,6 +97,8 @@ var (
 	ErrRecordDraftUnspoolable = errors.New("record draft too large to spool")
 	// A program version could not reach its direct journal and has no predecessor entry id to return.
 	ErrProgramJournalUnavailable = errors.New("program versions require a direct journal")
+	// Another entry took the head this one was to follow, so nothing was signed: a fresh read names the new head.
+	errRecordHeadChanged = fmt.Errorf("%w: the writer's head changed before signing", ErrProgramJournalUnavailable)
 	// An open thread's version could not reach the person's own vault stream now (DESIGN-COMPUTE §36.5): nothing was
 	// written, and the thread is not filed.
 	ErrThreadVaultUnavailable = errors.New("open threads require the person's own vault stream")
@@ -1272,7 +1274,7 @@ func (self *recordWriter) sealOne(env *RecordSealEnv, draft *recordSpoolDraft, r
 			return nil, errors.Join(ErrProgramJournalUnavailable, err)
 		}
 		if head != *draft.expectedHead {
-			return nil, fmt.Errorf("%w: the writer's head changed before signing", ErrProgramJournalUnavailable)
+			return nil, errRecordHeadChanged
 		}
 	}
 	args, err := self.sealArgs(draft, route, kind, body, content, captureId)

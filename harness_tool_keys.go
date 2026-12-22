@@ -31,6 +31,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -458,6 +459,18 @@ func (self *harnessKeyClaim) acquireUntil(ctx context.Context, agent *harnessAge
 		return ErrHarnessWaitDeadline
 	}
 	return nil
+}
+
+// What a running call and whoever shows its end each call once: claim goes at the later of the two, so the run shows no
+// call behind this one to end before it. A call that became a job is shown to end first, and holds its keys on.
+func (self *harnessKeyQueue) releaseShown(claim *harnessKeyClaim) func() {
+	left := atomic.Int32{}
+	left.Store(2)
+	return func() {
+		if left.Add(-1) == 0 {
+			self.release(claim)
+		}
+	}
 }
 
 // Wake all dependent calls only after the effect and its result have settled.

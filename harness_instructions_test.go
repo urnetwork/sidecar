@@ -11,6 +11,7 @@ import (
 	"crypto/hpke"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -398,6 +399,32 @@ func TestHarnessStandingInstructionsReadAuthorityChanges(t *testing.T) {
 	read, err := world.core.HarnessInstructions(t.Context())
 	if read != nil || !errors.Is(err, ErrHarnessConfigUnavailable) || !changed.Load() {
 		t.Fatalf("the lost authority still published %+v, %v (changed %v)", read, err, changed.Load())
+	}
+}
+
+// A statement any of the network's devices posts moves its config on, which can
+// land inside a read. The read starts over under the new config, so the person's
+// new run opens; a config that moves under every try ends the read.
+func TestHarnessStandingInstructionsReadConfigMovesOn(t *testing.T) {
+	for _, always := range []bool{false, true} {
+		world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"Dana's standing text"}`)
+		admitted := 0
+		world.vault.beforeRead = func(*protocol.EvsReadRequest) {
+			if admitted == 0 || always {
+				admitted += 1
+				world.config.admitMemberDevice(fmt.Sprintf("device %d admitted during the read", admitted))
+			}
+		}
+		read, err := world.core.HarnessInstructions(t.Context())
+		if always {
+			if read != nil || !errors.Is(err, ErrHarnessConfigUnavailable) || admitted < world.core.settings.ModelsKey.ConfigReadAttemptCount {
+				t.Fatalf("a config that never rests: %+v, %v after %d statements", read, err, admitted)
+			}
+			continue
+		}
+		if err != nil || read.Text != "Dana's standing text" || admitted != 1 {
+			t.Fatalf("one statement during the read: %+v, %v after %d statements", read, err, admitted)
+		}
 	}
 }
 

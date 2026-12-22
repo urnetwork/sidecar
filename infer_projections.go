@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"sync/atomic"
 	"time"
 )
 
@@ -17,6 +18,18 @@ import (
 //
 //go:embed projections.json
 var inferProjectionsJson []byte
+
+// A test's projections in place of the embedded ones, which its manifest pins as a release does
+// (UseInferReleaseProjectionsForTest). Always nil in a shipped build.
+var inferReleaseProjectionsForTest atomic.Pointer[[]byte]
+
+// This build's projections, which the manifest's pin must match before anything reads them.
+func inferReleaseProjections() []byte {
+	if fixture := inferReleaseProjectionsForTest.Load(); fixture != nil {
+		return *fixture
+	}
+	return inferProjectionsJson
+}
 
 // Apply the same shape, duplicate, integer and size rules as policy.
 func parseProjections(document []byte, settings *AttestSettings) (*PickerRelease, error) {
@@ -108,5 +121,5 @@ func (self *ComputePolicyStore) PickerTable() (*PickerTable, error) {
 	if policy := self.Newest(); policy != nil {
 		measurements = policy.Tags
 	}
-	return manifest.pickerTable(inferProjectionsJson, measurements)
+	return manifest.pickerTable(inferReleaseProjections(), measurements)
 }

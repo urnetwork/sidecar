@@ -14,6 +14,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -176,7 +178,8 @@ func TestEnclaveAgentStartsWithoutARepo(t *testing.T) {
 			world.createRefusals[sidecarId] = refusal
 		}
 	}
-	refuse(ErrConfigAuthority, enclave, world.phone)
+	refused := &SidecarApiError{Route: "POST /network/config/delta", Status: http.StatusForbidden, Code: "config_refused"}
+	refuse(fmt.Errorf("%w: %w", ErrSidecarActRefused, refused), enclave, world.phone)
 	started, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"})
 	if err != nil || started.Card.AgentRepo != (Id{}) || started.InboxRepoId != (Id{}) {
 		t.Fatalf("an enclave's agent whose repo the log refuses: %+v, %v", started, err)
@@ -184,10 +187,10 @@ func TestEnclaveAgentStartsWithoutARepo(t *testing.T) {
 	if view, err := laptop.Card(world.ctx, "builder"); err != nil || view.Card.SidecarId != enclave {
 		t.Fatalf("its card on the laptop: %+v, %v", view, err)
 	}
-	if _, err := world.client(world.phone).Register(world.ctx, &AgentRegisterArgs{Name: "pocket", Harness: "ur 1.0"}); !errors.Is(err, ErrConfigRefused) {
+	if _, err := world.client(world.phone).Register(world.ctx, &AgentRegisterArgs{Name: "pocket", Harness: "ur 1.0"}); !errors.Is(err, ErrSidecarActRefused) {
 		t.Fatalf("a person's device whose create the log refuses: %v", err)
 	}
-	lost := errors.New("synthetic: no answer")
+	lost := &SidecarApiError{Route: refused.Route, Status: http.StatusServiceUnavailable, Code: "unavailable"}
 	refuse(lost, enclave)
 	if _, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"}); !errors.Is(err, lost) {
 		t.Fatalf("a create that failed without a refusal: %v", err)
