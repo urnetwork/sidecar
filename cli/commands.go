@@ -308,7 +308,9 @@ func newUrCli() *urCli {
 	}
 	if urContainerSocketPath != "" {
 		cli.container = true
-		cli.socketPath = func(string) (string, error) { return urContainerSocketPath, nil }
+		cli.socketPath = func(string) (string, error) {
+			return urEnclaveImageSocketPath(urEnclaveControlPath, urContainerSocketPath), nil
+		}
 		cli.spawnDaemon = func([]string) error { return sidecar.ErrEnclaveContainerCaller }
 	}
 	cli.openSocketSession = cli.socketSession

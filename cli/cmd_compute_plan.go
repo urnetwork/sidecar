@@ -138,12 +138,8 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		return err
 	}
 	if word != "" {
-		if plans.Period != nil && plans.Period.Market != "stripe" {
-			store := "the App Store"
-			if plans.Period.Market == "google_play" {
-				store = "Google Play"
-			}
-			cli.printf("Change your subscription in %s.\n", store)
+		if line := plans.Period.StoreChangeLine(); line != "" {
+			cli.printf("%s.\n", line)
 			return nil
 		}
 		if !plans.MayBuy {
