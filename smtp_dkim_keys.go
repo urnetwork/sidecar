@@ -55,6 +55,8 @@ const (
 	smtpDkimSelectorRandomByteCount = 16
 	// So a selector is this many characters: one DNS label of a fixed length.
 	SmtpDkimSelectorLength = 26
+	// What a custom domain that delegates ur._domainkey.<domain> signs a selector under, <sel>.ur, two DNS labels (§15.9.1).
+	smtpDkimDelegatedSuffix = ".ur"
 	// The keychain.ur namespace holding every selector's records.
 	SmtpDkimSecretsNamespace = "smtp-dkim"
 	// The selector record's format version.
@@ -253,8 +255,8 @@ func NewSmtpDkimKeys(secrets SidecarSecrets, publisher SmtpDkimPublisher, settin
 	}
 }
 
-// One selector a send pinned at its preamble: what the preamble declares as dkim_selector and what
-// signs the message, whatever rotation happens in between. Its key stays in the keychain until
+// One selector a send pinned at its preamble: what signs the message, under the name the preamble
+// declares as dkim_selector (DkimSelector), whatever rotation happens in between. Its key stays in the keychain until
 // Release, so a send releases it when it ends. Safe for concurrent use.
 type SmtpDkimSelector struct {
 	// SmtpDkimSelectorLength characters.

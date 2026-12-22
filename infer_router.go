@@ -922,6 +922,15 @@ type sidecarInfer struct {
 	shares *inferCacheShareBook
 }
 
+// The clock the device's model calls read, from a machine's evidence and first token to a cache's lifetime: the device's,
+// always, outside a test.
+func (self *Sidecar) inferClock() Clock {
+	if infer := self.settings.Infer; infer != nil && infer.clock != nil {
+		return infer.clock
+	}
+	return self.clock
+}
+
 // The router over sidecar's settings and log, with every registered remote path and the remote catalog built for it.
 // Reads nothing of the network: each path and the checks read what they need at use.
 func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
@@ -935,7 +944,7 @@ func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
 	args := &inferRouterArgs{
 		Settings:      settings,
 		Log:           sidecar.log,
-		Clock:         sidecar.clock,
+		Clock:         sidecar.inferClock(),
 		RemotePaths:   newInferRemotePaths(sidecar, settings, inferRemotePathRegistrations),
 		Checker:       newInferSidecarChecker(sidecar, settings),
 		Usage:         shares.count,

@@ -396,7 +396,7 @@ func (self *computeSearchLimits) rateRebuild(ctx context.Context, networkId side
 
 // Rebuilds networkId's rate key from the day's search rows where it is absent. A search asks this before its own hold:
 // one that counted rows after it would count the searches held beside it, each of which counts itself at the script,
-// and the day would end short of its limit.
+// and the day would end short of its limit. errComputeSearchLedgerUnread where the rows do not answer.
 func (self *computeSearchLimits) rebuild(ctx context.Context, networkId sidecar.Id, clock *computeSearchClock) error {
 	stands, err := self.rateRebuild(ctx, networkId, clock, nil)
 	if err != nil || stands {
@@ -404,11 +404,11 @@ func (self *computeSearchLimits) rebuild(ctx context.Context, networkId sidecar.
 	}
 	ledger := self.ledger()
 	if ledger == nil {
-		return errComputeSearchNoLedger
+		return fmt.Errorf("%w: %w", errComputeSearchLedgerUnread, errComputeSearchNoLedger)
 	}
 	count, err := ledger.SearchCount(ctx, networkId, clock.dayStartUtc)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: %w", errComputeSearchLedgerUnread, err)
 	}
 	_, err = self.rateRebuild(ctx, networkId, clock, &count)
 	return err
@@ -578,3 +578,6 @@ func (self *computeSearchLimits) searchCap(ctx context.Context, networkId sideca
 
 // No ledger to ask: an engine built with none, which answers capacity.
 var errComputeSearchNoLedger = errors.New("compute search: no ledger")
+
+// The ledger did not give the day's rows, which answers capacity by the ledger's reason rather than the limits' own.
+var errComputeSearchLedgerUnread = errors.New("compute search: the ledger did not count the day")

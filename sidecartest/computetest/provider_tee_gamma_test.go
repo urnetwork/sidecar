@@ -106,6 +106,14 @@ func TestFakeTeeProviderGammaPaysForSignedCalls(t *testing.T) {
 		}
 		return listed
 	}
+	charged := make(chan int64, 8)
+	provider.OnCharged(func(hotkey string, chargeMicro int64) {
+		if hotkey == payer.Hotkey() {
+			charged <- chargeMicro
+		} else {
+			charged <- -1
+		}
+	})
 	// 1050 tokens in at $0.40 and 105 out at $1.60 a million: 588 micro-USD
 	usage := &FakeInferenceUsage{InputTokens: 1050, OutputTokens: 105}
 	turn := &FakeTeeTurn{Text: "an answer", Usage: usage}
@@ -131,6 +139,10 @@ func TestFakeTeeProviderGammaPaysForSignedCalls(t *testing.T) {
 	calls := service.Calls()
 	if len(calls) != 3 || calls[0].Hotkey != payer.Hotkey() || calls[1].Hotkey != payer.Hotkey() || calls[2].Hotkey != "" || service.Remaining() != 0 {
 		t.Fatalf("%d calls, %d turns left", len(calls), service.Remaining())
+	}
+	// what a gamma service mirrored to the provider bills: the hotkey's two calls alone
+	if len(charged) != 2 || <-charged != 588 || <-charged != 588 {
+		t.Fatalf("%d charges told", len(charged))
 	}
 
 	service.SetGammaFailing(true)

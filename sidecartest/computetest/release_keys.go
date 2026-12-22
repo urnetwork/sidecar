@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"slices"
 	"strings"
 	"sync"
 
@@ -244,6 +245,10 @@ type FakeKeyStatementArgs struct {
 func NewFakeKeyStatement(args *FakeKeyStatementArgs) ([]byte, error) {
 	if args == nil || args.Pair == nil || args.Previous == nil {
 		return nil, fmt.Errorf("%w: a key statement names a pair and the one before it", ErrFakeReleaseArgs)
+	}
+	// a statement made whole would pass for a broken one
+	if args.Broken != "" && !slices.Contains(FakeKeyStatementSignatures(), args.Broken) {
+		return nil, fmt.Errorf("%w: a key statement has no signature %q", ErrFakeReleaseArgs, args.Broken)
 	}
 	number := args.Number
 	if number == 0 {

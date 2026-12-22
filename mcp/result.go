@@ -238,8 +238,7 @@ var (
 	errMcpServiceModel = NewMcpError(McpCodeRefused, "service_model: this result carries a connected service's limited_use "+
 		"mark, which reaches only a harness whose model calls pass the ur gateway, where each is checked against it: run ur "+
 		"status in your own terminal for the command that sets this harness to the gateway", false)
-	errMcpMarkFailed = NewMcpError(McpCodeFailed, "the run's limited_use mark could not be written, so nothing that carries "+
-		"it is returned", true)
+	errMcpMarkFailed         = NewMcpError(McpCodeFailed, "the run's mark could not be written, so nothing that carries it is returned", true)
 	errMcpUnmarkedLimitedUse = NewMcpError(McpCodeFailed, "the tool returned data carrying the limited_use mark without "+
 		"marking its run", false)
 )

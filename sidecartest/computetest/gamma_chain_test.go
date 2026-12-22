@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"testing"
 	"time"
@@ -43,12 +44,21 @@ type testGammaWorld struct {
 
 func newTestGammaWorld(t *testing.T) *testGammaWorld {
 	t.Helper()
+	return newTestGammaWorldOf(t, nil)
+}
+
+// The world with apiKeyHotkey as engy's API key, a synthetic account where it is nil.
+func newTestGammaWorldOf(t *testing.T, apiKeyHotkey *computeservice.GammaAccountId) *testGammaWorld {
+	t.Helper()
 	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
 	chain, err := NewFakeGammaChain(nil, clock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	coldkey, service, hotkey := chain.SyntheticAccount("mint coldkey"), chain.SyntheticAccount("engy service"), chain.SyntheticAccount("engy api key")
+	if apiKeyHotkey != nil {
+		hotkey = *apiKeyHotkey
+	}
 	config, err := computeservice.ParseGammaTreasuryConfig([]byte(fmt.Sprintf(
 		"mint_coldkey: %s\nproviders:\n  engy:\n    method: gamma\n    netuid: 53\n    service_hotkey: %s\n    api_key_hotkey: %s\n    floor_usd: 200\n",
 		coldkey.Ss58(), service.Ss58(), hotkey.Ss58())), nil)
@@ -387,6 +397,68 @@ func TestFakeGammaServiceCreditsAndBills(t *testing.T) {
 	_, err = world.service.BilledUsage(ctx, day)
 	connect.AssertEqual(t, errors.Is(err, computeservice.ErrComputeNotOffered), true)
 	connect.AssertEqual(t, len(world.service.BillReads()), 5)
+}
+
+// A provider mirrored to its service: what the chain spends pays for the calls the API-key hotkey signs, each finished
+// call, streamed or not, is a charge of the service's in the day's bill, and a failed one is none.
+func TestFakeGammaServiceMirrorBillsTheProvidersCalls(t *testing.T) {
+	signer := NewFakeBtauthSigner(t.Name(), "engy api key")
+	hotkey, err := computeservice.ParseGammaAccountId(signer.Hotkey())
+	connect.AssertEqual(t, err, nil)
+	world := newTestGammaWorldOf(t, &hotkey)
+	provider, err := NewFakeInferenceProvider(&FakeInferenceProviderArgs{Kind: FakeInferenceProviderEngy, Clock: world.clock, Senders: []*FakeBtauthSigner{signer}})
+	connect.AssertEqual(t, err, nil)
+	defer provider.Close()
+	world.service.Mirror(provider)
+	calls := &testProviderWorld{provider: provider, clock: world.clock, signer: signer}
+	usage := &FakeInferenceUsage{InputTokens: 100_000, OutputTokens: 5_000}
+	provider.Script(&FakeInferenceTurn{Deltas: []string{"one"}, Usage: usage}, &FakeInferenceTurn{Deltas: []string{"two"}, Usage: usage},
+		&FakeInferenceTurn{ErrorStatus: http.StatusServiceUnavailable})
+	call := func(stream bool) int {
+		t.Helper()
+		response, _, _ := calls.send(t, &testProviderRequest{body: testProviderBody(t, "fake-model-flash", stream, false)})
+		return response.StatusCode
+	}
+
+	connect.AssertEqual(t, call(false), http.StatusPaymentRequired)
+	connect.AssertEqual(t, len(world.service.Charges()), 0)
+	connect.AssertEqual(t, world.topup(t.Context(), world.chain.NewSitting(sidecar.NewId(), nil)), nil)
+	credited := world.service.Balance(hotkey)
+	connect.AssertEqual(t, []int{call(false), call(true), call(false)}, []int{http.StatusOK, http.StatusOK, http.StatusServiceUnavailable})
+
+	// 100,000 in at $0.06 and 5,000 out at $0.24 a million
+	const chargeMicro = int64(7_200)
+	charges := world.service.Charges()
+	connect.AssertEqual(t, len(charges), 2)
+	for _, charge := range charges {
+		connect.AssertEqual(t, charge.Hotkey, hotkey)
+		connect.AssertEqual(t, charge.NanoUsd, 1_000*chargeMicro)
+	}
+	connect.AssertEqual(t, provider.Balance(signer.Hotkey()), credited/1_000-2*chargeMicro)
+	connect.AssertEqual(t, world.service.Balance(hotkey), credited-2_000*chargeMicro)
+	day := model.ComputeUtcDay(world.clock.Now())
+	world.clock.Advance(24 * time.Hour)
+	billed, err := world.service.BilledUsage(t.Context(), day)
+	connect.AssertEqual(t, err, nil)
+	connect.AssertEqual(t, billed, 2_000*chargeMicro)
+}
+
+// An extrinsic mined in the chain's first block, where the finalized head has not moved yet, is waited for until its
+// block is finalized.
+func TestFakeGammaChainFinalizesItsFirstBlock(t *testing.T) {
+	world := newTestGammaWorld(t)
+	ctx := t.Context()
+	hash, err := world.chain.StrangeTransfer(world.coldkey, world.chain.SyntheticAccount("stranger"), 0)
+	connect.AssertEqual(t, err, nil)
+	start := world.chain.Settings().StartBlock
+	connect.AssertEqual(t, world.chain.Advance(1).Number, start)
+	block, extrinsic, err := world.chain.Finalize(ctx, hash)
+	connect.AssertEqual(t, err, nil)
+	connect.AssertEqual(t, extrinsic.Hash, hash)
+	connect.AssertEqual(t, block.Ref.Number, start+1)
+	head, err := world.chain.FinalizedHead(ctx)
+	connect.AssertEqual(t, err, nil)
+	connect.AssertEqual(t, head.Number, start+1)
 }
 
 // The daily cap: a spend past the bucket is refused, a day of blocks refills it, and a cap of 0 pauses the deposit.

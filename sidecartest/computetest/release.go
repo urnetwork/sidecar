@@ -177,10 +177,13 @@ type fakeReleaseStatement struct {
 	Expires   string           `json:"expires"`
 }
 
-// A signed release.
+// A signed release. A Break it does not know is refused, since a release made whole would pass for a broken one.
 func NewFakeRelease(args *FakeReleaseArgs) (*FakeRelease, error) {
 	if args == nil || args.Pair == nil || args.Signed.IsZero() || !fakeReleaseVersionPattern.MatchString(args.Version) {
 		return nil, fmt.Errorf("%w: a release needs a version such as 0.4.2-1, a key pair and a signing time", ErrFakeReleaseArgs)
+	}
+	if args.Break != "" && !slices.Contains(FakeReleaseBreaks(), args.Break) {
+		return nil, fmt.Errorf("%w: no release is broken by %q", ErrFakeReleaseArgs, args.Break)
 	}
 	settings := args.Settings
 	if settings == nil {
@@ -200,9 +203,12 @@ func NewFakeRelease(args *FakeReleaseArgs) (*FakeRelease, error) {
 	}
 	names := append(FakeReleaseArtifactNames(args.Version), settings.OtherArtifactNames...)
 	slices.Sort(names)
-	for name := range args.Files {
+	for name, content := range args.Files {
 		if !slices.Contains(names, name) {
 			return nil, fmt.Errorf("%w: release %s has no artifact %q", ErrFakeReleaseArgs, args.Version, name)
+		}
+		if len(content) == 0 {
+			return nil, fmt.Errorf("%w: the artifact %q is empty", ErrFakeReleaseArgs, name)
 		}
 	}
 	for _, name := range names {

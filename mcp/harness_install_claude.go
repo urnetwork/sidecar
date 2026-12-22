@@ -55,6 +55,7 @@ var claudeHookEvents = []harnessHookEvent{
 	{name: "PostToolUse", matcher: "*"},
 	{name: "Notification"},
 	{name: "Stop"},
+	{name: claudeStopFailureEvent},
 	{name: "SubagentStop"},
 	{name: "PreCompact"},
 	{name: "SessionEnd"},

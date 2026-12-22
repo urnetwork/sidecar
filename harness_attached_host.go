@@ -189,6 +189,7 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		if previous == nil {
 			return errAttachedSession
 		}
+		self.endTasks(ctx, previous)
 		self.forget(event.Session)
 		return self.publish(ctx)
 	}
@@ -206,6 +207,7 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	// SessionStart is a new adapter registration, even if its process,
 	// session label and member are unchanged. It must reacquire the CAS.
 	if previous != nil && event.Start {
+		self.endTasks(ctx, previous)
 		self.forget(event.Session)
 		previous = nil
 	}
@@ -347,6 +349,7 @@ func (self *AttachedHarnessHost) CloseRelay(ctx context.Context, relay *Attached
 	changed := false
 	for key, row := range self.sessions {
 		if row.relay == relay {
+			self.endTasks(ctx, row)
 			self.forget(key)
 			changed = true
 		}

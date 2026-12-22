@@ -135,6 +135,11 @@ type SidecarIngestSettings struct {
 	TranscriptSkipByteCount int
 	// `ur hook` passes its stdin to the daemon and exits 0 within this: 300 ms.
 	HookExitTimeout time.Duration
+	// How long the daemon may take to offer an open session, or to change its offer, after a hook or a handshake
+	// reports it (§7.12): 30 s, a reading. Its lease, its agent's card and the offer are each written to the network,
+	// which outlasts HookExitTimeout on an ordinary connection, so the caller leaves and the daemon goes on. Past it
+	// the session is withdrawn.
+	AttachedObserveTimeout time.Duration
 	// How long the daemon's presence prompt may wait for the person, and ur hook on a PermissionRequest it answers by
 	// one, past which the hook gives no decision and the call returns pending: 60 s (plan-MCP-presence-hook-timing).
 	PresencePromptTimeout time.Duration
@@ -409,6 +414,7 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		SpoolCursorRecordCount: 64,
 		TranscriptTailInterval: 30 * time.Second,
 		HookExitTimeout:        300 * time.Millisecond,
+		AttachedObserveTimeout: 30 * time.Second,
 		PresencePromptTimeout:  60 * time.Second,
 		HookPathTimeout:        10 * time.Second,
 		HookLapseTimeout:       60 * time.Second,

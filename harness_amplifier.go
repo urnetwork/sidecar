@@ -60,9 +60,14 @@ type harnessAmplifier struct {
 	pageBytes     int
 }
 
-// A new prompt starts a fresh check, even when it was queued as a follow-up.
+// A new prompt starts a fresh check, even when it was queued as a follow-up. What the run finished before it starts no
+// fresh session, which would leave the prompt itself behind.
 func (self *harnessAgent) startAmplifier() {
-	self.amplifier = harnessAmplifier{start: self.turnPoint(), attempts: 1, files: map[string]bool{}, commands: map[[sha256.Size]byte]bool{}}
+	rotation := harnessRotation{revision: self.amplifier.rotation.revision}
+	if status, completed := self.handoffStatus(&rotation, true); status != nil {
+		rotation.completed = completed
+	}
+	self.amplifier = harnessAmplifier{start: self.turnPoint(), rotation: rotation, attempts: 1, files: map[string]bool{}, commands: map[[sha256.Size]byte]bool{}}
 }
 
 // Journals a trusted steer on the active path, or on a branch at point. Do not

@@ -35,6 +35,10 @@ func init() {
 	})
 }
 
+// The event Claude Code raises in Stop's place where an API error ended the turn, with the error's own word:
+// rate_limit and billing_error are the plan's limit. It reads no answer.
+const claudeStopFailureEvent = "StopFailure"
+
 // Claude Code's adapter, version 1.
 type claudeHookAdapter struct{}
 
@@ -63,6 +67,7 @@ type claudeHookPayload struct {
 	ToolName       string          `json:"tool_name"`
 	ToolInput      json.RawMessage `json:"tool_input"`
 	ToolUseId      string          `json:"tool_use_id"`
+	Error          string          `json:"error"`
 }
 
 // The schema this version was written to (§16.7's sources, read 2026-11-03 and 2026-11-05; MCP-M3-28's recorded
@@ -80,6 +85,7 @@ var claudeHookEventFields = map[string][]string{
 	"PermissionRequest":  {"tool_name", "tool_input", "tool_use_id", "permission_suggestions"},
 	"Notification":       {"message", "title", "notification_type"},
 	"Stop":               {"stop_hook_active"},
+	"StopFailure":        {"error", "error_details", "last_assistant_message"},
 	"SubagentStop":       {"stop_hook_active", "agent_transcript_path"},
 	"PreCompact":         {"trigger", "custom_instructions"},
 	"InstructionsLoaded": {"file_path", "memory_type", "load_reason", "trigger_file_path", "parent_file_path", "globs"},
@@ -94,6 +100,7 @@ var claudeHookEventKinds = map[string]HookEventKind{
 	"PostToolUse":       HookEventPostToolUse,
 	"PermissionRequest": HookEventPermissionRequest,
 	"Stop":              HookEventStop,
+	"StopFailure":       HookEventStop,
 	"SubagentStop":      HookEventStop,
 	"PreCompact":        HookEventCompact,
 	"Notification":      HookEventNotification,
@@ -122,6 +129,12 @@ func (self *claudeHookAdapter) Parse(payload []byte, ingest *sidecar.SidecarInge
 	}
 	if kind, ok := claudeHookEventKinds[read.HookEventName]; ok {
 		event.Kind = kind
+	}
+	if read.HookEventName == claudeStopFailureEvent {
+		event.StopError = read.Error
+		if event.StopError == "" {
+			event.StopError = "unknown"
+		}
 	}
 	fields, known := claudeHookEventFields[read.HookEventName]
 	event.Unknown = !known

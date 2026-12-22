@@ -201,10 +201,10 @@ func (self *mcpAttachedRun) wait(ctx context.Context, timeout time.Duration) (*m
 		return nil, mcpAttachedError(err)
 	}
 	return &mcpHarnessRunWaitOut{HarnessSubagentProgress: progress.HarnessSubagentProgress, Position: progress.Position,
-		Message: progress.Message, Reason: progress.Reason}, nil
+		Reason: progress.Reason}, nil
 }
 
-func (self *mcpAttachedRun) steer(ctx context.Context, text string, followUp bool) (string, error) {
+func (self *mcpAttachedRun) steer(ctx context.Context, call *McpCall, text string, followUp bool) (string, error) {
 	mode := mcpHarnessRunModeSteer
 	if followUp {
 		mode = mcpHarnessRunModeFollowUp
