@@ -266,6 +266,8 @@ type SupportClient struct {
 	// guarded by stateLock
 	listeners      map[int]func(update *SupportUpdate)
 	nextListenerId int
+	// the updates told last, for a watch that polls (support_updates.go)
+	told *supportToldUpdates
 	// what the newest pass to end answered: nil once it read the member's events
 	lastPassErr error
 }
@@ -310,6 +312,7 @@ func NewSupportClient(args *SupportClientArgs) (*SupportClient, error) {
 		sources:    supportClientSources{SupportSources: sources},
 		posting:    map[string]chan struct{}{},
 		listeners:  map[int]func(update *SupportUpdate){},
+		told:       newSupportToldUpdates(),
 		// one mark held, so the marks that come while the watch reads make one read more
 		stateMarks:     make(chan struct{}, 1),
 		stateChange:    NewMonitorValue(&SupportStateChange{}),
@@ -401,6 +404,7 @@ func (self *SupportClient) notify(update *SupportUpdate) {
 	listeners := func() []func(update *SupportUpdate) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.told.tellWithLock(update, self.settings.WatchUpdateMaxCount)
 		listeners := make([]func(update *SupportUpdate), 0, len(self.listeners))
 		for _, listener := range self.listeners {
 			listeners = append(listeners, listener)
@@ -414,16 +418,16 @@ func (self *SupportClient) notify(update *SupportUpdate) {
 
 // The person's support key, its defaults where they never set it.
 func (self *SupportClient) PersonKey() (*SupportPersonKey, error) {
-	state, err := self.loadState()
-	if err != nil {
-		return nil, err
-	}
 	return self.personKey(self.ctx)
 }
 
 // The key as the person last set it on any device of theirs, and as this device last read it while their vault cannot be
 // read: a switch they turned off elsewhere is kept here for a start with the vault away.
 func (self *SupportClient) personKey(ctx context.Context) (*SupportPersonKey, error) {
+	state, err := self.loadState()
+	if err != nil {
+		return nil, err
+	}
 	kept := *state.PersonKey
 	source := self.currentSources().Person
 	if source == nil {
