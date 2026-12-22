@@ -64,7 +64,8 @@
 //	          leaf directories are found once each by trying their names under the push epoch's K_path, at most
 //	          StreamLevelCount and 2,048 tries, and n by trying the leaf's 2,048 names from the one after the last
 //	          found, so a push's consecutive counters cost one try each; DESIGN-COMPUTE §24.5's s/<n> body files are
-//	          found the same way under s/, and any other path is refused as before
+//	          found the same way under s/, and any other path is refused as before; ReadBody, given the path, makes its
+//	          tokens and tries none
 //	bodies    a body file at s/<n> is listed by its path, never read during a sync (CTXH-M11-02): ReadBody fetches one,
 //	          walking and verifying the stream as a read does and rebuilding only that file from its version's payload,
 //	          into the blob it hands on; a fetch of many walks a stream once (record_evs_bodies.go)
@@ -1143,29 +1144,48 @@ type recordStreamBodyRead struct {
 	// next (record_evs_bodies.go)
 	held *recordBodyWalk
 	walk *recordBodyWalk
+	// the segments the earlier body was rebuilt from, nil for none, and after the read this one's: the caller's to close
+	segments *evsReadObjects
+}
+
+// The body's token path under the path key of epoch, its push's. The files of a push are listed by a search for the
+// number each token stands for, which tries every number up to the file's own (recordStreamCounters); a body's path is
+// given, so its read searches for none.
+func (self *recordStreamBodyRead) tokenPath(ctx context.Context, keys *evsReadKeys, epoch uint64) (EvsTokenPath, error) {
+	pathKey, err := keys.path(ctx, epoch)
+	if err != nil {
+		return nil, err
+	}
+	names, err := evsPathNames(self.path)
+	if err != nil {
+		return nil, err
+	}
+	return EvsPathTokens(pathKey, names)
 }
 
 // The sealed body at path that version of the writer's stream created, a blob its caller closes: see the file header's
 // bodies row. NOT_FOUND for a version that created no such file, and for one a BASE removed since.
 func (self *RecordEvsStreams) ReadBody(ctx context.Context, repoId Id, writerSidecarId Id, version uint64, path string) (*Blob, error) {
-	content, _, err := self.readBody(ctx, repoId, writerSidecarId, version, path, nil)
-	return content, err
+	body := &recordStreamBodyRead{version: version, path: path}
+	defer func() { body.segments.close() }()
+	if err := self.readBody(ctx, repoId, writerSidecarId, body); err != nil {
+		return nil, err
+	}
+	return body.content, nil
 }
 
-// ReadBody on held, a walk of the stream that reaches version, or on a walk of its own for nil: the body, and the walk
-// it was read on.
-func (self *RecordEvsStreams) readBody(ctx context.Context, repoId Id, writerSidecarId Id, version uint64, path string, held *recordBodyWalk) (*Blob, *recordBodyWalk, error) {
-	if _, ok := RecordBodyPathCounter(path); !ok || version == 0 {
-		return nil, nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}
+// Reads body, on the walk it holds, which reaches its version, or on a walk of its own.
+func (self *RecordEvsStreams) readBody(ctx context.Context, repoId Id, writerSidecarId Id, body *recordStreamBodyRead) error {
+	if _, ok := RecordBodyPathCounter(body.path); !ok || body.version == 0 {
+		return &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}
 	}
-	body := &recordStreamBodyRead{version: version, path: path, held: held}
-	if _, err := self.readStream(ctx, repoId, writerSidecarId, version-1, nil, body); err != nil {
-		return nil, nil, err
+	if _, err := self.readStream(ctx, repoId, writerSidecarId, body.version-1, nil, body); err != nil {
+		return err
 	}
 	if !body.found {
-		return nil, nil, &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}
+		return &RecordStreamRefusal{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND}
 	}
-	return body.content, body.walk, nil
+	return nil
 }
 
 // Replays the verified stream, collecting surviving entries by version, visiting files individually for writer
@@ -1320,6 +1340,10 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, repoId Id, write
 	// every file the read rebuilds in one budget (blob.go), and the blobs it gives, entries and a body, closed where
 	// the read fails (record_seam.go's file header)
 	budget := self.client.newBlobBudget()
+	// the segments the last entry file was rebuilt from: a push's files lie in one, which evs sends whole for any of them
+	// while it is small (record_evs_bodies.go's segments row)
+	segments := newEvsReadObjectsWithin(self.client, budget)
+	defer segments.close()
 	given := []*Blob{}
 	answered := false
 	defer func() {
@@ -1358,7 +1382,13 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, repoId Id, write
 		if push.GetAuth() != nil {
 			version.AuthPin = &bridge.AuthPin{Version: push.GetAuth().GetVersion(), Chain: bytes.Clone(push.GetAuth().GetChain())}
 		}
-		counters, err := countersOf(push.GetPathEpoch())
+		var counters *recordStreamCounters
+		var bodyPath EvsTokenPath
+		if body != nil {
+			bodyPath, err = body.tokenPath(ctx, keys, push.GetPathEpoch())
+		} else {
+			counters, err = countersOf(push.GetPathEpoch())
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -1367,11 +1397,42 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, repoId Id, write
 			if err != nil {
 				return nil, err
 			}
+			if body != nil && !change.TokenPath.Equal(bodyPath) {
+				continue
+			}
 			entry := &protocol.EvsEntryVersion{}
 			if err := proto.Unmarshal(change.EntryVersion, entry); err != nil {
 				return nil, fmt.Errorf("%w: a stream entry that does not parse", ErrEvsEntryRefused)
 			}
 			if entry.GetKind() != uint32(protocol.EvsEntryKind_EVS_ENTRY_FILE) {
+				continue
+			}
+			// the file, from the objects an earlier one of its push left, leaving the segments it lies in to the next
+			rebuild := func(objects *evsReadObjects) (*Blob, error) {
+				result := &evsReadResult{refId: refId, head: head, keys: keys, objects: objects}
+				verified := &EvsVerifiedPath{TokenPath: change.TokenPath, EntryBytes: change.EntryVersion, Entry: entry, Statement: statement.Statement, CommitVersion: statement.Version}
+				content, _, _, err := repo.reconstructContent(ctx, result, verified, nil)
+				objects.keepSegments(entry.GetChain())
+				return content, err
+			}
+			if body != nil {
+				if removed[string(change.TokenPath.Bytes())] {
+					continue
+				}
+				if body.segments == nil {
+					body.segments = newEvsReadObjectsWithin(self.client, budget)
+				}
+				content, err := rebuild(body.segments)
+				if errors.Is(err, ErrEvsErased) {
+					continue
+				}
+				if err != nil {
+					return nil, recordEvsRefusal(err)
+				}
+				// ReadBody hands the body's blob on, unread (record_seam.go's file header)
+				given = append(given, content)
+				body.content = content
+				body.found = true
 				continue
 			}
 			for _, slotId := range entry.GetSlotIds() {
@@ -1400,33 +1461,7 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, repoId Id, write
 					}
 					continue
 				}
-				if body == nil {
-					version.Bodies = append(version.Bodies, &RecordStreamBodyFile{Path: path, PaddedByteCount: entry.GetPaddedSize()})
-					continue
-				}
-				if path != body.path {
-					continue
-				}
-				content, err := func() (*Blob, error) {
-					result := &evsReadResult{refId: refId, head: head, keys: keys, objects: newEvsReadObjectsWithin(self.client, budget)}
-					defer result.objects.close()
-					verified := &EvsVerifiedPath{TokenPath: change.TokenPath, EntryBytes: change.EntryVersion, Entry: entry, Statement: statement.Statement, CommitVersion: statement.Version}
-					blob, _, _, err := repo.reconstructContent(ctx, result, verified, nil)
-					return blob, err
-				}()
-				if errors.Is(err, ErrEvsErased) {
-					continue
-				}
-				if err != nil {
-					return nil, recordEvsRefusal(err)
-				}
-				// ReadBody hands the body's blob on, unread (record_seam.go's file header)
-				given = append(given, content)
-				body.content = content
-				body.found = true
-				continue
-			}
-			if body != nil {
+				version.Bodies = append(version.Bodies, &RecordStreamBodyFile{Path: path, PaddedByteCount: entry.GetPaddedSize()})
 				continue
 			}
 			if writer != nil {
@@ -1445,29 +1480,19 @@ func (self *RecordEvsStreams) readStreamTo(ctx context.Context, repoId Id, write
 			if err != nil {
 				return nil, err
 			}
-			content, err := func() (*Blob, error) {
-				result := &evsReadResult{refId: refId, head: head, keys: keys, objects: newEvsReadObjectsWithin(self.client, budget)}
-				defer result.objects.close()
-				verified := &EvsVerifiedPath{TokenPath: change.TokenPath, EntryBytes: change.EntryVersion, Entry: entry, Statement: statement.Statement, CommitVersion: statement.Version}
-				blob, _, _, err := repo.reconstructContent(ctx, result, verified, nil)
-				if writer != nil && errors.Is(err, ErrEvsErased) {
-					writer.missingCounter = max(writer.missingCounter, n)
-					return nil, nil
-				}
-				return blob, err
-			}()
+			content, err := rebuild(segments)
 			if errors.Is(err, ErrEvsErased) {
 				// its key a committed ERASE destroyed, no BASE having removed it yet: nothing to give (the file
 				// header's erased row)
+				if writer != nil {
+					writer.missingCounter = max(writer.missingCounter, n)
+				}
 				continue
 			}
 			if err != nil {
 				return nil, recordEvsRefusal(err)
 			}
 			if writer != nil {
-				if content == nil {
-					continue
-				}
 				// writer recovery parses the entry: read whole here, one at a time
 				entryBytes, err := RecordStreamBytes(content)
 				content.Close()

@@ -306,8 +306,12 @@ jobs:
 // repository locked.
 func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
 	var result strings.Builder
-	result.WriteString(`  ` + name + `:
-    runs-on: ubuntu-latest
+	result.WriteString("  " + name + ":\n")
+	if check := preview.requiredCheck(); check != templateGateName {
+		// a host's branch protection knows a check by its job's name, and each template has a job of its own
+		result.WriteString("    name: " + check + "\n")
+	}
+	result.WriteString(`    runs-on: ubuntu-latest
     env:
       DO_NOT_TRACK: "1"
       GOTOOLCHAIN: local
