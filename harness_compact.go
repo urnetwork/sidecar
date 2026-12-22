@@ -28,6 +28,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The instruction a compaction call ends with.
@@ -364,8 +366,22 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		budget = &InferBudgetRef{Kind: InferBudgetHarness, Id: self.spec.Budget.Id}
 	}
 	// the params the agent's own call renders with (harness_turn.go's prepareTurnCall), so the fork's bytes are its
-	rendered, receipt, err := self.renderReceipted(ctx, &HarnessRenderArgs{RunId: self.run.Id(), InputNodeId: inputNodeId,
-		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget, NoTools: mode != harnessAdvisorySummary}, true)
+	args := &HarnessRenderArgs{RunId: self.run.Id(), InputNodeId: inputNodeId,
+		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget, NoTools: mode != harnessAdvisorySummary}
+	var rendered *InferRequest
+	var receipt *harnessTurnReceipt
+	// where no call has a receipt, a summary's request goes as it is recorded, so its call is recorded too
+	// (harness_record.go)
+	var recorder *harnessRecorder
+	var recorded *protocol.CallContext
+	var vault Id
+	if native, ok := self.harness.journal.(*harnessSessionJournal); ok && mode == harnessAdvisorySummary && native.recorder != nil &&
+		native.recorder.harness.Load() == self.harness && self.receiptJournal() == nil {
+		recorder = native.recorder
+		rendered, recorded, vault, err = native.renderSummary(args)
+	} else {
+		rendered, receipt, err = self.renderReceipted(ctx, args, true)
+	}
 	if err != nil {
 		return "", err
 	}
@@ -426,7 +442,8 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	text := strings.Builder{}
 	var failure *InferError
 	var usage *InferUsage
-	started := false
+	var attestation *protocol.AttestationResult
+	started, startedAt := false, self.harness.clock.Now()
 	asked := ctx
 	if mentor {
 		var end func()
@@ -441,9 +458,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 				receipt.startedAt = self.harness.clock.Now()
 			}
 		case InferEventAttestation:
-			if receipt != nil {
-				receipt.attestation = event.Attest
-			}
+			attestation = event.Attest
 		case InferEventEnd:
 			if receipt != nil {
 				receipt.ended = true
@@ -469,6 +484,10 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		hold.release()
 	} else {
 		hold.end(usage, failure, started)
+	}
+	if recorder != nil && (started || usage != nil) {
+		recorder.recordSummaryCall(ctx, self.run.Id(), agentId, &InferModelCallArgs{Call: &InferCall{Entry: selection.Entry, Name: model},
+			Usage: usage, Attestation: attestation, StartedAt: startedAt}, recorded, vault)
 	}
 	if trial != nil {
 		self.stateLock.Lock()
@@ -505,7 +524,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	}
 	if receipt != nil && (started || usage != nil) {
 		// the answer is kept whole beside the path, and the call is signed with it as any call of the run is (§6.8)
-		receipt.usage = usage
+		receipt.usage, receipt.attestation = usage, attestation
 		answered := err == nil && failure == nil && text.Len() != 0
 		if answered {
 			answer := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),

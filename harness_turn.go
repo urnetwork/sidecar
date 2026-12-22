@@ -956,13 +956,22 @@ type harnessTurnCall struct {
 	receipt   *harnessTurnReceipt
 }
 
-// Renders one of the agent's own calls, with the receipt its signed model_call is written from, nil where the journal or
-// the router is not the native one.
-func (self *harnessAgent) renderReceipted(ctx context.Context, args *HarnessRenderArgs, advisory bool) (*InferRequest, *harnessTurnReceipt, error) {
+// The native journal whose calls keep receipts, nil where the journal or the router is not the native one.
+func (self *harnessAgent) receiptJournal() *harnessSessionJournal {
 	journal, nativeJournal := self.harness.journal.(*harnessSessionJournal)
 	router, nativeRouter := self.harness.router.(*harnessSidecarRouter)
 	if runtime.GOARCH == "wasm" || !nativeRouter || router == nil || !nativeJournal || journal.recorder == nil ||
 		journal.recorder.harness.Load() != self.harness || self.harness.observer == nil {
+		return nil
+	}
+	return journal
+}
+
+// Renders one of the agent's own calls, with the receipt its signed model_call is written from, nil where the run keeps
+// none.
+func (self *harnessAgent) renderReceipted(ctx context.Context, args *HarnessRenderArgs, advisory bool) (*InferRequest, *harnessTurnReceipt, error) {
+	journal := self.receiptJournal()
+	if journal == nil {
 		request, err := self.harness.journal.Render(ctx, args)
 		return request, nil, err
 	}
