@@ -430,6 +430,13 @@ func (self *harnessAgent) startMeter(at time.Time) {
 	}
 }
 
+// When the run took its first prompt, zero before it did.
+func (self *harnessAgent) meterStarted() time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.meter.started
+}
+
 // Older messages held Pi's usage. Convert their cost back to the native unit
 // once on reopen. New messages carry the integer usage directly.
 func harnessLegacyUsage(usage *HarnessPiUsage) *InferUsage {
