@@ -164,6 +164,14 @@ func urInstallTrust(cli *urCli, harness string, project bool) {
 	cli.printf("start a new %s session to use ur\n", harness)
 }
 
+// An interrupt's result: the harnesses set up before it, by name, out of the count picked (DESIGN-COMPUTE §38.11's stop).
+func urInstallInterrupted(done []string, count int) error {
+	if len(done) == 0 {
+		return fmt.Errorf("interrupted: 0 of %d set up", count)
+	}
+	return fmt.Errorf("interrupted: %d of %d set up: %s", len(done), count, strings.Join(done, ", "))
+}
+
 // Keep later plans live when a peer fails. Declines and errors release every uncommitted grant.
 func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepare urGatewayInstaller, names []string, home, state, urPath string, required bool, note string, readRule sidecar.ComputeModelRule, skills *urInstallSkills) error {
 	dryRun := urOptionBool(options, "--dry-run")
@@ -256,12 +264,12 @@ func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepar
 			return errors.Join(failures...)
 		}
 	}
-	done := 0
+	var done []string
 	for i, item := range plans {
 		plan := item.plan
 		name := plan.Seal.Harness
 		if ctx.Err() != nil {
-			return &urExitError{code: 130, err: fmt.Errorf("interrupted after %d of %d set up", done, len(names))}
+			return &urExitError{code: 130, err: urInstallInterrupted(done, len(names))}
 		}
 		if item.changed {
 			if err := plan.Write(); err != nil {
@@ -272,19 +280,20 @@ func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepar
 				next.plan.ShareSkills(plan)
 			}
 			cli.printf("%s set up, sealed %s\n", name, plan.Seal.ConfigSha256)
+			urInstallReplanned(cli, plan, home)
 			urInstallTrust(cli, name, plan.Seal.ProjectDirectory != "")
 		}
 		cli.printf("%s", item.exporterNote)
 		urInstallHarnessGatewayDone(cli, name, item.gateway, plan)
 		item.gateway = nil
 		urInstallHarnessReload(ctx, cli, plan.Telemetry())
-		done++
+		done = append(done, name)
 	}
 	if err := skills.request(ctx, cli); err != nil {
 		failures = append(failures, err)
 	}
 	if len(failures) > 0 && len(names) > 0 {
-		cli.printf("%d of %d set up.\n", done, len(names))
+		cli.printf("%d of %d set up.\n", len(done), len(names))
 	}
 	return errors.Join(failures...)
 }

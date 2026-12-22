@@ -52,6 +52,14 @@ func evsStorageWriteContext(ctx context.Context) context.Context {
 	return context.WithValue(ctx, evsStorageCheckKey{}, &evsStorageCheck{})
 }
 
+// Where a write made at a command's own terminal shows its estimate, beside the event the apps read.
+type evsStorageShowKey struct{}
+
+// Writes under the context show their estimate's words through show, each write once.
+func evsStorageShowContext(ctx context.Context, show func(text string)) context.Context {
+	return context.WithValue(ctx, evsStorageShowKey{}, show)
+}
+
 // A caller sending an already sealed push may have no outer planner.
 func evsStorageCheckOf(ctx context.Context) *evsStorageCheck {
 	if check, _ := ctx.Value(evsStorageCheckKey{}).(*evsStorageCheck); check != nil {

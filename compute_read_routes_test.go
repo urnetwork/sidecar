@@ -36,7 +36,8 @@ func TestComputeReadRouteGoldensParseAsTheDeviceReadsThem(t *testing.T) {
 	if balance.State != ComputeAccountStateLow || balance.AvailableNanoUsd != 4_920_000_000 || balance.HeldNanoUsd != 2_580_000_000 ||
 		balance.BalanceNanoUsd != 7_500_000_000 || balance.PromoNanoUsd != 1_000_000_000 || balance.Version != 42 ||
 		!balance.MayBuy || balance.SalesOpen || len(balance.AtRiskEnclaveIds) != 1 || balance.IndexerDaysLeft == nil ||
-		*balance.IndexerDaysLeft != 3 || !balance.AutoRenew.Threshold.On || balance.AutoRenew.Threshold.PayerMemberId == nil ||
+		*balance.IndexerDaysLeft != 3 || len(balance.MonthsDue) != 1 || balance.MonthsDue[0].EnclaveId != balance.AtRiskEnclaveIds[0] ||
+		balance.MonthsDue[0].NeedNanoUsd != 4_320_000_000 || balance.MonthsDue[0].PeriodEndMs != 1_795_786_200_000 || !balance.AutoRenew.Threshold.On || balance.AutoRenew.Threshold.PayerMemberId == nil ||
 		balance.UpdateTime.IsZero() || balance.CreditExpireTime == nil ||
 		!balance.CreditExpireTime.Equal(time.Date(2027, time.December, 16, 13, 30, 0, 0, time.UTC)) {
 		t.Errorf("the balance read %+v", balance)
