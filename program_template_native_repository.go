@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// A template's reads and writes of the member's own EVS repositories (DESIGN-COMPUTE §41.6, §41.23). A repository is
+// A template's reads and writes of the member's own EVS repositories (DESIGN-COMPUTE §41.6, §41.29). A repository is
 // named by its id. Each is one scratch git repository of this process, its history fetched from where the last read
 // stopped and its blobs left on evs until one is asked for:
 //
