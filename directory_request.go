@@ -125,7 +125,8 @@ type DirectoryRequestView struct {
 	Decisions []*DirectoryDecisionView
 	// This sidecar filed it.
 	Mine bool
-	// This device decides it now: pending, and this sidecar eligible for its target at the state now.
+	// This device decides it now: pending, this sidecar eligible for its target at the state now, and its own decision
+	// not made yet.
 	Decidable bool
 	// Past one of its requester's limits: ignored by this reader, with an over_limit alarm.
 	OverLimit bool
@@ -1330,7 +1331,7 @@ func (self *DirectoryAccessRequests) List(ctx context.Context, filter *Directory
 		}
 		if view.State == DirectoryRequestPending && !self.client.readOnly {
 			if decides, err := auth.Decides(view.Request, view.RequesterSidecarId, sidecarId, auth.Pin()); err == nil {
-				view.Decidable = decides
+				view.Decidable = decides && !self.answered(view.RequestId)
 			}
 		}
 		if filter.Decidable && !view.Decidable {

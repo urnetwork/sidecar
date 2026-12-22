@@ -323,7 +323,7 @@ func (self *harnessStoreOpenRuns) List() ([]*harnessOpenRun, error) {
 // Registers agent's run as open, where a registry is wired; a registry that does not write is logged, the run going on
 // with a later reopen unable to take it.
 func (self *Harness) openRunStarted(agent *harnessAgent) {
-	if agent.spec.attemptDir != "" {
+	if agent.spec.attemptDir != "" || agent.spec.itemDir != "" {
 		return
 	}
 	if self.openRuns == nil {
@@ -504,6 +504,11 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 			continue
 		}
 		entry := node.Entry
+		if link := entry.Link(); link != nil && link.To == HarnessPiLinkChild {
+			// a step that moved names its new child beside a turn whose node may be older (harness_host_move.go), and a
+			// link holds nothing of the context
+			continue
+		}
 		if harnessQuestionStoppedEntry(entry) || harnessHumanInputEntry(entry) || entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessReaderMarker {
 			continue
 		}

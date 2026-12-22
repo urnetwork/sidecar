@@ -29,6 +29,8 @@ type gkmFlowDevice struct {
 	client  *sidecar.GkmGroupClient
 	secrets *gkmFakeSecrets
 	api     *gkmFakeApi
+	// what the client calls in api's place from its next restart, nil for api itself
+	groupApi sidecar.GkmGroupApi
 	// its ReaderKeys' private keys, by the digest of the public key
 	readerPrivateKeys map[string]hpke.PrivateKey
 	readerKeySha256   []byte
@@ -174,6 +176,9 @@ func (self *gkmFlowDevice) restart() {
 	}
 	if len(self.row.GetTagIds()) == 0 && self.mls != nil {
 		args.Mls = self.mls
+	}
+	if self.groupApi != nil {
+		args.Api = self.groupApi
 	}
 	client, err := sidecar.NewGkmGroupClient(args)
 	if err != nil {

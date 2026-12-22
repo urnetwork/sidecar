@@ -271,7 +271,7 @@ func (self *RecordExportArgs) check() error {
 
 // Whether the request takes entry.
 func (self *RecordExportArgs) takes(entry *RecordReadEntry) bool {
-	if entry.Kind().reservedRedaction() {
+	if entry.Kind().privateRedaction() {
 		return false
 	}
 	header := entry.Header.Header
@@ -375,6 +375,9 @@ func recordExportBodyFields(kind RecordKind, body []byte) map[string]any {
 		typed.Links = nil
 	case *protocol.ToolCallBody:
 		typed.Links = nil
+	case *protocol.Coverage:
+		// the person's alone (DESIGN-COMPUTE §37.22): their run's card and Coverage show it, no query or export does
+		typed.Private = nil
 	case *protocol.DisclosureBody:
 		typed.File = nil
 		typed.Target = ""

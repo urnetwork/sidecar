@@ -8,6 +8,7 @@
 //
 // RECORD.md carries kinds 56 to 60. DESIGN-COMPUTE.md §36.5 adds kind 61, thread, class action. Each version is
 // a ThreadBody sealed in the person's vault (QD-1922). The registry test lists it separately until the design fold.
+// Its §§37.6 and 37.9 add kinds 62 redaction, 63 redacted and 44 redaction_confirm, the owner's alone (QD-2021).
 //
 // A kind's number and name are permanent once released and never reused, and 0 is never written. 1 to 1,023 are the
 // registry's, in blocks by class (section 6.1); 1,024 and up are private use, shown generically, like any kind this
@@ -77,6 +78,8 @@ const (
 	RecordKindLogSettings    RecordKind = 41
 	RecordKindCheckpoint     RecordKind = 42
 	RecordKindLedgerScope    RecordKind = 43
+	// DESIGN-COMPUTE.md §37.9's confirms row: a holder's word on a redaction, owner-bound as 62 and 63 are.
+	RecordKindRedactionConfirm RecordKind = 44
 
 	// 48 to 63: raw capture.
 	RecordKindTranscript RecordKind = 48
@@ -100,6 +103,10 @@ const (
 	RecordKindProgramShare    RecordKind = 60
 	// DESIGN-COMPUTE.md §36.5's open thread, a version each change, owner-bound as 58 to 60 are (Appendix D).
 	RecordKindThread RecordKind = 61
+	// DESIGN-COMPUTE.md §§37.6 and 37.9's redaction list, a version each change, and the replacement of one entry a
+	// redaction rewrote, in the owner's vault alone (privateRedaction; QD-1937, QD-2021).
+	RecordKindRedaction RecordKind = 62
+	RecordKindRedacted  RecordKind = 63
 
 	// 64 to 79: derived names, from M10, in search alone: a run card or D's run announcement, and D's worker and
 	// repo announcements.
@@ -108,17 +115,12 @@ const (
 	RecordKindRepo   RecordKind = 66
 )
 
-// QD-2021 reserves these kinds before writer adoption. They are never
-// ordinary unknown bodies, writable kinds, or authority for another act.
-const (
-	recordReservedRedaction RecordKind = 62
-	recordReservedRedacted  RecordKind = 63
-)
-
-// Neither the private decisions nor the embedded replacement bytes may
-// appear in a generic read, search or export.
-func (self RecordKind) reservedRedaction() bool {
-	return self == recordReservedRedaction || self == recordReservedRedacted
+// The owner's redaction decisions, replacements and confirmations: written by their own devices alone, opened by those
+// alone, and never the authority for another act. A reader keeps their bodies as one it shows generically
+// (RecordReadEntry.BodyGeneric), so neither a decision nor a replacement's bytes appear in a generic read, search,
+// packet or export (RECORD.md section 6.4).
+func (self RecordKind) privateRedaction() bool {
+	return self == RecordKindRedaction || self == RecordKindRedacted || self == RecordKindRedactionConfirm
 }
 
 // Section 6.1's blocks.
@@ -280,6 +282,10 @@ var recordKindRows = map[RecordKind]recordKindRow{
 	RecordKindLogSettings: {name: "log_settings", class: RecordClassLog, body: func() proto.Message { return &protocol.LogSettingsBody{} }},
 	RecordKindCheckpoint:  {name: "checkpoint", class: RecordClassLog, body: func() proto.Message { return &protocol.LogCheckpointBody{} }},
 	RecordKindLedgerScope: {name: "ledger_scope", class: RecordClassLog, body: func() proto.Message { return &protocol.LedgerScopeBody{} }},
+	RecordKindRedactionConfirm: {
+		name: "redaction_confirm", class: RecordClassLog,
+		body: func() proto.Message { return &protocol.RedactionConfirmBody{} },
+	},
 
 	RecordKindTranscript: {name: "transcript", class: RecordClassCapture, body: func() proto.Message { return &protocol.TranscriptBody{} }},
 	RecordKindToolCall:   {name: "tool_call", class: RecordClassCapture, body: func() proto.Message { return &protocol.ToolCallBody{} }},
@@ -301,6 +307,8 @@ var recordKindRows = map[RecordKind]recordKindRow{
 	RecordKindProgramSchedule: {name: "program_schedule", class: RecordClassAction, body: func() proto.Message { return &protocol.ProgramScheduleBody{} }},
 	RecordKindProgramShare:    {name: "program_share", class: RecordClassAction, body: func() proto.Message { return &protocol.ProgramShareBody{} }},
 	RecordKindThread:          {name: "thread", class: RecordClassAction, body: func() proto.Message { return &protocol.ThreadBody{} }},
+	RecordKindRedaction:       {name: "redaction", class: RecordClassAction, body: func() proto.Message { return &protocol.RedactionBody{} }},
+	RecordKindRedacted:        {name: "redacted", class: RecordClassAction, body: func() proto.Message { return &protocol.RedactedBody{} }},
 
 	// Derived names hold no class: no header carries one.
 	RecordKindRun:    {name: "run"},

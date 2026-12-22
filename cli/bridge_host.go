@@ -147,18 +147,19 @@ func (self *urBridgeHost) sourcePath() connect.TransferPath {
 func (self *urBridgeHost) NewBridgeLink(ctx context.Context, target connect.Id, subject connect.Id, shareAliases []netip.Prefix,
 	sign func(windowClientId connect.Id, windowClientPublicKey []byte, notAfter time.Time) ([]byte, error),
 ) (connect.UserNatClient, error) {
-	receive := func(source connect.TransferPath, provideMode protocol.ProvideMode, ipPath *connect.IpPath, packet []byte) {
-		var receive func(connect.TransferPath, protocol.ProvideMode, *connect.IpPath, []byte)
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			receive = self.receive
-		}()
-		if receive != nil {
-			receive(source, provideMode, ipPath, packet)
-		}
+	return self.buildLink(ctx, target, shareAliases, sign, self.receivePacket, nil)
+}
+
+// connect.ReceivePacketFunction for a link's replies: the tun's writer as it stands, dropped while there is none.
+func (self *urBridgeHost) receivePacket(source connect.TransferPath, provideMode protocol.ProvideMode, ipPath *connect.IpPath, packet []byte) {
+	receive := func() func(connect.TransferPath, protocol.ProvideMode, *connect.IpPath, []byte) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.receive
+	}()
+	if receive != nil {
+		receive(source, provideMode, ipPath, packet)
 	}
-	return self.buildLink(ctx, target, shareAliases, sign, receive, nil)
 }
 
 // One link's multi client to target under the current generation, as NewBridgeLink builds a route's, its replies to
