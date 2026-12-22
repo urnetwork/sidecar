@@ -4,6 +4,9 @@ package computetest
 
 import (
 	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +22,48 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
+
+// A process that reads its roots once is given these fakes' before either is made, so the root a seed names must be the
+// one the fake of that seed serves under.
+func TestFakeGitHostRootFirst(t *testing.T) {
+	const seed = "root first"
+	host := newTestGitHost(t, &FakeGitHostArgs{Seed: seed})
+	provider, err := NewFakeInferenceProvider(&FakeInferenceProviderArgs{Seed: seed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(provider.Close)
+	for _, served := range []struct {
+		service FakeTlsService
+		host    string
+		dial    func(ctx context.Context, network string, address string) (net.Conn, error)
+	}{
+		{service: FakeTlsServiceGitHost, host: FakeGitHostName, dial: host.DialContext},
+		{service: FakeTlsServiceProvider, host: provider.Host(), dial: provider.DialContext},
+	} {
+		for _, named := range []string{seed, "another seed"} {
+			root, err := FakeTlsRootPem(named, served.service)
+			if err != nil {
+				t.Fatal(err)
+			}
+			roots := x509.NewCertPool()
+			if !roots.AppendCertsFromPEM(root) {
+				t.Fatal("no root in the PEM")
+			}
+			raw, err := served.dial(t.Context(), "tcp", served.host+":443")
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn := tls.Client(raw, &tls.Config{ServerName: served.host, RootCAs: roots, MinVersion: tls.VersionTLS13})
+			err = conn.HandshakeContext(t.Context())
+			raw.Close()
+			unknown := x509.UnknownAuthorityError{}
+			if named == seed && err != nil || named != seed && !errors.As(err, &unknown) {
+				t.Fatal(served.service, named, err)
+			}
+		}
+	}
+}
 
 // The people and the repository most of these tests share.
 const (
@@ -322,6 +367,19 @@ func TestFakeGitHostAccess(t *testing.T) {
 	if response := testGitApi(t, host, "", "GET", repository, nil, nil); response.StatusCode != 404 {
 		t.Fatal(response.StatusCode)
 	}
+	// a commit's checks and its statuses are read by a scope each
+	for _, attempt := range []struct {
+		scope    string
+		statuses int
+		checks   int
+	}{{scope: "checks:read", statuses: 403, checks: 200}, {scope: "statuses:read", statuses: 200, checks: 403}} {
+		token := addTestGitToken(t, host, &FakeGitTokenArgs{Login: testGitDana, Scopes: []string{"contents:read", attempt.scope}})
+		statuses := testGitApi(t, host, token, "GET", repository+"/commits/main/status", nil, nil).StatusCode
+		checks := testGitApi(t, host, token, "GET", repository+"/commits/main/check-runs", nil, nil).StatusCode
+		if statuses != attempt.statuses || checks != attempt.checks {
+			t.Fatal(attempt, statuses, checks)
+		}
+	}
 	checkTestGitHost(t, host)
 }
 
@@ -497,7 +555,33 @@ func TestFakeGitHostFaults(t *testing.T) {
 	if cut.ActedCount() != 1 {
 		t.Fatal(cut.ActedCount())
 	}
-	for kind, status := range map[FakeGitFaultKind]int{FakeGitFaultHoldBefore: 0, FakeGitFaultHoldAfter: 0} {
+	// an answer no longer than the cut goes out whole, so the fault did nothing to it
+	repository := "https://" + FakeGitGithubApiHost + "/repos/" + testGitApp
+	whole := testGitApi(t, host, "", "GET", repository, nil, nil).ContentLength
+	short := arm(&FakeGitFault{Kind: FakeGitFaultCut, Operation: "repository", CutByteCount: whole})
+	testGitApi(t, host, "", "GET", repository, nil, nil)
+	if short.ActedCount() != 0 {
+		t.Fatal(short.ActedCount())
+	}
+	short.Remove()
+	last := arm(&FakeGitFault{Kind: FakeGitFaultCut, Operation: "repository", CutByteCount: whole - 1})
+	if response, err := host.HttpClient().Get(repository); err != nil {
+		t.Fatal(err)
+	} else if body, err := io.ReadAll(response.Body); !errors.Is(err, io.ErrUnexpectedEOF) || int64(len(body)) != whole-1 || last.ActedCount() != 1 {
+		t.Fatal(len(body), err, last.ActedCount())
+	}
+	// a push too large for git's buffer asks first, and the fault waits for the push itself
+	client.commit("app", "Add a large file", map[string]string{"large": fmt.Sprintf("%x", fakeBytes("git host", "large", 256*1024))})
+	large := arm(&FakeGitFault{Kind: FakeGitFaultRefuse, Operation: "git.push", Status: 503})
+	if out, err := client.try("app", "-c", "http.postBuffer=65536", "push", "origin", "HEAD:refs/heads/large"); err == nil {
+		t.Fatal(out)
+	}
+	if probes := host.Calls("git.probe"); large.ActedCount() != 1 || len(probes) != 1 || probes[0].Status != 200 || probes[0].Applied || !probes[0].Reads() {
+		t.Fatalf("%d %+v", large.ActedCount(), probes)
+	}
+	client.git("app", "-c", "http.postBuffer=65536", "push", "--quiet", "origin", "HEAD:refs/heads/large")
+	testGitHead(t, host, "large")
+	for _, kind := range []FakeGitFaultKind{FakeGitFaultHoldBefore, FakeGitFaultHoldAfter} {
 		held := arm(&FakeGitFault{Kind: kind, Operation: "pulls.create"})
 		ended := make(chan *http.Response, 1)
 		branch := "held-" + strings.ReplaceAll(string(kind), "_", "-")
@@ -516,7 +600,7 @@ func TestFakeGitHostFaults(t *testing.T) {
 		if err != nil || slices.ContainsFunc(pulls, func(pull *FakeGitPull) bool { return pull.Head == branch }) != (kind == FakeGitFaultHoldAfter) {
 			t.Fatal(kind, pulls, err)
 		}
-		if got := host.Requests()[held.Acted()[0]].Status; got != status {
+		if got := host.Requests()[held.Acted()[0]].Status; got != 0 {
 			t.Fatal(kind, got)
 		}
 		held.Release()
@@ -555,6 +639,14 @@ func TestFakeGitHostProductEgress(t *testing.T) {
 	}
 	if page.Status != 200 || !strings.Contains(page.Text, testGitApp) || len(host.Calls("robots")) != 1 || len(host.Calls("page")) != 1 {
 		t.Fatalf("%+v", page)
+	}
+	// an API's answer is fetched as a page is, with its query whole
+	listed, err := fetch.Get(t.Context(), testGitGithubRepo+"/branches?per_page=1&page=2", host.FetchSession())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls := host.Calls("branches"); listed.Status != 200 || !strings.Contains(listed.Text, "work") || len(calls) != 1 || calls[0].RawQuery != "per_page=1&page=2" {
+		t.Fatalf("%+v %+v", listed, calls)
 	}
 	window, err := host.Egress().Session(t.Context(), &sidecar.ServiceEgressDialArgs{Egress: sidecar.AclComputeEgressAuto, Country: "de"})
 	if err != nil {
@@ -641,6 +733,38 @@ func TestFakeGitHostProductEgress(t *testing.T) {
 	}
 	if writes := host.Writes(); len(writes) != 1 || writes[0].Token != "dana's connection" || !testGitPull(t, host, 1).Draft {
 		t.Fatalf("%+v", writes)
+	}
+	// a device's own egress trusts no test authority, so there the host is a private name with its key pinned
+	private, err := sidecar.NewServiceEgress(&sidecar.ServiceEgressArgs{Dialer: host.Egress(), Overlay: host.Overlay(), Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := private.PrivateKeyPin(t.Context(), "elsewhere.example", 443); err == nil {
+		t.Fatal("a name the host doesn't serve was private to the network")
+	}
+	pin, err := private.PrivateKeyPin(t.Context(), FakeGitHostName, 443)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned, err := private.Session(&sidecar.ServiceEgressSessionArgs{
+		Policy: &sidecar.ComputeRoutePolicy{Enabled: true, Egress: sidecar.AclComputeEgressAuto},
+		Hosts:  []*sidecar.ServiceEgressHost{{Name: FakeGitHostName, Port: 443, Private: true, PinnedSpkiSha256: pin}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pinned.Close()
+	request, err := http.NewRequestWithContext(t.Context(), "GET", testGitForgejoRepo+"/pulls/1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response, err := pinned.Do(request); err != nil || response.StatusCode != 200 {
+		t.Fatal(response, err)
+	} else {
+		response.Body.Close()
+	}
+	if dials := host.Dials(); *dials[len(dials)-1] != (FakeGitDial{By: "overlay", Address: FakeGitHostName + ":443"}) || len(host.EgressWindows()) != 2 {
+		t.Fatalf("%+v %d", dials[len(dials)-1], len(host.EgressWindows()))
 	}
 	// the same token pushes with a git client
 	git := newTestGitClient(t, host, accessToken)

@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -13,6 +14,8 @@ import (
 
 // Only one device transaction can attempt setup, replacement or removal
 // through these settings. The writer separately checks the signed history.
+// A removal or a replacement during another change is refused, since what its person reviewed may no longer hold; see
+// reserveNewImport for a new import.
 func (self *programImportOwner) reserveImport(ctx context.Context, previous *ProgramImportReference) (context.Context, func(), error) {
 	if err := self.current(ctx); err != nil {
 		return nil, nil, err
@@ -38,6 +41,27 @@ func (self *programImportOwner) reserveImport(ctx context.Context, previous *Pro
 		ctx = programImportBillingContext(ctx, state.billingAgentId)
 	}
 	return ctx, release, nil
+}
+
+// The turn of a new import, which waits for a change under way and is given up while its person decides, so two imports
+// asked for together both wait on the phone (§43.17; IMP-18). Its name, notices and prices are checked under the turn
+// again after the decision, by checkImportApproval.
+func (self *programImportOwner) reserveNewImport(ctx context.Context) (context.Context, func(), error) {
+	if err := self.current(ctx); err != nil {
+		return nil, nil, err
+	}
+	if vault, ok := recordProgramVault(self.store.record.writer.auth(), self.deviceId); !ok || vault != self.scope.vaultId {
+		return nil, nil, ErrProgramImportUnavailable
+	}
+	turn := &programImportTurn{mutation: &self.live.mutation}
+	if err := turn.take(ctx); err != nil {
+		return nil, nil, err
+	}
+	if err := self.current(ctx); err != nil {
+		turn.release()
+		return nil, nil, err
+	}
+	return context.WithValue(ctx, programImportTurnKey{}, turn), turn.release, nil
 }
 
 // The confirmed update compares the exact version twice, including
@@ -222,6 +246,41 @@ func (self *programImportOwner) SaveImport(ctx context.Context, state *ProgramIm
 		return ErrProgramImportChanged
 	}
 	return self.current(ctx)
+}
+
+// The newest record of that name whose person removed it, nil where none was. It names no enclave and no snapshot.
+func (self *programImportOwner) removedImport(ctx context.Context, name string) (*ProgramImportReference, error) {
+	view, err := self.DefinitionSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	newest, err := removedImportVersion(view.Versions, name)
+	if err != nil || newest == nil {
+		return nil, err
+	}
+	return newest.Program.Import.clone(), nil
+}
+
+// A name can be got and removed more than once. The later removal is the one the person means.
+func removedImportVersion(versions []*ProgramVersion, name string) (*ProgramVersion, error) {
+	var newest *ProgramVersion
+	for _, version := range versions {
+		if version == nil || version.Program == nil {
+			return nil, ErrProgramImportChanged
+		}
+		ref := version.Program.Import
+		if version.Program.Kind != ProgramKindImport || ref == nil || !ref.Removed || ref.Name != name {
+			continue
+		}
+		if version.Source != RecordSourceApprover || !ref.installed() || version.EntryId == (Id{}) {
+			return nil, ErrProgramImportChanged
+		}
+		if newest == nil || cmp.Or(cmp.Compare(newest.PushTimeMillis, version.PushTimeMillis),
+			bytes.Compare(newest.EntryId.Bytes(), version.EntryId.Bytes())) < 0 {
+			newest = version
+		}
+	}
+	return newest, nil
 }
 
 // Preserve signed references and local withdrawal notices on another

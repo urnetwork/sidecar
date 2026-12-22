@@ -70,7 +70,7 @@ func (self *templateEvalSnapshot) view(version *ProgramVersion) (*ProgramTemplat
 	if plan == nil || report == nil || plan.preview != report.Preview || len(plan.tasks) == 0 || len(plan.tasks) != len(report.Tasks) ||
 		len(plan.tasks) != plan.preview.Tasks || len(plan.arms) < 3 || len(plan.arms) > 4 || len(plan.arms) != plan.preview.Arms ||
 		len(plan.arms) != len(report.Arms) || plan.arms[0] != "" || plan.preview.RuleSha256 != sha256.Sum256([]byte(plan.arms[1])) ||
-		len(self.drafts) > 2 || self.removal != nil && report.Verdict != "hurts" {
+		len(self.drafts) > 2 || self.removal != nil && report.Verdict != "hurts" && report.Verdict != "costs more for nothing" {
 		return nil, ErrProgramEvalEvidence
 	}
 	for i, task := range plan.tasks {
