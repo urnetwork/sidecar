@@ -25,6 +25,7 @@ package sidecar
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -82,6 +83,8 @@ type MailReadResult struct {
 	Entry  *protocol.IndexEntry
 	Flags  *MailFlags
 	Spam   bool
+	// It waits in a read-only mailbox (MailViewEntry.Waiting).
+	Waiting bool
 	// The first text part's text, decoded, at most the parse's bound.
 	Text    string
 	Headers []*MailReadHeader
@@ -150,7 +153,7 @@ func (self *MailClient) List(ctx context.Context, args *MailListArgs) (*MailList
 	if err != nil {
 		return nil, err
 	}
-	return view.List(ctx, args)
+	return self.listPages(ctx, view).List(ctx, args)
 }
 
 // The entries of one address (ur://mail/{alias}): the folder's pages read through until a page's worth of address's
@@ -181,9 +184,10 @@ func (self *MailClient) ListAddress(ctx context.Context, address string, args *M
 		limit = self.settings.Store.PageEntryCount
 	}
 	result := &MailListPage{}
+	pages := self.listPages(ctx, view)
 	scanned := 0
 	for {
-		page, err := view.List(ctx, scan)
+		page, err := pages.List(ctx, scan)
 		if err != nil {
 			return nil, err
 		}
@@ -226,11 +230,14 @@ func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailRead
 	if err != nil {
 		return nil, err
 	}
-	viewEntry, err := view.Entry(ctx, args.Month, args.Id)
+	binding, parts, err := self.bound()
 	if err != nil {
 		return nil, err
 	}
-	binding, parts, err := self.bound()
+	viewEntry, err := view.Entry(ctx, args.Month, args.Id)
+	if errors.Is(err, ErrMailViewEntryAbsent) {
+		return self.readWaitingMessage(ctx, binding, args)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -239,17 +246,22 @@ func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailRead
 		return nil, err
 	}
 	defer content.Close()
+	return self.readResult(binding, viewEntry, args, func() io.ReadCloser { return content.Reader() })
+}
+
+// The message viewEntry shows, of its m/ file's content, which open answers a new reader of each time.
+func (self *MailClient) readResult(binding *MailBinding, viewEntry *MailViewEntry, args *MailReadArgs, open func() io.ReadCloser) (*MailReadResult, error) {
 	parseSettings := self.settings.Ingest.Parse
 	if parseSettings == nil {
 		parseSettings = DefaultMailParseSettings()
 	}
-	parseReader := content.Reader()
+	parseReader := open()
 	parsed, err := MailParseMessage(parseReader, parseSettings)
 	parseReader.Close()
 	if err != nil {
 		return nil, err
 	}
-	headerReader := content.Reader()
+	headerReader := open()
 	headers, listMail, err := mailReadHeaders(headerReader, parseSettings.HeaderMaxByteCount, self.settings.ReadHeaderMaxCount, self.settings.ReadHeaderValueMaxByteCount)
 	headerReader.Close()
 	if err != nil {
@@ -261,6 +273,7 @@ func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailRead
 		Entry:           entry,
 		Flags:           viewEntry.Flags,
 		Spam:            viewEntry.Spam,
+		Waiting:         viewEntry.Waiting,
 		Text:            parsed.Text,
 		Headers:         headers,
 		listMail:        listMail,

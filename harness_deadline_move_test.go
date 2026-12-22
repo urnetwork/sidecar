@@ -4,7 +4,11 @@
 package sidecar
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -94,6 +98,183 @@ func TestHarnessDeadlineMoveLater(t *testing.T) {
 		if work.Steps[1].Id != "archive" || intent.Later[0].Text != "Archive" || intent.Later[0].Kind != agentWorkIntentOffer {
 			t.Fatalf("drag changed a grant: %+v, %+v", work, intent)
 		}
+	}
+}
+
+// Calls before with the number of calls the model already answered, ahead of each new one.
+type testLaterRouter struct {
+	*harnessScriptedRouter
+	before func(int)
+}
+
+// See harnessScriptedRouter.Infer.
+func (self *testLaterRouter) Infer(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
+	self.before(len(self.made()))
+	return self.harnessScriptedRouter.Infer(ctx, request)
+}
+
+// A run whose first pass is a report and whose later items each write a file.
+type testLaterOrder struct {
+	world   *harnessTestWorld
+	agent   *harnessAgent
+	results []HarnessPassResult
+}
+
+// The plan with these later items, in this order, each kind as given.
+func testLaterOrderPlan(report string, done map[string]bool, items ...string) string {
+	later, steps := []string{}, []string{fmt.Sprintf(`{"id":"report","title":"Report","state":"%s","makes":["report.json"],"estimate":4}`, report)}
+	for _, item := range items {
+		name, kind, _ := strings.Cut(item, ":")
+		if kind == "" {
+			kind = "do"
+		}
+		state := "todo"
+		if done[name] {
+			state = "done"
+		}
+		later = append(later, fmt.Sprintf(`{"text":"%s","kind":"%s","why":"useful"}`, name, kind))
+		steps = append(steps, fmt.Sprintf(`{"id":"%s","title":"%s","state":"%s","pass":"later","estimate":1,"makes":["%s.json"]}`, strings.ToLower(name), name, state, strings.ToLower(name)))
+	}
+	return `{"goal":"Prepare the report","done":"The report parses","first_pass":["report"],"estimate":4,"deadline":"40 minutes","later":[` + strings.Join(later, ",") +
+		`],"steps":[` + strings.Join(steps, ",") + `]}`
+}
+
+// Runs the agent through the first pass, planned with the later items of planned, and through those named in taken, in
+// that order, each at its place among all of them. first is called as the first of them starts, and that one's report
+// then lists the items as again does.
+func testRunLaterOrder(t *testing.T, planned, again, taken []string, places []int, first func(*testLaterOrder)) *testLaterOrder {
+	t.Helper()
+	router := newHarnessScriptedRouter(t)
+	order := &testLaterOrder{}
+	hooked := &testLaterRouter{harnessScriptedRouter: router, before: func(index int) {
+		// the call that starts the first later item: the plan, the write, the report, the answer and its check came before
+		if index == 5 {
+			first(order)
+		}
+	}}
+	order.world = newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{
+		"write": harnessToolSpecs["write"], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+	}, &HarnessArgs{Router: hooked})
+	t.Cleanup(func() { order.world.clock.Advance(time.Second) })
+	order.agent = order.world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, order.agent)
+	router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testLaterOrderPlan("doing", nil, planned...)}),
+		harnessToolsCall([3]string{"write-report", "write", `{"path":"report.json","content":"{}"}`}),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testLaterOrderPlan("done", nil, planned...)}),
+		harnessTextCall("The report is ready."),
+		harnessTextCall(`[{"criterion":"report parses","met":true,"evidence":"{}"}]`),
+	)
+	for i, name := range taken {
+		router.script(harnessToolsCall([3]string{"write-" + name, "write", fmt.Sprintf(`{"path":"%s.json","content":"{}"}`, strings.ToLower(name))}))
+		if i == 0 {
+			router.script(harnessToolsCall([3]string{"again", AgentToolWorkPlan, testLaterOrderPlan("done", map[string]bool{name: true}, again...)}))
+		}
+		router.script(harnessTextCall(name + " is ready."))
+	}
+	harnessPromptIdle(t, order.agent, "Prepare the report in 40 minutes")
+	for _, event := range log.until(t, HarnessEventAgentSettled) {
+		var result HarnessPassResult
+		if event.Type == HarnessEventLaterStep && event.Decode("later_step", &result) {
+			order.results = append(order.results, result)
+		}
+	}
+	if err := order.agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	calls := router.made()
+	if want := 6 + 2*len(taken); len(calls) != want || len(order.results) != len(taken) {
+		t.Fatalf("the run took %d calls for %d later items, want %d for %d", len(calls), len(order.results), want, len(taken))
+	}
+	for i, name := range taken {
+		// the first item's report is a call of its own
+		at := 5 + 2*i + min(i, 1)
+		asked, err := json.Marshal(calls[at].Messages[len(calls[at].Messages)-1])
+		if err != nil || !strings.Contains(string(asked), "Work on just this agreed later item") || !strings.Contains(string(asked), name) {
+			t.Fatalf("later item %d is %s, want %s: %v", i+1, asked, name, err)
+		}
+		if result := order.results[i]; result.Stage != "kept" || result.Index != places[i] {
+			t.Fatalf("%s came to %+v, want it kept at place %d", name, result, places[i])
+		}
+	}
+	return order
+}
+
+// The later items' names in the order the plan view ranks them.
+func (self *testLaterOrder) shown(t *testing.T) []string {
+	t.Helper()
+	card, err := self.world.harness.RunCard(t.Context(), self.agent.id, self.agent.run.Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names, steps []string
+	for _, item := range card.Later {
+		names = append(names, item.Text)
+	}
+	for _, step := range card.Steps {
+		if step.Later {
+			steps = append(steps, step.Title)
+		}
+	}
+	if !slices.Equal(names, steps) {
+		t.Fatalf("the plan view ranks %q and lists %q", names, steps)
+	}
+	return names
+}
+
+// DUE-5. The person reorders what is left of the later work once the first pass is delivered. The item in hand keeps
+// its place, nothing goes back into the first pass, and the agent's next report in its old order undoes nothing.
+func TestHarnessDeadlineMoveLaterAfterDelivery(t *testing.T) {
+	planned := []string{"Index", "Archive", "Notes"}
+	order := testRunLaterOrder(t, planned, planned, []string{"Index", "Notes", "Archive"}, []int{1, 2, 3}, func(order *testLaterOrder) {
+		card, err := order.world.harness.RunCard(t.Context(), order.agent.id, order.agent.run.Id())
+		if err != nil || card.Clock.FirstReady.IsZero() {
+			t.Fatalf("no first pass was delivered: %+v, %v", card, err)
+		}
+		for _, move := range []struct {
+			step, before string
+			back, taken  bool
+		}{{step: "notes", before: "index"}, {step: "index"}, {step: "notes", back: true}, {step: "notes", before: "archive", taken: true}} {
+			_, err := order.world.harness.RunCardAction(t.Context(), order.agent, &HarnessDeadlineParams{Agent: order.agent.id.String(), Run: card.Clock.Run, Card: true,
+				Move: &HarnessPlanMove{Revision: card.Clock.Revision, WorkRevision: card.WorkRevision, Step: move.step, Before: move.before, MoveBack: move.back}})
+			if (err == nil) != move.taken || err != nil && !errors.Is(err, errHarnessPlanMove) {
+				t.Fatalf("moving %+v after the first pass: %v", move, err)
+			}
+		}
+		if shown := order.shown(t); !slices.Equal(shown, []string{"Index", "Notes", "Archive"}) {
+			t.Fatalf("the plan view ranks %q", shown)
+		}
+	})
+	if shown := order.shown(t); !slices.Equal(shown, []string{"Index", "Notes", "Archive"}) {
+		t.Fatalf("the agent's report put the plan view back to %q", shown)
+	}
+	reader := &harnessTestRunReader{journal: order.world.journal}
+	nodes, err := reader.Nodes(t.Context(), order.agent.run.Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	replayed := &HarnessRun{runId: order.agent.run.Id(), agentId: order.agent.id}
+	if _, err := replayed.replayWork(t.Context(), nodes, 1, order.world.harness.workSettings()); err != nil {
+		t.Fatal(err)
+	}
+	if work, intent := replayed.work.deadlinePlan(); work.Steps[2].Title != "Notes" || intent.Later[1].Text != "Notes" {
+		t.Fatalf("the reopened run ranks %+v", intent.Later)
+	}
+}
+
+// DUE-5. The agent ranks what is left of its later work again in its next report, as its mentor may have it do. An offer
+// it now calls agreed work stays an offer, passed over at the place it now has.
+func TestHarnessDeadlineRanksLaterAgain(t *testing.T) {
+	order := testRunLaterOrder(t, []string{"Index", "Archive", "Notes", "Backup:offer"}, []string{"Backup:do", "Notes", "Index", "Archive"},
+		[]string{"Index", "Notes", "Archive"}, []int{1, 3, 4}, func(*testLaterOrder) {})
+	order.agent.deadline.lock.Lock()
+	defer order.agent.deadline.lock.Unlock()
+	names := []string{}
+	for _, item := range order.agent.deadline.scope.Later {
+		names = append(names, item.Text+":"+item.Kind)
+	}
+	if !slices.Equal(names, []string{"Index:do", "Backup:offer", "Notes:do", "Archive:do"}) {
+		t.Fatalf("the run now ranks %q", names)
 	}
 }
 

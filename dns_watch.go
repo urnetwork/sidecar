@@ -489,6 +489,16 @@ type dnsWatchItem struct {
 	// A or AAAA at a host this sidecar publishes and the zone holds no row at, which the edge answers through *
 	// (§12.7), or at a mail host, which the router interfaces or a direct MX's addresses answer
 	edge bool
+	// an address of a mail host, whose two families are judged together (silentFamily)
+	mailAddress bool
+}
+
+// Whether answer says that a mail host has no address in this family, which is no fault while it has one in the other:
+// its zone holds a row for the families its direct MX's or its router's addresses are of alone (§12.7, §12.8;
+// DNS-M7-03), and most home connections are of IPv4 alone.
+func (self *dnsWatchItem) silentFamily(answer *DnsWatchAnswer) bool {
+	return self.mailAddress && self.expected == nil && (self.zone == nil || len(self.zone.Values) == 0) &&
+		answer.Cname == "" && !answer.NameError && len(answer.Values) == 0
 }
 
 // §12.7's preference of the MX at a mail domain: @ and * MX 10 mx.<net>.<root>.
@@ -533,6 +543,9 @@ func (self *DnsWatch) Pass(ctx context.Context) bool {
 	}
 	degraded := false
 	alarmed := false
+	// the mail hosts with no address in a family, and those the other family's lookup says something of, or nothing
+	silentHosts := []string{}
+	heardHosts := map[string]bool{}
 	for _, item := range items {
 		answers := self.lookup(ctx, item)
 		degraded = degraded || len(answers) < resolverCount
@@ -542,14 +555,28 @@ func (self *DnsWatch) Pass(ctx context.Context) bool {
 			if !agree(answers) {
 				self.alarm(SidecarDnsAlarmSplit)
 				alarmed = true
+				heardHosts[item.name] = true
 				continue
 			}
 		}
 		if len(answers) == 0 {
+			heardHosts[item.name] = heardHosts[item.name] || item.mailAddress
 			continue
 		}
+		if item.silentFamily(answers[0]) {
+			silentHosts = append(silentHosts, item.name)
+			continue
+		}
+		heardHosts[item.name] = heardHosts[item.name] || item.mailAddress
 		if alarm, ok := judgeDnsWatchAnswer(item, answers[0]); !ok {
 			self.alarm(alarm)
+			alarmed = true
+		}
+	}
+	// a mail host with no address at all takes no mail
+	for _, host := range slices.Compact(silentHosts) {
+		if !heardHosts[host] {
+			self.alarm(SidecarDnsAlarmZoneMismatch)
 			alarmed = true
 		}
 	}
@@ -638,7 +665,7 @@ func (self *DnsWatch) items(ctx context.Context) ([]*dnsWatchItem, error) {
 			return
 		}
 		keys[key] = true
-		item := &dnsWatchItem{name: name, qType: qType, expected: implied}
+		item := &dnsWatchItem{name: name, qType: qType, expected: implied, mailAddress: router}
 		item.edge = router || (slices.Contains(hosts, name) && !ownersWithRows[name] && (qType == DnsWatchTypeA || qType == DnsWatchTypeAaaa))
 		for _, expected := range file.Expected {
 			if expected.Name == name && expected.Type == qType {

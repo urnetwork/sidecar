@@ -13,7 +13,7 @@ import (
 )
 
 //go:embed DESIGN-COMPUTE.md DESIGN-SECOND-PASS.md harness*.go agents_work_activity.go
-//go:embed file_open_park.go human_park.go infer_tee_schedule.go program_scheduled_execution.go program_scheduled_parks.go ssh_exec.go
+//go:embed file_open_park.go human_park.go infer_tee_schedule.go program_scheduled_execution.go program_scheduled_parks.go ssh_exec.go thread_finish_carry.go
 var testHookHarnessWaitSources embed.FS
 
 // DESIGN-COMPUTE.md, DESIGN-SECOND-PASS.md, every file of the root package named

@@ -118,3 +118,20 @@ func (self *StorageMigrationEngine) fillLoadedMigrationStatus(state *SidecarStor
 	// ids grow with their time (id.go), so the last listed is the newest
 	state.Migration = string(migrations[len(migrations)-1].State)
 }
+
+// Names each store of migrations that has no name yet as the network's config names its holder now: a move is recorded
+// as its device joins a store, before it can read the names there. The bar and the wizard say them (DESIGN-UI.md ST1).
+func (self *Sidecar) NameStorageMigrations(migrations []*SidecarMigration) {
+	name := func(ref *StorageStoreRef) {
+		if ref != nil && ref.Name == "" && ref.HolderId != nil && !storageRefHosted(*ref) {
+			ref.Name = self.storageHolderConfigName(*ref.HolderId)
+		}
+	}
+	for _, migration := range migrations {
+		name(&migration.Source)
+		name(migration.Destination)
+		for i := range migration.Destinations {
+			name(&migration.Destinations[i])
+		}
+	}
+}

@@ -291,6 +291,20 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 	sets := []*fileNameSet{}
 	coverage := []string{}
 	offline := []string{}
+	repos = slices.DeleteFunc(slices.Clone(repos), func(repo *FileFindRepo) bool {
+		return repo.Remote.Url == "" || repo.Names == nil || repo.Allow == nil || !repo.Allow("")
+	})
+	// Asked of every repo before any is read. Reading one can put another away on a full device, and that one is no repo
+	// the person asked for with Search more.
+	notHeld := map[*FileFindRepo]string{}
+	for _, repo := range repos {
+		if repo.Away == nil || args.Path != "" {
+			continue
+		}
+		if where := repo.Away(ctx, nil); where != "" {
+			notHeld[repo] = where
+		}
+	}
 	away, awayWhere := 0, ""
 	selected := false
 	for _, repo := range repos {
@@ -298,9 +312,6 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 			return nil, nil, err
 		}
 		remote := repo.Remote.Url
-		if remote == "" || repo.Names == nil || repo.Allow == nil || !repo.Allow("") {
-			continue
-		}
 		var ref []byte
 		prefix := ""
 		if args.Path != "" {
@@ -326,15 +337,10 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 			}
 		}
 		selected = true
-		if repo.Away != nil && args.Path == "" {
-			if where := repo.Away(ctx, ref); where != "" {
-				if !args.More {
-					away, awayWhere = away+1, where
-					continue
-				}
-				repo.Searched(ctx, ref)
-			}
-		} else if repo.Searched != nil {
+		if where := notHeld[repo]; where != "" && !args.More {
+			away, awayWhere = away+1, where
+			continue
+		} else if (where != "" || args.Path != "" || repo.Away == nil) && repo.Searched != nil {
 			repo.Searched(ctx, ref)
 		}
 		var snapshot *FileNames

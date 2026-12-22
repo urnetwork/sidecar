@@ -164,7 +164,8 @@ func (self *aclCompiler) addLocalResource(resource AclResource, sockets *[]strin
 	case AclResourceIp:
 		*cidrs = append(*cidrs, resource.Cidr)
 	case AclResourceAll:
-		// * reaches every ip range, exits included (§8.4)
+		// * reaches every socket sock:* does, and every ip range, exits included (§8.4)
+		*sockets = append(*sockets, "*")
 		*cidrs = append(*cidrs, netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0"))
 	}
 }

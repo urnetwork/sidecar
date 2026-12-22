@@ -96,8 +96,8 @@ type SidecarAuthorityEntry struct {
 	// A STATEMENT's Signed as carried, and its signers as §6.9 reads them. Nil for a BASE or a TICK.
 	Signed  *bridge.Signed
 	Signers []ConfigSigner
-	// Whether the statement applied. A verifier that refuses an entry api sequenced forks there (§6.4), and the
-	// entry carries no verdict.
+	// Whether the entry applied. A statement or tick every verifier refuses keeps its position and its place in the
+	// chain, and the log goes on past it (config_apply.go, FS-102).
 	Applied bool
 	// What took effect at the entry, in order: what §5.6's alarms read, so a proposal's completion and a window's
 	// activation alarm where they take effect, not where they were proposed.

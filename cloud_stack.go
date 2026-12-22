@@ -71,6 +71,8 @@ type CloudStackRecord struct {
 	StackId Id     `json:"stack_id"`
 	Cloud   string `json:"cloud"`
 	Kind    string `json:"kind"`
+	// An agents' enclave's name in its member's settings (enclaves/<id>.json), empty for every other kind.
+	Name string `json:"name,omitempty"`
 	// The plan the stack was made to.
 	Shape       string `json:"shape"`
 	Region      string `json:"region"`
@@ -129,6 +131,8 @@ func (self *CloudStackRecord) check(stackId Id, settings *CloudSettings) error {
 		return fmt.Errorf("%w: another stack's resources", ErrCloudStackUnreadable)
 	case settings.StackDeviceMaxCount < len(self.Devices):
 		return fmt.Errorf("%w: past %d devices", ErrCloudStackUnreadable, settings.StackDeviceMaxCount)
+	case self.Name != "" && self.Kind != CloudKindAgentsEnclave:
+		return fmt.Errorf("%w: a name on another kind", ErrCloudStackUnreadable)
 	case self.InviteCount < 0 || self.DataDiskGiB < 0:
 		return fmt.Errorf("%w: a negative count", ErrCloudStackUnreadable)
 	case len(self.EnclaveAction) > 0 && self.EnclaveId == nil:

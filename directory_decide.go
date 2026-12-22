@@ -101,6 +101,26 @@ type DirectoryDecideArgs struct {
 	Role uint32
 	// Prose, at most 512 B.
 	Note string
+	// The person's presence check, where the network's log or an own request takes one; nil where the host holds no
+	// presence key, which signs nothing that needs one.
+	Check SidecarPresenceCheck
+}
+
+// The context key of a decision's presence check.
+type directoryDecideCheckKey struct{}
+
+// ctx carrying the presence check a decision's statements are signed under.
+func withDirectoryDecideCheck(ctx context.Context, check SidecarPresenceCheck) context.Context {
+	if check == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, directoryDecideCheckKey{}, check)
+}
+
+// The presence check of the decision ctx carries, nil for none.
+func directoryDecideCheckOf(ctx context.Context) SidecarPresenceCheck {
+	check, _ := ctx.Value(directoryDecideCheckKey{}).(SidecarPresenceCheck)
+	return check
 }
 
 // A repo's access as approved, which its statement grants.
@@ -374,17 +394,20 @@ func (self *DirectoryAccessRequests) checkWorkerServices(view *DirectoryRequestV
 	if err != nil {
 		return err
 	}
-	if !slices.Equal(action.Action.GetGrantDst(), []string{worker}) || !bytes.Equal(action.Action.GetTargetSidecarId(), target.GetSidecarId()) {
+	// a grant names its worker in grant_dst alone, an access_request in its target too
+	named := SidecarActionKind(action.Action.GetKind()) == SidecarActionForward ||
+		bytes.Equal(action.Action.GetTargetSidecarId(), target.GetSidecarId())
+	if !slices.Equal(action.Action.GetGrantDst(), []string{worker}) || !named {
 		return fmt.Errorf("%w: the action names another worker", ErrDirectoryDecideServices)
 	}
 	detail, err := opener.OpenActionDetail(action)
 	if err != nil {
 		return err
 	}
-	named := slices.Clone(detail.GetGrantDst())
-	slices.Sort(named)
+	opened := slices.Clone(detail.GetGrantDst())
+	slices.Sort(opened)
 	slices.Sort(wanted)
-	if detail == nil || !slices.Equal(named, wanted) || len(detail.GetCidrs()) != 0 {
+	if detail == nil || !slices.Equal(opened, wanted) || len(detail.GetCidrs()) != 0 {
 		return fmt.Errorf("%w: the action's detail names other ports", ErrDirectoryDecideServices)
 	}
 	return nil
@@ -405,6 +428,8 @@ func (self *DirectoryAccessRequests) Decide(ctx context.Context, args *Directory
 	if args == nil {
 		return nil, directoryRefusal("no decision")
 	}
+	ctx = withDirectoryDecideCheck(ctx, args.Check)
+	client.syncForAsk(ctx, true)
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	journal := self.journal()
@@ -832,6 +857,7 @@ func (self *DirectoryAccessRequests) Cancel(ctx context.Context, requestId Id) e
 	if client.writer == nil {
 		return ErrDirectoryNoWriter
 	}
+	client.syncForAsk(ctx, true)
 	self.writeLock.Lock()
 	defer self.writeLock.Unlock()
 	view, err := self.viewOf(ctx, requestId)
