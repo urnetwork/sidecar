@@ -80,7 +80,7 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 	defer func() {
 		bindings.stateLock.Unlock()
 		if observation != nil {
-			observation.run(ctx)
+			observation.start(ctx)
 		}
 	}()
 	if session.attachedClosed {
@@ -226,7 +226,7 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 	defer func() {
 		bindings.stateLock.Unlock()
 		if observation != nil {
-			observation.run(ctx)
+			observation.start(ctx)
 		}
 	}()
 	for _, relay := range bindings.relays {

@@ -443,9 +443,12 @@ func TestEnclaveCompromiseOffersReplace(t *testing.T) {
 	calls := newTestEnclaveCalls(t, nil)
 	ctx := testConnectContext(t)
 	phone := calls.testConnect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformIos})
+	// the iPhone connects before it reads the incarnation's admission, so that token holds no entry of its
+	calls.testConnect.world.Unseen(calls.incarnation)
 	if _, err := calls.connectOnIphoneAs(phone, "phone", testConnectOtherUser); err != nil {
 		t.Fatal(err)
 	}
+	calls.testConnect.world.Seen(calls.incarnation)
 	desktop, mobile := calls.desktop.Lifecycle(), phone.Lifecycle()
 	calls.testConnect.world.Revoke(calls.incarnation, &sidecar.ConnectRevokeArgsForTest{Enclave: true, Compromise: true, KeepEntries: true})
 	for _, lifecycle := range []*sidecar.ConnectionLifecycleForTest{desktop, mobile} {

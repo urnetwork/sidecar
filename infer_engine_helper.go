@@ -372,8 +372,9 @@ type inferEngineTurn struct {
 	usage   *InferUsage
 }
 
-// A fresh tool call id: random, so no two calls of a run share one.
-func inferEngineToolCallId() string {
+// The id of a tool call whose engine or provider names none: random, so no two calls of a run share one. The work plan
+// refuses a second report under one id.
+func inferFreshToolCallId() string {
 	id := make([]byte, 8)
 	rand.Read(id)
 	return "call-" + hex.EncodeToString(id)
@@ -436,7 +437,7 @@ func (self *inferEngineHelper) turn(running *inferEngineRunning, instance *infer
 			emit(&InferEvent{Kind: InferEventText, Text: chunk.Text})
 		}
 		for _, call := range chunk.ToolCalls {
-			id := inferEngineToolCallId()
+			id := inferFreshToolCallId()
 			arguments := string(call.Arguments)
 			turn.called = true
 			turn.message.ToolCalls = append(turn.message.ToolCalls, &inferEngineFunctionCall{

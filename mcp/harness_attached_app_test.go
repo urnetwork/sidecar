@@ -9,6 +9,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -127,5 +128,53 @@ func TestAttachedObservationCancellation(t *testing.T) {
 	prior.abort()
 	if bindings.relays[fresh] != replacement || fresh.attachedClosed {
 		t.Fatal("late callback touched a different registration")
+	}
+}
+
+// `ur hook` exits, and a handshake is answered, before a session's lease,
+// card and offer are on the network. The registration goes on without its
+// caller, and only its own bound withdraws the session.
+func TestAttachedObservationOutlivesItsCaller(t *testing.T) {
+	open := func(ingest *sidecar.SidecarIngestSettings) (*mcpAttachedBindings, *attachedObservation, *McpSession, chan struct{}) {
+		network := sidecar.NewId()
+		release := make(chan struct{})
+		relay := &sidecar.AttachedHarnessRelay{NetworkId: network, Current: func() bool { <-release; return true }}
+		session := &McpSession{}
+		host := &sidecar.AttachedHarnessHost{}
+		bindings := &mcpAttachedBindings{
+			hosts:  map[sidecar.Id]*sidecar.AttachedHarnessHost{network: host},
+			relays: map[*McpSession]*sidecar.AttachedHarnessRelay{session: relay},
+		}
+		return bindings, bindings.observe(host, relay, &sidecar.AttachedHarnessHook{}, ingest), session, release
+	}
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	left := *sidecar.DefaultSidecarSettings().Ingest
+	bindings, observation, session, release := open(&left)
+	observation.start(gone)
+	select {
+	case <-observation.done:
+		t.Fatal("the registration ended with the hook that reported it")
+	default:
+	}
+	// the hook's own bound passes with its caller still there
+	brief := left
+	brief.HookExitTimeout = time.Nanosecond
+	next := bindings.observe(observation.host, observation.relay, &sidecar.AttachedHarnessHook{}, &brief)
+	next.start(t.Context())
+	close(release)
+	<-next.done
+	if session.attachedClosed || bindings.relays[session] != observation.relay || observation.queue.ctx.Err() != nil {
+		t.Fatal("a session was withdrawn because its hook did not wait")
+	}
+	// a registration past its own bound withdraws the session
+	late := left
+	late.AttachedObserveTimeout = time.Nanosecond
+	bindings, observation, session, release = open(&late)
+	close(release)
+	observation.start(t.Context())
+	<-observation.done
+	if !session.attachedClosed || len(bindings.relays) != 0 || len(bindings.observations) != 0 {
+		t.Fatal("a registration past its bound kept its session")
 	}
 }

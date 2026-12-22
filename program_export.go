@@ -75,7 +75,7 @@ func (self *programExportReview) current(ctx context.Context) bool {
 	host := scope.host
 	settled, _, end := serviceCallContext(ctx, self.settings.ReviewCheckTimeout, host.settings.ClockOrReal())
 	defer end()
-	if !scope.SettledCurrent(settled) || !host.stateLock.TryLock() && recordLockContext(settled, &host.stateLock) != nil {
+	if !scope.SettledCurrent(settled) || recordLockContext(settled, &host.stateLock) != nil {
 		return false
 	}
 	live := host.generation == scope.generation && host.lifecycle.generation == scope.generation.generation &&
@@ -99,7 +99,8 @@ func (self *programExportReview) current(ctx context.Context) bool {
 func (self *Sidecar) reviewProgramExportDefinition(ctx context.Context, scope *MemberTeamScope, program *Program,
 	created time.Time, limits programExportSettings) (*programExportReview, *programExportSheet, error) {
 	if self == nil || scope == nil || scope.host != self || self.settings.Program == nil ||
-		self.settings.Program.ReviewTtl <= 0 || limits.matchMaxCount < 0 || created.IsZero() {
+		self.settings.Program.ReviewTtl <= 0 || self.settings.Program.ReviewCheckTimeout <= 0 ||
+		limits.matchMaxCount < 0 || created.IsZero() {
 		return nil, nil, errProgramExportUnavailable
 	}
 	review := &programExportReview{
