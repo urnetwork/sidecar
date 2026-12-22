@@ -68,6 +68,10 @@ func TestProgramTemplateReaderVerdicts(t *testing.T) {
 		{reader: "vitest", output: `{"testResults":[{"assertionResults":[{"fullName":"case","status":"passed","retryCount":1}]}]}`, want: 1},
 		{reader: "junit", output: `<testsuite tests="2"><testcase name="one"/></testsuite>`, want: -1},
 		{reader: "junit", output: `<testsuite><testcase name="one"/></testsuite>garbage`, want: -1},
+		// nextest ends with 100 for a test that failed, or passed on a retry its profile counts as flaky
+		{reader: "nextest", output: `<testsuites><testsuite name="engine"><testcase name="timer"><flakyFailure/></testcase><testcase name="parse"/></testsuite></testsuites>`, exit: 100, want: 1},
+		{reader: "nextest", output: `<testsuites><testsuite name="engine"><testcase name="parse"/></testsuite></testsuites>`},
+		{reader: "nextest", output: `<testsuites><testsuite name="engine"><testcase name="parse"/></testsuite></testsuites>`, exit: 4, want: -1},
 		{reader: "sarif", output: sarif, want: 1},
 		{reader: "sarif", output: sarif[:len(sarif)-3], exit: 1, want: -1},
 		{reader: "sarif", output: `{"version":"2.1.0","runs":[]}`, want: -1},

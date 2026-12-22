@@ -218,11 +218,27 @@ func templateTestReport(reader string, output []byte) ([]string, error) {
 	return findings, nil
 }
 
+// nextest writes its report as junit, and ends with 100 where a test failed or
+// was flaky. Any other code of its own is a run that did not finish.
+func templateNextest(reader string, exit int) (string, int) {
+	if reader != "nextest" {
+		return reader, exit
+	}
+	switch exit {
+	case 0:
+		return "junit", 0
+	case 100:
+		return "junit", 1
+	}
+	return "junit", -1
+}
+
 // Reads only the expected structure for each tool. The service never interprets messages as instructions.
 func templateReadCheck(reader string, output []byte, exit int) ([]string, error) {
 	if findings, known, err := templateToolFindings(reader, output, exit); known {
 		return findings, err
 	}
+	reader, exit = templateNextest(reader, exit)
 	// Exit one can denote findings. No larger code or killed process proves
 	// the scan ran to completion, even when the partial output decodes.
 	if exit < 0 || exit > 1 {

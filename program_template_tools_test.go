@@ -101,6 +101,7 @@ func TestProgramTemplateReleaseReaders(t *testing.T) {
 			sample := map[string]string{
 				"test2json": "{\"Action\":\"run\",\"Package\":\"a\",\"Test\":\"T\"}\n{\"Action\":\"pass\",\"Package\":\"a\",\"Test\":\"T\"}\n",
 				"junit":     `<testsuite><testcase name="t"/></testsuite>`,
+				"nextest":   `<testsuites><testsuite name="a"><testcase name="t"/></testsuite></testsuites>`,
 				"vitest":    `{"testResults":[{"name":"a","assertionResults":[{"fullName":"t","status":"passed"}]}]}`,
 				"cargo":     `{"reason":"build-finished","success":true}`,
 				"golangci":  `{"Issues":[]}`, "biome": `{"diagnostics":[]}`, "pyright": `{"generalDiagnostics":[]}`, "violations": `{"summary":{"violations":[]}}`,

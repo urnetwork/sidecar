@@ -238,6 +238,7 @@ func templateRunnerReport(reader string, data []byte, exit int) (*templateMachin
 		}
 		return &templateMachineReport{findings: findings}, nil
 	}
+	reader, exit = templateNextest(reader, exit)
 	if exit < 0 || exit > 1 {
 		return nil, errTemplateReport
 	}

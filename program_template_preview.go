@@ -489,7 +489,11 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 				} else {
 					change.Action = "beside"
 					if file.Strategy == "merge" {
-						if merged, ok := templateMergeConfig(before, file.Content); ok {
+						mergeConfig := templateMergeConfig
+						if path.Ext(file.Path) == ".toml" {
+							mergeConfig = templateMergeToml
+						}
+						if merged, ok := mergeConfig(before, file.Content); ok {
 							change.Action = "merge"
 							change.After = merged
 						}

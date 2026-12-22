@@ -136,7 +136,7 @@
       {
         "language": "Rust",
         "path": ".config/nextest.toml",
-        "strategy": "beside",
+        "strategy": "merge",
         "content": "[profile.ci]\nflaky-result = \"fail\"\n[profile.ci.junit]\npath = \"junit.xml\"\n"
       },
       {
