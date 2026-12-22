@@ -110,6 +110,9 @@ var (
 	ErrConnectAccountMissing = errors.New("connect: this device holds no such account")
 	// The person backed out of the provider's consent.
 	ErrConnectDeclined = errors.New("connect: the person declined")
+	// This platform's client has no page to open: the caller signs in through AuthorizationClient instead, ConnectAndroid
+	// for a new connection and UseHere for one that stands.
+	ErrConnectAuthorizationClient = fmt.Errorf("%w: this platform's client signs in through AuthorizationClient", ErrConnectRefused)
 )
 
 // A sign-in's request, made in memory and kept only while its flow lives (§25.5's request row): the PKCE verifier and
@@ -516,12 +519,12 @@ func (self *Connector) Begin(ctx context.Context, args *ConnectArgs) (*ConnectFl
 	if flow.client == nil {
 		return nil, fmt.Errorf("%w: the definition has no client for this device's platform", ErrConnectionService)
 	}
-	if flow.client.Redirect.Kind == ServiceRedirectAndroidAuthorization {
-		return nil, fmt.Errorf("%w: this platform's client signs in through AuthorizationClient (ConnectAndroid)", ErrConnectRefused)
-	}
 	// the disclosure, the last check before anything leaves the device
 	if err := self.disclosures.BeforeConnect(ctx, flow.definition); err != nil {
 		return nil, err
+	}
+	if flow.client.Redirect.Kind == ServiceRedirectAndroidAuthorization {
+		return nil, ErrConnectAuthorizationClient
 	}
 	ok := false
 	defer func() {
