@@ -7,6 +7,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -154,6 +155,8 @@ func (self *ProgramScheduler) Watch(ctx context.Context, report func(ProgramSche
 
 // Reconcile same-activation versions without starting another worker.
 // A close stops an old timer without canceling an ongoing, admitted run.
+// A read that fails changes nothing: each timer proves its own schedule
+// before a run, and the read is repeated at the next change or interval.
 func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-chan struct{}, report func(ProgramScheduleNotice)) error {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
@@ -163,11 +166,22 @@ func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-
 	}()
 	events := make(chan ProgramScheduleNotice)
 	active := map[Id]*programScheduleWatch{}
+	unread := false
 	for {
 		current, err := self.watches(ctx, vault)
-		if err != nil {
+		if err != nil && (errors.Is(err, ErrProgramVaultUnavailable) || !self.readsAgain(ctx, err)) {
 			return err
 		}
+		again := make(chan struct{})
+		stopAgain := func() bool { return false }
+		if err != nil {
+			current = active
+			if !unread {
+				report(ProgramScheduleNotice{Err: err})
+			}
+			stopAgain = ClockAfterFuncAt(clockOrReal(self.Clock), self.readAgainAt(), func() { close(again) })
+		}
+		unread = err != nil
 		for id, old := range active {
 			next := current[id]
 			if next == nil || old.activation != next.activation {
@@ -204,11 +218,15 @@ func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-
 		for {
 			select {
 			case <-ctx.Done():
+				stopAgain()
 				return ctx.Err()
 			case _, ok := <-changes:
+				stopAgain()
 				if !ok {
 					return nil
 				}
+				break wait
+			case <-again:
 				break wait
 			case event := <-events:
 				report(event)
