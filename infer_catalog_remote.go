@@ -541,10 +541,9 @@ func (self *inferRemoteCatalog) fetch() <-chan struct{} {
 // A fetch now, waited for: the one in flight where one is, else a new one. Its failure, nil where it kept a catalog.
 func (self *inferRemoteCatalog) fetchNow(ctx context.Context) error {
 	started := self.clock.Now()
-	select {
-	case <-self.fetch():
-	case <-ctx.Done():
-		return ctx.Err()
+	wait := &HarnessWait{Row: "K-3", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall, On: "the current model catalog"}
+	if err := WaitRegistered(ctx, self.clock, wait, self.fetch(), nil); err != nil {
+		return err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

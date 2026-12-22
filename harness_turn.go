@@ -1089,10 +1089,8 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 		return nil, refused, nil
 	}
 	// the run's affinity, so a retry goes where the call before it went, and the tools it may call where the head
-	// lists more (harness_cache_affinity.go)
-	if self.controls.Effort != "" {
-		request.Reasoning = string(resolution.Effort)
-	}
+	// lists more (harness_cache_affinity.go). The effort stays in the model's name, measured or not: a field the render
+	// did not hash would part the request from its receipt, and the record would lose the call (§24.6)
 	self.bindRequest(request)
 	deferred := self.deferLoadedTools(request, resolution)
 	self.stateLock.Lock()

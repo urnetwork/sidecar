@@ -851,7 +851,7 @@ func (self *AttestCollateralClient) Get(ctx context.Context, ref *AttestCollater
 	var cacheItem *AttestCollateralItem
 	if self.cacheBase == nil {
 		cacheErr = attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "no cache")
-	} else if answer, err := self.fetchCache(ctx, ref); err != nil {
+	} else if answer, err := self.fetched(ctx, ref, self.fetchCache); err != nil {
 		cacheErr = attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "the cache gave none: %s", err)
 	} else if cacheItem, err = self.verify(ctx, ref, answer, policy, now); err != nil {
 		cacheErr = err
@@ -863,7 +863,7 @@ func (self *AttestCollateralClient) Get(ctx context.Context, ref *AttestCollater
 	if cacheItem == nil || self.current(cacheItem, policy, now) != nil || self.wantsOwn(cacheItem, now) {
 		if self.egress == nil {
 			ownErr = attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "no egress of its own")
-		} else if answer, err := self.fetchOwn(ctx, ref); err != nil {
+		} else if answer, err := self.fetched(ctx, ref, self.fetchOwn); err != nil {
 			ownErr = attestCollateralRefusal(ref, AttestCollateralCheckUnavailable, "its own fetch gave none: %s", err)
 		} else if ownItem, err := self.verify(ctx, ref, answer, policy, now); err != nil {
 			ownErr = err
@@ -1011,8 +1011,6 @@ func (self *AttestCollateralClient) verify(ctx context.Context, ref *AttestColla
 // The cache's copy: GET <broker>/v1/collateral/<vendor>/<item>?<query> with no credential, the route taking none, and
 // none of the cache's own time read.
 func (self *AttestCollateralClient) fetchCache(ctx context.Context, ref *AttestCollateralRef) (*attestCollateralAnswer, error) {
-	ctx, cancel := self.bounded(ctx)
-	defer cancel()
 	target := *self.cacheBase
 	target.Path = ref.Path()
 	target.RawQuery = ref.RawQuery()
@@ -1034,8 +1032,6 @@ func (self *AttestCollateralClient) fetchCache(ctx context.Context, ref *AttestC
 // checked addresses, the device's own TLS to the vendor's host under its roots, one HTTP/1.1 request and its answer, the
 // connection closed after.
 func (self *AttestCollateralClient) fetchOwn(ctx context.Context, ref *AttestCollateralRef) (*attestCollateralAnswer, error) {
-	ctx, cancel := self.bounded(ctx)
-	defer cancel()
 	request, err := ref.VendorRequest(self.settings)
 	if err != nil {
 		return nil, err
@@ -1112,12 +1108,18 @@ func (self *AttestCollateralClient) answer(ref *AttestCollateralRef, response *h
 	return &attestCollateralAnswer{body: body, header: header, fromCache: fromCache}, nil
 }
 
-// ctx bounded by CollateralFetchTimeout, where it is positive.
-func (self *AttestCollateralClient) bounded(ctx context.Context) (context.Context, context.CancelFunc) {
-	if self.settings.CollateralFetchTimeout <= 0 {
-		return context.WithCancel(ctx)
+// One fetch's answer: the verification's call waits for it at most CollateralFetchTimeout (K-2).
+func (self *AttestCollateralClient) fetched(ctx context.Context, ref *AttestCollateralRef,
+	fetch func(ctx context.Context, ref *AttestCollateralRef) (*attestCollateralAnswer, error)) (*attestCollateralAnswer, error) {
+	timeout := self.settings.CollateralFetchTimeout
+	if timeout <= 0 {
+		timeout = DefaultAttestSettings().CollateralFetchTimeout
 	}
-	return context.WithTimeout(ctx, self.settings.CollateralFetchTimeout)
+	wait := &HarnessWait{Row: "K-2", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+		On: "the maker's records of the TEE's hardware", Deadline: self.clock.Now().Add(timeout)}
+	return waitForWork(ctx, self.clock, wait, func(ctx context.Context) (*attestCollateralAnswer, error) {
+		return fetch(ctx, ref)
+	})
 }
 
 // Whether cert's SHA-256 is one of hashes, lowercase hex.

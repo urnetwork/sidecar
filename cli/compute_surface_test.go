@@ -39,6 +39,7 @@ var urComputeCommandDesign = []urComputeCommandForm{
 	{form: "harness rpc --manage", owner: "HARN-M14-02"},
 	{form: "harness ls --enclave --live --json", owner: "HARN-M14-04"},
 	{form: "harness ls --device --live --json", owner: "HARN-M14-08"},
+	{form: "harness request --device --for --status", owner: "HARN-M14-08"},
 	{form: "harness export", owner: "CTXH-M11-05"},
 	{form: "harness runs --agent --size", owner: "CTXH-M11-06"},
 	{form: "harness show --call", owner: "CTXH-M11-04"},

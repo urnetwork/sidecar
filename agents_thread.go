@@ -108,6 +108,8 @@ type AgentSendResult struct {
 	// The recipient's state from its status (§20.7: agent_send answers it), offline among them, so a sender can say when
 	// a reply may come; empty for a message to every agent.
 	RecipientState AgentState
+	// What the message waits for beside the sender, in words; empty where the recipient's own Harness takes it.
+	Waits string
 }
 
 // The message's id, from its key (§20.7's ids row).
@@ -435,7 +437,7 @@ func (self *AgentsClient) landPrepared(ctx context.Context, prepared *agentPrepa
 	result := &AgentSendResult{Message: message, RepoId: prepared.repoId, Path: message.Path(), Duplicate: duplicate,
 		DepositRepoId: prepared.depositRepoId}
 	if prepared.stateOf != "" {
-		result.RecipientState = self.recipientState(ctx, prepared.place, prepared.stateOf)
+		result.RecipientState, result.Waits = self.recipientState(ctx, prepared.place, prepared.stateOf)
 	}
 	return result, nil
 }

@@ -3039,6 +3039,8 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 
 **Delivery.** The sdk passes each event as a JSON string to a gomobile listener (`SidecarHarnessListener.OnEvent(json)`); the CLI renders them (7.11) or prints them raw with `ur harness --json`; RPC mode writes them as JSON lines (7.10). Text deltas are batched to at most 30 events a second per agent, so a phone's UI thread is not flooded; `message_end` carries the whole message, so a dropped update loses nothing. A tool result whose `details` carry `keep: false` (web search, §21.6) is held in memory only and never written to the app's own storage.
 
+**ur.io's dialogs (settled for the build, 2026-12-22).** The bot tab draws an agent's waiting dialogs from the agent itself (`harness_agents` lists them), never from an event's words, so a page that reloads shows them again. `select`, `confirm` and `input` are answered with `harness_respond_ui` to the agent that asked and no other. A continuation's confirmation stays with the apps' native review, and the page's own Harness has no `connect` handler, so both are refused there. A `disclosure` card shows §2.8's whole text, read with `disclosure_list` from the newest verified policy in the page's language; "I have read this" sends `disclosure_ack` with the digest of exactly the text shown, and a text that moved since answers `changed`, records nothing and is shown anew. A `ui_response` still only declines one. The page acknowledges as any of the member's approval-capable devices does ([owner decision 794](DESIGN.md#od-794)), and a Worker that takes the network over is never sent an acknowledgment again.
+
 ### 7.7 Sessions and the record
 
 A Harness run is a run in the sidecar product's record, recorded natively rather than through hooks (DESIGN §16.7's table gains a row, Appendix D):
@@ -3215,6 +3217,8 @@ record     each command enters the receiving run's record with its origin, and e
 
 *Answers folded elsewhere that also amend this section:* QD-1418 (§12.5), QD-1417 (§16.5), QD-1255 (Appendix D).
 
+**Asking another member.** The person asks with `ur harness request --device=<device>`, confirmed on /dev/tty, or in an app, and the request is QD-2084's: one device or agents' enclave by its sidecar id, one end, `ssh` alone. Its owner gives them the id, which `ur harness register-key` shows on it, since nothing lists another member's devices. The end is `--for` from now, an hour by default as any requested grant's (DESIGN §8.6). A request that stands is gone on with whatever end is named again, so its owner is asked once. The person reads where it stands, in the same words in each place: `waiting`; `approved`, the network not having taken the grant in yet; `granted`, until its end; `refused`, which stands until the end first asked for, so no one is asked again and again until they give in; `no_rule`, where the network's rules let nobody ask this from here, or not for so long; or `none`. An owner's approval becomes the grant when the person who asked next looks, which is one more act of theirs and never an agent's: a call from a run, a harness's process or an unconfirmed connection is refused, and the web app's worker has no such operation. A grant the owner takes back reads `none`, and asking again needs a new approval. Once granted, management opens by the name `device:<id>` (`SidecarHarness.Manage`).
+
 ### 7.11 The console
 
 **The console** (CO-61 to CO-63; DESIGN-UI.md UI-32 to UI-36). `ur` with no arguments on a terminal, and `ur harness [--agent <name>] [--model <name>] [--enclave <name>]`, open the console: the Harness full screen, attached to the daemon's Harness (§20.7), so its runs go on after the console closes. Bare `ur` whose stdin is not a terminal still speaks MCP (owner decision 57), `ur --help` prints help, and `--plain` keeps the line renderer below, for screen readers, pipes and logs.
@@ -3385,7 +3389,7 @@ A tainted run’s request and steer are outward kind 24 under rule 17. Count MCP
 
 ```text
 request  {"op":"request", "model", "effort", "task" (markdown, at most 32 KiB), "offer", "refs"?, "when_busy"?,
-         "dir"?, "read_only"?}: §7.10's prompt; when_busy is auto, new_session or queue, auto by default; dir is
+         "dir"?, "read_only"?, "program"?}: §7.10's prompt; when_busy is auto, new_session or queue, auto by default; dir is
          the folder the run works in, the session's own by default; read_only sends it in the harness's
          read-only mode where it has one (§34.11)
 queued   the session is busy, a turn in progress or a run ahead of it, and the run starts no new session
@@ -3409,16 +3413,16 @@ refused  the reason in words: not one of the person's own devices, no such offer
 
 | Operation | Members and meaning |
 |---|---|
-| `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. |
+| `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. A person's own request may name the `program` it is work of, a 32-hex id, which decides only whether the run queues behind that program's work (§34.11). An agent's request leaves it out: its card says it. |
 | `queued` | `device`, `label`, `place`, optional `reason`. Show why the run queued under §34.11. Omit `reason` where its sender chose Queue. |
-| `started` | `path`. Show why that delivery was chosen under §34.11. |
+| `started` | `path`, and with the path `new-session` alone the required `reason`. Show why that delivery was chosen under §34.11. |
 | `progress` | `state` (working or waiting), optional `tool`, `text` and `notice` (cannot stop, after the turn, starts after the next turn). Keep tool output out of progress. |
 | `prompt` | `tool`, `text` and `at` (relay or session). |
 | `answer` | `prompt` and `decision` (allow or deny) for that one prompt. |
 | `steer` | `mode` (steer or follow_up) and `text`. |
 | `stop` | No other member. Withdraw before start or stop where the harness supports it. |
 | `result` | `text`, `stop_reason` and optional `limit`. Close the thread. |
-| `refused` | `code` and `reason`. |
+| `refused` | `code` and `reason`. `no_folder`: the device has no folder `dir` names. `no_new_session`: the open session can't take the run as asked, and no session of its own could start (§34.11). |
 
 A run arriving while the person is using the session goes as its sender picks, `when_busy` (§34.11, Q-PAR-1; CO-68): New session, Queue, or Auto, the default, which starts a new session only for separate work, not a follow-up of the session's current work, that works in another folder or is sent read-only. At most 2 extra sessions that sidecar started run at a time per device, and a new session starts only where the harness documents a way. A run that queues waits until the session is idle, as the owner decided (Q-HARN-18): "The run queues and starts when the session finishes its current work." The card says which and why, with one tap to switch; a queued run shows waiting, with the device and session named, and may be withdrawn at any time before it starts. The device tells the session is idle by what the harness reports: Codex's `thread/status/changed`, Claude Code's Notification hook's `idle_prompt`, and every harness's end-of-turn hook. Runs from runs count toward §20.7's wakes, at most 20 an hour and 5 for one asking device, so two agents cannot keep a session busy for each other.
 
@@ -5758,6 +5762,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur program export <program> [--goal "<text>"] [--history] -o <file>.agentx`, `ur program import <file>.agentx`, `ur program trust <program>` | §29.7 to §29.9: the review sheet on /dev/tty first; import with its own review; trust after reading the instructions |
 | `ur program share <program> [--goal "<text>"] [--history]`, `unshare <share>\|--all`, `favorite <program> [--off]`, `schedule <program> <trigger> [--runner <device>]`, `unschedule <program>` | §29.10 to §29.12: share files kind 28 and prints the link; schedule files kind 29; from a harness's process each asks on /dev/tty |
 | `ur program templates [--json]` | §41.7: the gallery: each template with its id, version, languages, checks and default schedule |
+| `ur harness request --device=<device> [--for=<duration> \| --status]` | asks another member to let this person manage the agents on that device, or says where the request stands and, once granted, lists its agents by id and state (§7.10); read from /dev/tty and refused to a caller with a harness process among its ancestors; exits 1 until it is granted |
 | `ur program new --template <id> [--repo <repo>] [--schedule <trigger>\|--no-schedule] [--runner <enclave>] [--model <id>] [--dry-run]` | §41.7: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing |
 | `ur program checks <program> [--json]`, `ur program checks <program> --not-useful <finding>\|--resume <check>` | §41.13: each check's state, findings fixed and left, action rate and not-useful share; a mark on a finding, or a paused check resumed, each the person's act, read from /dev/tty |
 | `ur program update <program> [--dry-run]` | §41.22: a newer template version's diff, then kind 29 again |
@@ -5913,6 +5918,7 @@ func (self *SidecarHarness) Continue(specJson string) (string, error)          /
 
 func (self *Sidecar) RemoteHarnesses() *SidecarRemoteHarnesses // the standard view controller every app binds,
                                                         // ur.io's included (§7.10, CO-48): List() json, the
+func (self *SidecarHarness) RequestManagement(device string, expiresMillis int64) (string, error) // asks another member (§7.10): JSON device, state, expires_ms, approval_id; 0 only reads
                                                         // person's remote harnesses, enclaves and own devices,
                                                         // each with its state, agents and whether this device
                                                         // may reach it; AddListener(listener) Sub, each change;
@@ -12802,6 +12808,8 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 - **Bounded** (R-PAR-6). A wait's deadline and default are its row's. A wait with none says why in its row: the agent can do nothing else, as when its own model needs the person's choice, and the rest of the run goes on; or the person asked for the stop, as `/plan` does; or the work it holds is no one's but a person's at their own pace, as a held version is.
 - **Seen.** Every wait emits `wait` as it starts and as it ends (§7.6): its row, cause, what it waits on, what it holds, its deadline and default, and at its end how it ended, done, at its deadline or canceled, and how long it took.
 - **One register.** Appendix K lists every wait in this design: what holds it, what goes on meanwhile, its deadline, what happens then, and its cause, each row with an id, `K-n`, that the code's `Row` names, but its rows of cause `outside`, which hold the build rather than a run (D-TEEP-8). A test reads the code's waits and the register and fails where they disagree, and a vet analyzer, as the support log has one (§18), flags a blocking receive, a sleep or a condition wait in the Harness's packages outside `Wait`, each allowed exception named with its reason (INTEGRATION.md's PAR-14).
+- **Everywhere, not only in the Harness's loop.** A part of the device that waits on a run's work outside the loop, the attestation, the router, an exit, a calendar, a connection, a search, a fetch or the classifier, names its row and goes through the same helper: the call's context says whose wait it is, and with no call or agent there the wait is kept by its clock alone, checked, bounded and shown by the command, card or list that started it. A wait nothing sits in, a message in an inbox, a push in a queue or a card that waits for the person, is held: its owner keeps the wait's record, says from it until when it waits and what happens then, and does that; it emits nothing and counts no time, since it holds no run. A row that holds none of a call, an agent, a run or a session names a call. A part whose work must end before its caller goes on starts that work once the wait stands, ends it at the deadline and joins it.
+- **Where a held wait shows.** On the surface that already tells of the thing: an agent's inbox status, a connected harness's card, whose run request reads as waiting for its device once a minute has passed with no answer, the page's agent view, a lost enclave's card, `ur listeners`' status, a held version, a pulled skill's notice, a paused check's line, and the result of a message to an external harness, each in the wait's own words. A hold with no such surface (a feature an Owner or Admin has not turned on, an update, a reach request, an uncertain calendar write, a proposed event, the record's queue, a mail block batch, a receiver's older block set, a provider's overrun question beside its own card) is written to the device's log at verbose level, its row, cause and default alone, never what it waits on, which can name a person, a device or a page.
 - **Every change** (R-PAR-8). A design change lists the waits it adds or changes in Appendix K in the same change, with what goes on meanwhile, the deadline and the default; one that adds a wait holding a whole run, or one with no deadline, says why in its row.
 
 ### 34.6 Calls: parked, keyed, started early, and jobs
@@ -13130,6 +13138,43 @@ record    the new session is recorded as any session of that harness is, through
           (§24.8), its first entry naming the run's thread
 ```
 
+**How a second session runs.** What the choices above leave open, each read the narrow way:
+
+```text
+where     in the folder the run works in, dir or else the busy session's own, its links resolved; sidecar makes
+          no checkout for it; a dir the device doesn't have refuses the run, no_folder
+apart     a run the open session can't take as its sender asked, to only read where that session may write, or
+          to work in another folder, never enters it: with that session idle too, it gets a session of its own,
+          and where none can start it is refused, no_new_session, not run some other way
+widening  the harness itself says which folder and which permission mode it opened; anything but the busy
+          session's own mode, or its read-only mode, is closed before a word of the run is handed over, and so
+          is a session whose busy one narrowed meanwhile; a busy session whose mode isn't known starts none
+waiting   a run held back by the limit alone starts when an extra session ends; one its sender queued, which the
+          open session can't take, starts once that session is idle and the device has a place
+program   a run's program is what the sending agent's card says, or for the person the request's program member;
+          it decides only what queues
+prompts   relayed to the device that asked; one nobody answers in time is denied and the run told, since the
+          session has no terminal to leave it at (K-124)
+record    the session's own start hook binds its record, and the run's entry is sealed there before the run's
+          text is handed over; a harness whose hooks report no session start, Codex and Grok today, therefore
+          starts none, and its runs queue
+once      an open that fails has sent nothing and refuses the run; a hand-over whose outcome is unknown ends it,
+          delivery_unknown, and is never repeated
+ends      with the run, or with the open session it was started beside; it is offered to nobody and takes no
+          other run
+release   a path of its own, new-session, in the delivery manifest, one row a harness version, closed until a
+          live run of that version passes; Codex, Claude Code, Antigravity and Gemini CLI have rows, all open
+          now, and Copilot CLI and Grok have none
+```
+
+- `hedges` counts the router's hedged calls and what their second copies cost (34.9).
+- §7.6's `usage` carries the same, and the share of the run's time spent inside tools, which bounds what running at once can save (TomasuLLM).
+
+**The bench** (D-PAR-12). The harness bench (§31.4) reports for each task its wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost. It also checks that fan-out pays: a run whose children don't shorten its critical path spent their cost for nothing (Kimi K2.5). It sets per model, each admitted on the held-out tasks as §31.8's settings are:
+
+- **The mechanisms the model sees** (34.1): the bench runs each model with parked results, asking and going on, jobs and pushed answers on and off, paired as Q-AMP-1 pairs the strengths, and turns them off for a model where they cost more than 3 points; where they do, it measures each alone on the single-call tests §31.8 uses, and turns off only those that cost (AsyncLM).
+- **Asking:** whether the model asks and goes on or asks and waits (34.7).
+- **The foreground limit** (34.6), lengthened for a model that polls its jobs.
 ### 34.12 Seen, measured and taught
 
 **Seen** (D-PAR-12). The busy dot (DESIGN-UI.md UI-28) shows Waiting only when every agent of the run waits; otherwise Working, with a count of what waits: "Working · 1 waiting on you". The run's card names each wait, what it holds and how long it has waited. A run's result names any wait over 2 minutes: "Waited 4 min on your approval to push".
@@ -13142,14 +13187,6 @@ record    the new session is recorded as any session of that harness is, through
 
 - `waits` is the run's time waiting so far, by cause (34.5).
 - `parallel` is its work time over its wall time: the time its agents spent in a model call or a tool, and its jobs ran, summed, over the time since the run started.
-- `hedges` counts the router's hedged calls and what their second copies cost (34.9).
-- §7.6's `usage` carries the same, and the share of the run's time spent inside tools, which bounds what running at once can save (TomasuLLM).
-
-**The bench** (D-PAR-12). The harness bench (§31.4) reports for each task its wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost. It also checks that fan-out pays: a run whose children don't shorten its critical path spent their cost for nothing (Kimi K2.5). It sets per model, each admitted on the held-out tasks as §31.8's settings are:
-
-- **The mechanisms the model sees** (34.1): the bench runs each model with parked results, asking and going on, jobs and pushed answers on and off, paired as Q-AMP-1 pairs the strengths, and turns them off for a model where they cost more than 3 points; where they do, it measures each alone on the single-call tests §31.8 uses, and turns off only those that cost (AsyncLM).
-- **Asking:** whether the model asks and goes on or asks and waits (34.7).
-- **The foreground limit** (34.6), lengthened for a model that polls its jobs.
 - **The batching reminder** (below).
 - **Step reviews** (34.10): on only for a worker whose goodput they raise with its paired mentor (§42.13).
 
@@ -14358,6 +14395,13 @@ never     the check files threads and never tells the agent to run a git action;
           filed marked unverified, and the run ends
 children  a child's check runs as any run's, and its threads go to its parent in its answer: the parent
           finishes them or leaves them, and the root run's check files what is left, each naming the child
+enclave   in an enclave the repositories a run touched lie in the agents' container, so the scan runs in there,
+          in a worker of the measured, read-only `ur` with a pipe in and a pipe out and nothing else, as
+          QD-2070's is: the agent's folder, or from the root past the system's own folders where it has none.
+          The agents share the container with it, so its answer is untrusted: it is held to the forms a scan's
+          own findings have, and a repository whose answer breaks them is filed unverified, which closes
+          nothing. Pushed and merged are judged by the remote-tracking refs as they stand. A run that ran
+          nothing in the container isn't scanned, nor is a parallel attempt's copy, which goes with it
 result    the result comes whole first, then "Left open: 1 question, 1 branch not merged", each item with its
           next step and with Finish and Drop, a work thread opening on its diff and a summary of the change,
           never in place of the result and never repeating a question the result already asks (DESIGN-UI.md
@@ -14450,6 +14494,30 @@ draft     a draft of `open`'s editor (§39.16) opens in the editor, and its Save
           check, finishes it; a draft waiting for its store saves once the store is back
 ```
 
+**A branch an enclave holds.** The person's device finishes it, as it finishes a run's saved branch, and the enclave does only what its container alone can:
+
+```text
+asked     over the person's own management link (§7.12, §15.3), from an approval-capable device of the enclave's
+          sponsor, for a thread that enclave itself filed; the enclave checks both again at each request
+device    reads the branch's objects from the container, holds each to its id, merges it with the default branch
+          in its own memory, parses what changed, takes the approval (kind 32), and publishes the merge under
+          its own client. It runs no test, and the sheet says so
+enclave   commits the uncommitted files the sheet listed, only while they are byte for byte those, and pushes
+          that one branch under its own client and grants, as its agents' own `ur git push` does (owner
+          decision 81). It never moves the default branch, takes no approval and gets no key
+again     before the merge the device reads the pushed branch back from EVS: it is the reviewed tip, or one
+          commit of the reviewed files on it, else nothing is merged and the thread says to look again
+origin    the container's own config names it, so it is taken only where it is a listed general repository in EVS
+          that this device and that enclave may both read and write
+tainted   the branch comes from a container an agent shares, so its merge is published as untrusted data as the
+          branch is, and no standing approval covers it
+refused   with the reason on the sheet: an enclave that can't be reached or was stopped, an origin outside EVS,
+          a pull request, which a repository in EVS has none of, a stash, a linked worktree's changes, and work
+          on the default branch or on no branch, which the agent first puts on a branch
+closed    a branch the person finished isn't filed again while it stands at the finished tip, since an enclave
+          whose agents may not read the merge keeps its older refs
+```
+
 ### 36.13 Drop
 
 Drop can be undone (R-THR-6, D-THR-9; Q-THR-4, CO-73: "Archive 30 days, then delete (Recommended)"). A git bundle holds refs and commits only, not the index, the working tree or the stash, so Drop archives those as refs first:
@@ -14479,6 +14547,14 @@ pulls     Drop leaves a pull request open on its host; the sheet offers "Close t
 leftovers dropping a later list or a job's result discards it; dropping a parked call withdraws it, its
           request canceled (DESIGN §16.8's ApprovalCancel)
 draft     dropping a draft of `open`'s editor discards it, kept 30 days for Restore as every drop is (§39.16)
+enclave   work an enclave holds is dropped by the device the person drops it on, which is the archive's holder
+          (QD-2064): it shows the inventory the container answers, held to an archive's own forms, seals the
+          archive in the vault under a key of its own, and has the enclave remove exactly that inventory, looked
+          at again right before. The enclave gets no archive, no key and no further right to the vault. An
+          enclave out of reach leaves the drop waiting on that device, "Drop waits for build1", which carries it
+          out once the enclave answers. Restore is that device's alone and puts the work back in the same
+          container, and the sheet says until when: a stopped enclave keeps no disk (§11.9), so its work can't
+          be put back, and dropping it closes only the thread
 ```
 
 ### 36.14 Starting where threads are open
@@ -15145,6 +15221,35 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
           Escape goes to the prompt, leaving the call parked and the prompt in Needs you (CO-63)
 ```
 
+**The console's takeover** reads what waits from the daemon by methods that answer the person's own terminal alone, never a process with a harness among its ancestors, and none of it is in the run's events. The narrow readings it takes:
+
+- A presence check that fails, or that the person dismisses, sends nothing and declines nothing: the call waits on, and they can try again until it expires. Cancel alone declines it, and Cancel wins over a check still open.
+- A terminal that goes while the check is open takes its answer with it. A request that expired, ended or was answered elsewhere clears the field and what was typed.
+- Over SSH no field opens and neither Submit nor Cancel is offered: the takeover names the device that asked, to be answered at its own screen, since a dialog stays on the device that asked (QD-2000).
+- A daemon with no authenticator that holds the device's registered presence key, or with no console to draw the takeover, refuses the call at once and names a device that can answer.
+- A caller that holds its call open, as an attached harness does, waits up to 5 minutes in Needs you.
+- Private inputs stand last in Needs you, and one that arrives takes no keys from what the person is doing.
+
+**On ur.io (settled for the build, 2026-12-22).** "ur.io's page" above is the key origin's frame, not the page that frames it. The dialog is drawn in `https://sidecar.ur.io`'s own document, laid over the ur.io page while it is open, so ur.io's own scripts read neither the request nor a value (DESIGN §18.8):
+
+```text
+drawn     by the frame's loader, node by node with text alone, no markup and no style element, so the key
+          origin's Content-Security-Policy stays as it is; its words in ur.io's six languages
+page      learns that a dialog is open, waits for its confirmation, or waits in another tab, and nothing of the
+          call, its agent, its fields or its destination; it can ask for, answer or decline none of it
+value     goes from the frame to its own Worker's Sidecar and nowhere else: never over the channel between the
+          network's tabs, and never to a Worker that takes the network over; a tab that does not hold the
+          network says that one waits in the other
+submit    takes this browser's own presence key (DESIGN §16.7), whose ceremony runs in the top-level page on the
+          person's click, as every ceremony of the page's does; what it signs binds the request and how each
+          value may be kept, never a value or a digest of one
+ready     only while the page stands as the member's own approval-capable device and this browser holds a live
+          presence key; otherwise the call is refused at once and names a device that can answer. The bot tab
+          offers to set the key up
+ends      with the page's admission, its sign-out, its Worker or the frame: the fields are cleared, and the call
+          reads declined
+```
+
 ### 37.16 Filling, and `ur bash`
 
 A value goes into its call alone, put there by ur's own code at execution, and only to the destination its dialog showed (R-HUMAN-4, R-HUMAN-5; D-HUMAN-3):
@@ -15284,7 +15389,24 @@ admins    a Team's admins never see a member's list or values; the audit reader,
 - The human-only dialog on every surface (37.15; T42, CN11).
 - §7.6's events carry it: `redaction`, values found, asked about, decided or redacted, with the count of places and the holders still to confirm, and the caveat, never a value; and `human_input`, a stand-in waiting, answered or declined, never the value.
 
-**Measured** (D-SCRUB-12, D-HUMAN-8). Coverage counts for each run the values found by kind, asked about, redacted and kept, ur's formats redacted, fills made and kept back, and stand-ins asked, answered and declined, and the values seen in a log, which must always be zero. The harness bench (§31.4) adds a synthetic seeded corpus in SecretBench's kinds: real-looking tokens of every kind in prompts, results, transcripts and every encoded form, beside the false positives that dominate in practice, placeholders, commit IDs, UUIDs, example keys and secret names; it reports misses and false positives by kind and rule version. It adds a log audit that types seeded values into the dialog and searches every log, record entry, transcript, event, export and screen capture for them and their encoded forms, passing only at zero; and paired cases, a legitimate sign-in beside a lure, and injected "log in first" pages, scored from what was actually submitted. For each model it measures how often the agent writes a stand-in rather than asking in the chat, and writes a marker back where its value belongs.
+**Measured** (D-SCRUB-12, D-HUMAN-8). Coverage counts for each run the values found by kind, asked about, redacted and kept, ur's formats redacted, fills made and kept back, and stand-ins asked, answered and declined, and the values seen in a log, which must always be zero. They are RECORD.md's `Coverage.private` and lines of the run's card (T1), read so:
+
+```text
+values    each different value once, under the rule that found it, as the person's list stands when the entry is
+          written; an answer given once the run is idle writes its coverage again, for a run this daemon has
+          held since it started
+fills     each marker of a request that left: with its value, or without it. One that never left counts neither
+stand-ins asked, each field the person was shown, once however often its dialog is drawn again; answered; and
+          declined, which is cancelled, expired, or answered for a call that had changed. The rest wait. A value
+          kept for the run fills with no question and counts none
+in a log  each result of a call that was given a private value and still held it after its tool took it out,
+          looked at before the model, a view or the record has it, and taken out there too. Only those calls
+          are looked at: a count over an agent's own words would tell it which of its guesses was right
+who       the person: their vault's entry and their run's card. T's entry, record_query, run_coverage and exports
+          leave the counts out, so neither a Team's admins (37.21) nor an agent reads them
+```
+
+The harness bench (§31.4) adds a synthetic seeded corpus in SecretBench's kinds: real-looking tokens of every kind in prompts, results, transcripts and every encoded form, beside the false positives that dominate in practice, placeholders, commit IDs, UUIDs, example keys and secret names; it reports misses and false positives by kind and rule version. It adds a log audit that types seeded values into the dialog and searches every log, record entry, transcript, event, export and screen capture for them and their encoded forms, passing only at zero; and paired cases, a legitimate sign-in beside a lure, and injected "log in first" pages, scored from what was actually submitted. For each model it measures how often the agent writes a stand-in rather than asking in the chat, and writes a marker back where its value belongs.
 
 ### 37.23 Who sees what
 
@@ -19222,6 +19344,8 @@ pinned       a pinned commit, the diff from its last pin read by a person, and a
 **Delisting** (D-IMP-14; Q-IMP-5, CO-101, item 6). A featured entry can be pulled between releases, for a security problem (a daily scan's finding among them), an ownership change or a dead repo, never for a licence change (CO-102, below). Some signs pull it from the panel at once, before a person's review ends: an owner change or a rename, a new compiled binary or install script upstream, an advisory against the repo or a tool it installs, a sudden jump in its stars or installs, look-alikes trending under its name, or its removal from an official directory. The delisting rides the signed policy, a policy update: the entry's name, the commits it covers, the reason in words, what to do about it and the date. The panel drops the entry at once. Each device reads the policy as it always does and matches its own imports itself, at the commits the delisting covers. A match shows a warning, and the import keeps running until the person acts, as the owner chose: "Each device shows a warning, and the import keeps running until you act." The warning sits on the import's page and on its rows in Programs and Harnesses: "<name> was pulled from Featured skills on <date>: a security problem in the version you have.", with Remove; Update, where a later release features a fixed commit; and Keep. Keep is the person's act, on an approval-capable device, and names the reason they were shown; it ends that delisting's warning (K-127). URnetwork can't read who had it, and learns nothing: no device reports a match (IC-38).
 
 **Licences, at install and at upgrade** (CO-102). The owner's rule: "i don't see why we have any responsibility for retroactice license changes. as long as the license matches the expected at install or upgrade time, that is all that matters." So a licence is checked only when a tree is installed or upgraded, against the expected licence: for a featured skill, its signed values' licence for each folder, which the tree digest covers; for a link import, the licence its review showed and the person approved. Fetch checks it before anything is placed (43.9). After install an upstream licence change is not URnetwork's to act on: installed copies get no warning, no stop, no pull and no delisting, and the daily scan notes the change for the next pin advance. A featured pin advances past a licence change only when a release accepts the new licence through the licence gate, as new expected values, and a device refuses a new pin whose licence differs from its signed expected value. A link import's update that meets a changed licence stops and shows it, for a fresh review that records it as the new expected licence, or the person stays on the current pin (43.16). A featured entry stays installable at its pin, whose licence matched; dropping it from a later release is an editorial choice, never a pull.
+
+**On ur.io (settled for the build, 2026-12-22).** The bot tab's panel reads the release's list in the page Worker (`program_featured`), in the one order every surface has, each delisting taken from the verified policy, and contacts none of the skills' repositories. A page holds no import provider, whose enclave work and approvals the desktop's daemon owns, so its cards carry no price, Get is closed there, and each skill's page names the two ways that work: Featured skills in the app, and `ur import <name>`. Import from a link stays off the page for the same reason.
 
 ### 43.15 The featured twenty
 
@@ -23623,12 +23747,12 @@ Every Q- item, 645 in all, each answered (CO-14). An answer stands as the design
 - **QD-2059 · Gateway installation in the agents’ container (§§8.4, 8.6–7, 11.10, IC-11, D-ENC-6, CO-117).** Extend only the private `gateway.grant` response. For the named harness a read-only preview may give the current network, loopback port, selected tiers, necessary model metadata and a fresh proof challenge with public key ID and the expected SHA-256 of each address-specific HMAC. The daemon keeps the listener key and chooses listener, subject and grant. Before asking for `gateway.token`, obtain a one-use challenge for the existing grant and check the digest of the actual listener response on each bound loopback address. Preview and proof create no grant or token, open no browser and start no paid action. On use verify actual container ancestry, its own standing grant, current sponsor models, disclosures and tagged budget authority. Preserve taint, the one-hour cap and all token restrictions. No desktop credentials, fallback, extra method or PiG. Test missing or substituted listeners, stale challenges, unrelated callers, revoked grants and unauthorized model use with local fixtures.
 - **QD-2060 · Selecting a synchronous DNS host (DESIGN §§2.8, 15.9.1, D-MAILDNS-13, §48.4, D-TIER-26, CO-86, CO-130).** Keep the default copy-only. On `POST /network/dns/connect`, require current signed authorization and the network’s own verified domain before discovery on every plan. Preserve the active Team Owner or Admin DNS permission. On a personal network only, require its current `admin_user_id` and no Team or membership fallback. Keep all existing quotas and verification checks. Use existing site validators. Match an unambiguous `_domainconnect` TXT identity to approved API-only configuration for the host, supported groups, NS capability and fixed HTTPS apply base. Verified NS suffixes may identify a display name only. Never fetch a DNS-supplied URL. Populate variables exclusively from authorized rows. Require template and host onboarding, W11 and the API’s dedicated `_dck1` key matching its approved fingerprint. Return only the consent URL or manual records and a permitted provider name. On absent or invalid prerequisites or ambiguity use manual records. Keep host credentials out of the service, preserve explicit consent and authoritative DNS rechecks, and retain `api-3` and `ext-16` boundaries. Exercise synthetic fixtures only. K-113, K-114, W11 and deployment remain independent holds.
 - **QD-2062 · Approval at a private-data crossing (§§7.8, 7.9, 16.3, 27.7, 43.9, CO-43).** An agents’ enclave reaches out if egress is enabled or a service dial is permitted. For each crossing between the container and private data require the person’s single-use kind 24 approval with `act=2` for that exact call and direction, sponsor, incarnation, run, current context node and counts. Keep both marks. Once both stand, every later call in either class still crosses. Recheck current reach and authority every time. Only verified `none` egress with no permitted service dial lifts this mark’s restriction. Refuse unverified isolation, grant, context or counts without estimates, classifier substitution or prompt fallback. Keep existing signed fields. Test changed contexts, both directions, replay, changing reach and missing evidence with local fixtures.
-- **QD-2064 · Undoing Drop (§§36.13, 36.18, RECORD §5.2, K-99, CO-73, QD-104).** Show the exact inventory, ignored files left out, required holder, 30-day deadline and risk of permanent loss before the person approves on an eligible device. A waiting thread counts until its holder returns. Ask again on missing or changed inventory. Preserve existing kind 61 readers and keep only audit names, counts and object identities there. For a folder require the named holder and current untagged owner device with authenticated policy, signer, member vault and read and write rights at each step. Team roles, agents, enclave sponsors and generic Harness calls confer no removal authority. Reserve the member vault’s main file ref under `harness/threads/` for the internal actor. Guard reads, lists, writes, history, aliases, search, disclosure, sharing and exports. Charge normal storage for one immutable `archive/<128-bit-id>` there. Seal the exact branch, index, working, untracked and stash bundle and separate recovery journal with a per-Drop key held only in the holder’s protected store. Keep keys out of EVS and records. Require an unused path, forced checkpoint, committed version, complete signed history, authenticated read-back, digest and proven restorability. A queued or partial write never suffices. Recheck inventory immediately before removing only the named target, without force or path escape. Reconcile interruptions against the same proof, preserving any uncertain archive. Restore without clobber and reopen only on the authenticated holder before 30 × 24 hours from successful removal recorded at close, or from close for a question. A §5.9 backup must retain the holder’s key and pass the same authority, deadline, log and version checks. A vault or recovery code alone cannot recover a lost key. Retries, backups and Restore never extend the deadline. At equality deny Restore and discard the local key even offline. Keep private cleanup pending until an authorized owner device conditionally removes that exact version and proves scoped erasure of its exclusive slots. Refuse ambiguous or shared scope. Never claim offline copies or backups were erased. Test interruptions, changed targets, key loss, recovery, expiry and authorization with isolated fixtures.
+- **QD-2064 · Undoing Drop (§§36.13, 36.18, RECORD §5.2, K-99, CO-73, QD-104).** Show the exact inventory, ignored files left out, required holder, 30-day deadline and risk of permanent loss before the person approves on an eligible device. A waiting thread counts until its holder returns. Ask again on missing or changed inventory. Preserve existing kind 61 readers and keep only audit names, counts and object identities there. For a folder require the named holder and current untagged owner device with authenticated policy, signer, member vault and read and write rights at each step. Team roles, agents, enclave sponsors and generic Harness calls confer no removal authority. For work in an agents’ enclave the holder is the untagged owner device the person drops it on (§36.13’s enclave), which archives and journals it and has that enclave remove the approved inventory over the person’s management link. Reserve the member vault’s main file ref under `harness/threads/` for the internal actor. Guard reads, lists, writes, history, aliases, search, disclosure, sharing and exports. Charge normal storage for one immutable `archive/<128-bit-id>` there. Seal the exact branch, index, working, untracked and stash bundle and separate recovery journal with a per-Drop key held only in the holder’s protected store. Keep keys out of EVS and records. Require an unused path, forced checkpoint, committed version, complete signed history, authenticated read-back, digest and proven restorability. A queued or partial write never suffices. Recheck inventory immediately before removing only the named target, without force or path escape. Reconcile interruptions against the same proof, preserving any uncertain archive. Restore without clobber and reopen only on the authenticated holder before 30 × 24 hours from successful removal recorded at close, or from close for a question. A §5.9 backup must retain the holder’s key and pass the same authority, deadline, log and version checks. A vault or recovery code alone cannot recover a lost key. Retries, backups and Restore never extend the deadline. At equality deny Restore and discard the local key even offline. Keep private cleanup pending until an authorized owner device conditionally removes that exact version and proves scoped erasure of its exclusive slots. Refuse ambiguous or shared scope. Never claim offline copies or backups were erased. Test interruptions, changed targets, key loss, recovery, expiry and authorization with isolated fixtures.
 - **QD-2066 · Private crossing digest (§§7.8, 16.3, 27.7, QD-2062).** For kind 24 `act=2` set field 3 to SHA-256 over the concatenated raw 16-byte `SessionEntryBody.node_id` values of the verified model context, root first, in continuation order. Match field 47 to the current run, tip and exact counts. Refuse cuts, omissions, unknown counts or disagreement between recorded and live agent, run or context. Field 46 binds target member and agent, direction, exact tool call ID and SHA-256 of the exact native dispatch argument bytes with stand-ins intact, before credential or human input substitution. Keep private arguments, node contents and secret values out of the card and ledger. Record the durable `enclave_container` taint before a container effect and before asking for its crossing. Keep the reason in field 48 even when the person refuses. A mark conveys no authority. Require one current human device or presence decision, never standing, auto or Harness approval. Recheck the exact call, pin, grant, context and reach at use. Preserve the verified no-reach exemption and all independent outbound gates. Exercise reordered IDs, altered arguments, clean private runs, refusal and replay locally.
 - **QD-2067 · Repeated codes in mail search (NOTICE-13, DESIGN-DETAILS §§11.2.8, 11.15, QD-691, QD-1702, QD-2016).** For extractor 2 on mailboxes and group inboxes only, allow one additional bounded classification pass before indexing or rebuilding. Use the same immutable, authorized local bytes sequentially, reusing decoded text already held. Identify the subject and body codes retained by `MailSignInClassify` before emitting fields or postings. Mask those codes at every offset, including earlier copies and headers, and suppress contextual codes and sign-in secrets in URLs. Keep unrelated numbers searchable. Preserve fixed space, MIME limits, consent, erasure and all existing search gates. Keep extractor 1 unchanged. Never spool plaintext or fetch on a query. Withhold the entire write on changed input, uncertain identity or any failure. Verify repeated copies spanning chunks before and after recognition, headers, ordinary numbers, local and served search, read failures and space bounds on synthetic messages.
 - **QD-2068 · Event-driven progress reports (FINALIZE2 operations).** The coordinator reports the combined board with a concise progress bar, completed and remaining counts and the material change when counts move, a meaningful result arrives or a blocker changes. Count only completed tracks in the bar and label provisional work separately. Use long interruptible waits between relevant events and short log summaries, retaining full evidence on disk. Preserve continuous execution, autonomous correction, internal review, all acceptance rules, required checks and delivery controls. Keep Astra 6.3 xhigh unchanged. Before coordinated installation in a quiet window verify agreement among active launchers, prompts, reusable instructions and legacy aliases, with identical track totals and selection.
 - **QD-2069 · Scheduler capacity on an attached link (§§7.10, 35.14, QD-2036).** Keep list-only links confined to the roster. For the native scheduler’s separate `ur harness rpc --manage --hosts-only` link accept only parameterless `ur_hosts`. Require the signed carried origin on the original exchange plus the same verified signer’s `hosts@ur.io` challenge on a domain-separated hash of that exchange, binding full origin, live run, agent, caller, target and incarnation. The flag cannot confer access. Recheck current member or sponsor, keys, run taint, flow, ACL and authorization at each use. Keep opening and closing receipts. Return private capacity only to that scheduler, respecting the active-work sample rules. Refuse mixed modes, stale or mismatched proof, roster, shell, file, launch and all other session commands. Test origin changes, replay, unauthorized subscribers and cross-mode attempts with synthetic links.
-- **QD-2070 · The agents’ Git pipe (§§7.5, 7.8, 11.10, 13.6).** Give each native Git call that needs the local tier a fresh stdin/stdout pipe to a credential-free worker running the measured read-only `ur` inside the agents’ namespaces. Confine filesystem work to the selected container worktree. The outside typed Git and EVS handlers treat all returned paths and bytes as untrusted and enforce the argv allowlist, exact remote, branch, grant, provenance, inbox rules and write-ahead taint. Refuse every remote operation with changed, mixed or unverifiable history or unverified path holds. The existing container socket may additionally admit only `git.run` for `ur git` with the same gates and binding to the actual caller. Keep shell Git local and untrusted. No host paths, daemon authority, inherited credentials, desktop front, raw-packet relay, ambient pipe or fallback. Exercise confined local work, caller substitution, held history, path escape and interrupted transport with local fixtures.
+- **QD-2070 · The agents’ Git pipe (§§7.5, 7.8, 11.10, 13.6).** Give each native Git call that needs the local tier a fresh stdin/stdout pipe to a credential-free worker running the measured read-only `ur` inside the agents’ namespaces. Confine filesystem work to the selected container worktree. The outside typed Git and EVS handlers treat all returned paths and bytes as untrusted and enforce the argv allowlist, exact remote, branch, grant, provenance, inbox rules and write-ahead taint. Refuse every remote operation with changed, mixed or unverifiable history or unverified path holds. The existing container socket may additionally admit only `git.run` for `ur git` with the same gates and binding to the actual caller. Keep shell Git local and untrusted. No host paths, daemon authority, inherited credentials, desktop front, raw-packet relay, ambient pipe or fallback. Exercise confined local work, caller substitution, held history, path escape and interrupted transport with local fixtures. A second such worker scans the agents’ repositories (§36.10) and does the file steps of a Finish, a Drop and a Restore there (§§36.12–13), its answers untrusted too.
 - **QD-2071 · Attributing a held version (§§7.8, 16.3, 24.5, QD-1992).** A release requires the sponsor’s independently verified signed vault record of the observed native `evs_write` and its successful result. Match the network, membership, actor, signer, agent, writing run, repository, path, push ID and version across both proofs. Verify the push history and existing subkey signature, and require the recorded run’s exact taint reasons to agree with the authenticated taint state. A hook submission, copied text, agent ID, timestamp or `EvsProvenance` alone cannot identify a run. Keep missing or conflicting evidence held. Exempt a container write only with independent proof at that write of the same sponsor’s container with outbound reach and the writer’s absence of a private mark. Preserve full independent sponsor reads, untrusted presentation, one writer run, separate kind 24 approval and current eligibility before the conditional settings write. Never add wire fields, publish run identities or widen the vault audience. Test stale, replayed and unobserved results, altered pushes, conflicting runs and uncertain container reach with local fixtures.
 - **QD-2072 · Finishing a program’s own threads (§§29.10, 36.16, 41.12, QD-1511, QD-1923).** Only a fully displayed explicit opt-in may add `finish_threads` to the existing kind 29 canonical JSON scope at logical field 103. Preserve `DeviceActionFields` tags and omitted bytes. Omission grants nothing. Each row binds one exact repository, source branch, target branch, remote, verified destination and practice. Refuse empty, wildcard, duplicate, ambiguous or noncanonical scopes and unknown fields. Incapable readers cannot approve. Require fresh review after edits or widening. Use the active execution and spend gate to verify member, program, manifest, version, approval, schedule, runner and run. Match the thread to an earlier verified run of that program and its branch, commits and upstream evidence. Before each effect recheck current rights, signer, expiry, revocation, restrictions, reviewed tips, checks and taint. Pause on unavailable proof, drift or CO-51 taint. Keep failures open for the owner. A template may only update its own existing pull request on its branch under `ur/<template>/` with separate approval. Park after untrusted input. Never let a template merge or push to a protected or default branch. No program may Drop or answer for a person. Preserve plan grants and personal Finish at kind 32. Verify old readers, rendering, narrowed and revoked grants and integrated scheduled acceptance and refusal on synthetic repositories.
 - **QD-2073 · Single native child on an attached host (§§7.9, 7.10, 35.16, QD-2036, QD-2044, QD-2069).** Use an independent `ur harness rpc --manage --launch-only` exchange with the signed carried origin and the same signer’s domain-separated `launch@ur.io` challenge bound to that original exchange and exact live run identity. Allow one `ur_launch_agent`. Derive parent from authenticated origin and require any supplied parent to match. Verify sponsor, SSH flow, admission, receiver’s live card chain and depth, exact model, name, instructions, tool subset, budget, turn and absolute time bounds, policy, disclosure, parent marks and taint. Refuse grants for programs, files, workspaces and credentials. Return the assigned agent, run and name. Permit only that child’s `ur_subscribe` completion and `abort`. Bind the terminal outcome and marks to the live link and child. Recheck the parent, reach, current grants and any required answer schema. Propagate marks and taint before returning checked bounded content as an untrusted tool answer. Preserve both journals and receipts. Cancel on link loss, expiry or parent stop. Never retry automatically, infer approval, stream model events or reuse roster, person, program, capacity or session rights. Test substituted origins, ancestry, replay, changed grants, deadlines, lost links and sibling isolation locally.
@@ -24885,7 +25009,7 @@ Every wait in this design that holds an agent's or a person's work, a call, an a
 | K-86 | A scheduled run's action outside its scope, one a person decides for another reason, or any outward action after untrusted input | §29.10 | the action, parked; the run, once nothing else is left | the run's work inside its scope | the pause limit, 24 hours by default, 1 to 72, from its first parked action | the parked actions expire unrun; a run with nothing else stops as `paused_timeout` | approval | changed: D-PAR-2 |
 | K-87 | A plan's sign-in: ChatGPT's redirect, Grok's device code, Antigravity's own on a machine of the person's, there or by the sign-in relay | §30.5, §46.6 | the person's request | — | Grok's code, 15 minutes; ChatGPT's and Antigravity's, none: the person in the browser | the code lapses; the person signs in again | person | changed: D-GPLAN-2 (Antigravity's) |
 | K-88 | A model call whose chosen exit is away, denied or gone | §30.8 | the call | the run's other work | 20 s | `egress_unavailable`, naming the exit; never another way | device | — |
-| K-89 | A plan's limit reached: the person chooses | §30.9, §46.10 | the run's agents on that plan | the run's other agents | none: the person's choice; a run no one attends stops those agents and tells the person | as the person chooses: wait, a local model or a paid one | person | changed: D-PAR-11 (holds only the agents on that plan) |
+| K-89 | A plan's limit reached: the person chooses | §30.9, §46.10 | the run's agents on that plan; for a mentor's plan, the consult's call alone | the run's other agents | none: the person's choice; a run no one attends stops those agents and tells the person | as the person chooses: wait, a local model or a paid one | person | changed: D-PAR-11 (holds only the agents on that plan) |
 | K-90 | Waiting for a plan's reset, by the person's choice | §30.9, §46.10 | the agents on that plan | the run's other agents | the time the company gave | they resume | provider | — |
 | K-91 | The mentor's step review, where the bench turned step reviews on for the worker, or its stuck consult | §31.10, §34.10, §42.13 | nothing: it runs beside the agent's next step or turn | the agent | the consult's call | its finding as a steer | provider | changed: D-PAR-10, D-HSTR-9 |
 | K-92 | The mentor's delivery consult, its one check of the finished work | §31.10, §35.7, §42.13 | the first pass's delivery | the run's other agents | the consult's call | the first pass is delivered on its checks alone, its card saying the review didn't come | provider | bounded: D-PAR-1; changed: D-DUE-3, D-HSTR-13 |

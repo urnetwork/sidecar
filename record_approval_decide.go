@@ -434,6 +434,7 @@ func (self *ApprovalApprover) standing() (SidecarAuthority, *SidecarIdentity, *A
 	}
 	// a reader held at a feature its release lacks approves nothing until it is updated (DESIGN-COMPUTE §16.6's hold)
 	if hold := sidecarAuthorityHold(authority); hold != nil {
+		self.sidecar.noteUpgradeWait()
 		return nil, nil, nil, hold
 	}
 	identity := self.sidecar.currentIdentity()

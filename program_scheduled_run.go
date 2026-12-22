@@ -329,7 +329,7 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	}
 	catchUp := time.Duration(body.GetCatchUpMinutes()) * time.Minute
 	switch {
-	case now.UnixMilli() > times.due.Add(max(catchUp, settings.ScheduleStartGrace)).UnixMilli():
+	case programScheduleLate(times.due, max(catchUp, settings.ScheduleStartGrace), now):
 		result.Outcome = ProgramScheduleSkippedLate
 	default:
 		result.Outcome = outcome
@@ -517,4 +517,12 @@ func (self *ProgramScheduler) runClaimed(ctx context.Context, scheduleId Id, res
 		result.Outcome = ProgramScheduleStopped
 	}
 	return result, errors.Join(err, self.finish(ctx, scheduleId, result))
+}
+
+// Whether a run due while this device was off waited for it past its catch-up window (K-84), whose last millisecond
+// still starts it: it is skipped then.
+func programScheduleLate(due time.Time, window time.Duration, now time.Time) bool {
+	wait, err := HoldWait(&HarnessWait{Row: "K-84", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsRun, On: "its device to be on",
+		Deadline: time.UnixMilli(due.Add(window).UnixMilli() + 1), Default: "skipped"}, due)
+	return err != nil || wait.Over(now)
 }

@@ -114,11 +114,14 @@ func (self *programImportRuntime) spend(ctx context.Context, action *SidecarActi
 	defer remove()
 	effect.clock = gate.args.Clock
 	effect.deviceId, effect.memberId = self.owner.deviceId, self.binding.MemberId
-	remaining := time.UnixMilli(effect.request.Request.GetNotAfterMillis()).Sub(effect.clock.Now())
-	if remaining <= 0 {
+	wait := &HarnessWait{Row: "K-126", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsCall, On: "your answer about an import's write",
+		Deadline: time.UnixMilli(effect.request.Request.GetNotAfterMillis()), Default: "expires unrun"}
+	if effect.deliver != nil {
+		wait.Row, wait.On, wait.Default = "K-125", "your tap on an import's pull request", "the branch stays"
+	}
+	if !effect.clock.Now().Before(wait.Deadline) {
 		return ErrProgramImportHeld
 	}
-	expired := effect.clock.After(remaining)
 	// the request's not_after bounds this wait, never the time its caller gives a call
 	resume := programImportWait(ctx)
 	defer resume()
@@ -144,12 +147,10 @@ func (self *programImportRuntime) spend(ctx context.Context, action *SidecarActi
 		default:
 			return ErrProgramImportHeld
 		}
-		select {
-		case <-ctx.Done():
+		if err := WaitRegistered(ctx, effect.clock, wait, changed, nil); ctx.Err() != nil {
 			return ctx.Err()
-		case <-expired:
+		} else if err != nil {
 			return ErrProgramImportHeld
-		case <-changed:
 		}
 	}
 }

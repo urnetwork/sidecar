@@ -38,8 +38,9 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 	var failed error
 	for _, held := range row.tasks {
 		if held.started {
+			own := held.extra != nil
 			failed = errors.Join(failed, self.endRefused(ctx, vault, row, held, cause))
-			if row.codex != nil && row.session.Path == "app-server" {
+			if !own && row.codex != nil && row.session.Path == "app-server" {
 				row.codex.leaving = true
 			}
 		}

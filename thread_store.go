@@ -73,6 +73,9 @@ type ThreadFiling struct {
 	Opened bool
 	// a dropped thread standing as it was, which is not filed again (§36.9's again): Version is the dropped one
 	KeptDropped bool
+	// the work of a branch the person's Finish merged, standing as it was in a repository that has yet to fetch the
+	// merge, which is not filed again: Version is the finished one
+	KeptFinished bool
 	// a thread open before the agent's work began, which its filing met and left as it was: Version is that thread
 	KeptOpen bool
 }
@@ -587,7 +590,7 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 		return nil, fmt.Errorf("%w: a draft id belongs only to that draft", ErrThreadInvalid)
 	}
 	key, device := filing.Key(), self.threadDevice()
-	var counted, dropped *ThreadVersion
+	var counted, dropped, finished *ThreadVersion
 	for _, version := range newest {
 		if version == nil || version.Thread.Key() != key || threadElsewhere(version, device) {
 			continue
@@ -601,6 +604,8 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 			if dropped == nil || dropped.TimeMillis < version.TimeMillis {
 				dropped = version
 			}
+		case version.Thread.mergedByPerson() && version.Thread.sameStateAs(filing):
+			finished = version
 		}
 	}
 	if counted != nil {
@@ -624,6 +629,9 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	}
 	if dropped != nil && dropped.Thread.sameStateAs(filing) && !threadNewPull(dropped.Thread, filing) && (filing.Kind != ThreadKindProblem || filing.Source.RunId != nil && slices.Contains(dropped.ProblemRunIds, *filing.Source.RunId)) {
 		return &ThreadFiling{Version: dropped, KeptDropped: true}, nil
+	}
+	if finished != nil && !args.Agent {
+		return &ThreadFiling{Version: finished, KeptFinished: true}, nil
 	}
 	if filing.Id == (Id{}) {
 		filing.Id = NewId()
@@ -654,6 +662,13 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 		return nil, err
 	}
 	return &ThreadFiling{Version: version, Opened: true}, nil
+}
+
+// Whether the person's own Finish published this work's merge, which the enclave that holds the branch may not read
+// (thread_finish_container.go).
+func (self *Thread) mergedByPerson() bool {
+	return self.Kind == ThreadKindWork && self.State == ThreadStateFinished && self.Close != nil &&
+		self.Close.By == ThreadCloserPerson && self.Close.Evidence == ThreadEvidenceReachable
 }
 
 // Whether held was open before the work began whose agent files filing, and is not that agent's or its session's own. No
