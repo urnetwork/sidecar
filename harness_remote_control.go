@@ -387,6 +387,9 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 			return nil, ErrHarnessRpcRefused
 		}
 		view.attached = row.Id
+		if !joining {
+			self.core.nameFileSession(view.session.targetName, row.Id)
+		}
 		result.Agent = row.Id.String()
 		result.Agents = []HarnessManageAgent{*row}
 	} else {
