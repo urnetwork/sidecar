@@ -248,9 +248,12 @@ func TestHarnessHedgeNotice(t *testing.T) {
 		t.Fatalf("same seller hedge %s", notice)
 	}
 
+	if notice := (&harnessTurnRoute{}).moveNotice(false, "saygm", "engy"); notice != "SayGM answered: engy was busy" {
+		t.Fatalf("a refused call's move %s", notice)
+	}
 	for _, kind := range []string{"stopped", "paused"} {
 		route := &harnessTurnRoute{moveReason: "provider_" + kind}
-		if route.moveNotice(false, "two", "one") != "two answered because one was "+kind {
+		if route.moveNotice(false, "two", "one") != "two answered: one was "+kind {
 			t.Fatalf("missing provider %s", kind)
 		}
 		if route.moveNotice(true, "two", "one") != "two answered instead of one" {
