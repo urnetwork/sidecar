@@ -16,8 +16,8 @@
 //	         BurnerSettings.CreatesWindow. A limit not there to read refuses, never an unbounded creation; -1 is none,
 //	         as both read while the answer's enforced is false, so their refusals ship dark as api's do (§20.5;
 //	         owner decision 520), the limits still read so that an answer that does not come still refuses. A device
-//	         offline at a sign-up reads the answer its core kept last, so the label is drawn at once and its record
-//	         lands with the write queue; one that never had an answer refuses
+//	         that holds the mail repos itself and is offline at a sign-up is held to the answer its core kept last, so
+//	         the label is drawn at once in its own store; one that never had an answer refuses
 //	copy     before this member's first burner, CreateBurner answers §15.9's foreground-only copy while coverage is
 //	         foreground-only or none (mail_coverage.go). It never refuses for coverage (owner decision 12)
 //	burn     local, with no approval (owner decision 32): the record's next version marks the label burned, so
