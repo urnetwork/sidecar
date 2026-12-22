@@ -282,6 +282,9 @@ type harnessAgent struct {
 	reopenedQuestions []*harnessQuestionWait
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
+	// The worker's last response and its turn in the prompt, for a meter with no tool call after it. The turn loop's own.
+	lastResponse *harnessResponseUsage
+	lastTurn     int
 	// Owned by the prompt's turn worker.
 	progress harnessProgress
 	// The labeler of the agent's calls' cache misses and the planned breaks noted since its last call (entry 25 §50.5,

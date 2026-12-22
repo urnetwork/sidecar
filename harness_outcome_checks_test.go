@@ -207,6 +207,28 @@ func TestHarnessMentorSwitchReachesOpenRun(t *testing.T) {
 	}
 }
 
+// The delivery consult follows the worker's last turn, and the run's last meter still counts and charges it.
+func TestHarnessMentorDeliveryOnMeter(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh), testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh))
+	world := newHarnessTestWorld(t, router, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Mentor: "engy-mentor-high"})
+	router.script(harnessTextCall("Finished."), harnessTextCall("PASS"))
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(t.Context(), "Plan the week.", nil); err != nil {
+		t.Fatal(err)
+	}
+	var last *HarnessTurnMeter
+	for _, event := range log.until(t, HarnessEventAgentSettled) {
+		meter := &HarnessTurnMeter{}
+		if event.Type == HarnessEventUsage && event.Decode("turnMeter", meter) {
+			last = meter
+		}
+	}
+	if last == nil || last.Turn != 1 || last.MentorConsults != 1 || last.MentorNanoUsd != 1000 || last.RunNanoUsd != 2000 {
+		t.Fatalf("the run's last meter reads %+v", last)
+	}
+}
+
 // The open run's record holds the pairing as the person left it.
 func TestHarnessMentorSwitchKeptWithOpenRun(t *testing.T) {
 	store := newTestAgentsStore()
