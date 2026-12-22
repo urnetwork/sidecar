@@ -817,7 +817,7 @@ func TestHarnessDeadlinePruneRemovesAFile(t *testing.T) {
 	}
 	// what the first pass's write tool would have noted, in the tools' own folder, which has no such file here either
 	agent.delivery.outputs["extra.py"] = [sha256.Size]byte{}
-	if err := agent.settleLater(ctx, checks, true); err != nil {
+	if err := agent.settleLater(ctx, "", checks, true); err != nil {
 		t.Fatal(err)
 	}
 	if result := agent.delivery.results[1]; result.Stage != "kept" || result.Detail != checks.detail {
