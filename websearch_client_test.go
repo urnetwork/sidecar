@@ -382,7 +382,7 @@ type testWebSearchBudget struct {
 	agents    []*sidecar.Id
 }
 
-func (self *testWebSearchBudget) Hold(ctx context.Context, holdId sidecar.Id, agentId *sidecar.Id, priceNanoUsd int64) error {
+func (self *testWebSearchBudget) Hold(ctx context.Context, holdId sidecar.Id, agentId *sidecar.Id, runBudgets []*sidecar.ComputeBudget, priceNanoUsd int64) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.refuse != nil {

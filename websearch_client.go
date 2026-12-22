@@ -88,6 +88,9 @@ type WebSearchQuery struct {
 	Mode string
 	// The agent the search is charged to (§21.9), nil for none: a terminal search naming no agent.
 	AgentId *Id
+	// The budgets of the run that asks and of those it was launched from, which a search spends beside its agent's and
+	// its device's (R-SRCH-2, §21.9). None for a search no Harness run makes.
+	RunBudgets []*ComputeBudget
 	// Called once before each paid retry leaves, with the payment the search is about to make; an error stops the
 	// search unpaid. Nil calls nothing.
 	BeforePay func(payment *WebSearchPayment) error
@@ -152,8 +155,9 @@ type WebSearchSession interface {
 
 // The device's budgets as a search spends them (§16.4, §21.9; INFER C§6.4's check). Safe for concurrent use.
 type WebSearchBudget interface {
-	// Holds priceNanoUsd against the budgets a search by agentId spends; an error where one has no room.
-	Hold(ctx context.Context, holdId Id, agentId *Id, priceNanoUsd int64) error
+	// Holds priceNanoUsd against the budgets a search by agentId spends, runBudgets among them, all of them or none; an
+	// error where one has no room.
+	Hold(ctx context.Context, holdId Id, agentId *Id, runBudgets []*ComputeBudget, priceNanoUsd int64) error
 	// The hold's payment may have settled: it is spent at priceNanoUsd.
 	Settle(holdId Id, priceNanoUsd int64) error
 	// Nothing was paid.
@@ -362,7 +366,7 @@ func (self *WebSearchClient) Search(ctx context.Context, query *WebSearchQuery) 
 	// the device's own budget check comes before a byte leaves: a query the broker then refuses has reached the gateway
 	// unpaid. The first attempt spends this hold; the catalog's price bounds what its offer may cost.
 	holdId := NewId()
-	if err := self.budget.Hold(ctx, holdId, query.AgentId, price.NanoUsdPerSearch); err != nil {
+	if err := self.budget.Hold(ctx, holdId, query.AgentId, query.RunBudgets, price.NanoUsdPerSearch); err != nil {
 		return nil, webSearchRefusal(WebSearchCodeInsufficientQuota, err, "%v", err)
 	}
 	run := &webSearchRun{client: self, query: query, mode: mode, line: line, price: price, body: body, firstHold: &holdId}
@@ -641,7 +645,7 @@ func (self *webSearchRun) attempt(ctx context.Context, requestId []byte, attempt
 		holdId, self.firstHold = *self.firstHold, nil
 	} else {
 		holdId = NewId()
-		if err := client.budget.Hold(ctx, holdId, self.query.AgentId, retail); err != nil {
+		if err := client.budget.Hold(ctx, holdId, self.query.AgentId, self.query.RunBudgets, retail); err != nil {
 			// the paid retry before this attempt was refused, and this one cannot pay
 			client.outcome(WebSearchOutcomeRefused)
 			return nil, nil, webSearchRefusal(WebSearchCodeInsufficientQuota, err, "%v", err)
