@@ -16,6 +16,7 @@ type testUrStorageJoin struct {
 	// runs under the lock at each status after the first refresh
 	next      func(reply *urStorageJoinReply)
 	joins     []urStorageJoinParams
+	refreshes int
 	preview   sidecar.DeviceAdmissionPreview
 	approvals []urDeviceAdmission
 }
@@ -39,6 +40,9 @@ func (self *testUrStorageJoin) start(t *testing.T) *urCli {
 			}
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
+			if params.Refresh {
+				self.refreshes += 1
+			}
 			if !params.Refresh && self.next != nil {
 				self.next(&self.reply)
 			}
@@ -165,6 +169,39 @@ func TestUrStorageJoinNamesTheStoreItMeans(t *testing.T) {
 	join = &testUrStorageJoin{next: func(reply *urStorageJoinReply) { reply.Lists += 1 }}
 	if exit, _, output := runTestUrStorageJoin(t, join.start(t), "yes", "storage", "join"); exit != urExitFailed || !strings.Contains(output, "no store to join") {
 		t.Fatalf("no store: exit %d %q", exit, output)
+	}
+}
+
+// A store made on another device a moment ago is not in the first lists: ur storage join asks for another each time, and
+// says there is none only after its last.
+func TestUrStorageJoinListsAgainForAStoreJustMade(t *testing.T) {
+	holder := sidecar.NewId()
+	for _, listedAt := range []uint64{3, 0} {
+		join := &testUrStorageJoin{reply: urStorageJoinReply{SidecarId: sidecar.NewId()}}
+		join.next = func(reply *urStorageJoinReply) {
+			if reply.Lists < uint64(join.refreshes) {
+				reply.Lists += 1
+			}
+			// listed before its device answers a read
+			if reply.Lists == 2 {
+				reply.Candidates = []*urStorageJoinCandidate{{Holder: holder, Refused: "the holder could not be dialed"}}
+			}
+			if listedAt != 0 && listedAt <= reply.Lists {
+				reply.Candidates = []*urStorageJoinCandidate{{Holder: holder, SafetyNumber: strings.Repeat("1", 60)}}
+			}
+		}
+		cli := join.start(t)
+		cli.settings.StorageJoinListCount = 4
+		exit, screen, output := runTestUrStorageJoin(t, cli, "n", "storage", "join")
+		if listedAt != 0 {
+			if exit != urExitOk || !strings.Contains(screen, holder.String()) || join.refreshes != 3 {
+				t.Fatalf("a store listed third: exit %d after %d refreshes, screen %q output %q", exit, join.refreshes, screen, output)
+			}
+			continue
+		}
+		if exit != urExitFailed || !strings.Contains(output, "no store to join") || join.refreshes != 4 {
+			t.Fatalf("no store: exit %d after %d refreshes, output %q", exit, join.refreshes, output)
+		}
 	}
 }
 

@@ -44,6 +44,22 @@ var EvsMainRefName = []byte("main")
 type EvsRepo struct {
 	client *EvsClient
 	repoId Id
+	// files the lifecycle acts' statements in place of the client's poster (FiledBy)
+	fileStatement EvsFileStatementFunction
+}
+
+// This repo with its lifecycle acts, Delete, Restore and Shred, filing through poster, as a daemon's confirmed command
+// does (EvsCreateRepoArgs.FileStatement). A nil poster is the client's own.
+func (self *EvsRepo) FiledBy(poster EvsFileStatementFunction) *EvsRepo {
+	return &EvsRepo{client: self.client, repoId: self.repoId, fileStatement: poster}
+}
+
+// What files this repo's lifecycle statements, nil for none.
+func (self *EvsRepo) statements() EvsFileStatementFunction {
+	if self.fileStatement != nil {
+		return self.fileStatement
+	}
+	return self.client.args.FileStatement
 }
 
 // The repo's id.
@@ -490,11 +506,11 @@ func (self *EvsRepo) VerifiedSince(refId Id) time.Time {
 // §11.12's delete: files RepoDelete{repo_id, a new deletion_id, now}, then DELETE /evs/v1/repos/<id>, ?now=1 with
 // now. Members get a hint and stop syncing; without now, Restore may bring it back within 7 days.
 func (self *EvsRepo) Delete(ctx context.Context, now bool) error {
-	if self.client.args.FileStatement == nil {
+	if self.statements() == nil {
 		return ErrEvsNoStatementPoster
 	}
 	deletion := &protocol.RepoDelete{RepoId: self.repoId.Bytes(), DeletionId: NewEvsRepoId().Bytes(), Now: now}
-	if err := self.client.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_DELETE, deletion); err != nil {
+	if err := self.statements()(ctx, bridge.SignedType_SIGNED_REPO_DELETE, deletion); err != nil {
 		return fmt.Errorf("evs: RepoDelete: %w", err)
 	}
 	path := "/evs/v1/repos/" + evsUrlId(self.repoId)
@@ -513,7 +529,7 @@ func (self *EvsRepo) Delete(ctx context.Context, now bool) error {
 // §11.12's restore: files RepoRestore of the deletion the newest verified config state holds for the repo, then
 // POST /evs/v1/repos/<id>/restore. A repo past deleted answers 409 SHREDDING.
 func (self *EvsRepo) Restore(ctx context.Context) error {
-	if self.client.args.FileStatement == nil {
+	if self.statements() == nil {
 		return ErrEvsNoStatementPoster
 	}
 	if self.client.args.Config == nil {
@@ -528,7 +544,7 @@ func (self *EvsRepo) Restore(ctx context.Context) error {
 		return fmt.Errorf("%w: the repo has no restorable deletion", errInvalidSettings)
 	}
 	restore := &protocol.RepoRestore{RepoId: self.repoId.Bytes(), DeletionId: deletion.GetDeletionId()}
-	if err := self.client.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_RESTORE, restore); err != nil {
+	if err := self.statements()(ctx, bridge.SignedType_SIGNED_REPO_RESTORE, restore); err != nil {
 		return fmt.Errorf("evs: RepoRestore: %w", err)
 	}
 	return self.callLifecycle(ctx, &evsCall{

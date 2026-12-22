@@ -158,8 +158,8 @@ func (self *harnessManagementHost) acquire(ctx context.Context) (*HarnessManagem
 
 // A reconnect can neither acquire a replacement grant nor cross a host,
 // caller, key, network, enrollment or attested incarnation boundary.
-func sameHarnessManagementGrant(previous, next *sshDeviceGrant) bool {
-	if previous == nil || next == nil || previous.local == nil || next.local == nil || previous.verify() != nil || next.verify() != nil ||
+func sameHarnessManagementGrant(ctx context.Context, previous, next *sshDeviceGrant) bool {
+	if previous == nil || next == nil || previous.local == nil || next.local == nil || previous.verifyFollowed(ctx) != nil || next.verifyFollowed(ctx) != nil ||
 		previous.local.network != next.local.network || previous.source.Id != next.source.Id || previous.target != next.target ||
 		!bytes.Equal(previous.identity, next.identity) || !bytes.Equal(previous.requested, next.requested) ||
 		!bytes.Equal(previous.targetKey.Marshal(), next.targetKey.Marshal()) || !bytes.Equal(previous.sourceKey.Marshal(), next.sourceKey.Marshal()) {
@@ -173,7 +173,7 @@ func sameHarnessManagementGrant(previous, next *sshDeviceGrant) bool {
 
 // Subscribe only when at least one view has explicitly requested events.
 func (self *harnessManagementHost) connectWithLock() error {
-	if self.open == nil || self.life.Err() != nil || self.grant != nil && self.grant.verify() != nil {
+	if self.open == nil || self.life.Err() != nil || self.grant != nil && self.grant.verifyFollowed(self.life) != nil {
 		return ErrHarnessRpcRefused
 	}
 	if self.core == nil || self.core.settings == nil || self.core.settings.Ssh == nil || self.core.settings.Ssh.EvidenceTimeout <= 0 {
@@ -197,7 +197,7 @@ func (self *harnessManagementHost) connectWithLock() error {
 	}
 	native, ok := link.codec.link.(*sshDeviceLink)
 	if !ok || !sshAgentManagement(native) || link.targetName != self.name || !link.allowed(self.life) ||
-		self.grant != nil && !sameHarnessManagementGrant(self.grant, native.grant) {
+		self.grant != nil && !sameHarnessManagementGrant(self.life, self.grant, native.grant) {
 		link.Close()
 		return ErrHarnessRpcRefused
 	}
@@ -259,14 +259,18 @@ func (self *harnessManagementHost) lost(link *HarnessRemoteSession) {
 	if self.link != link || len(self.owners) == 0 || self.open == nil {
 		return
 	}
+	if self.core != nil && self.core.log != nil {
+		self.core.log.Infof("[harness]the link to %s ended and is dialed again: %v", self.name, link.codec.endedErr())
+	}
 	self.disconnectWithLock()
 	self.retryWithLock()
 }
 
 // Schedule a fresh dial only under the original authority and only for
-// an enrolled device that still owns a live view.
+// an enrolled device that still owns a live view. A configuration on its
+// way is followed first: it ends the link of a grant it doesn't change too.
 func (self *harnessManagementHost) retryWithLock() {
-	if self.retry != nil || self.grant == nil || self.grant.verify() != nil || len(self.owners) == 0 || self.life.Err() != nil {
+	if self.retry != nil || self.grant == nil || len(self.owners) == 0 || self.life.Err() != nil || self.grant.verifyFollowed(self.life) != nil {
 		return
 	}
 	interval := self.grant.local.settings.RemoteHarnessProbeInterval
@@ -323,11 +327,34 @@ func (self *HarnessManagement) currentWithLock(ctx context.Context) (*HarnessRem
 	return host.link, nil
 }
 
+// The link for an act of this view's person. Where it is down, dial now
+// instead of refusing them until the next scheduled dial. The act was never
+// sent, so nothing is replayed.
+func (self *HarnessManagement) dialedWithLock(ctx context.Context) (*HarnessRemoteSession, error) {
+	host := self.host
+	down := host.link == nil
+	if !down {
+		select {
+		case <-host.link.closed:
+			down = true
+		default:
+		}
+	}
+	if _, run := HarnessCallFromContext(ctx); down && !run && ctx.Err() == nil && host.owners[self] && self.life.Err() == nil && host.grant != nil {
+		host.disconnectWithLock()
+		if err := host.connectWithLock(); err != nil {
+			host.retryWithLock()
+			return nil, err
+		}
+	}
+	return self.currentWithLock(ctx)
+}
+
 // List only what this caller is allowed to see.
 func (self *HarnessManagement) Agents(ctx context.Context) ([]HarnessManageAgent, error) {
 	self.host.lock.Lock()
 	defer self.host.lock.Unlock()
-	link, err := self.currentWithLock(ctx)
+	link, err := self.dialedWithLock(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +365,7 @@ func (self *HarnessManagement) Agents(ctx context.Context) ([]HarnessManageAgent
 func (self *HarnessManagement) Command(ctx context.Context, agent Id, operation, text string) error {
 	self.host.lock.Lock()
 	defer self.host.lock.Unlock()
-	link, err := self.currentWithLock(ctx)
+	link, err := self.dialedWithLock(ctx)
 	if err != nil {
 		return err
 	}
@@ -350,7 +377,7 @@ func (self *HarnessManagement) Command(ctx context.Context, agent Id, operation,
 func (self *HarnessManagement) Launch(ctx context.Context, spec *HarnessAgentSpec) (Id, error) {
 	self.host.lock.Lock()
 	defer self.host.lock.Unlock()
-	link, err := self.currentWithLock(ctx)
+	link, err := self.dialedWithLock(ctx)
 	if err != nil {
 		return Id{}, err
 	}

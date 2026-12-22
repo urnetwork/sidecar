@@ -784,7 +784,7 @@ func (self *computeHarnessTool) Outward(ctx context.Context, call *HarnessCall, 
 	if err != nil {
 		return nil, err
 	}
-	stored, effect, err := client.BudgetRaiseAction(ctx, raise)
+	stored, effect, err := client.budgetRaiseActionAgain(ctx, raise, call.parkedAction)
 	if err != nil {
 		return nil, err
 	}

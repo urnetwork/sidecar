@@ -50,12 +50,16 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	if err := enrollThroughDaemon(ctx, cli, &urEnrollParams{AuthKey: authKey, Replace: replace, Network: network}); err != nil {
 		return err
 	}
+	admission := printUrLoginNetwork(ctx, cli)
 	// D-CORE-25: an island's first device offers the member's existing recovery code before any new one
 	if err := offerIslandRecoveryBind(ctx, cli); err != nil {
 		return err
 	}
 	if cli.offerPresenceKey != nil {
-		return cli.offerPresenceKey(ctx, cli)
+		if err := cli.offerPresenceKey(ctx, cli); err != nil {
+			return err
+		}
 	}
+	printUrLoginWait(cli, admission)
 	return nil
 }

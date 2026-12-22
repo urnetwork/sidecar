@@ -589,6 +589,38 @@ func (self *ApprovalInbox) candidates(action *StoredCanonicalAction, detail *Sid
 	return candidates
 }
 
+// The actions of kind this run and agent filed for approval, newest first, decided or not: what an action sealed anew
+// each time it is made is matched to, since candidates takes the same bytes alone. None where the ledger cannot be read.
+func (self *ApprovalInbox) filedActions(kind SidecarActionKind, runId *Id, agentId *Id) []*StoredCanonicalAction {
+	if err := self.ensureLoaded(); err != nil {
+		return nil
+	}
+	run := approvalIdOrZero(runId)
+	agent := approvalIdOrZero(agentId)
+	requests := func() []*StoredApprovalRequest {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		requests := []*StoredApprovalRequest{}
+		for _, indexed := range self.approvalIdRequests {
+			// a version-3 decision serves only the live action that filed it, as candidates has it
+			if indexed.runId == run && indexed.agentId == agent && indexed.request.Request.GetVersion() != approvalRequestVersion3 &&
+				SidecarActionKind(indexed.request.Action.Action.GetKind()) == kind {
+				requests = append(requests, indexed.request)
+			}
+		}
+		return requests
+	}()
+	// ids are ULIDs, so this is newest first
+	slices.SortFunc(requests, func(a *StoredApprovalRequest, b *StoredApprovalRequest) int {
+		return b.ApprovalId().Cmp(a.ApprovalId())
+	})
+	actions := []*StoredCanonicalAction{}
+	for _, request := range requests {
+		actions = append(actions, request.Action)
+	}
+	return actions
+}
+
 // The request for exactly this action, its detail, run and agent that still waits for a decision at now: filed
 // tainted when the run is tainted, since a decision on an untainted request spends nothing in a tainted run (TS1),
 // and asking for uses, since an approver signs the count its request names (QD-1010), so a template asked again for

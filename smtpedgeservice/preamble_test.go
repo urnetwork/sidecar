@@ -426,6 +426,44 @@ func TestPreamblePathAsksNoStoreAndOneScript(t *testing.T) {
 	}
 }
 
+// A message past the day's recipients is refused until the next UTC day only on the plan the network has now: one bought
+// since the gate last loaded lets it through at once, and a gate that cannot load holds it for its own retry (PAY-6).
+func TestPreambleRereadsThePlanBeforeRefusingTheDay(t *testing.T) {
+	w := newEdgeWorld(t, func(w *edgeWorld) {
+		facts, _ := w.gate.Facts(w.networkId)
+		facts.Limits.Limits[smtpedgeservice.SmtpLimitRecipientsPerDay] = 2
+		w.gate.SetFacts(w.networkId, facts)
+	})
+	w.expect(w.preamble(), protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK)
+	if asks := w.gate.OpCounts()["Reread"]; asks != 0 {
+		t.Fatalf("a preamble within its limits reread the plan %d times", asks)
+	}
+
+	now := w.clock.Now()
+	untilTomorrow := now.Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now)
+	w.host.Redis.ResetOpCounts()
+	refused := w.expect(w.preamble(), protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA)
+	if wait := time.Duration(refused.Result.GetRetryAfterMs()) * time.Millisecond; wait != untilTomorrow {
+		t.Fatalf("the refusal waits %s, want %s", wait, untilTomorrow)
+	}
+	if rereads, reserves := w.gate.OpCounts()["Reread"], w.host.Redis.OpCounts()["script:smtp_quota_reserve"]; rereads != 1 || reserves != 1 {
+		t.Fatalf("a refusal on the same plan reread it %d times and reserved %d times, want once each", rereads, reserves)
+	}
+
+	bought, _ := w.gate.Facts(w.networkId)
+	limits := proLimits()
+	limits.Limits[smtpedgeservice.SmtpLimitRecipientsPerDay] = 4
+	bought.Limits = limits
+	w.gate.SetNextFacts(w.networkId, bought)
+	w.expect(w.preamble(), protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK)
+
+	w.gate.SetNextFacts(w.networkId, nil)
+	unloaded := w.expect(w.preamble(), protocol.SmtpPreambleCode_SMTP_PREAMBLE_TRY_LATER)
+	if wait := time.Duration(unloaded.Result.GetRetryAfterMs()) * time.Millisecond; wait != w.settings.GateRetryTimeout {
+		t.Fatalf("the unloaded gate waits %s, want %s", wait, w.settings.GateRetryTimeout)
+	}
+}
+
 func TestPreambleCommunityRunsTheFleetCounters(t *testing.T) {
 	w := newEdgeWorld(t, func(w *edgeWorld) {
 		facts, _ := w.gate.Facts(w.networkId)

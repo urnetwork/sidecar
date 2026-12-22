@@ -201,6 +201,8 @@ type urDaemonNetwork struct {
 
 	stateLock sync.Mutex
 	further   *sidecar.Sidecar
+	// the network of the newest enrollment, for the ur login that made it (cmd_login_admission.go)
+	enrolled sidecar.Id
 	// the root's bridge methods over bridges (bridge_forward.go), built once and shared by ur bridge and the MCP tools
 	daemonBridges *sidecar.DaemonBridges
 }
@@ -365,6 +367,11 @@ func (self *urDaemonNetwork) enroll(ctx context.Context, credential *sidecar.Sid
 		self.stateLock.Unlock()
 	}
 	startUrHostedMail(target)
+	if networkId := target.NetworkId(); networkId != nil {
+		self.stateLock.Lock()
+		self.enrolled = *networkId
+		self.stateLock.Unlock()
+	}
 	// the keychain's, which the enrollment wrote: Status names it only once the run loop has moved to it
 	return target.BoundGeneration(), nil
 }

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -205,6 +206,78 @@ func TestHarnessJobQueueStopAndWait(t *testing.T) {
 	all := wait("all")
 	if len(all.Settled) != 2 || all.Settled[0].Result != "compared" || len(all.Working) != 0 {
 		t.Fatalf("ordered settlement %+v", all)
+	}
+}
+
+// A response's calls all run at once, past the limit on jobs. Each still running at the foreground limit is a job from
+// then on, and a job started behind them waits until they are done.
+func TestHarnessJobForegroundCallsStartTogether(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), ScaledForTest(10*time.Second))
+	defer cancel()
+	const callCount = 3
+	started, finish := make(chan string, callCount+1), make(chan struct{})
+	tool := &harnessTestTool{name: "compare", tier: HarnessToolTierRead}
+	tool.execute = func(ctx context.Context, id string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		started <- id
+		select {
+		case <-finish:
+			return &HarnessToolResult{Text: "compared", Trust: HarnessToolTrusted}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	world, agent := testHarnessJobWorld(t, tool, 1)
+	defer agent.jobs.workers.Wait()
+	finishAll := sync.OnceFunc(func() { close(finish) })
+	defer finishAll()
+	run := func(id, args string) *harnessJobView {
+		result := agent.runCall(ctx, agent.run, &HarnessPiToolCall{Id: id, Name: tool.name, Arguments: json.RawMessage(args)})
+		view := &harnessJobView{}
+		if err := json.Unmarshal(result.details, view); err != nil {
+			t.Errorf("%s answered %q: %v", id, result.text, err)
+		}
+		return view
+	}
+	views := make(chan *harnessJobView, callCount)
+	for index := range callCount {
+		go func() { views <- run(fmt.Sprintf("read-%d", index), `{}`) }()
+	}
+	for index := range callCount {
+		select {
+		case <-started:
+		case <-ctx.Done():
+			t.Fatalf("%d of %d calls ran at once", index, callCount)
+		}
+	}
+	// each sets its foreground limit just after it starts
+	if err := world.clock.AwaitTimers(ctx, callCount); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(world.harness.settings.JobForegroundLimit)
+	for range callCount {
+		select {
+		case view := <-views:
+			if view.Job == "" || view.Status != "running" {
+				t.Fatalf("a call past its foreground limit answered %+v", view)
+			}
+		case <-ctx.Done():
+			t.Fatal("a call past its foreground limit did not become a job")
+		}
+	}
+	if view := run("behind", `{"background":true}`); view.Status != "queued" {
+		t.Fatalf("a job behind %d others started as %+v", callCount, view)
+	}
+	finishAll()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("the queued job never ran")
+	}
+	agent.jobs.workers.Wait()
+	agent.jobs.stateLock.Lock()
+	defer agent.jobs.stateLock.Unlock()
+	if agent.jobs.active != 0 || len(agent.jobs.queued) != 0 {
+		t.Fatalf("%d jobs hold a slot and %d wait after the last ended", agent.jobs.active, len(agent.jobs.queued))
 	}
 }
 

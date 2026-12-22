@@ -84,6 +84,9 @@ func TestSessionJoinOnlyStateMessagesWatchAndPrompt(t *testing.T) {
 		command := NewHarnessRpcCommand("1", operation)
 		command.Origin = HarnessPersonOrigin()
 		if operation == HarnessRpcSubscribe {
+			if !sshJoinCommandAllowed(command) {
+				t.Fatal("a view that has shown nothing cannot start at the next event")
+			}
 			if err := command.SetField("from_seq", uint64(0)); err != nil {
 				t.Fatal(err)
 			}

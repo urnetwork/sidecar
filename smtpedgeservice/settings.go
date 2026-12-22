@@ -186,6 +186,10 @@ type SmtpEdgeSettings struct {
 	MailEnableDelay time.Duration `yaml:"mail_enable_delay"`
 	// retry_after while a fact the gate needs is not loaded, its load asked for (I-12). Default 60 s.
 	GateRetryTimeout time.Duration `yaml:"gate_retry_timeout"`
+	// A QUOTA whose wait is past GateRetryTimeout rests on limits read after its preamble came, since the sender
+	// holds the message that long and the person may just have bought a plan. A network's reads for this begin at
+	// least this far apart, and a preamble waits for the next. Default 1 s.
+	RefusalRereadInterval time.Duration `yaml:"refusal_reread_interval"`
 	// retry_after for a spent network's QUOTA. Default 1 h.
 	SpentRetryTimeout time.Duration `yaml:"spent_retry_timeout"`
 	// retry_after while §21.5's breaker pauses a network's tier. Default 1 h.
@@ -331,6 +335,7 @@ func DefaultSmtpEdgeSettings() *SmtpEdgeSettings {
 		PreambleMessageIdMaxByteCount: 998,
 		MailEnableDelay:               24 * time.Hour,
 		GateRetryTimeout:              60 * time.Second,
+		RefusalRereadInterval:         time.Second,
 		SpentRetryTimeout:             time.Hour,
 		BreakerRetryTimeout:           time.Hour,
 		SuspendedRetryTimeout:         time.Hour,
