@@ -309,6 +309,26 @@ func runUrBridgeEndShare(ctx context.Context, cli *urCli, network string, shareI
 	return nil
 }
 
+// Runs renewer until ctx ends, and wakes it at each generation of the config the device takes: a signer certified for an
+// older one ends with it (DESIGN-DETAILS 12.2.7's renew row).
+func renewUrBridgeShareSigners(ctx context.Context, renewer *sidecar.BridgeShareSignerRenewer, follower *sidecar.SidecarConfigFollower) {
+	wake := make(chan struct{}, 1)
+	go renewer.Run(ctx, wake)
+	for {
+		// armed before the pass it asks for, so a generation taken during that pass asks for another
+		taken := follower.ConfigKeyTaken()
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-taken:
+		}
+	}
+}
+
 // The share acts of a network's backend: its filer's, where the filer offers them, as sidecar.BridgeFiler does.
 func (self *urBridgeBackend) shareFiler() (sidecar.DaemonBridgeShareBackend, error) {
 	shares, ok := self.config.Filer.(sidecar.DaemonBridgeShareBackend)

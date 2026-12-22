@@ -63,26 +63,6 @@ func urBridgeAutoApprover(running *sidecar.Sidecar) sidecar.ApprovalAutoEvidence
 	return approver
 }
 
-// Runs renewer until ctx ends, and wakes it at each generation of the config the device takes: a signer certified for an
-// older one ends with it (DESIGN-DETAILS 12.2.7's renew row).
-func renewUrBridgeShareSigners(ctx context.Context, renewer *sidecar.BridgeShareSignerRenewer, follower *sidecar.SidecarConfigFollower) {
-	wake := make(chan struct{}, 1)
-	go renewer.Run(ctx, wake)
-	for {
-		// armed before the pass it asks for, so a generation taken during that pass asks for another
-		taken := follower.ConfigKeyTaken()
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-taken:
-		}
-	}
-}
-
 // Both control and MCP reach this network's own signer and verified log. The effect lookups retire with the wire.
 func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient) (*urBridgeNetwork, error) {
 	identity := running.Identity()
