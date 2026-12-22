@@ -5254,6 +5254,8 @@ pairing  the pairing number of two Community islands' devices (owner decision 81
          number is, ur pair add and §18.5's Pairings() alike; the person compares the two screens, the
          only trust step, and each device signs its island's admission of the other, for reach alone,
          only on a match its own person confirms (5.8's storage.pair)
+         what the paired devices sign for each other afterwards, their reach answers and SSH keys, names
+         this digest (§7.9's PairedReach and PairedSshKey), so it holds for this pairing's two keys alone
 signers  one admin: a device of a member outside the AdminSet
          alone, the member's consented device (§8.5): its own untagged devices, admitting them
            unless the network turns self_admit off and revoking them always (§7.10); its recovery
@@ -6416,7 +6418,9 @@ enum MessageType {
 enum SignedType {
   SIGNED_TYPE_NONE = 0;
   reserved 0x1A02;                        // AgentCert has no signature (§5.5, owner decision 821)
-  // 0x10xx §9: SIGNED_SOCKET_REGISTRATION 0x1001, SIGNED_SOCKET_TICKET 0x1002
+  // 0x10xx §9: SIGNED_SOCKET_REGISTRATION 0x1001, SIGNED_SOCKET_TICKET 0x1002; and what a paired device states of
+  //   itself (§7.9's pair row): SIGNED_PAIRED_REACH 0x1003 (purpose paired-reach), SIGNED_PAIRED_SSH_KEY 0x1004
+  //   (paired-ssh-key)
   // 0x11xx §8 acl statements, GrantActivate: 0x1101 to 0x110F in §8.8's row order, then 0x1110
   //   ApprovalDelivery (§16.8; owner decision 447), which signed.proto reserves until its code, and 0x1111
   //   RepoPrefixRules
@@ -8207,7 +8211,11 @@ pair       with no store indexer two untagged member devices whose islands diffe
            derivation's i, the subnet routes it serves the asker, and, for each blinded name it listens on that
            its island's policy lets the asker dial, that name with its token path (§9.9), never K_sock, the
            config or the policy, listed services' entries and badges coming by the live LISTENERS ask, the
-           device's own evaluation (DESIGN-COMPUTE.md §26.8); the paired device then reaches that device's
+           device's own evaluation (DESIGN-COMPUTE.md §26.8); the answer also carries the address, i and routes,
+           never a socket or a token path, as a PairedReach the answering device signed for the asker (below),
+           which the asker's VPN component checks, since the stream that proved the answer ends in the app; and
+           the confirm and reach forms and their answers carry each device's PairedSshKey for the other, the key
+           a Harness attach between the two is held to (below); the paired device then reaches that device's
            listed services and maps at its address (§17.4, §17.8), those routes through it, those sockets and
            its Harness, under that island's policy, which that device's hooks and admission enforce, and where
            that device is the network's mail receiver its remote mail service, a service call, the paired
@@ -8307,6 +8315,46 @@ restore    a store restored from an export (§11.13.1), or a holder whose tip li
            with an alarm (§6.4), and re-delivers what its write queue holds (§11.11)
 removal    a signed revocation binds the holder and every device, never api, which sees no log, and the
            revoking device also removes the revoked client at api (7.10)
+```
+
+**What paired devices state for one another (pair, above; D-ACL-29, D-SDK-35; CO-48).** The pairing stream proves the device that answers, and only to the process that holds the stream. Two readers stand past it: the asker's VPN component, which trusts its sidecar role with nothing it does not verify, and an SSH handshake, where each island's config holds the keys of its own devices alone. So each of two paired devices signs two statements for the other, each a §6 `Signed` under its identity key with both halves of §6.9's double signature, carrying that key, which the reader holds to the hash its own bit-5 row names:
+
+```proto
+// sidecar/protocol/bridge/bridge.proto: what one of two paired devices states of itself for the other
+message PairedReach {                 // Signed, purpose paired-reach (0x1003)
+  bytes network_id = 1; bytes pairing_sha256 = 2; bytes sidecar_id = 3; bytes peer_sidecar_id = 4;
+  string address = 5; uint32 derivation = 6; repeated string routes = 7; int64 issued_ms = 8;
+}
+message PairedSshKey {                // Signed, purpose paired-ssh-key (0x1004)
+  bytes network_id = 1; bytes pairing_sha256 = 2; bytes sidecar_id = 3; bytes peer_sidecar_id = 4;
+  bytes ssh_public_key = 5; int64 issued_ms = 6;
+}
+```
+
+```text
+binding      pairing_sha256 is the digest the pairing number's digits are of (§5.6's pairing row), so a statement
+             holds for the two keys whose number the persons compared, in that network, and names the one device
+             that made it and the one it is for. A reader refuses one with another signer, key, peer, network or
+             pairing, and one that fails either half of its signature
+reach        the reach form's answer states its address, i and routes so, and no socket or token path, which never
+             leave the asking app. The asker's sidecar role hands its VPN component every paired device at once,
+             each with the last answer it signed (§18.6's community row). The component checks each when it takes
+             it and again at each compile, against the row then in force, so an unpairing, a revocation or a
+             suspension ends the route whatever it holds. Of two answers the later issued stands, one issued more
+             than 10 minutes ahead of the component's clock is passed over, and a device that did not answer keeps
+             its last, as the component keeps its last verified state between the role's runs. An answer that does
+             not check refuses the page that brings it and changes nothing
+ssh key      the Ed25519 key the device registered in its own island (DESIGN-COMPUTE.md §12.5), or none where its
+             person registered none: a statement never makes or registers a key. Each side's travels in the confirm
+             form and its answer, the answering side's once its person confirmed too, and in each reach form and
+             its answer, so a key replaced or revoked is learned at the next. What arrives is kept only once the
+             pairing is filed, for at most 24 hours after the device last stated it (Storage.Pairing's
+             PairedSshKeyMaxAge), and is dropped by an unpairing on either side. One that does not check is
+             dropped, and the pairing goes on without it
+what it opens  neither statement opens anything by itself. The compile, the island's policy, both devices' standing
+             and the attach's own rule decide as they do for a member's device (D-ACL-29). A key any row of the
+             reader's own registry holds, live or ended, is never taken from a statement, and one that two paired
+             devices state is neither's
 ```
 
 **Recovery** (owner decisions [3](#od-3), [62](#od-62), [112](#od-112), [126](#od-126)-[128](#od-128), [592](#od-592); D-TEAM-21). A member M's recovery key (`RecoveryBind`) admits M's new untagged device:
@@ -24175,6 +24223,9 @@ type SidecarBlockEntry struct {
 }
 type SidecarBlockHistoryCallback connect.ApiCallback[*SidecarBlockHistory]
 func (self *SidecarSockets) Dial(address string, timeoutMillis int64) (*Socket, error) // §9
+func (self *SidecarSockets) DialPaired(sidecarId *Id, address string, timeoutMillis int64) (*Socket, error)
+	// a name the paired device sidecarId listens on and lets this one dial, by the token path of its reach answer
+	// (§9.9's Pairing); Dial never reaches one, a paired island blinding its names under its own K_sock
 func (self *SidecarSockets) Listen(address string, weight int32) (*SidecarSocketListener, error)
 func (self *SidecarSockets) ListenExpires(address string, weight int32, expiresMillis int64) (*SidecarSocketListener, error)
 	// Listen whose tls/ or smtp/ grant asks to last expiresMillis from now, as Dial's timeout and the daemon's expires_ms
@@ -24616,7 +24667,9 @@ community   a Community network's log and config live only in its local store, w
             component, by an additive device RPC method beside the witness hint (Mirror, below), the log
             entries past the component's pin and the head each new base names, read from its store or cache,
             which the component verifies against its anchor and compiles exactly as it does api's pages,
-            trusting nothing more; between the role's runs it keeps its last verified state, so a policy
+            trusting nothing more, and every device the island is paired with, in one page, each with the
+            PairedReach it signed for this device (§7.9), which the component checks under the key its own
+            row names; between the role's runs it keeps its last verified state, so a policy
             narrowing signed on another device applies at the role's next run, as owner decision 816 accepts
             for Community, while a revocation cuts off at once, the revoking device removing the revoked
             device's clients at api, which every gate then refuses (§7.10, §8.9; D-SDK-35)
@@ -25245,7 +25298,7 @@ miss        if the leg still exceeds the goal at M4's entry, RS1 ships it under 
 
 **D-SDK-34 (proposed; its backup rule decided by [owner decision 816](#od-816)).** An iOS or Android app holds its Community island in its own container and serves it only while open; the island alone goes into the phone's iCloud or Google backup, sealed objects only, while the person's `SetBackup` switch is on, the default, applied through the host seam `SidecarStorageBackupHost.ApplyBackup(storeRoot, included) int32` at each start and change (QD-1563), its keys staying out but for what the platform's own keychain backup carries, so a restore opens it with that or the member's recovery code and otherwise leaves it unreadable, as `Status` and the storage screen say, Android's Google cloud backup taking it only within Auto Backup's 25 MB an app; a device that does not hold its store caches it within `Storage.CacheByteCount`, 2 GiB on phones and js legs and uncapped on desktops, over the host class's default, as each device sets; exports and imports pass through the host's `SidecarStorageFolders`, file descriptors in the folder the person picked in Files or the Storage Access Framework. *Why:* [owner decision 816](#od-816)'s answers 4, 9 and 16, the last reversing this item's first form, which kept islands out of OS backups; the core reads no platform API; and a staging copy would double an island on the phone that holds it.
 
-**D-SDK-35 (proposed).** On Community a VPN component follows its network's store through its sidecar role, which hands it the log entries past its pin and each new base's head over an additive device RPC method that it verifies against its anchor and compiles as it does api's pages, and also the config repo's gkm objects and each paired peer's reach answer, each verified as gkm's and the pairing route's answers are (QD-1579); between the role's runs it keeps its last verified state, a policy narrowing signed elsewhere applying at the role's next run, which [owner decision 816](#od-816) accepts for Community, while a revocation cuts off at once through api's removal of the revoked device's clients (§7.10); Pro and Team keep [owner decision 197](#od-197) as it stands, through their gates, and the trust page says so. *Why:* a Community network's api holds no log or projection ([owner decision 816](#od-816)), the extension can link neither sockets nor the sidecar subprotocol within its budget, and the hand-off trusts the role with nothing the component does not verify.
+**D-SDK-35 (proposed).** On Community a VPN component follows its network's store through its sidecar role, which hands it the log entries past its pin and each new base's head over an additive device RPC method that it verifies against its anchor and compiles as it does api's pages, and also the config repo's gkm objects and each paired peer's reach answer, each verified as gkm's and the pairing route's answers are (QD-1579), the latter by the statement the paired device signed for this one (§7.9's PairedReach), since the pairing stream proves nothing past the app; between the role's runs it keeps its last verified state, a policy narrowing signed elsewhere applying at the role's next run, which [owner decision 816](#od-816) accepts for Community, while a revocation cuts off at once through api's removal of the revoked device's clients (§7.10); Pro and Team keep [owner decision 197](#od-197) as it stands, through their gates, and the trust page says so. *Why:* a Community network's api holds no log or projection ([owner decision 816](#od-816)), the extension can link neither sockets nor the sidecar subprotocol within its budget, and the hand-off trusts the role with nothing the component does not verify.
 
 **D-SDK-36 (proposed).** A browser's Community island is the store's place names in the origin private file system, in the bucket that holds the network's keys, written by the Web Lock's holder alone; its room is the smaller of its cap and the origin's quota; the storage screen says the browser may clear it and that an export or a store indexer keeps a copy; exports go to a picked folder or as tar parts staged one at a time; and a page Worker before M13a, HTTPS-only, reaches no Community store. *Why:* [owner decision 816](#od-816) puts a browser device's island in browser storage the browser may clear; the origin private file system reads and writes file-shaped objects in place; one bucket evicts the island with the keys that open it, never one without the other.
 
