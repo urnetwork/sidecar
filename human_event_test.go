@@ -114,6 +114,17 @@ func TestHumanInputRecordTellsHowFilled(t *testing.T) {
 	if len(shown) != 3 || shown[0].State != HarnessHumanInputWaiting || shown[0].Fields[0].Filled != "" || len(entries) != 2 {
 		t.Fatalf("%d private input events and %d entries", len(shown), len(entries))
 	}
+	// what a view and the record are given, as sent: a decoded one would drop a field it should not have
+	told := [][]byte{}
+	for _, event := range events {
+		if event.Type == HarnessEventHumanInput {
+			line, err := json.Marshal(event)
+			if err != nil {
+				t.Fatal(err)
+			}
+			told = append(told, line)
+		}
+	}
 	for i, wanted := range []struct{ call, filled, device string }{{call: "first", filled: HarnessHumanFilledTyped, device: "dana-phone"},
 		{call: "second", filled: HarnessHumanFilledRun, device: "dana-new-phone"}} {
 		recorded := testHumanInputEntry(t, entries[i])
@@ -129,18 +140,17 @@ func TestHumanInputRecordTellsHowFilled(t *testing.T) {
 		if err != nil || bytes.Contains(line, []byte(sample)) || bytes.Contains(line, []byte(host.prompt.RequestId.String())) {
 			t.Fatal("the record holds the value, or what a dialog answers by")
 		}
-		event, err := json.Marshal(shown[i+1])
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, private := range []string{"synthetic field", "first.example", "synthetic warning"} {
-			if bytes.Contains(line, []byte(private)) || bytes.Contains(event, []byte(private)) {
-				t.Fatalf("the record or the event of %s says %q", wanted.call, private)
-			}
-		}
+		told = append(told, line)
 		for _, node := range agent.(*harnessAgent).turnPoint().nodes {
 			if node.entry.Id() == entries[i].Entry.Id() {
 				t.Fatal("the record of a stand-in is on the model's path")
+			}
+		}
+	}
+	for _, line := range told {
+		for _, private := range []string{sample, "synthetic field", "first.example", "synthetic warning"} {
+			if len(told) != len(shown)+len(entries) || bytes.Contains(line, []byte(private)) {
+				t.Fatalf("%d events and entries, one of which says %q: %s", len(told), private, line)
 			}
 		}
 	}
