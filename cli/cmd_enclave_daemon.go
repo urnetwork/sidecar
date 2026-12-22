@@ -259,8 +259,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 			},
 			TakeOverCards: func(ctx context.Context) error {
 				if imported.Load() {
-					// its one agent is the import's, which no device hands over
-					return ctx.Err()
+					return sshBinding.TakeOverImportCards(ctx)
 				}
 				return sshBinding.TakeOverCards(ctx)
 			},

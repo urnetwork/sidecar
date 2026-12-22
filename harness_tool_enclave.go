@@ -63,36 +63,48 @@ func (self *harnessEnclaveTool) Outward(ctx context.Context, call *HarnessCall, 
 	if call == nil || call.profile != HarnessProfileLocal || call.toolName != self.name || call.tier != HarnessToolTierOutward {
 		return nil, ErrHarnessToolUngated
 	}
-	tools, err := self.harness.enclaveCall(ctx, call)
-	if err != nil {
-		return nil, err
-	}
-	if self.name == "enclave_create" || self.name == "enclave_start" {
-		if call.enclaveLaunch != nil || len(call.announcedApprovals) != 0 {
-			if len(call.announcedApprovals) != 1 || tools.ContinueLaunch(call.announcedApprovals[0], call.enclaveLaunch) != nil {
-				return nil, ErrApprovalRefused
-			}
+	if self.name == "enclave_delete" {
+		var in enclaveToolName
+		if !sshControlFields(args, &in, "name") {
+			return nil, ErrSidecarActionInvalid
 		}
-		defer func() { call.enclaveLaunch = tools.pending }()
+		tools, err := self.harness.enclaveCall(ctx, call)
+		if err != nil {
+			return nil, err
+		}
+		return tools.Delete(ctx, in.Name)
 	}
 	if self.name == "enclave_create" {
 		var in EnclaveToolCreate
 		if !sshControlFields(args, &in, "name", "shape", "provider", "egress", "reserve_month") {
 			return nil, ErrSidecarActionInvalid
 		}
-		return tools.Create(ctx, in)
+		return self.harness.enclaveLaunchRequest(ctx, call, func(tools *EnclaveTools) (*HarnessAuthorizeRequest, error) { return tools.Create(ctx, in) })
+	}
+	if self.name != "enclave_start" {
+		return nil, ErrHarnessToolUngated
 	}
 	var in enclaveToolName
 	if !sshControlFields(args, &in, "name") {
 		return nil, ErrSidecarActionInvalid
 	}
-	switch self.name {
-	case "enclave_start":
-		return tools.Start(ctx, in.Name)
-	case "enclave_delete":
-		return tools.Delete(ctx, in.Name)
+	return self.harness.enclaveLaunchRequest(ctx, call, func(tools *EnclaveTools) (*HarnessAuthorizeRequest, error) { return tools.Start(ctx, in.Name) })
+}
+
+// The request of one launch or start that call asks for. A call that waited for its approval takes up the request it
+// announced then, and never files another.
+func (self *Harness) enclaveLaunchRequest(ctx context.Context, call *HarnessCall, ask func(tools *EnclaveTools) (*HarnessAuthorizeRequest, error)) (*HarnessAuthorizeRequest, error) {
+	tools, err := self.enclaveCall(ctx, call)
+	if err != nil {
+		return nil, err
 	}
-	return nil, ErrHarnessToolUngated
+	if call.enclaveLaunch != nil || len(call.announcedApprovals) != 0 {
+		if len(call.announcedApprovals) != 1 || tools.ContinueLaunch(call.announcedApprovals[0], call.enclaveLaunch) != nil {
+			return nil, ErrApprovalRefused
+		}
+	}
+	defer func() { call.enclaveLaunch = tools.pending }()
+	return ask(tools)
 }
 
 // An O effect ran at spend. Its outcome never authorizes a second
