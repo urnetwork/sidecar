@@ -297,3 +297,71 @@ func TestCacheFormMarkerMetadataIsPrivate(t *testing.T) {
 		t.Fatalf("record contains transient hints: %s, %v", encoded, err)
 	}
 }
+
+// A loaded tool goes to Messages with defer_loading and its result refers to it alone, the result's words after the
+// turn's last result; the next turn changes none of it. Another API is sent the result whole and no reference.
+func TestCacheFormDeferredLoad(t *testing.T) {
+	deferred := true
+	result := func(id string, text string) *InferMessage {
+		message := testCacheFormText(InferRoleTool, text)
+		message.ToolCallId = id
+		return message
+	}
+	loaded := result("load", "Loaded report.")
+	loaded.cacheToolReferences = []inferCacheToolReference{{afterParts: 1, name: "report"}}
+	calls := testCacheFormText(InferRoleAssistant, "loading")
+	calls.ToolCalls = []*InferToolCall{{Id: "load", Name: "tools_load", Arguments: `{"names":["report"]}`}, {Id: "read", Name: "read", Arguments: `{}`}}
+	request := &InferRequest{
+		Messages: []*InferMessage{testCacheFormText(InferRoleSystem, "head"), testCacheFormText(InferRoleUser, "first"), calls, loaded, result("read", "the page")},
+		Tools:    []*InferTool{{Name: "tools_load"}, {Name: "read"}, {Name: "report", deferLoading: &deferred}},
+	}
+	args := testCacheFormArgs(request)
+	form := &InferCacheForm{Api: InferApiMessages, Settings: DefaultInferCacheFormSettings()}
+	type block struct {
+		Type    string `json:"type"`
+		Text    string `json:"text"`
+		Content []struct {
+			Type string `json:"type"`
+			Name string `json:"tool_name"`
+		} `json:"content"`
+	}
+	turn := func() []block {
+		body := testCacheFormBody(t, form, args)
+		read := struct {
+			Tools []struct {
+				Name         string `json:"name"`
+				DeferLoading bool   `json:"defer_loading"`
+			} `json:"tools"`
+			Messages []struct {
+				Content []block `json:"content"`
+			} `json:"messages"`
+		}{}
+		if err := json.Unmarshal([]byte(body), &read); err != nil {
+			t.Fatal(err)
+		}
+		if len(read.Tools) != 3 || read.Tools[0].DeferLoading || read.Tools[1].DeferLoading || !read.Tools[2].DeferLoading {
+			t.Fatalf("the tools went as %+v", read.Tools)
+		}
+		return read.Messages[2].Content
+	}
+	content := turn()
+	if len(content) != 3 || content[0].Type != "tool_result" || len(content[0].Content) != 1 || content[0].Content[0].Type != "tool_reference" ||
+		content[0].Content[0].Name != "report" || content[1].Type != "tool_result" || content[2].Type != "text" || content[2].Text != "Loaded report." {
+		t.Fatalf("the turn's results went as %+v", content)
+	}
+	before, err := InferCachePrefixOfBody([]byte(testCacheFormBody(t, form, args)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Messages = append(request.Messages, testCacheFormText(InferRoleAssistant, "done"), testCacheFormText(InferRoleUser, "next"))
+	turn()
+	after, err := InferCachePrefixOfBody([]byte(testCacheFormBody(t, form, args)))
+	if err != nil || after.SharedByteCount(before) != before.ByteCount() {
+		t.Fatalf("the next turn moved a byte of the load: %v", err)
+	}
+
+	form.Api = InferApiResponses
+	if body := testCacheFormBody(t, form, args); strings.Contains(body, "tool_reference") || strings.Contains(body, "defer_loading") || !strings.Contains(body, "Loaded report.") {
+		t.Fatalf("Responses was sent %s", body)
+	}
+}
