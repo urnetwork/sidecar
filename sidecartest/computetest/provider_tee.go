@@ -242,8 +242,10 @@ type FakeTeeServeArgs struct {
 type FakeTeeEvidenceRead struct {
 	ModelId string
 	Nonce   string
-	// The instances whose evidence it answered.
+	// The instances whose evidence it answered, and the SHA-256 of the body each signed, by which a device names the
+	// evidence it verified.
 	InstanceIds []string
+	BodySha256s map[string][sha256.Size]byte
 	Err         error
 }
 
@@ -888,8 +890,9 @@ type fakeTeeEntryArgs struct {
 	faults    *FakeTeeInstanceFaults
 }
 
-// The entry of args for nonceHex.
-func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fakeTeeEntryJson, error) {
+// The entry of args for nonceHex, and its signed body's SHA-256.
+func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fakeTeeEntryJson, [sha256.Size]byte, error) {
+	none := [sha256.Size]byte{}
 	instance := args.instance
 	has := func(fault FakeInstanceFault) bool { return slices.Contains(args.faults.Wrapper, fault) }
 	if has(FakeInstanceFaultReplay) {
@@ -899,7 +902,7 @@ func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fak
 	if has(FakeInstanceFaultKey) {
 		other, err := self.instanceKey(instance.id+" unbound", 0)
 		if err != nil {
-			return nil, err
+			return nil, none, err
 		}
 		publicKey = other.EncapsulationKey().Bytes()
 	}
@@ -921,13 +924,13 @@ func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fak
 		earlier := *quoteArgs
 		copy(earlier.ReportData[:], FakeChutesGpuNonce(hex.EncodeToString(fakeBytes(self.seed, "earlier than "+nonceHex, 32)), publicKey))
 		if _, err := self.tee.TdxQuote(&earlier); err != nil {
-			return nil, err
+			return nil, none, err
 		}
 	}
 	quoteArgs.Faults = args.faults.Cpu
 	quote, err := self.tee.TdxQuote(quoteArgs)
 	if err != nil {
-		return nil, err
+		return nil, none, err
 	}
 	body := &fakeTeeBodyJson{
 		Nonce:    nonceHex,
@@ -939,7 +942,7 @@ func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fak
 	if 0 < len(instance.gpus) && !has(FakeInstanceFaultGpuMissing) {
 		gpus, err := self.tee.GpuEvidence(&FakeGpuEvidenceArgs{Gpus: instance.gpus, Nonce: gpuNonce, Faults: args.faults.Gpu})
 		if err != nil {
-			return nil, err
+			return nil, none, err
 		}
 		for _, item := range gpus.Items {
 			body.Evidence.NvtrustEvidence = append(body.Evidence.NvtrustEvidence, &fakeTeeGpuEntry{Evidence: item.Evidence, Certificate: item.Certificate})
@@ -947,12 +950,12 @@ func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fak
 	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
-		return nil, err
+		return nil, none, err
 	}
 	digest := sha256.Sum256(encoded)
 	signature, err := rsa.SignPKCS1v15(nil, instance.rsaKey, crypto.SHA256, digest[:])
 	if err != nil {
-		return nil, err
+		return nil, none, err
 	}
 	if has(FakeInstanceFaultSignature) {
 		signature[len(signature)-1] ^= 0x01
@@ -968,24 +971,25 @@ func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fak
 		Certificate:  string(fakeTeePem(certificate, root)),
 		Signature:    base64.StdEncoding.EncodeToString(signature),
 		AttestedBody: base64.StdEncoding.EncodeToString(encoded),
-	}, nil
+	}, digest, nil
 }
 
 // The evidence answer for the model of modelId over nonceHex, as the endpoint gives it, its faults counted.
 func (self *FakeTeeService) EvidenceDocument(modelId string, nonceHex string) ([]byte, error) {
-	document, _, err := self.evidence(modelId, nonceHex)
-	return document, err
+	return self.evidence(&FakeTeeEvidenceRead{ModelId: modelId, Nonce: nonceHex})
 }
 
-func (self *FakeTeeService) evidence(modelId string, nonceHex string) ([]byte, []string, error) {
+// The same for read, which it completes with what the answer carried.
+func (self *FakeTeeService) evidence(read *FakeTeeEvidenceRead) ([]byte, error) {
+	modelId, nonceHex := read.ModelId, read.Nonce
 	nonce, err := hex.DecodeString(nonceHex)
 	if err != nil || len(nonce) != 32 || nonceHex != strings.ToLower(nonceHex) {
-		return nil, nil, fmt.Errorf("%w: evidence answers a nonce of 32 bytes in lower-case hex", ErrFakeProviderInvalid)
+		return nil, fmt.Errorf("%w: evidence answers a nonce of 32 bytes in lower-case hex", ErrFakeProviderInvalid)
 	}
 	self.stateLock.Lock()
 	if self.modelWithLock(modelId) == nil {
 		self.stateLock.Unlock()
-		return nil, nil, fmt.Errorf("%w: model %q", ErrFakeTeeUnserved, modelId)
+		return nil, fmt.Errorf("%w: model %q", ErrFakeTeeUnserved, modelId)
 	}
 	entries := []*fakeTeeEntryArgs{}
 	failed, excluded, answered := []string{}, []string{}, []string{}
@@ -1023,17 +1027,20 @@ func (self *FakeTeeService) evidence(modelId string, nonceHex string) ([]byte, [
 	}
 	self.stateLock.Unlock()
 	evidence := []*fakeTeeEntryJson{}
+	bodySha256s := map[string][sha256.Size]byte{}
 	for _, args := range entries {
-		entry, err := self.entry(args, nonceHex)
+		entry, bodySha256, err := self.entry(args, nonceHex)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		evidence = append(evidence, entry)
+		bodySha256s[entry.InstanceId] = bodySha256
 	}
 	document, err := json.Marshal(map[string]any{"evidence": evidence, "failed_instance_ids": failed, "excluded_instance_ids": excluded})
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
+	read.InstanceIds, read.BodySha256s = answered, bodySha256s
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, fault := range carried {
@@ -1042,7 +1049,7 @@ func (self *FakeTeeService) evidence(modelId string, nonceHex string) ([]byte, [
 	for _, fault := range gpuCarried {
 		self.gpuFaultCounts[fault] += 1
 	}
-	return document, answered, nil
+	return document, nil
 }
 
 // Records and answers a refusal.
@@ -1114,7 +1121,7 @@ func (self *FakeTeeService) serveEvidence(writer http.ResponseWriter, request *h
 		read.Err = ErrFakeTeeRate
 	} else {
 		status = http.StatusBadRequest
-		document, read.InstanceIds, read.Err = self.evidence(modelId, read.Nonce)
+		document, read.Err = self.evidence(read)
 		if errors.Is(read.Err, ErrFakeTeeUnserved) {
 			status = http.StatusNotFound
 		}

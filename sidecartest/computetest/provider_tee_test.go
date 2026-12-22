@@ -299,6 +299,9 @@ func TestFakeTeeProviderEvidenceVerifies(t *testing.T) {
 		if err := world.verify(world.chutes, evidence, instance.Id(), instance.PublicKey(), nonce); err != nil {
 			t.Fatalf("instance %s: %v", instance.Id(), err)
 		}
+		if read := world.chutes.EvidenceReads()[0]; read.BodySha256s[instance.Id()] != sha256.Sum256(evidence.Instance(instance.Id()).AttestedBody) {
+			t.Fatalf("instance %s: the read names another evidence", instance.Id())
+		}
 	}
 	evidence = world.evidence(world.second, testTeeSecond, nonce)
 	instances := world.second.Instances(testTeeSecond)
