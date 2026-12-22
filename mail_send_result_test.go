@@ -472,3 +472,50 @@ func TestMailSendWatchFollowsItsRun(t *testing.T) {
 	default:
 	}
 }
+
+// The outbox's runner and SendResult hold an o/ entry to its signer's identity key over a verified log, whose ACL
+// index keeps no key beside a device's row: a consented device of the member answers its own key, so its entry
+// verifies, and another member's device and one the member never consented to answer none.
+func TestMailMemberDeviceKeyReadsAVerifiedLog(t *testing.T) {
+	net := newTestConfigNet(t)
+	member, device := net.consentedMember("sender")
+	stranger, strangerDevice := net.consentedMember("stranger")
+	unconsented := net.device("sender's unconfirmed device", member)
+	net.admitDevice(net.owner, unconsented, 0)
+	state := testConsentReplayAcl(t, net.log.State())
+
+	if key := mailMemberDeviceKey(state, device.sidecarId, member); !bytes.Equal(key, device.publicKey()) {
+		t.Fatalf("the member's consented device answers a key of %d bytes, not its identity key", len(key))
+	}
+	if key := mailMemberDeviceKey(state, strangerDevice.sidecarId, stranger); !bytes.Equal(key, strangerDevice.publicKey()) {
+		t.Fatalf("the other member's consented device answers a key of %d bytes, not its identity key", len(key))
+	}
+	for name, sidecarId := range map[string]Id{
+		"another member's device": strangerDevice.sidecarId,
+		"an unconfirmed device":   unconsented.sidecarId,
+		"an unknown device":       testConfigId("unknown"),
+	} {
+		if key := mailMemberDeviceKey(state, sidecarId, member); key != nil {
+			t.Errorf("%s answers a key of %d bytes for the member", name, len(key))
+		}
+	}
+
+	message := []byte("Message-ID: <a@sender.example>\r\n\r\nThe outbox entry of a consented device.\r\n")
+	effectKey := testMailOutboxEffectKey()
+	signed, err := SignSmtpOutboxEntry(&SmtpOutboundMessage{
+		EffectKey: effectKey, Sender: "sam@sender.example", Recipients: []string{"shop@mail.example"}, Message: message,
+	}, func(purpose string, signedType bridge.SignedType, body []byte) (*bridge.Signed, error) {
+		return &bridge.Signed{
+			Body: body, SignerId: device.sidecarId.Bytes(), Signature: device.signingKey().Sign(purpose, signedType, body), Type: uint32(signedType),
+		}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verified, err := verifySmtpOutboxEntry(&SmtpOutboxFile{EffectKey: effectKey, Signed: signed, Message: bytes.NewReader(message)}, func(sidecarId Id) []byte {
+		return mailMemberDeviceKey(state, sidecarId, member)
+	})
+	if err != nil || verified.SignerId != device.sidecarId {
+		t.Fatalf("the consented device's outbox entry does not verify over the log: %v", err)
+	}
+}

@@ -319,8 +319,7 @@ func (self *PlanPolicyDefinitionSource) PlanDefinitions() (*PlanDefinitions, err
 // This Sidecar's plan definitions, read at each call from its newest verified policy through its remote-work gate, the
 // policy's own lifetime and clock floors and no ticket (QD-1742), each policy version's outcome written once to its
 // support log; or an error wrapping ErrComputeComponentUnavailable that says why there is none, and then no plan is
-// listed and none signs in. The source holds the plan defaults until the Sidecar's settings carry a PlanSettings
-// (settings.go is reserved; plan_settings.go).
+// listed and none signs in.
 func (self *Sidecar) PlanDefinitionSource() (PlanDefinitionSource, error) {
 	gate, err := self.ComputePolicyGate()
 	if err != nil {
@@ -330,5 +329,5 @@ func (self *Sidecar) PlanDefinitionSource() (PlanDefinitionSource, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newPlanPolicyDefinitionSource(gate, DefaultPlanSettings(), plans.report), nil
+	return newPlanPolicyDefinitionSource(gate, self.planSettings(), plans.report), nil
 }

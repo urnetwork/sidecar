@@ -327,6 +327,11 @@ type harnessAgent struct {
 	remoteChildren map[Id]harnessRemoteReference
 	ordinaryPrompt bool
 	promptProgram  *harnessPromptProgram
+	// the plan the program declares, until the first prompt starts from it, and the one the person approved, until the
+	// run settles (program_kept_work.go)
+	programWork         *AgentWorkPlan
+	programWorkApproved bool
+	approvedWork        *AgentWorkPlan
 }
 
 // Starts an agent on spec: registered, its run opened, its workspace made, its tools picked within the tool budget and
@@ -352,6 +357,8 @@ type HarnessContinuation struct {
 	Nodes        []*HarnessPiEntry
 	TaintReasons []RunTaintReason
 	Marks        HarnessMark
+	// Automatic approvals ended in the continued run, so they start ended in this one (§27.8's run_flagged).
+	AutoFlagged bool
 	// The continued run's model where the new run takes another: its first model_change names it as the one it
 	// replaced (§24.7, CTXH-M11-05). Empty where the model is the same.
 	PreviousModel string
@@ -384,9 +391,13 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 type harnessAgentStart struct {
 	review         harnessReviewStart
 	programVersion Id
-	cacheBurst     *harnessCacheBurst
-	remoteParent   AgentName
-	remoteGroup    *Id
+	// The plan the program declares, which its entry agent's run starts from, and whether the person approved it: a
+	// trusted prompt program's, which only their Go or their edit writes.
+	programWork         *AgentWorkPlan
+	programWorkApproved bool
+	cacheBurst          *harnessCacheBurst
+	remoteParent        AgentName
+	remoteGroup         *Id
 	// Present only on a program’s checked entry.
 	programPlans map[string]string
 	// Set by the program runner only after checking consent against the live catalog.
@@ -570,6 +581,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if continuation != nil {
 		runArgs.TaintReasons = append(runArgs.TaintReasons, continuation.TaintReasons...)
 		runArgs.Marks |= continuation.Marks
+		runArgs.AutoFlagged = continuation.AutoFlagged
 	}
 	run, err := NewHarnessRun(ctx, runArgs)
 	if err != nil {
@@ -602,9 +614,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		name:         name,
 		spec:         &specCopy,
 		programPlans: personal,
-		profile:      profile,
-		run:          run,
-		workspace:    workspaceRef.workspace, workspaceRef: workspaceRef,
+		programWork:  start.programWork, programWorkApproved: start.programWorkApproved,
+		profile:   profile,
+		run:       run,
+		workspace: workspaceRef.workspace, workspaceRef: workspaceRef,
 		toolSet:          toolSet,
 		subscribers:      newHarnessSubscribers(self.settings, self.log),
 		maxTurns:         maxTurns,
@@ -985,6 +998,9 @@ type harnessQueued struct {
 	calendar *calendarParkedDelivery
 	job      string
 	step     *harnessStepReceipt
+	// The child's prompt this item answers for, nil for anything else. A wait that returns the same prompt's answer
+	// takes the item back (harness_child_delivery.go).
+	answers *harnessAgentWaitTarget
 	// what the Harness decided for the person in text, which the prompt that hears it lists at its end
 	decisions []HarnessQuestionDecision
 	wake      bool

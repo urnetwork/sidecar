@@ -228,15 +228,39 @@ type DaemonPlanParams struct {
 	Wait           bool   `json:"wait,omitempty"`
 }
 
+// The constant errors a plan's control method may answer.
+func planControlErrors() []error {
+	return []error{ErrGooglePlanGateway, ErrGooglePlanVersion, ErrGooglePlanMachine, ErrGooglePlanRestart, ErrGooglePlanStopped, ErrPlanSigninDark, ErrPlanSigninRefused, ErrPlanNotConnected, ErrPlanNotRevoked, ErrPlanWaitingForDevice, ErrPlanEndNoCopy, ErrPlanOff, ErrConnectDeclined, ErrPlanSigninExpired, ErrPlanSigninPlatform, ErrPlanSigninDenied, ErrPlanSigninLapsed, ErrPlanSigninFailed, ErrPlanAccountMismatch, ErrPlanTierRefused, ErrPlanSigninUnanswered, ErrServiceEgressUnavailable, context.Canceled, context.DeadlineExceeded}
+}
+
+// The constant error whose words another device's daemon sent, nil for any other text.
+func PlanControlErrorOf(message string) error {
+	for _, safe := range planControlErrors() {
+		if message == safe.Error() {
+			return safe
+		}
+	}
+	return nil
+}
+
 // A control error is deliberately independent of provider error text,
 // callback values, decrypted credentials or host exceptions.
 func PlanControlError(err error) error {
 	if err == nil {
 		return nil
 	}
-	for _, safe := range []error{ErrGooglePlanGateway, ErrGooglePlanVersion, ErrGooglePlanMachine, ErrGooglePlanRestart, ErrGooglePlanStopped, ErrPlanSigninDark, ErrPlanSigninRefused, ErrPlanNotConnected, ErrPlanNotRevoked, ErrPlanWaitingForDevice, ErrPlanEndNoCopy, ErrPlanOff, ErrConnectDeclined, ErrPlanSigninExpired, ErrPlanSigninPlatform, ErrPlanSigninDenied, ErrPlanSigninLapsed, ErrPlanSigninFailed, ErrServiceEgressUnavailable, context.Canceled, context.DeadlineExceeded} {
+	for _, safe := range planControlErrors() {
 		if errors.Is(err, safe) {
 			return safe
+		}
+	}
+	var refusal *PlanRefusal
+	if errors.As(err, &refusal) {
+		switch refusal.Code {
+		case PlanCodeNotAllowed:
+			return ErrPlanTierRefused
+		case PlanCodeUnreachable:
+			return ErrPlanSigninUnanswered
 		}
 	}
 	var notice *PlanNoticeRequiredError
