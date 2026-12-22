@@ -348,6 +348,18 @@ func (self *DirectoryAccessRequests) journal() *DirectoryDecideJournal {
 	return NewDirectoryDecideJournal(self.bound().Journal)
 }
 
+// Whether this device's decision on the request is signed and appended, so that nothing but its notice waits: the person
+// has answered, though the notice reads pending until a sync reads the entry back. A decision that stopped before its
+// entry can be made again, and so can one whose journal does not read.
+func (self *DirectoryAccessRequests) answered(requestId Id) bool {
+	journal := self.journal()
+	if journal == nil {
+		return false
+	}
+	state, err := journal.state(requestId)
+	return err == nil && state != nil && state.entry != nil
+}
+
 // Holds a worker approval to the services its worker announces: the request's ports each a bridge port of the
 // worker's item, and the action's sealed detail open to exactly those ports of that worker.
 func (self *DirectoryAccessRequests) checkWorkerServices(view *DirectoryRequestView) error {
