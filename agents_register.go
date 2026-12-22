@@ -59,7 +59,7 @@ type AgentRegisterArgs struct {
 	// agent through the gateway or MCP has.
 	Program Id
 	// Files the RepoCreates of the member's agents repo and the agent's own (EvsCreateRepoArgs.FileStatement): what a
-	// person's confirmed command brings. Nil leaves them to the evs client's poster, which a daemon's has none of.
+	// person's confirmed command brings. Nil leaves them to the evs client, a daemon's filing these two alone unasked.
 	FileStatement EvsFileStatementFunction
 }
 
