@@ -391,6 +391,8 @@ type FakeInferenceProvider struct {
 	requestCount   uint64
 	// closed at the next end of any call, then replaced
 	callEnded chan struct{}
+	// told of each charge, in the order added
+	chargeListeners []func(hotkey string, chargeMicro int64)
 }
 
 // Starts a provider over args (see the file header), serving at once; Close ends it.
@@ -624,6 +626,14 @@ func (self *FakeInferenceProvider) AddBalance(hotkey string, microUsd int64) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.balances[hotkey] += microUsd
+}
+
+// Calls listener with the hotkey and micro-USD of each call debited from now on, before the call reads as ended and its
+// answer is whole, on the goroutine that served it and with no lock held. A call that cost nothing is not told.
+func (self *FakeInferenceProvider) OnCharged(listener func(hotkey string, chargeMicro int64)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.chargeListeners = append(self.chargeListeners, listener)
 }
 
 // hotkey's balance, in micro-USD.

@@ -469,16 +469,26 @@ func (self *FakeInferenceProvider) serveCall(writer http.ResponseWriter, request
 	}
 }
 
-// Ends call in state, debiting chargeMicro where it finished.
+// Ends call in state, debiting chargeMicro where it finished and telling OnCharged's listeners before the call reads as
+// ended.
 func (self *FakeInferenceProvider) endCall(call *FakeInferenceCall, state FakeInferenceCallState, chargeMicro int64) {
+	if state == FakeInferenceCallFinished && chargeMicro != 0 {
+		listeners := func() []func(hotkey string, chargeMicro int64) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			call.ChargeMicro = chargeMicro
+			self.balances[call.Hotkey] -= chargeMicro
+			return slices.Clone(self.chargeListeners)
+		}()
+		// a listener is the test's, so it runs with no lock held
+		for _, listener := range listeners {
+			listener(call.Hotkey, chargeMicro)
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	call.State = state
 	call.Ended = self.clock.Now()
-	if state == FakeInferenceCallFinished {
-		call.ChargeMicro = chargeMicro
-		self.balances[call.Hotkey] -= chargeMicro
-	}
 	close(self.callEnded)
 	self.callEnded = make(chan struct{})
 }
