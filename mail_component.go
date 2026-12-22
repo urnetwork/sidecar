@@ -135,7 +135,9 @@ type mailComponentRun struct {
 	mtaStsRetryTime time.Time
 	// when the member's or/ is next swept for records past their days
 	outcomeSweepTime time.Time
-	smtp             *mailComponentSmtp
+	// what the receiver follows to hear that a block set changed (mail_block_watch.go)
+	blockWatches mailBlockWatches
+	smtp         *mailComponentSmtp
 }
 
 // What the component keeps on the client beside its run: a test's seams.
@@ -378,11 +380,12 @@ func (self *MailClient) enabledForPlace(ctx context.Context) bool {
 	if api == nil {
 		return false
 	}
+	sequence := self.currentEnableSequence()
 	status, err := api.MailStatus(ctx)
 	if err != nil || status == nil {
 		return false
 	}
-	self.setNetworkEnabled(status.Enabled)
+	self.takeNetworkStatus(sequence, status)
 	return self.Enabled()
 }
 
@@ -591,8 +594,9 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 		return true
 	}
 	if binding.Api != nil {
+		sequence := self.currentEnableSequence()
 		if network, err := binding.Api.MailStatus(ctx); err == nil {
-			self.setNetworkEnabled(network.Enabled)
+			self.takeNetworkStatus(sequence, network)
 		}
 	}
 	self.passSmtp(run, binding)
