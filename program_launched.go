@@ -49,7 +49,7 @@ func (self *ProgramStore) withLaunchedAgents(ctx context.Context, vaultId Id, ru
 	if program.Kind != ProgramKindPrompt {
 		return program, nil
 	}
-	files, err := runs.List(ctx)
+	files, err := runs.readableRuns(ctx)
 	if err != nil {
 		return nil, err
 	}
