@@ -16,7 +16,12 @@ type harnessMentor struct {
 	consults      int
 	chargeNanoUsd uint64
 	delivered     bool
+	// A kept later item changed the work the mentor read at delivery, so the run's final delivery may take a consult too.
+	changed bool
 }
+
+// The run has made every consult its cap allows.
+var errHarnessMentorLimit = errors.New("the mentor consult limit has been reached")
 
 // A per-agent declaration keeps the tool out of the registry used by unpaired
 // workers, including agents created through agent_launch and tools_load.
@@ -114,14 +119,17 @@ func (self *harnessAgent) mentorSelection(ctx context.Context, delivery bool) (*
 		if !delivery && !self.mentor.delivered {
 			limit--
 		}
-		if self.mentor.consults >= limit || delivery && self.mentor.delivered {
+		if self.mentor.consults >= limit || delivery && self.mentor.delivered && !self.mentor.changed {
 			return false
+		}
+		if delivery {
+			self.mentor.changed = false
 		}
 		self.mentor.consults++
 		self.mentor.delivered = self.mentor.delivered || delivery
 		return true
 	}() {
-		return nil, errors.New("the mentor consult limit has been reached")
+		return nil, errHarnessMentorLimit
 	}
 	return mentor, nil
 }
