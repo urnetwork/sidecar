@@ -98,6 +98,11 @@ func (self *HarnessRpcServer) launchPerson(ctx context.Context, codec *HarnessRp
 	refuse := func() error {
 		return codec.WriteResponse(NewHarnessRpcFailure(cmd.Id, cmd.Type, harnessRpcManageRefusal))
 	}
+	// The other device learns only that it was refused, and this one's log why.
+	failed := func(why string, err error) error {
+		self.harness.log.Warningf("[harness]an agent launched from another device %s: %v", why, err)
+		return refuse()
+	}
 	allowed := func() bool { return harnessSponsorPerson(codec.link) && self.mayListAgents(ctx, codec.link, peer) }
 	if !allowed() {
 		return refuse()
@@ -114,16 +119,16 @@ func (self *HarnessRpcServer) launchPerson(ctx context.Context, codec *HarnessRp
 	}
 	agent, err := self.harness.NewAgent(ctx, spec)
 	if err != nil || agent == nil {
-		return refuse()
+		return failed("did not start", err)
 	}
 	if !allowed() || agent.Id() == (Id{}) || agent.Name() == "" || agent.Run() == nil {
 		agent.Close()
-		return refuse()
+		return failed("was closed again", ErrHarnessRpcRefused)
 	}
 	response, err := NewHarnessRpcSuccess(cmd.Id, cmd.Type, &harnessPersonLaunchReply{Name: agent.Name(), Agent: agent.Id()})
 	if err != nil || !allowed() {
 		agent.Close()
-		return refuse()
+		return failed("was closed before its answer", errors.Join(ErrHarnessRpcRefused, err))
 	}
 	return codec.WriteResponse(response)
 }

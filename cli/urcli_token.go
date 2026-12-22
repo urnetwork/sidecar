@@ -114,9 +114,9 @@ var newUrcliEnv = func(cli *urCli) (*urcliEnv, error) {
 	for _, host := range hostList.Hosts {
 		switch host.Service {
 		case sidecar.SidecarHostServiceApi:
-			env.apiOrigin = "https://" + host.Host
+			env.apiOrigin = host.Origin()
 		case sidecar.SidecarHostServiceAuth:
-			env.issuer = "https://" + host.Host
+			env.issuer = host.Origin()
 		}
 	}
 	if env.apiOrigin == "" || env.issuer == "" {

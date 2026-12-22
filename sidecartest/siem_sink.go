@@ -25,6 +25,7 @@ import (
 	"io"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,6 +54,9 @@ const (
 
 // The domain string of an audit event's canonical form (§7.11).
 const siemAuditChainDomain = "urnetwork network_admin_event v1"
+
+// What seq 1 follows: 32 zero bytes (§7.11).
+var siemAuditChainStart = strings.Repeat("0", 2*sha256.Size)
 
 // One audit event as a webhook carries it. No field is a client's address.
 type SiemAuditEvent struct {
@@ -284,11 +288,14 @@ func (self *SiemSink) Check() error {
 }
 
 // nil when the events held of a network run without a gap and chain: each event's value is SHA-256 of the previous
-// one and the event's canonical form (§7.11), and time never runs backwards. A run may start past seq 1, as a sink
-// registered late sees it, or an auditor whose oldest events aged out.
+// one and the event's canonical form (§7.11), seq 1 follows 32 zero bytes, and time never runs backwards. A run may
+// start past seq 1, as a sink registered late sees it, or an auditor whose oldest events aged out.
 func (self *SiemSink) CheckAudit(networkId string) error {
 	events := self.Audit(networkId)
 	for i, event := range events {
+		if event.Seq == 1 && event.PrevSha256 != siemAuditChainStart {
+			return fmt.Errorf("%w: network %s seq 1 follows another event", ErrSiemChain, networkId)
+		}
 		if 0 < i {
 			before := events[i-1]
 			switch {

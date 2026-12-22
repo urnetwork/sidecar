@@ -9,8 +9,11 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"net/http"
 	"testing"
+	"testing/synctest"
 )
 
 func TestIslandFirstUseFollowsTheTier(t *testing.T) {
@@ -99,6 +102,118 @@ func TestIslandBootstrapHandleNeverApi(t *testing.T) {
 	if _, err := sidecar.storageBootstrapIsIsland(sidecar.CurrentStore()); !errors.Is(err, ErrStorageIslandNotOwn) {
 		t.Fatalf("a network store: %v", err)
 	}
+}
+
+// Before any answer says the mode, StorageMode reads hosted: the first use asks api for the limits, posts nothing while
+// they do not come, and on Community then waits for the island rather than hand api its Genesis.
+func TestIslandBootstrapAsksTheTierBeforeAnyGenesis(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	device := newTestStorageSidecar(t, instance, thisId)
+	device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: thisId})
+	limits := ""
+	api := &scriptedApiTransport{answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+		if request.URL.Path != "/sidecar/limits" || limits == "" {
+			return syntheticResponse(request, http.StatusServiceUnavailable, "{}", nil), nil
+		}
+		return syntheticResponse(request, http.StatusOK, limits, nil), nil
+	}}
+	device.sidecarApi = newTestSidecarApi(t, api)
+	if _, err := device.storageBootstrapIsIsland(device.CurrentStore()); !errors.Is(err, ErrStorageIslandNotOwn) {
+		t.Fatalf("a bootstrap before the mode is known: %v", err)
+	}
+	follower := &SidecarConfigFollower{ctx: t.Context(), sidecar: device, settings: DefaultSidecarConfigFollowerSettings(),
+		log: NewNoopLogger(), args: &SidecarConfigFollowerArgs{BootstrapFirstOwner: true}}
+	if err := follower.trustFirstUse(testNetworkId); err == nil {
+		t.Fatal("first use went on with no limits")
+	}
+	limits = `{"tier": "free", "limits": {}}`
+	if err := follower.trustFirstUse(testNetworkId); !errors.Is(err, ErrStorageStoreUnreachable) {
+		t.Fatalf("Community's first use before its island opened: %v", err)
+	}
+	if mode := device.StorageMode(); mode != StorageModeIsland {
+		t.Fatalf("the mode the first use learned: %s", mode)
+	}
+	for _, request := range api.requests {
+		if request.URL.Path != "/sidecar/limits" {
+			t.Fatalf("api was asked %s %s", request.Method, request.URL.Path)
+		}
+	}
+}
+
+// Where the storage component asks api at each generation, the first use takes its answer and sends no ask beside it, and
+// sends its own once that one failed.
+func TestIslandFirstUseTakesTheComponentsAsk(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			instance, _, _ := enrolledInstance(t)
+			device := newTestStorageSidecar(t, instance, NewId())
+			api := &scriptedApiTransport{answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+				return syntheticResponse(request, http.StatusOK, `{"tier": "free", "limits": {}}`, nil), nil
+			}}
+			device.sidecarApi = newTestSidecarApi(t, api)
+			device.expectStorageLimits()
+			learned := make(chan error, 1)
+			go func() { learned <- device.learnStorageMode(t.Context()) }()
+			synctest.Wait()
+			if asked := len(api.requests); asked != 0 {
+				t.Fatalf("the first use asked %d times before the component's ask ended", asked)
+			}
+			if !fails {
+				if err := device.refreshStorageLimits(t.Context(), device.sidecarApi); err != nil {
+					t.Fatal(err)
+				}
+			}
+			device.storageLimitsAsked()
+			if err := <-learned; err != nil {
+				t.Fatal(err)
+			}
+			if mode := device.StorageMode(); mode != StorageModeIsland || len(api.requests) != 1 {
+				t.Fatalf("mode %s after %d asks", mode, len(api.requests))
+			}
+		})
+	}
+}
+
+// The follower waiting to ask for its anchor again asks once its store changes, though its retry's timer never fires.
+func TestIslandFirstUseFollowsItsStoreAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		instance, _, _ := enrolledInstance(t)
+		thisId := NewId()
+		device := newTestStorageSidecar(t, instance, thisId)
+		device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: thisId})
+		api := &scriptedApiTransport{answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+			return syntheticResponse(request, http.StatusServiceUnavailable, "{}", nil), nil
+		}}
+		device.sidecarApi = newTestSidecarApi(t, api)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		settings := DefaultSidecarConfigFollowerSettings()
+		settings.TrustFirstUse = true
+		follower := &SidecarConfigFollower{ctx: ctx, sidecar: device, settings: settings, clock: newTestConfigClock(), log: NewNoopLogger(),
+			args: &SidecarConfigFollowerArgs{}, state: NewMonitorValue(SidecarConfigFollowerWaiting)}
+		ended := make(chan error, 1)
+		go func() {
+			_, err := follower.anchorWithRetry(testNetworkId)
+			ended <- err
+		}()
+		synctest.Wait()
+		if asked := len(api.requests); asked != 1 {
+			t.Fatalf("hosted was asked %d times before the wait", asked)
+		}
+		device.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+		if ref := device.RefreshCurrentStore(); ref.Mode != StorageModeIsland {
+			t.Fatalf("the store in use once the tier is known: %+v", ref)
+		}
+		synctest.Wait()
+		if reason := follower.Status().Reason; reason != ErrStorageStoreUnreachable.Error() {
+			t.Fatalf("the follower did not ask its island: %q", reason)
+		}
+		cancel()
+		if err := <-ended; !errors.Is(err, context.Canceled) {
+			t.Fatalf("the ended follower: %v", err)
+		}
+	})
 }
 
 // An island's Genesis names its store; a hosted device's genesis landing changes nothing here.

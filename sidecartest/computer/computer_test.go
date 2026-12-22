@@ -1,10 +1,14 @@
+//go:build unix
+
 package computer_test
 
 import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -245,6 +249,82 @@ func TestComputerStopsAProgramJustBeforeItStarts(t *testing.T) {
 	}
 }
 
+// A program in the computer ends for the test when it ends, whatever other programs the test has running: on every thread
+// that started one, the kernel counts it among that thread's own (INST-20, whose Nginx went on beside the computer).
+func TestComputerWaitsForItsOwnProgramsAlone(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain})
+	const others = 64
+	started, all := make(chan *exec.Cmd, others), make(chan struct{})
+	for range others {
+		go func() {
+			// each on a thread of its own until all have started
+			runtime.LockOSThread()
+			defer runtime.UnlockOSThread()
+			other := exec.Command("sleep", "1000")
+			if err := other.Start(); err != nil {
+				t.Error(err)
+				other = nil
+			}
+			started <- other
+			<-all
+		}()
+	}
+	running := []*exec.Cmd{}
+	for range others {
+		if other := <-started; other != nil {
+			running = append(running, other)
+		}
+	}
+	close(all)
+	for range 20 {
+		process, err := on.Start(&computer.Command{Argv: []string{"/bin/sh", "-c", "sleep 1000 & true"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-process.Exited()
+		if err := process.Stop(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, other := range running {
+		other.Process.Kill()
+		var ended *exec.ExitError
+		if err := other.Wait(); !errors.As(err, &ended) {
+			t.Fatalf("the test's own program: %v", err)
+		}
+	}
+}
+
+// A program killed while it starts others leaves none behind: one whose maker died before the kernel could report it is
+// killed with the rest.
+func TestComputerStopsAProgramThatKeepsStartingOthers(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain})
+	for range 60 {
+		process, err := on.Start(&computer.Command{Argv: []string{"python3", "-c", `
+import os, signal
+signal.signal(signal.SIGCHLD, signal.SIG_IGN)
+print("up", flush=True)
+while True:
+    if os.fork() == 0:
+        os._exit(0)
+`}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for stdout := ""; stdout == ""; stdout, _ = process.Output() {
+			select {
+			case <-process.Exited():
+				t.Fatal("the program ended on its own")
+			default:
+				runtime.Gosched()
+			}
+		}
+		if err := process.Stop(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestComputerFillsItsDisk(t *testing.T) {
 	on := newComputer(t, &computer.Args{Family: computer.Plain})
 	refusal, err := on.Refuse(&computer.Refusal{Path: "/var/cache/ur/", Error: "ENOSPC"})
@@ -369,5 +449,107 @@ func TestComputerIsAMacToAScript(t *testing.T) {
 	on := newComputer(t, &computer.Args{Family: computer.Macos, Programs: map[string][]byte{"/usr/bin/pkgutil": []byte("#!/bin/sh\necho \"pkgutil $*\"\nexit 1\n")}})
 	if got := shell(t, on, 0, `uname -s; uname -m; echo "$HOME"; pkgutil --pkgs || true; command -v dpkg rpm pacman || true`).Stdout; got != "Darwin\narm64\n/Users/dana\npkgutil --pkgs\n" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// Two people on one computer: each has their own home, name and sudo, neither reaches what the other keeps closed, and a
+// socket tells who is at its other end.
+func TestComputerHasOtherPeople(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain, Others: []string{"sam"}})
+	run := func(person string, words string) *computer.Result {
+		t.Helper()
+		result, err := on.Run(t.Context(), &computer.Command{Argv: []string{"/bin/sh", "-c", words}, Person: person})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if got := run("", "umask 077; mkdir ~/closed; echo hers > ~/closed/letter; umask 022; echo open > ~/note; echo secret > ~/key; chmod 600 ~/key; id -u"); got.Stdout != "1000\n" {
+		t.Fatalf("got %+v", got)
+	}
+	got := run("sam", `id -u; id -g; id -un; echo "$HOME $XDG_RUNTIME_DIR"; pwd; echo his > note; stat -c '%u %n' note /home/dana /home/dana/note /run/user/1001 /etc/hosts; cat /home/dana/note; sudo sh -c 'id -u; echo "$SUDO_USER $SUDO_UID"'`)
+	if want := "1001\n1001\nsam\n/home/sam /run/user/1001\n/home/sam\n1001 note\n1000 /home/dana\n1000 /home/dana/note\n1001 /run/user/1001\n0 /etc/hosts\nopen\n0\nsam 1001\n"; got.Stdout != want {
+		t.Fatalf("got %+v, want\n%s", got, want)
+	}
+	for _, words := range []string{"cat /home/dana/closed/letter", "ls /home/dana/closed", "cat /home/dana/key", "echo x > /home/dana/mine", "rm -f /home/dana/note", "ls /run/user/1000"} {
+		if got := run("sam", words); got.Exit == 0 || !strings.Contains(got.Stderr, "Permission denied") {
+			t.Fatalf("%s: got %+v", words, got)
+		}
+	}
+	if data, err := on.ReadFile(on.HomeOf("sam") + "/note"); err != nil || string(data) != "his\n" {
+		t.Fatalf("got %q and %v", data, err)
+	}
+	server, err := on.Start(&computer.Command{Argv: []string{"python3", "-c", `
+import socket, struct
+door = socket.socket(socket.AF_UNIX)
+door.bind("/tmp/door")
+door.listen()
+print("open", flush=True)
+for _ in range(2):
+    caller, _ = door.accept()
+    print(struct.unpack("3i", caller.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1:], flush=True)
+    caller.close()
+`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const knock = `python3 -c 'import os, socket, time
+door = socket.socket(socket.AF_UNIX)
+while door.connect_ex("/tmp/door"): time.sleep(0.01)
+door.recv(1)'`
+	run("sam", knock)
+	run("", knock)
+	if result, err := server.Wait(t.Context()); err != nil || result.Stdout != "open\n(1001, 1001)\n(1000, 1000)\n" {
+		t.Fatalf("got %+v and %v", result, err)
+	}
+	if !slices.ContainsFunc(on.Writes(), func(write computer.Write) bool {
+		return write.Person == "sam" && write.Path == "/home/dana/mine" && write.Refused
+	}) {
+		t.Fatal("the log does not say sam was refused")
+	}
+	if _, err := on.Start(&computer.Command{Argv: []string{"true"}, Person: "kim"}); !errors.Is(err, computer.ErrArgs) {
+		t.Fatalf("got %v for somebody with no account", err)
+	}
+}
+
+// A clock that moves while programs run: a fortnight passes for a server that was started before.
+func TestComputerMovesItsClock(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain, ClockMoves: true})
+	server, err := on.Start(&computer.Command{Argv: []string{"python3", "-c", `
+import os, time
+os.mkfifo("/tmp/ask")
+print(int(time.time()), flush=True)
+open("/tmp/ask").read()
+print(int(time.time()), flush=True)
+`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Stop()
+	near := func(text string, offset time.Duration) {
+		t.Helper()
+		got, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+		want := time.Now().Add(offset).Unix()
+		if err != nil || got < want-60 || want+60 < got {
+			t.Fatalf("got %q, want about %d", text, want)
+		}
+	}
+	shell(t, on, 0, "until [ -p /tmp/ask ]; do :; done")
+	near(shell(t, on, 0, "date +%s").Stdout, 0)
+	const fortnight = 14 * 24 * time.Hour
+	if err := on.SetClockOffset(fortnight); err != nil {
+		t.Fatal(err)
+	}
+	near(shell(t, on, 0, "date +%s; echo > /tmp/ask").Stdout, fortnight)
+	result, err := server.Wait(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, after, _ := strings.Cut(strings.TrimSpace(result.Stdout), "\n")
+	near(before, 0)
+	near(after, fortnight)
+	still := newComputer(t, &computer.Args{Family: computer.Plain})
+	if err := still.SetClockOffset(fortnight); !errors.Is(err, computer.ErrArgs) {
+		t.Fatalf("got %v for a computer on the machine's clock", err)
 	}
 }

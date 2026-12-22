@@ -47,6 +47,27 @@ type ProgramImportSettings struct {
 	SetupTimeout time.Duration
 }
 
+// The formats an import may hold, in the order that decides its default harness (§43.6). A device names what it found
+// from this list, and an approver refuses a name or an order it doesn't know.
+const (
+	importFormatAgentPlugins      = "Agent Plugins 1.0.0"
+	importFormatClaudeMarketplace = "Claude Code marketplace"
+	importFormatClaudePlugin      = "Claude Code plugin"
+	importFormatCodex             = "Codex plugin or marketplace"
+	importFormatGemini            = "Gemini CLI extension"
+	importFormatSetup             = "A pack with its own setup"
+	importFormatSkills            = "Agent Skills"
+	importFormatServers           = "MCP servers"
+	importFormatContext           = "Context files alone"
+)
+
+func importFormats() []string {
+	return []string{
+		importFormatAgentPlugins, importFormatClaudeMarketplace, importFormatClaudePlugin, importFormatCodex, importFormatGemini,
+		importFormatSetup, importFormatSkills, importFormatServers, importFormatContext,
+	}
+}
+
 // A fresh copy for every device or approver.
 func DefaultProgramImportSettings() *ProgramImportSettings {
 	return &ProgramImportSettings{
@@ -149,7 +170,7 @@ func (self *ProgramImportSettings) validImport(detail *protocol.CanonicalActionD
 		return false
 	}
 	// A new or reordered format needs a reader that understands its default harness.
-	formats := []string{"Agent Plugins 1.0.0", "Claude Code marketplace", "Claude Code plugin", "Codex plugin or marketplace", "Gemini CLI extension", "A pack with its own setup", "Agent Skills", "MCP servers", "Context files alone"}
+	formats := importFormats()
 	previous := -1
 	for _, name := range fields.Formats {
 		current := slices.Index(formats, name)

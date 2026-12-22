@@ -39,7 +39,17 @@ type follower struct {
 // What a process runs, shared by its threads.
 type program struct {
 	path string
-	root bool
+	// Whose it is, and whether their sudo made it root's.
+	account *account
+	root    bool
+}
+
+// The uid it is told it has.
+func (self *program) id() uint32 {
+	if self.root {
+		return 0
+	}
+	return self.account.id
 }
 
 // A piece of a program's memory lent for changed paths, one slot for each call in progress. Threads and a vfork's child
@@ -65,6 +75,19 @@ type call struct {
 func (self *Computer) supervise(process *Process, start *launch, started chan<- error) {
 	// the thread ends with this function, and the kernel then kills whatever it still followed
 	runtime.LockOSThread()
+	// A program is the child of the thread that started it. One that started another for the test, such as a server that
+	// goes on, would have the wait below wait for that one too, and take its end from the test: leave such a thread aside
+	// until this program is done, so that the next is another.
+	if err := unix.Waitid(unix.P_ALL, 0, nil, unix.WEXITED|unix.WNOHANG|unix.WNOWAIT|unix.WALL|unix.WNOTHREAD, nil); err != unix.ECHILD {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			self.supervise(process, start, started)
+		}()
+		<-done
+		runtime.UnlockOSThread()
+		return
+	}
 	supervisor := &supervisor{computer: self, process: process, followers: map[int]*follower{}, early: map[int]bool{}}
 	err := supervisor.start(start)
 	started <- err
@@ -88,12 +111,31 @@ func (self *Computer) supervise(process *Process, start *launch, started chan<- 
 
 func (self *supervisor) add(follower *follower) {
 	self.followers[follower.thread] = follower
+	self.identify(follower)
+	self.hold(follower.process)
+}
+
+// Has Stop kill a process with the rest, and kills it at once where Stop has been.
+func (self *supervisor) hold(pid int) {
 	self.process.stateLock.Lock()
 	defer self.process.stateLock.Unlock()
-	self.process.pids[follower.process] = true
+	self.process.pids[pid] = true
 	if self.process.stopped {
-		syscall.Kill(follower.process, syscall.SIGKILL)
+		syscall.Kill(pid, syscall.SIGKILL)
 	}
+}
+
+func (self *supervisor) release(pid int) {
+	self.process.stateLock.Lock()
+	defer self.process.stateLock.Unlock()
+	delete(self.process.pids, pid)
+}
+
+// Records who a process runs as.
+func (self *supervisor) identify(at *follower) {
+	self.computer.stateLock.Lock()
+	defer self.computer.stateLock.Unlock()
+	self.computer.identities[at.process] = at.program.id()
 }
 
 // Takes one stop or end of a thread.
@@ -101,17 +143,12 @@ func (self *supervisor) stopped(thread int, status syscall.WaitStatus) {
 	at := self.followers[thread]
 	if status.Exited() || status.Signaled() {
 		delete(self.early, thread)
+		self.release(thread)
 		if at == nil {
 			return
 		}
 		self.leave(at)
 		delete(self.followers, thread)
-		if thread != at.process {
-			return
-		}
-		self.process.stateLock.Lock()
-		delete(self.process.pids, thread)
-		self.process.stateLock.Unlock()
 		if thread == self.process.pid {
 			self.process.exit = status.ExitStatus()
 			if status.Signaled() {
@@ -124,8 +161,9 @@ func (self *supervisor) stopped(thread int, status syscall.WaitStatus) {
 	event := int(status) >> 16
 	signal := status.StopSignal()
 	if at == nil {
-		// a new thread before its maker's report
+		// a new thread before its maker's report, which never comes where the maker was killed first
 		self.early[thread] = true
+		self.hold(thread)
 		return
 	}
 	switch {
@@ -185,6 +223,10 @@ func (self *supervisor) made(at *follower) {
 		// a copy of the memory, with nobody in a call but the maker, whose slot its copy does not need
 		child.memory = &memory{address: at.memory.address}
 	}
+	if self.early[child.thread] && child.thread != child.process {
+		// a thread's own id may be another program's later
+		self.release(child.thread)
+	}
 	self.add(child)
 	if self.early[child.thread] {
 		delete(self.early, child.thread)
@@ -205,7 +247,7 @@ func (self *supervisor) became(at *follower) {
 	call := asked.call
 	self.leave(asked)
 	delete(self.followers, int(former))
-	next := &follower{thread: at.thread, process: at.process, parent: at.parent, memory: &memory{}, program: &program{}}
+	next := &follower{thread: at.thread, process: at.process, parent: at.parent, memory: &memory{}, program: &program{account: asked.program.account, root: asked.program.root}}
 	self.followers[at.thread] = next
 	if call != nil && call.exec != nil {
 		next.program.path = call.exec.Path
@@ -213,8 +255,9 @@ func (self *supervisor) became(at *follower) {
 		self.computer.stateLock.Lock()
 		self.computer.execs = append(self.computer.execs, *call.exec)
 		self.computer.stateLock.Unlock()
+		self.identify(next)
 	}
-	if self.computer.offset != 0 {
+	if self.computer.clocked {
 		if err := self.hideClock(next); err != nil && err != syscall.ESRCH {
 			self.computer.problem(fmt.Errorf("%w: the clock of %s: %w", ErrUnfollowed, next.program.path, err))
 		}
@@ -464,6 +507,9 @@ func (self *supervisor) locate(at *follower, descriptor uint64, address uint64, 
 	if err != nil {
 		return nil, errnoOf(err)
 	}
+	if !at.program.root && self.computer.view.closed(found, at.program.account) {
+		return nil, syscall.EACCES
+	}
 	if strings.HasSuffix(name, "/") && found.info != nil && found.info.IsDir() {
 		slashed := *found
 		slashed.host += "/"
@@ -479,11 +525,11 @@ func (self *supervisor) mayChange(at *follower, kind string, found *place, whole
 		return 0
 	}
 	errno := syscall.Errno(self.computer.refused(found.guest))
-	if errno == 0 && !at.program.root && !self.computer.view.personal(found.guest) {
+	if errno == 0 && !at.program.root && !self.computer.view.personal(found.guest, at.program.account) {
 		errno = denied
 	}
 	self.computer.stateLock.Lock()
-	self.computer.writes = append(self.computer.writes, Write{Pid: at.process, Kind: kind, Path: found.guest, Root: at.program.root, Refused: errno != 0})
+	self.computer.writes = append(self.computer.writes, Write{Pid: at.process, Kind: kind, Path: found.guest, Person: at.program.account.name, Root: at.program.root, Refused: errno != 0})
 	self.computer.stateLock.Unlock()
 	if errno != 0 || !at.program.root {
 		return errno
@@ -506,21 +552,15 @@ func (self *supervisor) claim(found *place, whole bool) syscall.Errno {
 	return 0
 }
 
-// The owner a program sees of a file of the computer's own: every one is the test's on the machine.
-func (self *supervisor) owner(guest string) uint32 {
-	if self.computer.view.personal(guest) {
-		return personId
-	}
-	return 0
-}
-
 // Gives a file's owner in the answer at an address.
 func (self *supervisor) own(at *follower, address uint64, guest string) func(result int64) int64 {
 	return func(result int64) int64 {
 		if result == 0 {
+			// every file is the test's on the machine
+			owner := self.computer.view.owner(guest, at.program.account)
 			ids := [8]byte{}
-			binary.LittleEndian.PutUint32(ids[:4], self.owner(guest))
-			binary.LittleEndian.PutUint32(ids[4:], self.owner(guest))
+			binary.LittleEndian.PutUint32(ids[:4], owner)
+			binary.LittleEndian.PutUint32(ids[4:], owner)
 			self.write(at, address, ids[:])
 		}
 		return result
@@ -541,8 +581,11 @@ var unlent = []uint64{
 	unix.SYS_GETCWD, unix.SYS_OPENAT2, unix.SYS_FSTAT, unix.SYS_GETDENTS64, unix.SYS_PRCTL, unix.SYS_IO_URING_SETUP, unix.SYS_FCHOWN, unix.SYS_READLINKAT,
 	unix.SYS_GETUID, unix.SYS_GETEUID, unix.SYS_GETGID, unix.SYS_GETEGID, unix.SYS_GETRESUID, unix.SYS_GETRESGID, unix.SYS_GETGROUPS,
 	unix.SYS_SETUID, unix.SYS_SETGID, unix.SYS_SETREUID, unix.SYS_SETREGID, unix.SYS_SETRESUID, unix.SYS_SETRESGID, unix.SYS_SETFSUID, unix.SYS_SETFSGID, unix.SYS_SETGROUPS,
-	unix.SYS_CLOCK_GETTIME, unix.SYS_GETTIMEOFDAY, unix.SYS_CHROOT,
+	unix.SYS_CLOCK_GETTIME, unix.SYS_GETTIMEOFDAY, unix.SYS_CHROOT, unix.SYS_GETSOCKOPT,
 }
+
+// The length of a struct ucred: a process, a user and a group.
+const peerCredentialByteCount = 12
 
 // The start of a call the filter handed over.
 func (self *supervisor) enter(at *follower) {
@@ -564,16 +607,40 @@ func (self *supervisor) enter(at *follower) {
 			self.answer(at, registers, 0)
 			return
 		}
-		self.pass(at, registers, nil)
-	case unix.SYS_GETRESUID, unix.SYS_GETRESGID:
-		if root {
-			for _, address := range argument[:3] {
-				self.write(at, address, make([]byte, 4))
-			}
+		id := uint64(at.program.id())
+		switch {
+		case id == personId:
+			self.pass(at, registers, nil)
+		case number == unix.SYS_GETUID || number == unix.SYS_GETEUID || number == unix.SYS_GETGID || number == unix.SYS_GETEGID:
+			self.answer(at, registers, int64(id))
+		case number == unix.SYS_GETGROUPS || uint64(uint32(argument[0])) == id:
 			self.answer(at, registers, 0)
+		default:
+			self.refuse(at, registers, syscall.EPERM)
+		}
+	case unix.SYS_GETRESUID, unix.SYS_GETRESGID:
+		for _, address := range argument[:3] {
+			self.write(at, address, binary.LittleEndian.AppendUint32(nil, at.program.id()))
+		}
+		self.answer(at, registers, 0)
+	case unix.SYS_GETSOCKOPT:
+		if argument[1] != unix.SOL_SOCKET || argument[2] != unix.SO_PEERCRED {
+			self.pass(at, registers, nil)
 			return
 		}
-		self.pass(at, registers, nil)
+		self.pass(at, registers, func(result int64) int64 {
+			peer := make([]byte, peerCredentialByteCount)
+			if result != 0 || self.read(at, argument[3], peer) != nil {
+				return result
+			}
+			self.computer.stateLock.Lock()
+			id, ok := self.computer.identities[int(binary.LittleEndian.Uint32(peer))]
+			self.computer.stateLock.Unlock()
+			if ok {
+				self.write(at, argument[3]+4, binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, id), id))
+			}
+			return result
+		})
 	case unix.SYS_PRCTL:
 		// a program that hides its memory would hide it from the supervisor too
 		if argument[0] == unix.PR_SET_DUMPABLE {
@@ -614,7 +681,7 @@ func (self *supervisor) enter(at *follower) {
 		self.pass(at, registers, self.own(at, argument[1]+statOwnerOffset, guest))
 	case unix.SYS_GETDENTS64:
 		guest, errno := self.opened(at, int32(argument[0]))
-		if errno != 0 || !self.mine(guest) || self.computer.view.personal(guest) {
+		if errno != 0 || !self.mine(guest) || self.computer.view.owner(guest, at.program.account) != 0 {
 			self.pass(at, registers, nil)
 			return
 		}
@@ -655,12 +722,15 @@ func (self *supervisor) time(at *follower, registers *syscall.PtraceRegs) {
 		self.pass(at, registers, nil)
 		return
 	}
+	self.computer.stateLock.Lock()
+	offset := self.computer.offset
+	self.computer.stateLock.Unlock()
 	self.pass(at, registers, func(result int64) int64 {
 		data := [16]byte{}
 		if result != 0 || address == 0 || self.read(at, address, data[:]) != nil {
 			return result
 		}
-		now := int64(binary.LittleEndian.Uint64(data[:8]))*1_000_000_000 + int64(binary.LittleEndian.Uint64(data[8:]))*unit + int64(self.computer.offset)
+		now := int64(binary.LittleEndian.Uint64(data[:8]))*1_000_000_000 + int64(binary.LittleEndian.Uint64(data[8:]))*unit + int64(offset)
 		binary.LittleEndian.PutUint64(data[:8], uint64(now/1_000_000_000))
 		binary.LittleEndian.PutUint64(data[8:], uint64(now%1_000_000_000/unit))
 		self.write(at, address, data[:])
@@ -750,6 +820,8 @@ func (self *supervisor) socket(at *follower, registers *syscall.PtraceRegs) {
 		var err error
 		if found, err = self.computer.view.resolve(dir, name, true, &asker{process: at.process, thread: at.thread}); err != nil {
 			errno = errnoOf(err)
+		} else if !at.program.root && self.computer.view.closed(found, at.program.account) {
+			errno = syscall.EACCES
 		}
 	}
 	if errno == 0 && registers.Regs[8] == unix.SYS_BIND {

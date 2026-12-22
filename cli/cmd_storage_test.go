@@ -78,6 +78,40 @@ func testUrStorageIsland() *sidecar.DaemonStorageReply {
 	}}
 }
 
+// ST3 (§48.11): a hosted store on credits says what it holds, what is set aside for it and why, and what an unfunded
+// reserve stops, under the status lines; a store with no reserve yet says nothing more.
+func TestUrStorageStatusReadsTheHostedReserve(t *testing.T) {
+	const why = "Deleted data is kept up to 30 days before it's gone, so its storage is set aside ahead. It comes back as stored data goes.\n"
+	for _, test := range []struct {
+		reserve *sidecar.ComputeStorageReserve
+		want    string
+	}{
+		{reserve: nil, want: "mode:       hosted\n"},
+		{reserve: &sidecar.ComputeStorageReserve{AmountNanoUsd: 5_917_808_220, HeldBytes: 120_000_000_000, TargetNanoUsd: 5_917_808_220, Funded: true},
+			want: "120 GB stored · 5.92 credits set aside for retention\n" + why},
+		{reserve: &sidecar.ComputeStorageReserve{AmountNanoUsd: 1_479_452_055, HeldBytes: 60_000_000_000, TargetNanoUsd: 2_958_904_110},
+			want: "60 GB stored · 1.48 credits set aside for retention\n" + why + "New uploads are paused until you add compute. Everything stored stays readable.\n"},
+	} {
+		stand := newTestUrComputeStand()
+		stand.replies[sidecar.DaemonMethodComputeBalance] = []any{&sidecar.ComputeBalance{StorageReserve: test.reserve}}
+		storage := &testUrStorage{reply: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "hosted"}}}
+		daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+			for _, method := range append(storage.methods(), stand.methods()...) {
+				if err := daemon.RegisterMethod(method); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+		cli, stdout, stderr := newTestUrCli(daemon.socketPath)
+		if code := cli.main(t.Context(), []string{"ur", "storage", "status"}); code != urExitOk {
+			t.Fatalf("exit %d: %s", code, stderr.String())
+		}
+		if out := stdout.String(); !strings.HasSuffix(out, test.want) {
+			t.Errorf("the hosted status reads %q, want it to end %q", out, test.want)
+		}
+	}
+}
+
 func TestUrStorageParsesSizes(t *testing.T) {
 	for text, want := range map[string]int64{
 		"1": 1, "512B": 512, "1 KiB": 1024, "5MiB": 5 << 20, "2 gib": 2 << 30, "1TiB": 1 << 40,

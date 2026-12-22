@@ -289,7 +289,13 @@ func (self *testProgramShareWorld) memberSession(host string) string {
 // An account session of another network's user on host's front, signed in under accounts.
 func (self *testProgramShareWorld) accountSession(host string) string {
 	self.t.Helper()
-	return self.seal(host, &tlsSession{kind: tlsSessionKindAccount, userId: NewId(), networkId: NewId(),
+	return self.networkAccountSession(host, NewId())
+}
+
+// An account session of networkId's user on host's front, signed in under accounts.
+func (self *testProgramShareWorld) networkAccountSession(host string, networkId Id) string {
+	self.t.Helper()
+	return self.seal(host, &tlsSession{kind: tlsSessionKindAccount, userId: NewId(), networkId: networkId,
 		networkName: "visitor-network", audience: protocol.AclAudience_ACL_AUDIENCE_ACCOUNTS})
 }
 
@@ -487,7 +493,8 @@ func TestProgramShareServeServedFromEitherOfTwoDesktops(t *testing.T) {
 
 // A share approved for anyone opens its graph and file to another network's signed-in account under programs.share's
 // anyone and to members alone under team; one approved for the team takes members under both, and so does its whole host;
-// one that names an audience this build does not know is not served (QD-1876).
+// one that names an audience this build does not know is not served (QD-1876). A host open to accounts signs a member in
+// as an account too, so a members session has no place there.
 func TestProgramShareServeKeepsTheApprovedAudience(t *testing.T) {
 	const anyone, team = ProgramShareAudienceAnyone, ProgramShareAudienceTeam
 	for _, row := range []struct {
@@ -506,8 +513,12 @@ func TestProgramShareServeKeepsTheApprovedAudience(t *testing.T) {
 		world.source.setAudience(id, row.audience)
 		world.server.pass(t.Context())
 		client := world.client(world.host)
+		member := world.memberSession(world.host)
+		if row.account {
+			member = world.networkAccountSession(world.host, world.fixture.networkId)
+		}
 		for _, path := range []string{"/graph", "/program.agentx"} {
-			if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+path, world.memberSession(world.host), true)); response.StatusCode != http.StatusOK {
+			if response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+path, member, true)); response.StatusCode != http.StatusOK {
 				t.Errorf("%s, audience %d: a member at %s: %d", row.mode, row.audience, path, response.StatusCode)
 			}
 			response, _ := tlsFrontTestDo(t, client, world.request(world.host, "/"+id+path, world.accountSession(world.host), false))

@@ -335,6 +335,31 @@ func TestSessionGatewayCutCallRetryRecordedOnce(t *testing.T) {
 	}
 }
 
+// A request refused part way, its last item too large to wait in the spool of a locked device, is recorded once when
+// it is sent again after the unlock, its context exact: the items taken before the refusal are held, not unknown.
+func TestSessionGatewayRefusedRequestSentAgainExact(t *testing.T) {
+	world := newTestSessionGatewayWorld(t)
+	binding := world.bound()
+	body := testResponsesBody("You are Codex.", testResponsesUser("a synthetic prompt"), testResponsesUser(strings.Repeat("a synthetic line\n", 128*1024)))
+	world.journal.device.setLocked(true)
+	if _, err := world.recorder.Begin(t.Context(), binding, &sidecar.SessionGatewayRequest{
+		Api: sidecar.SessionGatewayApiResponses, Renderer: testSessionGatewayRendererId, Body: body,
+	}); !errors.Is(err, sidecar.ErrSessionJournalSpooled) {
+		t.Fatalf("a large item of a locked device: %v", err)
+	}
+	world.journal.device.setLocked(false)
+	if err := world.journal.record.DrainSpool(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	call, ended, _ := world.call(binding, body, "req-1", testResponsesAssistantDone(1, "an answer"))
+	if !ended.Context.GetExact() || len(call.InputNodeIds()) != 2 {
+		t.Fatalf("the request sent again: exact %v, %d inputs", ended.Context.GetExact(), len(call.InputNodeIds()))
+	}
+	if nodes, _ := world.stored(binding.RunId); len(nodes) != 4 {
+		t.Errorf("%d nodes for the instructions, two messages and an answer", len(nodes))
+	}
+}
+
 // A call bound by time alone records its entries flagged while any live run of its grant is tainted, and, its binding
 // being inferred, flagged when none is too, so a reader takes them untrusted (D-CTXH-9); a bound call of an untainted
 // run is not flagged.

@@ -341,6 +341,8 @@ func (self *EvsGitReceiver) procReceive(ctx context.Context, session *EvsGitRece
 		}
 		commands = append(commands, command)
 	}
+	// git shows the pushing person the hook's stderr as it comes, so the estimate is there before the upload starts
+	ctx = evsStorageShowContext(ctx, func(text string) { fmt.Fprintln(stderr, text) })
 	statuses := make([]string, len(commands))
 	slots := make(chan struct{}, max(1, self.settings.ReceiveRefCount))
 	// the branch updates first, every one answered, then the tag updates (DESIGN-DETAILS 8.2.8's tags after branches)

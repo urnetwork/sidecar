@@ -196,6 +196,33 @@ func TestFakeStripePaygoBillsATeamsSeatsWithItsBlocks(t *testing.T) {
 	connect.AssertEqual(t, len(account.Invoices()), 2)
 }
 
+// A Team that already pays keeps its subscription and its billing day: its first period ends where the Team's does.
+func TestFakeStripePaygoAdoptsATeamsSubscription(t *testing.T) {
+	stores, clock := newTestStores(t, "paygo adopted team")
+	stripe := stores.Stripe
+	customerId, end := testPaygoCustomer(t, stripe), clock.Now().Add(9*24*time.Hour)
+	account, err := stripe.OpenPaygoAccount(&FakeStripePaygoArgs{CustomerId: customerId, TeamNetworkId: "team-net", Seats: 3,
+		TeamSubscriptionId: "sub_team_own", TeamPeriodEnd: end})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect.AssertEqual(t, account.Subscription(), "sub_team_own")
+	testPaygoSetup(t, stripe, customerId)
+	connect.AssertEqual(t, testPaygoItem(t, stripe, account, customerId, 10), "sub_team_own")
+	connect.AssertEqual(t, testPaygoBlock(t, stripe, clock, customerId, "one"), http.StatusOK)
+	if _, err := account.Renew(); !errors.Is(err, ErrFakeStoreState) {
+		t.Fatalf("the Team's period ended early: %v", err)
+	}
+	clock.Advance(end.Sub(clock.Now()))
+	if _, err := account.Renew(); err != nil {
+		t.Fatal(err)
+	}
+	invoice := account.Invoices()[0]
+	connect.AssertEqual(t, invoice.UsageEnd, end)
+	connect.AssertEqual(t, []int64{invoice.Seats, invoice.Blocks, invoice.Amount}, []int64{3, 1, 1500})
+	connect.AssertEqual(t, account.PeriodEnd(), end.AddDate(0, 1, 0))
+}
+
 // A declining card leaves the threshold invoice open and the subscription past due; a retry on a new card pays it, a
 // last failure ends one uncollectible, a void ends another, and none of the three can be ended or paid again.
 func TestFakeStripePaygoFailsRetriesAndGivesUp(t *testing.T) {
@@ -255,6 +282,43 @@ func TestFakeStripePaygoFailsRetriesAndGivesUp(t *testing.T) {
 	connect.AssertEqual(t, testStripeEventObject(t, stripe, "customer.subscription.deleted")["id"], any(subscriptionId))
 	if _, err := account.Renew(); !errors.Is(err, ErrFakeStoreState) {
 		t.Fatalf("a renewal after the end: %v", err)
+	}
+}
+
+// A kept draft holds its usage and charges nothing: the subscription stays active while the meter counts on, until
+// Finalize charges the card once.
+func TestFakeStripePaygoKeepsADraftUntilItIsFinalized(t *testing.T) {
+	stores, clock := newTestStores(t, "paygo draft")
+	stripe := stores.Stripe
+	stripe.EnablePaygo(&FakeStripeCard{Label: "short", Behavior: FakeStripeCardDeclines})
+	customerId := testPaygoCustomer(t, stripe)
+	account := testPaygoSetup(t, stripe, customerId)
+	subscriptionId := testPaygoItem(t, stripe, account, customerId, 2)
+	subscriptionStatus := func() any {
+		_, subscription := testStripeCall(t, stripe, http.MethodGet, "/v1/subscriptions/"+subscriptionId, nil, "")
+		return subscription["status"]
+	}
+	account.KeepDrafts()
+	for _, reference := range []string{"one", "two", "three"} {
+		connect.AssertEqual(t, testPaygoBlock(t, stripe, clock, customerId, reference), http.StatusOK)
+	}
+	invoices := account.Invoices()
+	connect.AssertEqual(t, len(invoices), 1)
+	draft := invoices[0]
+	connect.AssertEqual(t, draft.Status, "draft")
+	connect.AssertEqual(t, []int64{draft.Blocks, draft.Amount, int64(draft.AttemptCount)}, []int64{2, 1000, 0})
+	connect.AssertEqual(t, subscriptionStatus(), any("active"))
+	if _, err := account.Retry(draft.Id); !errors.Is(err, ErrFakeStoreState) {
+		t.Fatalf("a draft was retried: %v", err)
+	}
+	if paid, err := account.Finalize(draft.Id); err != nil || paid {
+		t.Fatalf("the first charge: %t %v", paid, err)
+	}
+	connect.AssertEqual(t, testStripeEventObject(t, stripe, "invoice.payment_failed")["id"], any(draft.Id))
+	connect.AssertEqual(t, subscriptionStatus(), any("past_due"))
+	connect.AssertEqual(t, account.Invoices()[0].AttemptCount, 1)
+	if _, err := account.Finalize(draft.Id); !errors.Is(err, ErrFakeStoreState) {
+		t.Fatalf("a finalized invoice was finalized again: %v", err)
 	}
 }
 

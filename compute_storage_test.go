@@ -6,6 +6,7 @@ import (
 	"context"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -105,5 +106,40 @@ func TestComputeStorageBeforeHostedUpload(t *testing.T) {
 	}
 	if count != 1 {
 		t.Fatalf("%d prompts", count)
+	}
+}
+
+// TIER-29. A write made at a terminal shows its estimate's words there before its first upload, once through every
+// rebuild, and a write that raises the reserve by a credit or less shows none.
+func TestComputeStorageShowsItsEstimateAtTheTerminal(t *testing.T) {
+	host := newTestComputeHost(t, testComputeApi(map[string]func(*http.Request, []byte) (int, string){
+		"GET /compute/balance": func(*http.Request, []byte) (int, string) {
+			return 200, testComputeBalanceBody(ComputeAccountStateActive, 1, "")
+		},
+	}))
+	client, err := NewComputeClient(&ComputeClientArgs{Host: host, Clock: newTestComputeClock(), manual: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	shown := []string{}
+	terminal := evsStorageShowContext(t.Context(), func(text string) { shown = append(shown, text) })
+	for _, write := range []struct {
+		byteCount uint64
+		want      []string
+	}{
+		{10_000_000_000, []string{}},
+		{40_000_000_000, []string{"This adds about 40 GB: 1.97 credits set aside for retention, and 2 credits a month to store"}},
+	} {
+		shown = []string{}
+		ctx := evsStorageWriteContext(terminal)
+		sealed := &EvsSealedWrite{Plan: &EvsWritePlan{}, Segments: []*EvsSealedSegment{{PaddedSize: write.byteCount}}}
+		for range 2 {
+			// what the balance funds is the check's to answer, not the words'
+			_ = evsStorageCheckOf(ctx).beforeUpload(ctx, testStorageCompute{ComputeClient: client}, sealed)
+		}
+		if !slices.Equal(shown, write.want) {
+			t.Fatalf("%d bytes showed %q", write.byteCount, shown)
+		}
 	}
 }

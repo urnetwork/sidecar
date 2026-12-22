@@ -107,9 +107,11 @@ func (self *AclEvsAuthState) MatchBinding(principal *sidecar.Principal) EvsAuthA
 		return EvsAuthDenied
 	}
 	id := sidecar.Id(*principal.SidecarId)
-	// A runner's token must have been issued inside this incarnation's interval. HonorScope checks the live
-	// vault and time again at the operation.
-	if !snapshot.Acl.Admitted(id) && !snapshot.Acl.HoldsSponsorVault(id, principal.IssuedAt) {
+	// A runner's token must have been issued inside this incarnation's interval. The token tells its issue in whole
+	// seconds, so one issued in the admission's own second reads earlier than it, and that second's end is judged too.
+	// HonorScope checks the live vault and time again at the operation.
+	issuedBy := principal.IssuedAt.Truncate(time.Second).Add(time.Second - time.Millisecond)
+	if !snapshot.Acl.Admitted(id) && !snapshot.Acl.HoldsSponsorVault(id, principal.IssuedAt) && !snapshot.Acl.HoldsSponsorVault(id, issuedBy) {
 		return EvsAuthDenied
 	}
 	return EvsAuthAllowed
