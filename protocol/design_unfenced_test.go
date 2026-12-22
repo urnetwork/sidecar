@@ -1056,8 +1056,10 @@ message MailProverRecord {
 // §15.7's s/model row and plan-MAIL-format-bytes#5's two fields, counts MAIL-M7-12's.
 message MailSpamModel { uint32 version = 1; repeated uint32 counts = 2; }
 // QD-1727's s/inboxes file in the member's sealed mailbox. Its four fields are numbered in their documented order.
-message MailInboxPreferences { repeated MailInboxPreferenceEntry entries = 1; }
+message MailInboxPreferences { repeated MailInboxPreferenceEntry entries = 1; MailReportPreferences reports = 2; }
 message MailInboxPreferenceEntry { string address = 1; string display_name = 2; bool exclude_from_all = 3; bool mute_notifications = 4; }
+// The member's spam report switches and the notice read (§15.9's Mail tools item 3, QD-1768).
+message MailReportPreferences { bool network_off = 1; bool provider_on = 2; uint64 notice_time_ms = 3; }
 
 // sidecar/protocol/record.proto
 // record-m2-01-canonical-action-detail's answer (QD-740): what CanonicalAction.sealed_detail opens to, a dial or

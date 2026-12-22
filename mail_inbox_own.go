@@ -79,6 +79,14 @@ func (self *MailClient) SetInboxSettings(ctx context.Context, update *MailInboxP
 	if err != nil {
 		return err
 	}
+	return self.changeInboxPreferences(ctx, mailbox, format, func(preferences *protocol.MailInboxPreferences) bool {
+		return applyMailInboxPreference(preferences, address, update)
+	})
+}
+
+// Applies one partial change at the newest version of the member's preferences, again on another device's write. apply
+// answers false where there is nothing to write.
+func (self *MailClient) changeInboxPreferences(ctx context.Context, mailbox *mailInboxPreferenceMailbox, format MailInboxPreferenceFormatSettings, apply func(preferences *protocol.MailInboxPreferences) bool) error {
 	for attempt := 0; ; attempt += 1 {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -88,7 +96,7 @@ func (self *MailClient) SetInboxSettings(ctx context.Context, update *MailInboxP
 		if err != nil {
 			return err
 		}
-		if !applyMailInboxPreference(preferences, address, update) {
+		if !apply(preferences) {
 			return nil
 		}
 		if format.EntryMaxCount < len(preferences.Entries) || format.FileMaxByteCount < proto.Size(preferences) {
