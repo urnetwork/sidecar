@@ -17,7 +17,8 @@
 //	           (owner decision 815)
 //	offline    on Community, where another device holds the network's store and is away, a read of what this
 //	           device's cache lacks answers at once EVS_HOLDER_OFFLINE naming the holder, the record tools' as well
-//	           (D-HARN-17; MCP's NoWait, D-MCP-36)
+//	           (D-HARN-17; MCP's NoWait, D-MCP-36). Where the agent's calls may become jobs an evs_read of it waits
+//	           for the store instead, holding its call alone, on Community and hosted alike (K-28; §34.6)
 //	queue      a write goes through EvsRepo.Write, which on Community queues it while that device is away or behind a
 //	           change already waiting (R-HARN-13): it answers status queued with its queue_id, which a later write of the
 //	           path names as base_queue_id, and evs_read of the newest version reads it back, untrusted while it waits.
@@ -47,6 +48,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"net/http"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -770,21 +772,72 @@ func (self *harnessLimitedBuffer) Write(p []byte) (int, error) {
 	return self.buffer.Write(p)
 }
 
-// Use EVS's own cache, reconnect notification and retry interval. A stop
-// returns the original holder error, with no partial bytes from either read.
+// Whether err says the store could not be reached: another device holds it and is away, nothing answered, or only the
+// hosted store's front did. A refusal of the store's own is its answer.
+func harnessStoreAway(err error) bool {
+	if _, ok := harnessHolderOfflineOf(err); ok {
+		return true
+	}
+	if refusal, ok := EvsErrorOf(err); ok {
+		switch refusal.Status {
+		case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return true
+		}
+		return false
+	}
+	var transport storeTransportFailure
+	return errors.As(err, &transport)
+}
+
+// A call that reads what the cache lacks waits on the store alone (K-28): the run and the agent's other calls go on,
+// and past its foreground limit it is a job. EVS's own cache, reconnect notification and retry interval serve a holder
+// that is another device; a hosted store is asked again at StoreRetryInterval. A stop returns the first error, the
+// holder's name in it, with no partial bytes from any read.
 func harnessReadForJob(ctx context.Context, job *harnessJob, repo harnessEvsRepo, args *EvsReadArgs, content *harnessLimitedBuffer) (*EvsFileInfo, error) {
 	info, err := repo.ReadHead(ctx, args, content)
-	offline, away := harnessHolderOfflineOf(err)
-	if job == nil || !away || content.over || ctx.Err() != nil {
+	if job == nil || !harnessStoreAway(err) || content.over || ctx.Err() != nil {
 		return info, err
 	}
-	waiting := *args
-	waiting.NoWait = false
-	content.buffer.Reset()
-	info, err = repo.ReadHead(ctx, &waiting, content)
-	if ctx.Err() != nil {
+	away, on := err, "this network's store"
+	if offline, ok := harnessHolderOfflineOf(err); ok {
+		away = offline
+		if holder, ok := EvsHolderOfflineOf(err); ok && holder.Holder != "" {
+			on += " on " + strconv.Quote(holder.Holder)
+		}
+	}
+	harness := job.agent.harness
+	interval := harness.settings.StoreRetryInterval
+	if interval <= 0 {
+		interval = DefaultHarnessSettings().StoreRetryInterval
+	}
+	readCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		for {
+			waiting := *args
+			waiting.NoWait = false
+			content.buffer.Reset()
+			info, err = repo.ReadHead(readCtx, &waiting, content)
+			if !harnessStoreAway(err) || content.over {
+				return
+			}
+			select {
+			case <-readCtx.Done():
+				return
+			case <-harness.clock.After(interval):
+			}
+		}
+	}()
+	wait := &HarnessWait{Row: "K-28", Cause: HarnessWaitStore, Holds: HarnessWaitHoldsCall, On: on,
+		RunId: job.agent.run.Id(), AgentId: job.agent.id, CallId: job.call.Id}
+	waitErr := harness.Wait(ctx, wait, answered, nil)
+	cancel()
+	<-answered
+	if waitErr != nil || ctx.Err() != nil {
 		content.buffer.Reset()
-		return nil, offline
+		return nil, away
 	}
 	return info, err
 }
