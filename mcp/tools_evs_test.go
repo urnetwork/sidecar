@@ -1075,6 +1075,24 @@ func TestEvsToolTiers(t *testing.T) {
 	}
 }
 
+// A file the sponsor has not released to an enclave, and an enclave that cannot check which are, each answer their own
+// constant text rather than a failure (IMP-10; DESIGN-COMPUTE 7.8), and only the second is worth sending again.
+func TestHeldVersionAnswersItsReason(t *testing.T) {
+	for _, held := range []struct {
+		err       error
+		code      int64
+		retryable bool
+	}{
+		{err: sidecar.ErrHarnessVersionHeld, code: McpCodeRefused, retryable: false},
+		{err: sidecar.ErrHarnessHoldUnavailable, code: McpCodeUnavailable, retryable: true},
+	} {
+		answer := mcpWireError(mcpEvsError(fmt.Errorf("src/secret-name.go: %w", held.err)))
+		if code, retryable := mcpErrorCode(t, answer); code != held.code || retryable != held.retryable || strings.Contains(answer.Error(), "secret-name") {
+			t.Errorf("%v answered %d, retryable %t: %q", held.err, code, retryable, answer)
+		}
+	}
+}
+
 // EVS_PREFIX_RULE through a tool's answer (EVS1-M6-05; DESIGN-DETAILS 16.2.7, 8.2.8; QD-801): each of the seven
 // details answers its own constant text, from the planner's and a reader's refusal and from publish's, and the path
 // is in none (I-13).

@@ -78,10 +78,12 @@ type inferAroundRouter struct {
 	around func(ctx context.Context, request *InferRequest, open InferOpenForTest) (<-chan *InferEvent, error)
 }
 
+// See InferRouter. The call goes through around.
 func (self *inferAroundRouter) Infer(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
 	return self.around(ctx, request, self.InferRouter.Infer)
 }
 
+// See harnessSelectionRouter. The call goes through around, bound to its selection.
 func (self *inferAroundRouter) inferObserved(ctx context.Context, request *InferRequest, expected *InferCatalogResolution, observed *inferDispatchedCall) (<-chan *InferEvent, error) {
 	return self.around(ctx, request, func(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
 		return self.bound.inferObserved(ctx, request, expected, observed)

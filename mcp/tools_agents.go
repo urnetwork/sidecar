@@ -249,6 +249,12 @@ func mcpAgentsFenceEntry(result *McpResult, entry *sidecar.AgentListEntry) {
 			*text = result.Fence(*text)
 		}
 	}
+	if entry.Check != nil && entry.Check.Detail != "" {
+		// in a copy, since the entry shares the status it was read from
+		check := *entry.Check
+		check.Detail = result.Fence(check.Detail)
+		entry.Check = &check
+	}
 }
 
 // Registers the tools on catalog. sessions holds the names of sessions with no agent, which the run tools share

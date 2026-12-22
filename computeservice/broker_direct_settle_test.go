@@ -260,7 +260,8 @@ func TestLookupAfterCacheLossChargesAnOverrunWhole(t *testing.T) {
 	for _, delivery := range []string{"the device's settlement", "a repeat"} {
 		answer := world.settleAnswer(world.settle(testSettleRequestOf(request, authorized, nil)))
 		if answer.GetState() != protocol.InferSettleState_INFER_SETTLE_STATE_SETTLED || answer.GetProviderChargeNanoUsd() != whole ||
-			answer.GetChargeNanoUsd() != whole || answer.GetCoveredNanoUsd() != 0 || answer.GetOverrunNanoUsd() != whole-250_000_000 {
+			answer.GetChargeNanoUsd() != whole || answer.GetCoveredNanoUsd() != 0 || answer.GetOverrunNanoUsd() != whole-250_000_000 ||
+			answer.GetBindingBudget() != "agent_day" {
 			t.Fatalf("%s answered %v", delivery, answer)
 		}
 	}

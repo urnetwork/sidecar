@@ -248,6 +248,22 @@ func (self *evsReadObjects) segmentRange(segmentId []byte, offset uint32, length
 	return nil, false
 }
 
+// Drops everything but the ranges of the segments chain names, whose bytes never change, for the next file of one push:
+// a slot is read again for each, since an erasure takes a key out of it.
+func (self *evsReadObjects) keepSegments(chain []*protocol.EvsLocator) {
+	named := map[string]bool{}
+	for _, locator := range chain {
+		named[hex.EncodeToString(locator.GetId())] = true
+	}
+	for key, blob := range self.objects {
+		if key.kind != protocol.EvsReadObjectKind_EVS_READ_OBJECT_SEGMENT || !named[key.id] {
+			blob.Close()
+			delete(self.objects, key)
+		}
+	}
+	clear(self.missing)
+}
+
 // A slot's object bytes, when a reply carried them.
 func (self *evsReadObjects) slot(slotId []byte) ([]byte, bool) {
 	blob, ok := self.objects[evsReadObjectKey{kind: protocol.EvsReadObjectKind_EVS_READ_OBJECT_SLOT, id: hex.EncodeToString(slotId)}]

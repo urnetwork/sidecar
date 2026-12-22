@@ -143,8 +143,8 @@ func TestHarnessDeadlineCheckoutOriginalGate(t *testing.T) {
 		name string
 		kept bool
 	}{
-		{"auth/logout_test.go", true},
-		{"auth/it's_test.go", false},
+		{name: "auth/logout_test.go", kept: true},
+		{name: "auth/it's_test.go", kept: false},
 	} {
 		container.added = each.name
 		agent.delivery.laterStep.Makes = []string{each.name}

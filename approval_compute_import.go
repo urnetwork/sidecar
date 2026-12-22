@@ -61,6 +61,7 @@ const (
 	importFormatContext           = "Context files alone"
 )
 
+// Every format's name, in that order.
 func importFormats() []string {
 	return []string{
 		importFormatAgentPlugins, importFormatClaudeMarketplace, importFormatClaudePlugin, importFormatCodex, importFormatGemini,

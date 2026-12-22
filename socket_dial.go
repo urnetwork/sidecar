@@ -450,12 +450,14 @@ func (self *socketDialer) attemptStore(ctx context.Context, target *socketDialTa
 	if err := checkSocketStoreClaim(findTicket.Claim, holder); err != nil {
 		return &socketAttempt{kind: socketAttemptRefused}
 	}
-	// no listen grant: evs/store takes none on any tier (D-SOCK-17); the StoreOpen header rides the OPEN (§9.9)
+	// no listen grant: evs/store takes none on any tier (D-SOCK-17); the StoreOpen header rides the OPEN (§9.9). A
+	// holder that restarted lost the stream, whose requests and hints the link sends again on a new one
 	stream, err := self.opener.open(attemptCtx, listenerClientId, &StreamOpenRequest{
-		Target:     target.streamTarget,
-		Ticket:     findTicket.Ticket,
-		EarlyData:  bytes.Clone(self.storeOpen),
-		Restricted: true,
+		Target:          target.streamTarget,
+		Ticket:          findTicket.Ticket,
+		EarlyData:       bytes.Clone(self.storeOpen),
+		Restricted:      true,
+		EndsWithSession: true,
 	})
 	return self.openAttempt(ctx, attemptCtx, stream, err, target, listenerClientId, ticket)
 }

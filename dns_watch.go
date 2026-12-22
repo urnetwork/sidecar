@@ -494,6 +494,10 @@ type dnsWatchItem struct {
 // §12.7's preference of the MX at a mail domain: @ and * MX 10 mx.<net>.<root>.
 const dnsWatchMailMxPreference = 10
 
+// The TXT every network's zone holds at its wildcard (§12.7), so the answer for a selector the zone does not hold: no key
+// of another device's, and nothing a person approves the replacing of. A burner's first selector always meets it.
+const mailZoneWildcardTxt = "v=spf1 -all"
+
 // Runs one pass now and answers whether it alarmed. A pass with nothing to watch asks nothing.
 //
 // Every answer a lookup gathered is compared, however many resolvers the watch asks: answers that do not all say the

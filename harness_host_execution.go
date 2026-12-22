@@ -383,6 +383,11 @@ func harnessWorkspaceCopyWork(size int64) harnessHostWork {
 // Measure the parent tree before copying. Any failure releases the
 // reservation with the new workspace's ordinary rollback path.
 func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harnessAgent) error {
+	// In the agents' image every agent works on the container's own files, and an attempt in the clone its parent made
+	// for it: neither has a second tree to fill.
+	if parent.workspace.container != nil || self.spec.attemptDir != "" {
+		return nil
+	}
 	if self.harness.hostPool() == nil {
 		return self.copyParentBranches(ctx, parent)
 	}
