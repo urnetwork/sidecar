@@ -416,6 +416,9 @@ ur jj setup [<dir>] [--network=<net>] [--agent=<label>] [--json]
                                         in the jj repository <dir> is in, the working directory's when none is given,
                                         sets user.name, user.email and templates.git_push_bookmark, then restates the
                                         committer of the changes no remote holds
+ur mount add <dir> --repo=<repo_id> [--agent=<label>] --jj
+                                        mounts the repo and makes <dir> a new clone of it with jj beside git, set up
+                                        the same way
 ```
 
 - The settings go in jj's own config for that one repository. In an agents' enclave a fourth, `snapshot.auto-track`,

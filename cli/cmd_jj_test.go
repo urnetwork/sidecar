@@ -168,6 +168,32 @@ func TestUrJjWithoutJj(t *testing.T) {
 	}
 }
 
+// --jj makes a new clone only, and asks for the mount before it runs jj: a refused mount leaves no directory.
+func TestUrMountAddJjRefusals(t *testing.T) {
+	_, fake, newCli := newTestUrJj(t)
+	full := t.TempDir()
+	if err := os.WriteFile(filepath.Join(full, "a.txt"), []byte("a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	repoId := sidecar.NewId().String()
+	cli, out := newCli()
+	if code := testUrRun(cli, "mount", "add", full, "--repo="+repoId, "--jj"); code == urExitOk || !strings.Contains(out.String(), "ur jj setup") || len(fake.mounts) != 0 {
+		t.Fatalf("a directory with files: exit %d, %s", code, out)
+	}
+	fake.mountErr = sidecar.ErrEvsJjLfs
+	dir := filepath.Join(t.TempDir(), "clone")
+	cli, out = newCli()
+	if code := testUrRun(cli, "mount", "add", dir, "--repo="+repoId, "--jj"); code == urExitOk || !strings.Contains(out.String(), "git-lfs") {
+		t.Fatalf("a repo that requires git-lfs: exit %d, %s", code, out)
+	}
+	if len(fake.mounts) != 1 || !fake.mounts[0].Jj || fake.mounts[0].Dir != dir {
+		t.Errorf("the daemon was asked %+v", fake.mounts)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("a refused mount left a directory: %v", err)
+	}
+}
+
 // The identity a standing network answers: its enrolled ids, and the label asked for, else the sidecar's id.
 func TestUrJjIdentity(t *testing.T) {
 	world := newTestUrFollowWorld(t, 1)

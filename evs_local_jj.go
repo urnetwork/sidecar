@@ -450,6 +450,23 @@ func evsJjRefuseLfs(ctx context.Context, repo *EvsLfsGitRepo, tip EvsGitOid) err
 	return fmt.Errorf("%w: %s and %d more would be pointers. Use git in this repo", ErrEvsJjLfs, required[0].Path, len(required)-1)
 }
 
+// Whether jj can check the mount's main out: ErrEvsJjLfs when it requires git-lfs objects, nil for a repo with no main
+// yet. ur mount add --jj asks before it clones.
+func (self *EvsLocalRepo) CheckJj(ctx context.Context) error {
+	out, err := self.git.Run(ctx, self.BareDir, "rev-parse", "--verify", "--quiet", evsGitBranchPrefix+string(EvsMainRefName))
+	if code, exited := EvsGitExitCode(err); exited && code == 1 {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	tip, err := evsGitOidDecodeHex(bytes.TrimSpace(out))
+	if err != nil {
+		return err
+	}
+	return evsJjRefuseLfs(ctx, &EvsLfsGitRepo{Git: self.git, Dir: self.BareDir, Settings: self.git.settings}, tip)
+}
+
 // What Setup did.
 type EvsJjSetupResult struct {
 	Dir        string          `json:"dir"`
@@ -490,4 +507,36 @@ func (self *EvsJj) Setup(ctx context.Context, workspace *EvsJjWorkspace, identit
 		}
 	}
 	return result, nil
+}
+
+// Clones url into dir, git beside jj (colocated), its first change already identity's, then sets the clone up. dir
+// must not exist, or be empty. The clone is not bounded by CommandTimeout.
+func (self *EvsJj) Clone(ctx context.Context, url string, dir string, identity *EvsJjIdentity) (*EvsJjSetupResult, error) {
+	if !filepath.IsAbs(dir) {
+		return nil, fmt.Errorf("%w: a clone by a relative path", errInvalidSettings)
+	}
+	parent := filepath.Dir(dir)
+	if _, _, err := self.checkGit(ctx, parent); err != nil {
+		return nil, err
+	}
+	args := []string{"git", "clone", "--colocate"}
+	for _, setting := range EvsJjSettingsOf(identity) {
+		args = append(args, "--config", setting.Name+"="+setting.Value)
+	}
+	stderr := &evsJjOutput{maxByteCount: self.settings.OutputMaxByteCount}
+	progress := io.Writer(stderr)
+	if self.progress != nil {
+		progress = io.MultiWriter(stderr, self.progress)
+	}
+	if err := self.command(ctx, parent, io.Discard, progress, append(args, "--", url, dir)...).Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("%w: git clone: %w: %s", ErrEvsJjFailed, err, strings.TrimSpace(stderr.buffer.String()))
+	}
+	workspace, err := self.Workspace(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	return self.Setup(ctx, workspace, identity)
 }
