@@ -134,7 +134,8 @@ func TestDoctorLinksAndUpdates(t *testing.T) {
 	if err := doctor.report(t.Context(), checks, false, true); err == nil {
 		t.Fatal("manual work remains")
 	}
-	for _, text := range []string{"8 days ago", "expired", "clock is behind", "Check PATH", "sudo rm", "git-remote-ur", "git-credential-ur"} {
+	for _, text := range []string{"8 days ago", "expired", "clock is behind", "2 ur on this computer", "No unit or harness names one of them", "sudo rm",
+		"2 fixes, and 1 command for you to run with sudo.", "git-remote-ur", "git-credential-ur"} {
 		if !strings.Contains(output.String(), text) {
 			t.Fatalf("missing %s\n%s", text, output)
 		}
@@ -160,11 +161,16 @@ func TestDoctorNarrowsModesOnly(t *testing.T) {
 	doctor, _, _ := testUrDoctor(t)
 	path := filepath.Join(doctor.state, "net", "store", "object")
 	other := filepath.Join(doctor.env.home, "other")
-	for _, file := range []string{path, other} {
+	hook := filepath.Join(doctor.state, "net", "git", "repo.hooks", "pre-receive")
+	for _, file := range []string{path, hook, other} {
 		testInstallFile(t, file, "private", 0600)
 		if err := os.Chmod(file, 0444); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// a repo's hook is a program: it still runs once it is narrowed
+	if err := os.Chmod(hook, 0755); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Symlink(other, filepath.Join(doctor.state, "link")); err != nil {
 		t.Fatal(err)
@@ -173,7 +179,7 @@ func TestDoctorNarrowsModesOnly(t *testing.T) {
 	if err := doctor.report(t.Context(), checks, false, true); err != nil {
 		t.Fatal(err)
 	}
-	for file, want := range map[string]os.FileMode{path: 0400, other: 0444} {
+	for file, want := range map[string]os.FileMode{path: 0400, hook: 0700, other: 0444} {
 		info, err := os.Stat(file)
 		if err != nil || info.Mode().Perm() != want {
 			t.Fatal(file, err, info)
@@ -210,6 +216,12 @@ func TestDoctorServiceTemplates(t *testing.T) {
 	if findings := doctor.nativeHost(t.Context()); len(findings) != 0 {
 		t.Fatal(findings)
 	}
+	// what an install writes into <state> is the person's alone from the start
+	for _, finding := range doctor.permissions(t.Context()) {
+		if strings.Contains(finding.message, "native-host") {
+			t.Fatal(finding.message)
+		}
+	}
 	files, err := doctor.cli.nativeHostPlan(doctor.env, doctor.executable)
 	if err != nil || files == nil {
 		t.Fatal("no manifests")
@@ -220,6 +232,34 @@ func TestDoctorServiceTemplates(t *testing.T) {
 	testInstallFile(t, file.path, "replacement", 0600)
 	if len(findings) != 1 || findings[0].apply(t.Context()) == nil {
 		t.Fatal("overwrote a post-preview edit")
+	}
+}
+
+// An older daemon answers only its own release's ur: doctor asks as that one, and so says what a restart ends. One that
+// answers nobody is restarted with no count made up.
+func TestDoctorAsksAnOlderDaemon(t *testing.T) {
+	const old = "2026.1.1+100000001"
+	version := sidecar.Version
+	t.Cleanup(func() { sidecar.Version = version })
+	doctor, _, _ := testUrDoctor(t)
+	sidecar.Version = old
+	daemon := startTestControlDaemon(t, &testUrDaemonTarget{}, nil)
+	sidecar.Version = "2026.1.8+100000002"
+	doctor.cli.socketPath = func(string) (string, error) { return daemon.socketPath, nil }
+	for _, test := range []struct {
+		dial func(ctx context.Context, path string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error)
+		ends string
+	}{
+		{sidecar.DialDaemon, "Restart the default daemon. Open runs may be interrupted (0 sockets, 0 live shares)."},
+		{func(context.Context, string, *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+			return nil, &sidecar.DaemonHelloRefusal{Code: sidecar.DaemonHelloErrorVersionSkew, Version: old}
+		}, "Restart the default daemon. Open runs may be interrupted."},
+	} {
+		doctor.cli.dialDaemon = test.dial
+		findings := doctor.daemon(t.Context())
+		if len(findings) != 1 || !strings.HasPrefix(findings[0].message, "The daemon runs ") || findings[0].apply == nil || !strings.HasSuffix(findings[0].preview, test.ends) {
+			t.Errorf("want the preview to end %q, got %+v", test.ends, findings)
+		}
 	}
 }
 
@@ -236,7 +276,7 @@ func TestDoctorIndependentChecks(t *testing.T) {
 		{name: "blocked", read: func(ctx context.Context) []urDoctorFinding { <-ctx.Done(); return nil }},
 		{name: "clock", read: doctor.clock},
 		{name: "identity", read: func(context.Context) []urDoctorFinding {
-			return urDoctorIdentity(&urStatusReply{CredentialStores: []string{"extension"}, Networks: []urNetworkStatus{{State: "locked"}, {Reason: "parent_lost"}}})
+			return doctor.identities(&urStatusReply{CredentialStores: []string{"extension"}, Networks: []urNetworkStatus{{State: "locked"}, {Reason: "parent_lost"}}})
 		}},
 		{name: "hosts", read: func(context.Context) []urDoctorFinding {
 			return urDoctorHostFailures(&urHostReport{Probes: []*urHostProbe{{Reached: true, Chain: urHostChainIntercepted}, {Failure: "timeout"}}})
@@ -344,5 +384,200 @@ func TestDoctorCommandDryRun(t *testing.T) {
 	}
 	if !urDoctorGatewayBusy(&sidecar.GatewayServerStatus{Serving: true, Addresses: []sidecar.GatewayAddressStatus{{Serving: true}, {InUse: true}}}) {
 		t.Fatal("missed occupied second gateway address")
+	}
+}
+
+// A link in a folder of root's is the person's to put right: its command is in the preview once, counted apart from the
+// fixes, and no question is asked for it alone.
+func TestDoctorPrintsRootCommands(t *testing.T) {
+	doctor, output, calls := testUrDoctor(t)
+	target, err := os.Stat(doctor.executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	system := *doctor
+	system.executable = "/usr/bin/ur"
+	links := urDoctorCheck{name: "links", read: func(context.Context) []urDoctorFinding {
+		return []urDoctorFinding{system.link(target, "git-remote-ur"), system.link(target, "git-credential-ur")}
+	}}
+	fix := urDoctorCheck{name: "fix", read: func(context.Context) []urDoctorFinding {
+		return []urDoctorFinding{{message: "narrow", failure: true, preview: "narrow it", apply: func(context.Context) error { return nil }}}
+	}}
+	for _, test := range []struct {
+		checks []urDoctorCheck
+		count  string
+	}{
+		{checks: []urDoctorCheck{links}, count: "2 commands for you to run with sudo."},
+		{checks: []urDoctorCheck{fix, links}, count: "1 fix, and 2 commands for you to run with sudo."},
+	} {
+		output.Reset()
+		if err := doctor.report(t.Context(), test.checks, false, true); err == nil {
+			t.Fatal("a command left to the person is no pass")
+		}
+		for _, text := range []string{
+			"git-remote-ur is missing beside ur. Run sudo ln -sfn '/usr/bin/ur' '/usr/bin/git-remote-ur'\n",
+			"\n  sudo ln -sfn '/usr/bin/ur' '/usr/bin/git-remote-ur'\n  sudo ln -sfn '/usr/bin/ur' '/usr/bin/git-credential-ur'\n",
+			"\n" + test.count + "\n",
+		} {
+			if !strings.Contains(output.String(), text) {
+				t.Fatalf("missing %q\n%s", text, output)
+			}
+		}
+	}
+	if len(*calls) != 0 {
+		t.Fatalf("ran a command: %v", *calls)
+	}
+}
+
+// Beside a second ur, doctor says which one the unit and the harnesses name and how the other's own manager removes it.
+func TestDoctorNamesEachUr(t *testing.T) {
+	doctor, output, _ := testUrDoctor(t)
+	u := doctor.updater
+	testInstallFile(t, u.settings.PackageBinPath, "other", 0700)
+	plan, err := unitPlanFor(doctor.env, "default", doctor.executable, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testInstallFile(t, plan.path, string(plan.content), 0600)
+	doctor.cli.getenv = func(name string) string {
+		if name == "PATH" {
+			return filepath.Dir(u.settings.PackageBinPath) + ":" + u.settings.ScriptBinDirectory
+		}
+		return ""
+	}
+	vendor, tools := "", []string{}
+	u.host.lookPath = func(name string) (string, error) {
+		if slices.Contains(tools, name) {
+			return "/usr/bin/" + name, nil
+		}
+		return "", os.ErrNotExist
+	}
+	u.host.run = func(ctx context.Context, command []string) ([]byte, error) {
+		switch command[0] {
+		case "dpkg":
+			return []byte("ur: " + u.settings.PackageBinPath + "\n"), nil
+		case "dpkg-query":
+			return []byte(vendor), nil
+		case "rpm":
+			return []byte("ur\t" + vendor + "\n"), nil
+		}
+		return nil, os.ErrNotExist
+	}
+	path := u.settings.PackageBinPath
+	for _, test := range []struct {
+		tools  []string
+		vendor string
+		says   string
+	}{
+		{tools: []string{"dpkg", "apt-get"}, vendor: u.settings.PackageVendor, says: "To remove " + path + ", run sudo apt-get remove ur."},
+		{tools: []string{"dpkg"}, vendor: u.settings.PackageVendor, says: "To remove " + path + ", run sudo dpkg -r ur."},
+		{tools: []string{"rpm", "dnf"}, vendor: u.settings.PackageVendor, says: "To remove " + path + ", run sudo dnf remove ur."},
+		{tools: []string{"dpkg", "apt-get"}, vendor: "Example Tools", says: path + " belongs to the package ur, which isn't URnetwork's."},
+		{says: "Check where " + path + " came from before you remove it."},
+	} {
+		tools, vendor = test.tools, test.vendor
+		output.Reset()
+		if err := doctor.report(t.Context(), []urDoctorCheck{{name: "binary", read: doctor.binary}}, true, false); err == nil {
+			t.Fatal("two ur are no pass")
+		}
+		want := "2 ur on this computer: " + path + " (package), " + doctor.executable + " (script). The unit names " + doctor.executable +
+			". Your shell finds " + path + " first, not " + doctor.executable + ". " + test.says + "\n"
+		if !strings.Contains(output.String(), want) {
+			t.Fatalf("missing %q\n%s", want, output)
+		}
+	}
+}
+
+// After ur moved, the harness's line and the unit's name the ur that is gone, and the manifest's its browser. A second
+// instance's commands name it, since a bare one acts on the default instance.
+func TestDoctorNamesWhatIsGone(t *testing.T) {
+	doctor, _, _ := testUrDoctor(t)
+	cli := doctor.cli
+	gone := filepath.Join(doctor.env.home, "opt", "ur")
+	testInstallFile(t, gone, "fixture", 0700)
+	urHarnessExecutable = func() (string, error) { return gone, nil }
+	if code := cli.main(t.Context(), []string{"ur", "install", "codex", "--yes"}); code != 0 {
+		t.Fatalf("install: %d %s", code, cli.stderr)
+	}
+	plan, err := unitPlanFor(doctor.env, "default", gone, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testInstallFile(t, plan.path, string(plan.content), 0600)
+	host, err := cli.nativeHostPlan(doctor.env, doctor.executable)
+	if err != nil || host == nil {
+		t.Fatal("no manifests", err)
+	}
+	for _, file := range host.files {
+		if file.browser == "Edge" {
+			testInstallFile(t, file.path, "changed", 0600)
+		} else if file.browser != "Chrome" {
+			testInstallFile(t, file.path, string(file.content), 0600)
+		}
+	}
+	if err := os.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	doctor.cli.instance = "default"
+	for _, test := range []struct {
+		read func(context.Context) []urDoctorFinding
+		says string
+	}{
+		{read: doctor.harnesses, says: "codex: ur's hooks name " + gone + ", which is gone, not " + doctor.executable},
+		{read: doctor.daemon, says: "The daemon socket did not answer. The unit names " + gone + ", which is gone. Restart the unit."},
+		{read: doctor.nativeHost, says: "The extension's host manifest for Chrome is missing; manifest for Edge is changed."},
+	} {
+		findings := test.read(t.Context())
+		if len(findings) == 0 || findings[0].message != test.says || findings[0].apply == nil {
+			t.Errorf("want %q, got %+v", test.says, findings)
+		}
+		closeUrDoctorFindings(findings)
+	}
+	doctor.cli.instance = "work"
+	findings := doctor.identities(&urStatusReply{Networks: []urNetworkStatus{{State: "locked"}, {Reason: "keystore_lost"}}})
+	if len(findings) != 2 || !strings.HasSuffix(findings[0].message, "Run ur --instance=work unlock.") || !strings.HasSuffix(findings[1].message, "(keystore_lost). Run ur --instance=work setup.") {
+		t.Fatalf("got %+v", findings)
+	}
+}
+
+// Data that waits is a note with its own command: each repo with a path to repair, and a store that has content to move.
+// A store that is where it belongs has no line.
+func TestDoctorNamesDataAndLeavesIt(t *testing.T) {
+	doctor, output, _ := testUrDoctor(t)
+	repoId, networkId, settledId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for _, method := range []*sidecar.DaemonMethod{
+			{Name: urMethodStatusPrefix, Handler: func(context.Context, *sidecar.DaemonCall) (any, error) {
+				units := []*sidecar.EvsPrefixIgnored{{RepoId: repoId, Path: "plans/a.md", Version: 2}, {RepoId: repoId, Path: "plans/a.md", Version: 3}}
+				return &urStatusPrefixReply{Lines: urStatusPrefixLines(units), Repos: urStatusPrefixRepos(units)}, nil
+			}},
+			{Name: sidecar.DaemonMethodStorageStatus, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &sidecar.DaemonStorageStatusParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				state := &sidecar.DaemonStorageState{Mode: "network", HolderThis: true}
+				if params.Network == networkId.String() {
+					state.Migrations, state.MigrationBytes = 1, 4096
+				}
+				return &sidecar.DaemonStorageReply{Storage: state}, nil
+			}},
+		} {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	reached, _, _ := newTestUrCli(daemon.socketPath)
+	doctor.cli.socketPath, doctor.cli.dialDaemon = reached.socketPath, reached.dialDaemon
+	status := &urStatusReply{Networks: []urNetworkStatus{{NetworkId: networkId}, {NetworkId: settledId}}}
+	check := urDoctorCheck{name: "data", read: func(ctx context.Context) []urDoctorFinding { return doctor.data(ctx, status) }}
+	if err := doctor.report(t.Context(), []urDoctorCheck{check}, false, true); err != nil {
+		t.Fatalf("a note is no failure: %v\n%s", err, output)
+	}
+	want := "  · A path waits for its repair in repo " + repoId.String() + ". Data, not doctor's: ur evs repair " + repoId.String() + "\n" +
+		"  · A store of network " + networkId.String() + " must move. Data, not doctor's: ur storage migrate --network=" + networkId.String() + "\n"
+	if output.String() != want {
+		t.Fatalf("want\n%s\ngot\n%s", want, output)
 	}
 }
