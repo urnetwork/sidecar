@@ -6,8 +6,11 @@
 //	host key  one ed25519 key per network, made at the first front's start and kept sealed in the evs component's
 //	          store (ssh/host_key), whose public line `ur mount` prints for the client's known_hosts
 //	who       public keys only: no password, no keyboard-interactive; an authorized key maps to the sidecar or an
-//	          isolated agent (§5.5), through the host's lookup (§7.9's KeyRegister once it serves ssh keys); no lookup
-//	          refuses every key
+//	          isolated agent (§5.5), through the host's lookup, which for a daemon is the network's registered device
+//	          keys (evs_local_ssh_daemon.go); no lookup refuses every key. The lookup is asked again as each command
+//	          starts, so a key that lost its right on an open connection runs nothing more
+//	wire      post-quantum key exchange alone, ML-KEM-768 with X25519 (OpenSSH 9.9 and later); a handshake that does
+//	          not end within its bound closes, and so does a connection past the most the front holds at once
 //	what      one session channel, one exec of `git-upload-pack '<repo>'` or `git-receive-pack '<repo>'`, the repo
 //	          /<repo_id hex>.git or <repo_id hex>.git, run on the mount's bare repository with the channel as its stdio,
 //	          receive-pack behind the mount's hooks with a receive session; its exit status sent back
@@ -30,6 +33,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -87,12 +91,20 @@ type EvsGitSshFrontArgs struct {
 	// The caller an authorized key is: the agent's label, empty for the sidecar itself, and false for a key no one
 	// registered. Nil refuses every key.
 	AuthorizedKey func(key ssh.PublicKey) (string, bool)
+	// Whether the key may run service, git-upload-pack or git-receive-pack, on the repo now, asked as each command
+	// starts; its error refuses it. Nil lets an authorized key run both on every mount.
+	Allowed func(ctx context.Context, key ssh.PublicKey, service string, repoId Id) error
 }
 
 // git's ssh front.
 type EvsGitSshFront struct {
-	args   *EvsGitSshFrontArgs
+	args *EvsGitSshFrontArgs
+	// the mount of a repo and the registry that holds it, false for none
+	find   func(repoId Id) (*EvsMounts, *EvsLocalRepo, bool)
 	config *ssh.ServerConfig
+	// how long a handshake may take, and the most connections at once, zero for no bound
+	handshakeTimeout time.Duration
+	connMaxCount     int
 
 	stateLock sync.Mutex
 	closed    bool
@@ -104,8 +116,21 @@ func NewEvsGitSshFront(args *EvsGitSshFrontArgs) (*EvsGitSshFront, error) {
 	if args == nil || args.Mounts == nil || args.Listener == nil || args.HostKey == nil {
 		return nil, fmt.Errorf("%w: git's ssh front needs its mounts, a listener and a host key", errInvalidSettings)
 	}
-	self := &EvsGitSshFront{args: args, conns: map[net.Conn]bool{}}
+	find := func(repoId Id) (*EvsMounts, *EvsLocalRepo, bool) {
+		mount, ok := args.Mounts.Get(repoId)
+		return args.Mounts, mount, ok
+	}
+	return newEvsGitSshFront(args, find, args.Mounts.client.settings.RequestTimeout, 0), nil
+}
+
+// The permission that carries an authenticated connection's key, in its wire form.
+const evsGitSshKeyExtension = "ur-key"
+
+// The front over the mounts find answers.
+func newEvsGitSshFront(args *EvsGitSshFrontArgs, find func(repoId Id) (*EvsMounts, *EvsLocalRepo, bool), handshakeTimeout time.Duration, connMaxCount int) *EvsGitSshFront {
+	self := &EvsGitSshFront{args: args, find: find, handshakeTimeout: handshakeTimeout, connMaxCount: connMaxCount, conns: map[net.Conn]bool{}}
 	self.config = &ssh.ServerConfig{
+		Config: ssh.Config{KeyExchanges: []string{ssh.KeyExchangeMLKEM768X25519}},
 		PublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
 			if args.AuthorizedKey == nil {
 				return nil, errors.New("no key is authorized")
@@ -114,11 +139,11 @@ func NewEvsGitSshFront(args *EvsGitSshFrontArgs) (*EvsGitSshFront, error) {
 			if !ok {
 				return nil, errors.New("an unknown key")
 			}
-			return &ssh.Permissions{Extensions: map[string]string{"ur-agent": agent}}, nil
+			return &ssh.Permissions{Extensions: map[string]string{"ur-agent": agent, evsGitSshKeyExtension: string(key.Marshal())}}, nil
 		},
 	}
 	self.config.AddHostKey(args.HostKey)
-	return self, nil
+	return self
 }
 
 // Accepts connections until the listener closes.
@@ -131,9 +156,14 @@ func (self *EvsGitSshFront) Serve(ctx context.Context) error {
 			}
 			return err
 		}
-		if !self.track(conn) {
+		tracked, closed := self.track(conn)
+		if closed {
 			conn.Close()
 			return nil
+		}
+		if !tracked {
+			conn.Close()
+			continue
 		}
 		go func() {
 			defer self.untrack(conn)
@@ -155,15 +185,18 @@ func (self *EvsGitSshFront) Close() error {
 	return self.args.Listener.Close()
 }
 
-// Keeps conn for Close, false once closed.
-func (self *EvsGitSshFront) track(conn net.Conn) bool {
+// Keeps conn for Close: whether the front holds it, false past the most it holds, and whether the front has closed.
+func (self *EvsGitSshFront) track(conn net.Conn) (tracked bool, closed bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.closed {
-		return false
+		return false, true
+	}
+	if 0 < self.connMaxCount && self.connMaxCount <= len(self.conns) {
+		return false, false
 	}
 	self.conns[conn] = true
-	return true
+	return true, false
 }
 
 // Forgets and closes conn.
@@ -176,13 +209,24 @@ func (self *EvsGitSshFront) untrack(conn net.Conn) {
 
 // One connection: its handshake, then each session channel; every other channel type is refused.
 func (self *EvsGitSshFront) serveConn(ctx context.Context, conn net.Conn) {
+	// a deadline of the transport's own clock, as the http front's header timeout is
+	if err := conn.SetDeadline(RealClock{}.Now().Add(self.handshakeTimeout)); err != nil {
+		return
+	}
 	serverConn, channels, requests, err := ssh.NewServerConn(conn, self.config)
 	if err != nil {
 		return
 	}
 	defer serverConn.Close()
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		return
+	}
 	go ssh.DiscardRequests(requests)
 	agent := serverConn.Permissions.Extensions["ur-agent"]
+	key, err := ssh.ParsePublicKey([]byte(serverConn.Permissions.Extensions[evsGitSshKeyExtension]))
+	if err != nil {
+		return
+	}
 	for newChannel := range channels {
 		if newChannel.ChannelType() != "session" {
 			newChannel.Reject(ssh.UnknownChannelType, "only git's session")
@@ -192,7 +236,7 @@ func (self *EvsGitSshFront) serveConn(ctx context.Context, conn net.Conn) {
 		if err != nil {
 			continue
 		}
-		go self.serveSession(ctx, channel, channelRequests, agent)
+		go self.serveSession(ctx, channel, channelRequests, key, agent)
 	}
 }
 
@@ -202,7 +246,7 @@ type evsSshExitStatus struct {
 }
 
 // One session: its one exec of git-upload-pack or git-receive-pack; anything else refused.
-func (self *EvsGitSshFront) serveSession(ctx context.Context, channel ssh.Channel, requests <-chan *ssh.Request, agent string) {
+func (self *EvsGitSshFront) serveSession(ctx context.Context, channel ssh.Channel, requests <-chan *ssh.Request, key ssh.PublicKey, agent string) {
 	defer channel.Close()
 	for request := range requests {
 		if request.Type != "exec" {
@@ -215,15 +259,19 @@ func (self *EvsGitSshFront) serveSession(ctx context.Context, channel ssh.Channe
 			request.Reply(false, nil)
 			return
 		}
-		service, mount, ok := self.commandOf(payload.Command)
+		service, mounts, mount, ok := self.commandOf(payload.Command)
+		if ok && self.args.Allowed != nil {
+			// one answer for a repo that is not mounted and one this key may not run service on
+			ok = self.args.Allowed(ctx, key, service, mount.RepoId) == nil
+		}
 		if !ok {
 			request.Reply(false, nil)
-			fmt.Fprintln(channel.Stderr(), "ur: only git-upload-pack and git-receive-pack of a mounted repo")
+			fmt.Fprintln(channel.Stderr(), "ur: only git-upload-pack and git-receive-pack of a mounted repo this key may use")
 			channel.SendRequest("exit-status", false, ssh.Marshal(&evsSshExitStatus{Status: 1}))
 			return
 		}
 		request.Reply(true, nil)
-		code := self.runService(ctx, channel, service, mount, agent)
+		code := self.runService(ctx, channel, service, mounts, mount, agent)
 		channel.SendRequest("exit-status", false, ssh.Marshal(&evsSshExitStatus{Status: uint32(code)}))
 		return
 	}
@@ -231,35 +279,35 @@ func (self *EvsGitSshFront) serveSession(ctx context.Context, channel ssh.Channe
 
 // The service and the mount an exec's command names: `git-upload-pack '<repo>'` or `git-receive-pack '<repo>'`, the
 // repo /<repo_id hex>.git or <repo_id hex>.git, quoted or not.
-func (self *EvsGitSshFront) commandOf(command string) (string, *EvsLocalRepo, bool) {
+func (self *EvsGitSshFront) commandOf(command string) (string, *EvsMounts, *EvsLocalRepo, bool) {
 	service, rest, found := strings.Cut(strings.TrimSpace(command), " ")
 	if !found || (service != daemonGitUploadPack && service != daemonGitReceivePack) {
-		return "", nil, false
+		return "", nil, nil, false
 	}
 	path := strings.Trim(strings.TrimSpace(rest), "'\"")
 	path = strings.TrimPrefix(path, "/")
 	idText, found := strings.CutSuffix(path, evsLocalBareRepoExtension)
 	if !found {
-		return "", nil, false
+		return "", nil, nil, false
 	}
 	decoded, err := hex.DecodeString(idText)
 	if err != nil || len(decoded) != 16 || hex.EncodeToString(decoded) != idText {
-		return "", nil, false
+		return "", nil, nil, false
 	}
-	mount, ok := self.args.Mounts.Get(Id(decoded))
-	return service, mount, ok
+	mounts, mount, ok := self.find(Id(decoded))
+	return service, mounts, mount, ok
 }
 
 // Runs service on the mount's bare repository with channel as its stdio, a receive-pack behind a receive session,
 // answering its exit code.
-func (self *EvsGitSshFront) runService(ctx context.Context, channel ssh.Channel, service string, mount *EvsLocalRepo, agent string) int {
+func (self *EvsGitSshFront) runService(ctx context.Context, channel ssh.Channel, service string, mounts *EvsMounts, mount *EvsLocalRepo, agent string) int {
 	git := mount.git
 	verb := strings.TrimPrefix(service, "git-")
 	env := []string{}
 	if service == daemonGitReceivePack {
-		session, closeSession := self.args.Mounts.OpenReceiveSession(mount, agent)
+		session, closeSession := mounts.OpenReceiveSession(mount, agent)
 		defer closeSession()
-		env = append(env, self.args.Mounts.ReceiveEnvironment(session)...)
+		env = append(env, mounts.ReceiveEnvironment(session)...)
 	}
 	// The ssh owner still has to send exit-status before it closes the channel.
 	return evsRunGitService(ctx, git, verb, mount.BareDir, env, channel, channel, channel.Stderr(), nil)
