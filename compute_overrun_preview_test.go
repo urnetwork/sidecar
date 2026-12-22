@@ -159,10 +159,16 @@ func TestComputeOverrunStopPreviewRefusesPartialRows(t *testing.T) {
 type testComputeOverrunCatalog struct {
 	*testInferRemoteCatalog
 	version uint64
+	// runs once, as the next preview is read
+	reading func()
 }
 
 // The device reads the joined catalog's version before and after each preview.
 func (self *testComputeOverrunCatalog) Version(context.Context) (uint64, error) {
+	if reading := self.reading; reading != nil {
+		self.reading = nil
+		reading()
+	}
 	return self.version, nil
 }
 
@@ -173,18 +179,22 @@ func TestComputeOverrunStopPreviewAtWriter(t *testing.T) {
 	ctx := t.Context()
 	world := newTestNetworkDisclosureReview(t, false)
 	core := world.core
-	_, state, tip, err := core.aclSaveContext(ctx, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	acl, err := state.Acl()
-	if err != nil {
-		t.Fatal(err)
+	at := func() (*ConfigState, *ConfigHeadTip, error) {
+		_, state, tip, err := core.aclSaveContext(ctx, true)
+		return state, tip, err
 	}
 	engine := NewAclEngine(core.Identity().SidecarId, nil, nil, nil)
-	if err := engine.Install(acl, &AclLocalPolicy{}); err != nil {
-		t.Fatal(err)
+	install := func() {
+		t.Helper()
+		acl, err := world.ref.client.State().Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.Install(acl, &AclLocalPolicy{}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	install()
 	core.ConfigFollower().aclEngine = engine
 	inference := newTestInferCheckWorld(t, nil)
 	inference.block.network.DirectPaused = []string{"engy"}
@@ -209,7 +219,7 @@ func TestComputeOverrunStopPreviewAtWriter(t *testing.T) {
 	}))
 	provider := &ComputeProviderStatus{Provider: "engy", State: "paused", Open: true}
 	view := &ComputeOverrunsView{Providers: []*ComputeProviderStatus{provider}, CanAnswer: true}
-	core.computeProviderPreviews(ctx, view, state, tip)
+	core.computeProviderPreviews(ctx, view, at)
 	if !provider.StopPreview.Complete("engy") || len(provider.StopPreview.Moves) != 3 || !slices.Equal(view.VerifiedHardware, []string{"chutes"}) {
 		t.Fatalf("provider preview %+v, hardware %v", provider.StopPreview, view.VerifiedHardware)
 	}
@@ -218,13 +228,22 @@ func TestComputeOverrunStopPreviewAtWriter(t *testing.T) {
 	if err := core.setDirectStopped(ctx, decision); err != ErrComputeProviderChoice || world.ref.prepared != 0 {
 		t.Fatalf("stale confirmation prepared %d pushes, error %v", world.ref.prepared, err)
 	}
-	core.computeProviderPreviews(ctx, view, state, tip)
+	core.computeProviderPreviews(ctx, view, at)
 	if !provider.StopPreview.Complete("engy") {
 		t.Fatal("the current catalog was not displayed")
 	}
 	decision.PolicyRevision = provider.StopPreview.PolicyRevision
-	if err := core.setDirectStopped(ctx, decision); err != nil {
-		t.Fatal(err)
+	// Another entry reaches the signed log as the stop is checked. It changes nothing the person was shown.
+	before := world.ref.client.State().n
+	catalog.reading = func() {
+		world.net.consentedMember("a member who joins as a provider is stopped")
+		install()
+	}
+	if err := core.setDirectStopped(ctx, decision); err != nil || catalog.reading != nil {
+		t.Fatalf("a stop as the log took another entry: %v", err)
+	}
+	if after := world.ref.client.State().n; after <= before {
+		t.Fatalf("the log stayed at %d", after)
 	}
 	updated, err := world.ref.client.State().Acl()
 	if err != nil || world.ref.committed == nil || !slices.Equal(updated.Rows().GetComputeRows().GetDirectStopped(), []string{"engy"}) {

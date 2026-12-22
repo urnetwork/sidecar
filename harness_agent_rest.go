@@ -53,6 +53,10 @@ func (self *harnessAgent) workEnded() {
 		if ended != nil {
 			ended()
 		}
+		if agent.copyDone() {
+			// a close waits for the agent's workers, which this may be one of
+			go agent.Close()
+		}
 	}
 }
 

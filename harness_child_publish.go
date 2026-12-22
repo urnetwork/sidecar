@@ -29,6 +29,10 @@ func (self *harnessAgent) trackPublishedBranch(branch harnessChildBranch) error 
 	parent := self.parent
 	parent.stateLock.Lock()
 	defer parent.stateLock.Unlock()
+	if parent.mergedTips[branch] == tip.String() {
+		// a turn that changed nothing pushes the tip its parent has merged
+		return nil
+	}
 	if parent.childTips == nil {
 		parent.childTips = map[harnessChildBranch]string{}
 	}
