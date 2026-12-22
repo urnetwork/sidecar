@@ -397,6 +397,18 @@ func TestRecordApprovalsRefusesAnotherMembersApprover(t *testing.T) {
 	}
 }
 
+// No request waits for a member whose vault no device has made yet, which ur approve says in place of an error.
+func TestRecordApprovalsNoVaultNothingPending(t *testing.T) {
+	world := newTestRecordWorld(t)
+	approver := world.device(true)
+	delete(world.fixture.Vaults, world.memberId)
+	world.publish()
+	pending, err := approver.open().Approvals().Pending(t.Context())
+	if err != nil || len(pending) != 0 {
+		t.Fatalf("with no vault %d requests wait, %v", len(pending), err)
+	}
+}
+
 // A tagged sidecar files to its sponsor's vault by deposit, and its sponsor decides there; but the tagged sidecar
 // reads no vault, so a decision on a non-grant action never reaches it here and stays pending, failing closed
 // (plan-RECORD-deposit-only-decisions).
