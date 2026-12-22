@@ -97,3 +97,7 @@ Each line names a head, the sha256 of its golden and why it moved (entry 25 §50
 - `enclave-weak` 05c6c94c6dffe3f7d06fc2afc07f1c8697c704160a15d8b058e24cdbd1e029ec: Add ask_person, which an enclave's agent now asks its person with. Each run on this head rewrites its cache once.
 - `enclave-strong` c974664ec66b03f121a1aed77df1947ce7f6ee46ce5b98d788f8d2c828ca1eb1: Say in the strong prompt what the plan and the final message tell the person. Each run on this head rewrites its cache once.
 - `local-strong` b34f8b7b5504b20f54f6c64b6ea46ad5a470d5cf372b7ebbe8435716192d001d: Say in the strong prompt what the plan and the final message tell the person. Each run on this head rewrites its cache once.
+- `enclave-strong` daebc21c992ec8a454be3581e3cff36c937999bcb5a093915ded3525525112da: Say connected harness in the models skill, never attached session. Each run on this head rewrites its cache once.
+- `enclave-weak` 0183930e28dde51ab593b2da81aa2b43f23451a595febbd697a1068414bf36cf: Say connected harness in the models skill, never attached session. Each run on this head rewrites its cache once.
+- `local-strong` e8eb55eaf2a754c6a8adeba45d2405cf6eb753ca57aff1fef877ad56e010bda3: Say connected harness in the models skill, never attached session. Each run on this head rewrites its cache once.
+- `local-weak` e1a2ed5a51f34a78a352c4752678eb0df076be8941c747da6797850437c82f51: Say connected harness in the models skill, never attached session. Each run on this head rewrites its cache once.

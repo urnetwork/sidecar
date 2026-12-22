@@ -121,15 +121,13 @@ func VerifyRecordEntry(auth RecordAuthView, logId Id, signedBytes []byte, arriva
 	if err := bridge.VerifySigned(signed, RecordEntryPurpose, bridge.SignedType_SIGNED_RECORD_HEADER, bridge.SignedKeyAlgSigning, key); err != nil {
 		return nil, fmt.Errorf("%w: its signature: %v", ErrRecordEntryRefused, err)
 	}
-	if header.Kind().reservedRedaction() {
-		// Never accept a deposit, a reader's assertion of authority or
-		// an old pin interpreted against current membership.
-		vault, ok := recordProgramVault(judged, writerId)
+	if header.Kind().privateRedaction() {
+		// Never accept an agent's word, or an old pin interpreted against current membership. The check of the own
+		// stream below holds each to its member's vault, so no deposit is one.
 		row := header.Header
 		source := RecordSource(row.GetSource())
-		if arrival.UnretainedAtHead || arrival.StreamSidecarId != writerId || !ok || vault != logId ||
-			len(row.GetAgentId()) != 0 || row.GetAgentSource() != 0 || len(row.GetActionId()) != 0 ||
-			source != RecordSourceApprover && source != RecordSourceObserved {
+		if arrival.UnretainedAtHead || len(row.GetAgentId()) != 0 || row.GetAgentSource() != 0 || len(row.GetActionId()) != 0 ||
+			source != RecordSourceObserved && (source != RecordSourceApprover || header.Kind() == RecordKindRedactionConfirm) {
 			return nil, ErrRecordEntryRefused
 		}
 	}
