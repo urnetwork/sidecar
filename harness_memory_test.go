@@ -195,3 +195,54 @@ func TestHarnessMemoryCheckedWork(t *testing.T) {
 		t.Fatalf("unchecked work left %+v", unchecked)
 	}
 }
+
+// A run that has its answer waits MemoryKeepTimeout for a slow store to keep what it learned, and the write goes on
+// behind it (D-PAR-10); a stop ends a write the run waits for, and closing the agent ends one it left.
+func TestHarnessMemoryWriteOutlastsItsRun(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Settings: settings})
+	agent := world.agent(t, nil).(*harnessAgent)
+	refused := errors.New("the vault refused")
+	for _, want := range []error{nil, refused} {
+		if err := agent.keepMemory(t.Context(), func(context.Context) error { return want }); err != want {
+			t.Fatalf("a write in time answers %v, want %v", err, want)
+		}
+	}
+	ended := make(chan error, 1)
+	stopped, stop := context.WithCancel(t.Context())
+	if err := agent.keepMemory(stopped, func(ctx context.Context) error {
+		stop()
+		<-ctx.Done()
+		ended <- ctx.Err()
+		return nil
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a stopped run's write answers %v", err)
+	}
+	<-ended
+
+	answers := make(chan struct{})
+	slow := func(ctx context.Context) error {
+		world.clock.Advance(settings.MemoryKeepTimeout)
+		select {
+		case <-answers:
+		case <-ctx.Done():
+		}
+		ended <- ctx.Err()
+		return ctx.Err()
+	}
+	if err := agent.keepMemory(t.Context(), slow); !errors.Is(err, errHarnessMemoryLate) {
+		t.Fatalf("a slow store's write answers %v", err)
+	}
+	close(answers)
+	if err := <-ended; err != nil {
+		t.Fatalf("the write left behind the run ended with %v", err)
+	}
+	answers = nil
+	if err := agent.keepMemory(t.Context(), slow); !errors.Is(err, errHarnessMemoryLate) {
+		t.Fatalf("a slow store's write answers %v", err)
+	}
+	agent.Close()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the closed agent's write ended with %v", err)
+	}
+}

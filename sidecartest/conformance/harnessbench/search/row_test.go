@@ -115,7 +115,7 @@ func TestProposeTakesOnlyAnAdmittedChange(t *testing.T) {
 		if err != nil || *model.Amplifiers != (sidecar.InferAmplifiers{TunedPrompt: "Check once.", InjectionIgnored: 3}) || model.HarnessSettings != nil || !slices.Equal(manifest, prompt.Edits) {
 			t.Fatalf("the row is %+v and the manifest's part %+v: %v", model.Amplifiers, manifest, err)
 		}
-		for _, line := range []string{"Protocol spend: 6 sessions and 6 probes", "Measuring, apart from it: 120 runs", "Part prompt.txt: helped", "Part tuned.md: helped",
+		for _, line := range []string{"Protocol spend: 6 sessions, ", " and 6 probes, ", "Base runs: 2, ", "Left of the family's cap: ", "Measuring, apart from it: 120 runs", "Part prompt.txt: helped", "Part tuned.md: helped",
 			"Noise floor: ", "No column for parallel attempts: parallel attempts not measured", "Admitted for the next signed release"} {
 			if !strings.Contains(text, line) {
 				t.Errorf("the report lacks %q:\n%s", line, text)
@@ -196,7 +196,7 @@ func TestSearchAnswersARequestForNotesWithTheRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries, asked := report.Tasks[0].Entries, replies.asked
-	if len(asked) != 5 || len(entries) != 3 || entries[1].Refusal == "" || entries[1].ProbeId != "" || len(entries[1].Proposals) != 2 || report.ProtocolNanoUsd != 5+2 {
+	if len(asked) != 5 || len(entries) != 3 || entries[1].Refusal == "" || entries[1].ProbeId != "" || len(entries[1].Proposals) != 2 || report.ProtocolNanoUsd != 5 || report.RunNanoUsd != 1+2 {
 		t.Fatalf("asked %d sessions, spent %d: %+v", len(asked), report.ProtocolNanoUsd, entries)
 	}
 	if first, second := asked[3], asked[4]; second.Evidence != first.Evidence || !strings.Contains(second.Correction, "No session's notes are kept") || second.RemainingNanoUsd != first.RemainingNanoUsd-1 ||

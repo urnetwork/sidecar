@@ -144,7 +144,7 @@ func (self *ConfigState) AdminMemberIds() []Id {
 // every service serving the network as core says. A refusal signs nothing.
 func checkAuthFeaturesFiling(features AuthFeature, implemented AuthFeature, core *SidecarSyncCore) error {
 	switch {
-	case features&^authFeaturesKnown != 0:
+	case features&^authFeaturesKnown() != 0:
 		return fmt.Errorf("%w: %d names no feature", ErrAuthFeatureUnknown, features)
 	case features&^implemented != 0:
 		return fmt.Errorf("%w: %s", ErrAuthFeatureUnsupported, features&^implemented)
@@ -275,7 +275,7 @@ func (self *authFeatureTurnOn) run(ctx context.Context, args *AuthFeatureTurnOnA
 		return ErrAuthFeatureTurnOnUnconfirmed
 	}
 	feature := args.Feature
-	if bits.OnesCount32(uint32(feature)) != 1 || feature&^authFeaturesKnown != 0 {
+	if bits.OnesCount32(uint32(feature)) != 1 || feature&^authFeaturesKnown() != 0 {
 		return fmt.Errorf("%w: %d is not one feature", ErrAuthFeatureUnknown, feature)
 	}
 	if self.state == nil {

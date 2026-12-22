@@ -166,8 +166,13 @@ func (self *harnessCacheHead) chances(now time.Time, gaps []time.Duration) infer
 // Other work can invalidate the head while a single approval is parked.
 // A read such as job_wait starts while the answer that asks for it still
 // comes, so its series begins with the head that answer leaves.
+// A parked call's approval holds nobody while its run goes on, so its wait
+// leaves the head to the run, whose end hands it to renewWhileParked.
 func (self *Harness) renewWhileWaiting(ctx context.Context, wait *HarnessWait) func(bool) {
 	if wait.RunId == (Id{}) || wait.AgentId == (Id{}) || wait.Row != "K-24" && wait.Row != "K-18" && wait.Row != "K-95" && wait.Cause != HarnessWaitApproval {
+		return nil
+	}
+	if wait.Cause == HarnessWaitApproval && ctx.Value(harnessParkedDeadlineKey{}) != nil {
 		return nil
 	}
 	current, _ := self.Agent(wait.AgentId)
