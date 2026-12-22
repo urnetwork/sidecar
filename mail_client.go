@@ -84,7 +84,8 @@ type MailApi interface {
 
 // What a MailClient works on. A nil field leaves what it serves refused.
 type MailBinding struct {
-	// Present only when the device may read the owner's contacts. Addresses never leave this device.
+	// Present only when the device may read the owner's contacts. Addresses never leave this device. An app hands its own
+	// over with SetContactAddresses, which Block Wizard reads beside these.
 	ContactAddresses func(context.Context) ([]string, error)
 	// The network's EvsClient.
 	Evs *EvsClient
@@ -301,6 +302,8 @@ type MailClient struct {
 
 	stateLock sync.Mutex
 	binding   *MailBinding
+	// the addresses in the person's contacts, as an app handed them over last (mail_block_client.go)
+	contactAddresses []string
 	// A review belongs to one device and binding. A new request consumes
 	// the previous offer before any report is read.
 	guidedSequence uint64
@@ -327,8 +330,10 @@ type MailClient struct {
 	enabledLoaded  bool
 	enabledLocally bool
 	enabledNetwork bool
-	receiverStatus MailClientReceiverStatus
-	senderStatus   MailClientSenderStatus
+	// whether that status was read at all since this client opened
+	enabledNetworkRead bool
+	receiverStatus     MailClientReceiverStatus
+	senderStatus       MailClientSenderStatus
 	// an app host's app is in the background, where a foreground-only host registers no listener (mail_host.go)
 	background bool
 	// the zone's row as the component last read it, its retiring aliases with their tombstone times, which Network
@@ -420,13 +425,17 @@ func (self *Sidecar) MailWith(settings *MailSettings) (*MailClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	clock := self.settings.ClockOrReal()
+	if settings != nil && settings.clock != nil {
+		clock = settings.clock
+	}
 	client, err := NewMailClient(&MailClientArgs{
 		NetworkId: *networkId,
 		SidecarId: identity.SidecarId,
 		Store:     store,
 		Secrets:   self.instance.secrets(*networkId, mailComponentName),
 		Settings:  settings,
-		Clock:     self.settings.ClockOrReal(),
+		Clock:     clock,
 		Log:       self.log,
 	})
 	if err != nil {
@@ -790,6 +799,7 @@ func (self *MailClient) setEnabledLocally(enabledTime time.Time) error {
 func (self *MailClient) setNetworkEnabled(enabled bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.enabledNetworkRead = true
 	if self.enabledNetwork != enabled {
 		self.enabledNetwork = enabled
 		self.notifyWithLock()
@@ -801,12 +811,18 @@ func (self *MailClient) setNetworkEnabled(enabled bool) {
 // next call: a creation is taken up again under its id, never filed twice (MailRepos). On Community a store with no
 // mail repos makes none while mail reads enabled (ErrMailOnReceiver).
 func (self *MailClient) Enable(ctx context.Context) (*MailEnabled, error) {
-	return self.enable(ctx, false)
+	return self.enable(ctx, false, nil)
+}
+
+// Enable, its statements filed by fileStatement, which `ur mail enable` brings after its person's yes
+// (Sidecar.ConfirmedStatements): a daemon's evs client files none by itself. Nil files by the binding's own.
+func (self *MailClient) EnableFiledBy(ctx context.Context, fileStatement EvsFileStatementFunction) (*MailEnabled, error) {
+	return self.enable(ctx, false, fileStatement)
 }
 
 // Enable, chosen where the person chose this device as the receiver (ChooseReceiverHere), which makes the mail repos
 // here on Community whatever GET /mail/status reads.
-func (self *MailClient) enable(ctx context.Context, chosen bool) (*MailEnabled, error) {
+func (self *MailClient) enable(ctx context.Context, chosen bool, fileStatement EvsFileStatementFunction) (*MailEnabled, error) {
 	binding, _, err := self.bound()
 	if err != nil {
 		return nil, err
@@ -818,6 +834,7 @@ func (self *MailClient) enable(ctx context.Context, chosen bool) (*MailEnabled, 
 	if err != nil {
 		return nil, err
 	}
+	repos = repos.FiledBy(fileStatement)
 	if _, ok := repos.MailConfigRepo(); !ok {
 		if !chosen {
 			if err := self.communityMayCreate(ctx, binding); err != nil {

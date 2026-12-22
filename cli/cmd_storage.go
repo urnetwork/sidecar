@@ -331,7 +331,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		lines = append(lines, cache)
 	}
 	if 0 < state.Queued {
-		lines = append(lines, fmt.Sprintf("queued:     %d changes waiting for %s", state.Queued, urStorageHolderText(state)))
+		lines = append(lines, fmt.Sprintf("queued:     %s for %s", urStorageWaitingText(state.Queued), urStorageHolderText(state)))
 	}
 	if state.Clearable {
 		lines = append(lines, "note:       this browser may clear this island with its site data")
@@ -352,4 +352,12 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		lines = append(lines, migrations)
 	}
 	return lines
+}
+
+// "1 change waiting" or "N changes waiting", as the app's quiet sync status says it (§11.11).
+func urStorageWaitingText(count int) string {
+	if count == 1 {
+		return "1 change waiting"
+	}
+	return fmt.Sprintf("%d changes waiting", count)
 }

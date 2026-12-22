@@ -341,10 +341,17 @@ func harnessHoldContent(ctx context.Context, repo HarnessHoldRepo, key HarnessHo
 	if err != nil {
 		return nil, nil, err
 	}
-	if result.overflow || info == nil || info.Path != key.Path || info.Version != key.Version || info.PushId != push ||
-		info.SignerSidecarId != signer || info.Queued != nil || info.Offline != nil || info.Drop != nil ||
-		info.Size != uint64(result.data.Len()) {
-		return nil, nil, fmt.Errorf("%w: the version read is not the one listed", ErrHarnessHoldUnavailable)
+	if info == nil {
+		return nil, nil, fmt.Errorf("%w: the read says nothing of its version", ErrHarnessHoldUnavailable)
+	}
+	if result.overflow || info.Path != key.Path || info.Version != key.Version || info.PushId != push ||
+		info.SignerSidecarId != signer || info.Size != uint64(result.data.Len()) {
+		return nil, nil, fmt.Errorf("%w: the version read is not the one listed: version %d for %d, its push %t, its signer %t, %d bytes for %d", ErrHarnessHoldUnavailable,
+			info.Version, key.Version, info.PushId == push, info.SignerSidecarId == signer, result.data.Len(), info.Size)
+	}
+	if info.Queued != nil || info.Offline != nil || info.Drop != nil {
+		return nil, nil, fmt.Errorf("%w: the version read is no confirmed one: queued %t, offline %t, dropped %t", ErrHarnessHoldUnavailable,
+			info.Queued != nil, info.Offline != nil, info.Drop != nil)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
