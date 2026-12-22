@@ -623,12 +623,14 @@ func TestFakeTeeProviderRefusals(t *testing.T) {
 	settings := DefaultFakeTeeServiceSettings()
 	settings.EvidenceReadMaxCount = 2
 	world := newTestTeeProviderWorld(t, settings)
+	retryAfter := ""
 	get := func(url string) (int, error) {
 		response, err := world.net.HttpClient().Get(url)
 		if err != nil {
 			return 0, err
 		}
 		defer response.Body.Close()
+		retryAfter = response.Header.Get("Retry-After")
 		return response.StatusCode, nil
 	}
 	api := "https://" + world.chutes.ApiHost()
@@ -644,11 +646,19 @@ func TestFakeTeeProviderRefusals(t *testing.T) {
 			t.Fatalf("evidence read %d: %d %v", index, status, err)
 		}
 	}
-	world.clock.Advance(settings.EvidenceReadWindow)
+	if retryAfter != "" {
+		t.Fatalf("a host that says nothing of its rate said %q", retryAfter)
+	}
+	settings.EvidenceRetryAfterSent = true
+	world.clock.Advance(settings.EvidenceReadWindow - 1500*time.Millisecond)
+	if status, err := get(evidence); err != nil || status != http.StatusTooManyRequests || retryAfter != "2" {
+		t.Fatalf("evidence a second and a half before the window ends: %d %v, again after %q", status, err, retryAfter)
+	}
+	world.clock.Advance(2 * time.Second)
 	if status, err := get(evidence); err != nil || status != http.StatusOK {
 		t.Fatalf("evidence after the window: %d %v", status, err)
 	}
-	if reads := world.chutes.EvidenceReads(); len(reads) != 4 || !errors.Is(reads[2].Err, ErrFakeTeeRate) {
+	if reads := world.chutes.EvidenceReads(); len(reads) != 5 || !errors.Is(reads[2].Err, ErrFakeTeeRate) || !errors.Is(reads[3].Err, ErrFakeTeeRate) {
 		t.Fatalf("the evidence reads: %+v", reads)
 	}
 	world.net.SetUnreachable(world.chutes.ApiHost(), true)
