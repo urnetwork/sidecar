@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 )
 
 // What the readers found on a first run. The run that writes a delivery and the host that checks it each keep one.
@@ -61,8 +63,12 @@ func (self *templateBaseline) summary() string {
 
 // Where a finding's text names its file: tsc's "file(line,column): " and the reader's own form of a SARIF result.
 var (
-	templateTscFile   = regexp.MustCompile(`^(.+)\(\d+,\d+\): error `)
-	templateSarifFile = regexp.MustCompile(`^\S+ (.+):\d+ \S* ?suppressions=\d+$`)
+	templateTscFile = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(.+)\(\d+,\d+\): error `)
+	})
+	templateSarifFile = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\S+ (.+):\d+ \S* ?suppressions=\d+$`)
+	})
 )
 
 // The file a finding is in, or "" where its reader's form names none.
@@ -74,9 +80,9 @@ func templateFindingFile(reader, finding string) string {
 		name, _, _ := strings.Cut(finding, " {")
 		return name
 	case "tsc", "sarif":
-		form := templateTscFile
+		form := templateTscFile()
 		if reader == "sarif" {
-			form = templateSarifFile
+			form = templateSarifFile()
 		}
 		if match := form.FindStringSubmatch(finding); match != nil {
 			return match[1]
@@ -129,6 +135,9 @@ func (preview *ProgramTemplatePreview) body(baseline *templateBaseline) string {
 	}
 	if preview.Actions {
 		text += fmt.Sprintf("\n`%[1]s` checks every pull request and holds none until you require it. To do that, add `%[1]s` to the required status checks in your own branch protection. This program never changes it.\n", preview.requiredCheck())
+		if slices.ContainsFunc(preview.Checks, ProgramTemplateCheck.canHold) {
+			text += fmt.Sprintf("\nWhat it finds is a note on the pull request, and no failure, until you add the line `%s` to `%s`.\n", templateHoldLine, preview.settingsPath())
+		}
 	}
 	return text
 }

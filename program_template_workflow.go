@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 )
@@ -76,16 +77,22 @@ func (self templateGateNeed) result() string {
 // repository's own meets, in lower case, as GitHub compares without case. A
 // pull request's ref is refs/pull/N/merge, its name N/merge and its type branch.
 var (
-	templateEventCondition = regexp.MustCompile(`^github\.event_name\s*(==|!=)\s*'([a-z_]+)'$`)
-	templateRefCondition   = regexp.MustCompile(`^(?:` + strings.Join([]string{
-		`github\.ref\s*==\s*'refs/(?:heads|tags)/[^']*'`,
-		`github\.ref\s*==\s*format\(\s*'refs/(?:heads|tags)/[^']*'[^()]*\)`,
-		`(?:startswith|contains)\(\s*github\.ref\s*,\s*'refs/(?:heads|tags)[^']*'\s*\)`,
-		`github\.ref_name\s*==\s*(?:'[^']*'|github\.event\.repository\.default_branch)`,
-		`github\.ref_type\s*==\s*'tag'`,
-	}, `|`) + `)$`)
+	templateEventCondition = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^github\.event_name\s*(==|!=)\s*'([a-z_]+)'$`)
+	})
+	templateRefCondition = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(?:` + strings.Join([]string{
+			`github\.ref\s*==\s*'refs/(?:heads|tags)/[^']*'`,
+			`github\.ref\s*==\s*format\(\s*'refs/(?:heads|tags)/[^']*'[^()]*\)`,
+			`(?:startswith|contains)\(\s*github\.ref\s*,\s*'refs/(?:heads|tags)[^']*'\s*\)`,
+			`github\.ref_name\s*==\s*(?:'[^']*'|github\.event\.repository\.default_branch)`,
+			`github\.ref_type\s*==\s*'tag'`,
+		}, `|`) + `)$`)
+	})
 	// a job that asks for one of these can run after a job it needs was skipped
-	templateStatusCondition = regexp.MustCompile(`(?i)\b(?:always|failure|cancelled)\s*\(`)
+	templateStatusCondition = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`(?i)\b(?:always|failure|cancelled)\s*\(`)
+	})
 )
 
 // What a job's if says of the events, others being those of the workflow's
@@ -124,10 +131,10 @@ func templateNeverMet(condition, event string) bool {
 			}) {
 				return templateNeverMet(term[1:len(term)-1], event)
 			}
-			if named := templateEventCondition.FindStringSubmatch(term); named != nil {
+			if named := templateEventCondition().FindStringSubmatch(term); named != nil {
 				return (named[1] == "==") != (named[2] == event)
 			}
-			return term == "false" || event == "pull_request" && templateRefCondition.MatchString(term)
+			return term == "false" || event == "pull_request" && templateRefCondition().MatchString(term)
 		}) {
 			return false
 		}
@@ -211,7 +218,7 @@ func templateGateWorkflow(files map[string]string) (string, []templateGateNeed, 
 				return "", nil, false
 			}
 			skips[job] = templateGateSkipOf(definition.If, others)
-			if needs := templateWorkflowNames(&definition.Needs); slices.Contains(needs, templateGateName) || !templateStatusCondition.MatchString(definition.If) {
+			if needs := templateWorkflowNames(&definition.Needs); slices.Contains(needs, templateGateName) || !templateStatusCondition().MatchString(definition.If) {
 				after[job] = needs
 			}
 			jobs = append(jobs, templateGateNeed{job: job})
@@ -302,6 +309,21 @@ jobs:
 	return text
 }
 
+// The line that makes a template's notes hold a pull request, in the settings
+// it installed. An update keeps the file as the person has it (§41.13).
+const templateHoldLine = "UR_HOLD=1"
+
+// Where a template's settings are in the repository.
+func (preview *ProgramTemplatePreview) settingsPath() string {
+	return ".ur/" + preview.Template + "/env"
+}
+
+// Whether the person can make a check hold whose findings are notes. PIT's
+// stay notes: it mutates what Kotlin's compiler wrote (§41.16).
+func (self ProgramTemplateCheck) canHold() bool {
+	return !self.Holds && self.Tool != "PIT"
+}
+
 // One job of every check, with telemetry off and nothing fetched but what the
 // repository locked.
 func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
@@ -337,8 +359,13 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
 		pull, full := templateCiCommands(check)
 		if !check.Holds {
 			// what it finds is a note until the person makes it hold; a tool that is missing or was killed still fails
-			note := fmt.Sprintf(` || { code=$?; if [ "$code" -ge 126 ]; then exit "$code"; fi; echo "::notice title=%s::It found something. It holds nothing until you set it to."; }`, check.Tool)
-			pull, full = pull+note, full+note
+			held := ""
+			if check.canHold() {
+				held = ` || grep -qsx '` + templateHoldLine + `' ` + preview.settingsPath()
+			}
+			note := ` || { code=$?; if [ "$code" -ge 126 ]%s; then exit "$code"; fi; echo "::notice title=` + check.Tool + `::It found something. It holds nothing until you set it to."; }`
+			// a push has no change to hold: what the whole repository has stays a note
+			pull, full = pull+fmt.Sprintf(note, held), full+fmt.Sprintf(note, "")
 		}
 		if pull == full {
 			result.WriteString("          " + full + "\n")

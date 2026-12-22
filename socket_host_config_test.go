@@ -34,8 +34,8 @@ func TestHostedSocketsFollowVerifiedKeyRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer remove()
-	if running.SocketKeyRing() != nil {
-		t.Fatal("a network without socket/key supplied a ring")
+	if running.SocketKeyRing() == nil {
+		t.Fatal("a new network's first config supplied no ring")
 	}
 	initial := sidecar.NewSocketKeyFile()
 	rotated, err := sidecar.RotateSocketKeyFile(initial, world.net.Clock().Now().UnixMilli())

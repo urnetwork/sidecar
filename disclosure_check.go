@@ -187,7 +187,12 @@ func NewComputeDisclosureCheck(args *ComputeDisclosureCheckArgs) (*ComputeDisclo
 
 // Whose acknowledgments cover this sidecar, and the versions they hold. An error reads nothing.
 func (self *ComputeDisclosureCheck) covering(ctx context.Context) (ComputeDisclosureScope, map[string]uint32, error) {
-	read, err := self.acks.Read(ctx)
+	return self.coveringBy(ctx, self.acks.Read)
+}
+
+// covering with the person's acknowledgments read by readAcks.
+func (self *ComputeDisclosureCheck) coveringBy(ctx context.Context, readAcks func(context.Context) (*ComputeDisclosureAckRead, error)) (ComputeDisclosureScope, map[string]uint32, error) {
+	read, err := readAcks(ctx)
 	if err != nil {
 		return "", nil, err
 	}
@@ -427,6 +432,17 @@ type computeDisclosureInferAcks struct {
 
 // See InferAcknowledgments: the person's on a member's device, the network's on a tagged or cloud sidecar.
 func (self *computeDisclosureInferAcks) Covering(ctx context.Context) (*InferAcknowledgmentSet, error) {
+	return self.coveringBy(ctx, (*ComputeDisclosureAcks).Read)
+}
+
+// See inferAcknowledgmentsKept.
+func (self *computeDisclosureInferAcks) CoveringKept(ctx context.Context) (*InferAcknowledgmentSet, error) {
+	return self.coveringBy(ctx, (*ComputeDisclosureAcks).ReadKept)
+}
+
+// The acknowledgments with the person's read by read. An enclave's are its sponsor's, which its service reads.
+func (self *computeDisclosureInferAcks) coveringBy(ctx context.Context,
+	read func(*ComputeDisclosureAcks, context.Context) (*ComputeDisclosureAckRead, error)) (*InferAcknowledgmentSet, error) {
 	if source := self.sidecar.enclaveInferenceSponsor(); source != nil {
 		config, err := source.sponsorConfig(ctx)
 		if err != nil {
@@ -439,7 +455,7 @@ func (self *computeDisclosureInferAcks) Covering(ctx context.Context) (*InferAck
 	if err != nil {
 		return nil, err
 	}
-	scope, versions, err := check.covering(ctx)
+	scope, versions, err := check.coveringBy(ctx, func(ctx context.Context) (*ComputeDisclosureAckRead, error) { return read(check.acks, ctx) })
 	if err != nil {
 		return nil, err
 	}

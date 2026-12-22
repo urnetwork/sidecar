@@ -2,8 +2,8 @@
 
 // The first CLI device runs §7.9's bootstrap from its config follower. A sealed draft retains the
 // repo, Genesis time and exact first push until EVS activates the config repo and accepts that push,
-// with the first head's files a retry cannot draw again: the network's first bridge block and a Team's
-// starter, whose atom and rule ids are random. It keeps each statement the bootstrap signed too, the
+// with the first head's files a retry cannot draw again: the network's first bridge block, its first
+// socket-name key and a Team's starter, whose atom and rule ids are random. It keeps each statement the bootstrap signed too, the
 // Genesis and base 1 among them: the identity key's double signature is hedged (§6.9; owner decision
 // 821), so a retry that signed the same body again would post another Genesis and another base 1.
 //
@@ -42,9 +42,11 @@ type sidecarFirstConfigDraft struct {
 	// The first head's bridge/block as BootstrapNetwork drew it, kept with the push that seals it; none beside a push
 	// kept before the bootstrap drew one, whose head holds no block.
 	BridgeBlock []byte `json:",omitempty"`
-	Chain       [sha256.Size]byte
-	SignedPush  []byte
-	Payload     []byte
+	// The first head's socket/key, K_sock, as BootstrapNetwork drew it, kept as BridgeBlock is.
+	SocketKey  []byte `json:",omitempty"`
+	Chain      [sha256.Size]byte
+	SignedPush []byte
+	Payload    []byte
 	// The last Signed the bootstrap made of each kind, by its purpose and type, kept before the bootstrap uses it, so a
 	// retry that signs the same body again takes back the same bytes (sign). One of each kind: a retry draws another
 	// bridge block, which replaces the last, so retries do not grow the draft.
@@ -79,10 +81,14 @@ func (self *sidecarFirstConfigDraft) sign(running *Sidecar, secrets SidecarSecre
 	return signed, self.keep(secrets)
 }
 
-// The head the kept push sealed, from the head a retry drew: its bridge block, or none, and a Team's starter files.
+// The head the kept push sealed, from the head a retry drew: its bridge block and its socket-name key, or none, and a
+// Team's starter files.
 func (self *sidecarFirstConfigDraft) restoreHead(head *ConfigHead) (*ConfigHead, error) {
 	head, err := head.WithFile(ConfigHeadBridgeBlockPath, self.BridgeBlock)
 	if err != nil {
+		return nil, err
+	}
+	if head, err = head.WithFile(ConfigHeadSocketKeyPath, self.SocketKey); err != nil {
 		return nil, err
 	}
 	if !self.Team {
@@ -215,6 +221,9 @@ func (self *SidecarConfigFollower) trustFirstOwnerGenesis(ctx context.Context, s
 					return nil, err
 				}
 				draft.BridgeBlock = block
+				if draft.SocketKey, err = head.ReadFile(ConfigHeadSocketKeyPath); err != nil {
+					return nil, err
+				}
 				if !draft.Team {
 					return head, nil
 				}

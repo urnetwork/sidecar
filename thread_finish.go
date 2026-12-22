@@ -32,11 +32,19 @@ type ThreadFinishEvidence struct {
 
 // Runners get no archive keys, journal or choice of approval scope.
 type threadWorkHost struct {
+	// the person's connections to hosts, for a scan; nil for none
+	reader  ThreadRepositoryReader
 	runner  ThreadFinishRunner
 	member  func() ThreadFinishRunner
 	policy  threadFinishPolicies
 	drops   *threadDrops
 	approve func(ctx context.Context, action *SidecarAction) error
+	// where a request for the person's approval stands, by the clock of those approvals; nil refuses to wait for one
+	approvals HarnessApprovals
+	clock     Clock
+	carries   threadCarries
+	// cancels a request the person withdrew here, by their own signed cancel; nil where this device takes no approval
+	cancel func(ctx context.Context, approvalId Id) error
 }
 
 // The exact versions that produced this preview. A device never accepts this map over a wire.
@@ -46,6 +54,18 @@ type threadWorkDecision struct {
 	runners  map[string]ThreadFinishRunner
 	standing map[string]bool
 	drop     *threadDropDecision
+}
+
+// What a sheet says where no session can take the work up: what to open, and on which device (§36.12).
+func (self *threadWorkHost) noSession(v *ThreadVersion) string {
+	device := ""
+	if holder := threadHolder(v); holder != (Id{}) && self.drops != nil && self.drops.name != nil {
+		device = HarnessSanitizeLine(self.drops.name(holder))
+	}
+	if device == "" {
+		device = "the device holding " + v.Thread.Where.Repository
+	}
+	return fmt.Sprintf("Open Claude Code or another harness with sidecar on %s to finish this", device)
 }
 
 // Neither a question nor an editor draft, job or parked call can become a work command.
@@ -66,7 +86,11 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 	host := &self.threads.work
 	d.work = &threadWorkDecision{batch: choice.All, versions: map[string]*ThreadVersion{}, runners: map[string]ThreadFinishRunner{}, standing: map[string]bool{}}
 	if choice.Verb != ThreadFinish {
-		if err := host.previewDrop(ctx, d, choice); err != nil {
+		err := host.previewDrop(ctx, d, choice)
+		if choice.Verb == ThreadDrop && errors.Is(err, ErrThreadReviewChanged) && host.refreshDrop(ctx, d) {
+			err = host.previewDrop(ctx, d, choice)
+		}
+		if err != nil {
 			return err
 		}
 		if choice.Verb == ThreadDrop && d.work.drop != nil && d.version.Thread.Where.PullRequest != "" {
@@ -117,12 +141,12 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 			runner = host.member()
 		}
 		if runner == nil {
-			d.preview.Blocked = ErrThreadNoSession.Error()
+			d.preview.Blocked = host.noSession(v)
 			return nil
 		}
 		step, err := runner.Inspect(ctx, v.clone(), practice)
 		if errors.Is(err, ErrThreadNoSession) {
-			d.preview.Blocked = fmt.Sprintf("Open Claude Code or another harness with sidecar on the device holding %s to finish this", t.Where.Repository)
+			d.preview.Blocked = host.noSession(v)
 			return nil
 		}
 		if err != nil {
@@ -195,8 +219,8 @@ func (self *threadDecision) personalFinishPlan() *ThreadFinishPlan {
 	return approval
 }
 
-// One person-originated approval for all steps without standing authority.
-func (self *threadDecision) applyWork(ctx context.Context, h *Harness, choice *ThreadChoice) error {
+// One person-originated approval for all steps without standing authority. tell hears that it waits for one.
+func (self *threadDecision) applyWork(ctx context.Context, h *Harness, choice *ThreadChoice, tell func(error)) error {
 	host := &h.threads.work
 	if choice.Verb != ThreadFinish {
 		if err := host.applyDrop(ctx, self, choice); err != nil {
@@ -224,7 +248,7 @@ func (self *threadDecision) applyWork(ctx context.Context, h *Harness, choice *T
 	}
 	action.Summary = stored.Action.DeviceAction.Title
 	action.Effect = &threadFinishEffect{canonical: bytes.Clone(stored.Bytes), decision: self, host: host}
-	if err := host.approve(ctx, action); err != nil {
+	if err := host.authorize(ctx, action, tell); err != nil {
 		return err
 	}
 	if action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone {

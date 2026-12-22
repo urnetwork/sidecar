@@ -16,6 +16,9 @@
 //	          counted, not listed, and the result's cursor lists them next
 //	include   the text itself only with untrusted: include, and only once the caller's TaintFirst has tainted its run,
 //	          write-ahead; a TaintFirst that is nil or fails returns nothing (D-MCP-23, §16.11's rule)
+//	held      in an enclave that reaches out a taint stops nothing, so there include returns no version held for the
+//	          sponsor's release (§7.8, Q-HARN-10): the summary and the status shown are each the newest one not held,
+//	          marked held, and an agent whose card is held stays a stub (holdFromModel)
 //	person    a person's view (AgentsReadArgs.ForModel false) shows it all, since it feeds no model
 //
 // AgentsClient.ReadAgents is what agent_list, agent_find, ur agents ls and the sdk's Agents().List read (SKILL-M11-07,
@@ -29,6 +32,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"slices"
 	"strings"
 	"time"
 )
@@ -166,6 +171,9 @@ type AgentRead struct {
 	Summary *AgentSummaryRead
 	// Whether every text the agent shows is a trusted writer's: its card's, its status's and its summary's.
 	Trusted bool
+	// For a model, its card is held for the sponsor's release, or the hold could not be read: a stub whatever the caller
+	// includes.
+	Held bool
 	// For a model, an untrusted writer's agent's identifier fields; its card's, status's and summary's text are then
 	// left out.
 	Stub *AgentStub
@@ -223,8 +231,12 @@ func (self *AgentsClient) ReadAgents(ctx context.Context, args *AgentsReadArgs) 
 		if read.Summary, err = agentsReadSummary(ctx, place.agentsRepo, place.authority, place.memberId, card.Card, self.settings, alarm); err != nil {
 			return nil, err
 		}
-		read.Trusted = agentsTextTrusted(place.authority, place.memberId, card.WriterSidecarId, card.Provenance) &&
-			(read.Status.Status == nil || read.Status.Trusted) && (read.Summary.Summary == nil || read.Summary.Trusted)
+		read.Trusted = agentsReadTrusted(place, read)
+		if args.ForModel {
+			if err := self.holdFromModel(ctx, place, read); err != nil {
+				return nil, err
+			}
+		}
 		reads = append(reads, read)
 	}
 	if !args.ForModel {
@@ -234,7 +246,7 @@ func (self *AgentsClient) ReadAgents(ctx context.Context, args *AgentsReadArgs) 
 	if args.Include {
 		untrusted := false
 		for _, read := range reads {
-			untrusted = untrusted || !read.Trusted
+			untrusted = untrusted || !read.Trusted && !read.Held
 		}
 		if untrusted {
 			// the taint goes first, write-ahead: a failure returns nothing
@@ -243,12 +255,10 @@ func (self *AgentsClient) ReadAgents(ctx context.Context, args *AgentsReadArgs) 
 			}
 			result.Untrusted = true
 		}
-		result.Agents = reads
-		return result, nil
 	}
 	stubBytes := 0
 	for i, read := range reads {
-		if read.Trusted {
+		if read.Trusted || args.Include && !read.Held {
 			result.Agents = append(result.Agents, read)
 			continue
 		}
@@ -266,7 +276,68 @@ func (self *AgentsClient) ReadAgents(ctx context.Context, args *AgentsReadArgs) 
 			break
 		}
 		stubBytes += len(stub.Text())
-		result.Agents = append(result.Agents, &AgentRead{Card: &AgentCardView{AgentCardRead: &AgentCardRead{Name: read.Card.Name}}, Stub: stub})
+		result.Agents = append(result.Agents, &AgentRead{Card: &AgentCardView{AgentCardRead: &AgentCardRead{Name: read.Card.Name}}, Held: read.Held, Stub: stub})
 	}
 	return result, nil
+}
+
+// Whether every text of read is one a model takes as it stands.
+func agentsReadTrusted(place *agentsPlace, read *AgentRead) bool {
+	return agentsTextTrusted(place.authority, place.memberId, read.Card.WriterSidecarId, read.Card.Provenance) &&
+		(read.Status.Status == nil || read.Status.Trusted) && (read.Summary.Summary == nil || read.Summary.Trusted)
+}
+
+// Takes from read what this device holds back from its models: see the file header's held row. Only an untrusted text can
+// be held, since a hold is for a tainted run's version or one whose provenance does not read. A hold that cannot be read
+// holds.
+func (self *AgentsClient) holdFromModel(ctx context.Context, place *agentsPlace, read *AgentRead) error {
+	if read.Trusted || self.args.ModelRepo == nil {
+		return nil
+	}
+	repo := self.args.ModelRepo(place.agentsRepoId)
+	if repo == nil {
+		return nil
+	}
+	card := read.Card.Card
+	bounded := &agentsBoundedRepo{AgentsRepoAccess: repo, maxByteCount: int64(max(self.settings.SummaryByteCount, agentStatusReadByteCount(self.settings)))}
+	if status := read.Status; status.Status != nil && !status.Trusted {
+		visible, err := agentsReadStatus(ctx, bounded, place.authority, place.memberId, card, self.settings, self.clock.Now(), nil)
+		if err != nil {
+			visible = &AgentStatusRead{}
+		}
+		visible.Held = visible.Version != status.Version
+		read.Status = visible
+	}
+	if summary := read.Summary; summary.Summary != nil && !summary.Trusted {
+		visible, err := agentsReadSummary(ctx, bounded, place.authority, place.memberId, card, self.settings, nil)
+		if err != nil {
+			visible = &AgentSummaryRead{}
+		}
+		visible.Held = visible.Version != summary.Version
+		read.Summary = visible
+	}
+	if !agentsTextTrusted(place.authority, place.memberId, read.Card.WriterSidecarId, read.Card.Provenance) {
+		read.Held = agentsVersionHeld(ctx, repo, AgentCardPath(card.Name), read.Card.Version)
+	}
+	read.Trusted = agentsReadTrusted(place, read)
+	return ctx.Err()
+}
+
+// Whether repo, a model's, shows no version of path.
+func agentsVersionHeld(ctx context.Context, repo AgentsRepoAccess, path string, version uint64) bool {
+	history, err := repo.History(ctx, &EvsReadArgs{Path: path, Version: version})
+	return err != nil || !slices.ContainsFunc(history.Versions, func(entry *EvsHistoryVersion) bool { return entry.Version == version })
+}
+
+// A model's repo with the bound its reads must name.
+type agentsBoundedRepo struct {
+	AgentsRepoAccess
+	maxByteCount int64
+}
+
+// See EvsRepo.ReadHead.
+func (self *agentsBoundedRepo) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	bounded := *args
+	bounded.MaxByteCount = self.maxByteCount
+	return self.AgentsRepoAccess.ReadHead(ctx, &bounded, out)
 }

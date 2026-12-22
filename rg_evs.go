@@ -46,6 +46,8 @@ type RgAccess struct {
 	Mark     func(context.Context, HarnessMark) error
 	Secret   func([]byte) bool
 	Now      time.Time
+	// The caller is an app on a phone, as its host says: a phone's read budget on whatever system the app was built for.
+	Mobile bool
 }
 
 // Device read budgets. A zero budget refuses a content search.
@@ -92,15 +94,17 @@ type rgEvsName struct {
 
 // One ref at one head. A changed head aborts the search before delivery.
 type rgEvsRef struct {
-	frame      *rgEvsFrame
-	repo       *RgRepo
-	access     *RgAccess
-	ref        []byte
-	refId      Id
-	head       uint64
-	listed     map[string][]rgWalkEntry
-	names      map[string]rgEvsName
-	coverage   string
+	frame    *rgEvsFrame
+	repo     *RgRepo
+	access   *RgAccess
+	ref      []byte
+	refId    Id
+	head     uint64
+	listed   map[string][]rgWalkEntry
+	names    map[string]rgEvsName
+	coverage string
+	// The listing is the device's last pin, since its store is away: coverage says from when.
+	offline    bool
 	filesOnly  bool
 	negative   bool
 	include    bool
@@ -250,6 +254,9 @@ func (self *rgEvsRef) open(ctx context.Context, args *rgArgs, query *SearchQuery
 	if !query.Empty() && self.coverage == "" {
 		if repo, ok := self.repo.Reader.(*EvsRepo); ok {
 			self.candidates = repo.rgIndexAt(ctx, self.ref, self.refId, self.head, query, self.repo.Remote.RefMode == "git")
+			if self.candidates != nil {
+				self.candidates.ahead = self.filesAfter
+			}
 		}
 	}
 	return ctx.Err()
@@ -286,8 +293,9 @@ func (self *rgEvsRef) list(ctx context.Context, dir string) error {
 		}
 		self.refId, self.head = listing.RefId, listing.HeadVersion
 		if listing.Offline != nil {
-			age := max(0, self.access.Now.Sub(listing.Offline.CachedAt)).Round(time.Second)
-			self.coverage = fmt.Sprintf("offline, last pin %d (%s old)", listing.HeadVersion, age)
+			at := listing.Offline.CachedAt.In(self.access.Now.Location())
+			self.coverage = fmt.Sprintf("as of %s, %s", at.Format("15:04"), rgAgoText(self.access.Now.Sub(at)))
+			self.offline = true
 		}
 	}
 	if listing.RefId != self.refId || listing.HeadVersion != self.head {
@@ -466,6 +474,24 @@ func (self *rgEvsDirectory) close() {
 }
 
 // The budget applies to the entire invocation, including mixed roots.
-func rgEvsReadBudget(args *rgArgs) (int64, error) {
-	return DefaultRgReadSettings().budget(runtime.GOOS, args.MaxReadByteCount)
+func (self *RgAccess) readBudget(args *rgArgs) (int64, error) {
+	platform := runtime.GOOS
+	if self.Mobile {
+		platform = "ios"
+	}
+	return DefaultRgReadSettings().budget(platform, args.MaxReadByteCount)
+}
+
+// The files listed after name in its directory, in the order the walk visits them, at most count: what the index's
+// check of name reads ahead. Only listed names this caller may read are here (add).
+func (self *rgEvsRef) filesAfter(name string, count int) []string {
+	parent, base := path.Dir(name), path.Base(name)
+	files := []string{}
+	for _, entry := range self.listed[parent] {
+		if entry.mode.IsRegular() && base < entry.name {
+			files = append(files, path.Join(parent, entry.name))
+		}
+	}
+	slices.Sort(files)
+	return files[:min(count, len(files))]
 }
