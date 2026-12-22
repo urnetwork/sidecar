@@ -103,6 +103,21 @@ func TestBudgetRaiseLiftsTheDevicesOwnCap(t *testing.T) {
 	if got := testBudgetCaps(t, sidecar, otherId, now); got["agent day"] != testBudgetUsd(5) {
 		t.Fatalf("the raise lifted another agent: %v", got)
 	}
+	// a run's own offer to raise starts from what the device holds the agent to, where it was opened with no budget
+	host := &computeHarnessHost{sidecar: sidecar}
+	for _, c := range []struct {
+		raise *HarnessBudgetRaise
+		want  uint64
+	}{
+		{raise: &HarnessBudgetRaise{AgentId: NewId(), Period: "day", billingAgentId: &agentId}, want: testBudgetUsd(10)},
+		{raise: &HarnessBudgetRaise{AgentId: otherId, Period: "day"}, want: testBudgetUsd(5)},
+		{raise: &HarnessBudgetRaise{AgentId: otherId, Period: "day", Budget: &HarnessBudget{DayNanoUsd: testBudgetUsd(2)}}, want: testBudgetUsd(2)},
+		{raise: &HarnessBudgetRaise{AgentId: otherId, Period: "run"}},
+	} {
+		if got, err := host.BudgetCap(t.Context(), c.raise); err != nil || got != c.want {
+			t.Fatalf("the cap to raise for the %s is %d, want %d: %v", c.raise.Period, got, c.want, err)
+		}
+	}
 	tomorrow := time.Date(now.UTC().Year(), now.UTC().Month(), now.UTC().Day()+1, 0, 0, 0, 0, time.UTC)
 	if got := testBudgetCaps(t, sidecar, agentId, tomorrow); got["agent day"] != testBudgetUsd(5) {
 		t.Fatalf("the day's raise outlived its day: %v", got)
