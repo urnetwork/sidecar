@@ -259,7 +259,11 @@ func (self *harnessDeliveryReviewer) check(ctx context.Context, input harnessRev
 		}
 		err = self.dispatch(send, request, self.model, response.receive)
 		if response.usage != nil {
-			charge.record(response.usage.ChargeNanoUsd)
+			cost := response.usage.ChargeNanoUsd
+			if response.usage.ChargeUnknown() {
+				cost = self.budget.worst
+			}
+			charge.record(cost)
 			self.agent.countUsage(response.usage, false)
 		} else if response.started || err == nil && !harnessRunBudgetUnsent(response.failure) {
 			charge.record(self.budget.worst)

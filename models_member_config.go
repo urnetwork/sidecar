@@ -351,6 +351,20 @@ func (self *MemberHarnessConfig) place() (*memberHarnessConfigPlace, *MemberHarn
 	return &memberHarnessConfigPlace{authority: authority, sidecarId: sidecarId, memberId: memberId, vaultId: vaultId, vault: vault}, nil, nil
 }
 
+// Whether the network's verified config is a newer one than the place was taken at. False with no config to judge by.
+func (self *MemberHarnessConfig) movedOn(place *memberHarnessConfigPlace) bool {
+	before, ok := place.authority.(*memberHarnessConfigStateAuthority)
+	if !ok {
+		return false
+	}
+	authority, err := self.args.Authority()
+	if err != nil {
+		return false
+	}
+	now, ok := authority.(*memberHarnessConfigStateAuthority)
+	return ok && now.state != before.state
+}
+
 // The file as this sidecar reads it now: see the file header. An error reads nothing: no state, no evs client, or a
 // read of the vault that failed.
 func (self *MemberHarnessConfig) Read(ctx context.Context) (*MemberHarnessConfigRead, error) {

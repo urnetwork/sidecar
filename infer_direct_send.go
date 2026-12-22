@@ -241,7 +241,15 @@ func (self *InferDirectPath) open(ctx context.Context, call *InferCall, host str
 	if ctx.Err() != nil {
 		return nil, inferErrorOf(ctx.Err())
 	}
-	return nil, newInferError(InferErrorCapacity, "the provider's host did not answer: %s", err)
+	return nil, newInferError(InferErrorCapacity, "%s", inferDirectLeftBy(call, "the provider's host did not answer: "+err.Error()))
+}
+
+// message with the choice that call left by, where the person made one: what failed may be the exit, not the provider.
+func inferDirectLeftBy(call *InferCall, message string) string {
+	if call.Egress == "" {
+		return message
+	}
+	return message + ": " + modelEgressLeftBy(call.Egress)
 }
 
 // Steps 4 and 5: the request written once on conn inside windowLeft, then the stream read until callEnd on the path's
@@ -318,7 +326,7 @@ func (self *InferDirectPath) send(ctx context.Context, call *InferCall, plan *in
 		case ctx.Err() != nil:
 			return nil, false, inferErrorOf(ctx.Err())
 		}
-		return nil, false, newInferError(InferErrorCapacity, "the provider did not answer the request")
+		return nil, false, newInferError(InferErrorCapacity, "%s", inferDirectLeftBy(call, "the provider did not answer the request"))
 	}
 	defer response.Body.Close()
 	if response.StatusCode == http.StatusUnauthorized {

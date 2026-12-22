@@ -240,6 +240,9 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 				Id: target.Name, Name: enclave.Name, Kind: "enclave", State: enclave.State, Reach: RemoteHarnessReachUnknown,
 			}})
 		}
+		if len(enclaves) != 0 {
+			nameImportHarnesses(list, targets, self.importEnclaveNames(ctx))
+		}
 	}
 	if _, joining := ctx.Value(sshJoinTarget{}).(Id); joining {
 		selected, err = sshJoinHarnessName(selected, targets)

@@ -852,6 +852,8 @@ func (self *inferTeePath) finish(call *InferCall, plan *inferTeePlan, relayed *i
 		shown.ChargeNanoUsd = charge.Usage.ChargeNanoUsd
 		shown.ProviderChargeNanoUsd = charge.Usage.ProviderChargeNanoUsd
 		shown.CoveredNanoUsd = charge.Usage.CoveredNanoUsd
+	} else {
+		shown.chargeUnknown = true
 	}
 	emit(&InferEvent{Kind: InferEventUsage, Usage: &shown})
 	if charge == nil {

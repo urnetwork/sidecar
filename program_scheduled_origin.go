@@ -32,16 +32,18 @@ type programScheduledRun struct {
 	schedule          Id
 	root              Id
 	models            map[string]string
-	disclosures       map[string]ProgramStandingAgent
-	reviewers         map[string]ProgramStandingReviewer
-	reviewGoal        string
-	reviewTasks       map[string]string
-	reviewWorkers     []string
-	manifest          ProgramSha256
-	version           Id
-	tools             []string
-	runNanoUsd        uint64
-	monthNanoUsd      uint64
+	// The model each agent may move to when its checks keep failing, by agent (§31.9).
+	fallbacks     map[string]ProgramStandingFallback
+	disclosures   map[string]ProgramStandingAgent
+	reviewers     map[string]ProgramStandingReviewer
+	reviewGoal    string
+	reviewTasks   map[string]string
+	reviewWorkers []string
+	manifest      ProgramSha256
+	version       Id
+	tools         []string
+	runNanoUsd    uint64
+	monthNanoUsd  uint64
 }
 
 // Copy the checked terms before invoking the host. An approval by itself
@@ -53,6 +55,7 @@ func (self *ProgramScheduledStart) origin() *programScheduledRun {
 		models: map[string]string{}, disclosures: map[string]ProgramStandingAgent{}, manifest: approval.Schedule.ManifestSha256,
 		tools: slices.Clone(approval.Tools), fetchHosts: slices.Clone(approval.Scope.FetchHosts), runNanoUsd: approval.RunBudget.Amount, monthNanoUsd: approval.MonthBudget.Amount}
 	run.reviewers = map[string]ProgramStandingReviewer{}
+	run.fallbacks = map[string]ProgramStandingFallback{}
 	run.reviewTasks = map[string]string{}
 	run.threads.grants = slices.Clone(approval.Scope.FinishThreads)
 	if self.Version != nil {
@@ -67,6 +70,9 @@ func (self *ProgramScheduledStart) origin() *programScheduledRun {
 	for _, agent := range approval.Agents {
 		run.models[agent.Name] = agent.Model
 		run.reviewers[agent.Name] = agent.Reviewer
+		if agent.Fallback.Model != "" {
+			run.fallbacks[agent.Name] = agent.Fallback
+		}
 		run.reviewWorkers = append(run.reviewWorkers, agent.Model)
 		if agent.Label == string(ComputeLabelNone) {
 			run.disclosures[agent.Name] = *agent
@@ -82,6 +88,11 @@ func (self *programScheduledRun) bind(ctx context.Context) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, approvalScheduleContextKey{}, self)
+}
+
+// Whether the approval names model for the agent: its own, or the fallback it moves to.
+func (self *programScheduledRun) covers(name string, model string) bool {
+	return model != "" && (self.models[name] == model || self.fallbacks[name].Model == model)
 }
 
 // The selected model is bound inside the checked launch path. It is
@@ -104,10 +115,14 @@ func (self *programScheduledRun) modelDisclosure(model string) (ProgramStandingA
 	var result ProgramStandingAgent
 	found := false
 	for name, selected := range self.models {
-		if selected != model {
-			continue
-		}
 		approved, ok := self.disclosures[name]
+		if fallback := self.fallbacks[name]; selected != model {
+			if fallback.Model != model {
+				continue
+			}
+			approved, ok = ProgramStandingAgent{Name: name, Model: model, Label: fallback.Label,
+				DisclosureId: fallback.DisclosureId, DisclosureVersion: fallback.DisclosureVersion}, true
+		}
 		if !ok || approved.Name != name || approved.Model != model || approved.Label != string(ComputeLabelNone) ||
 			found && (result.DisclosureId != approved.DisclosureId || result.DisclosureVersion != approved.DisclosureVersion) {
 			return ProgramStandingAgent{}, false

@@ -2,7 +2,7 @@
 
 // A sender that retries for days (INTEGRATION.md 10.8 item 5): the queue of an ordinary internet MTA on
 // the test's clock. It finds a domain's MX in DNS, reads and caches its MTA-STS policy (RFC 8461) by
-// id and max_age, checks DANE where asked, delivers over STARTTLS, tries again on a schedule after any
+// id and max_age, with a reader of its own and not the product's, checks DANE where asked, delivers over STARTTLS, tries again on a schedule after any
 // temporary failure, and gives a message back once it is too old or refused for good.
 //
 // RunDue attempts what is due at the clock's time and returns, so a test moves the clock and sees each
@@ -27,6 +27,7 @@ import (
 	"net/http"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,8 @@ var (
 	ErrRetryingMtaBounced = errors.New("sidecartest: the sender gave the message back")
 	// A policy or TLSA record forbids delivering to this MX.
 	ErrRetryingMtaTls = errors.New("sidecartest: the sender may not deliver to this MX")
+	// A policy file that breaks RFC 8461 section 3.2: the domain then has none.
+	ErrRetryingMtaPolicy = errors.New("sidecartest: not an MTA-STS policy")
 	// A call the MTA was given nothing to answer with.
 	ErrRetryingMtaUnscripted = errors.New("sidecartest: the retrying MTA has no way there")
 )
@@ -72,6 +75,8 @@ type RetryingMtaSettings struct {
 	PolicyTimeout  time.Duration
 	// the most of a policy read (RFC 8461 section 3.3 suggests 64 KB)
 	PolicyByteCount int64
+	// the longest a policy is kept, whatever its max_age
+	PolicyMaxAge time.Duration
 }
 
 // Retries after 15 minutes, then up to every 4 hours, for 5 days, as RFC 5321 section 4.5.4.1 advises.
@@ -90,6 +95,7 @@ func DefaultRetryingMtaSettings() *RetryingMtaSettings {
 		SessionTimeout:  time.Minute,
 		PolicyTimeout:   time.Minute,
 		PolicyByteCount: 64 * 1024,
+		PolicyMaxAge:    31557600 * time.Second,
 	}
 }
 
@@ -135,12 +141,36 @@ type RetryingMtaMail struct {
 	TryCount int
 }
 
+// An MTA-STS policy as this sender read it.
+type RetryingMtaPolicy struct {
+	// the id of the TXT record that announced it
+	Id string
+	// "enforce", "testing" or "none"
+	Mode string
+	// each a host's name, or "*." and the name above one label
+	MxPatterns []string
+	MaxAge     time.Duration
+	FetchTime  time.Time
+}
+
+// Whether the policy names mxHost. A wildcard stands for one label (RFC 8461 section 4.1).
+func (self *RetryingMtaPolicy) MatchesMx(mxHost string) bool {
+	mxHost = strings.ToLower(strings.TrimSuffix(mxHost, "."))
+	_, above, _ := strings.Cut(mxHost, ".")
+	return slices.ContainsFunc(self.MxPatterns, func(pattern string) bool {
+		if parent, ok := strings.CutPrefix(pattern, "*."); ok {
+			return above != "" && above == parent
+		}
+		return mxHost == pattern
+	})
+}
+
 // One fetch of a policy.
 type RetryingMtaPolicyFetch struct {
 	At     time.Time
 	Domain string
 	Id     string
-	Policy *sidecar.SmtpMtaStsPolicy
+	Policy *RetryingMtaPolicy
 	Err    error
 }
 
@@ -155,7 +185,7 @@ type RetryingMta struct {
 
 	stateLock      sync.Mutex
 	mails          []*RetryingMtaMail
-	domainPolicies map[string]*sidecar.SmtpMtaStsPolicy
+	domainPolicies map[string]*RetryingMtaPolicy
 	policyFetches  []RetryingMtaPolicyFetch
 	// closed and replaced when a message arrives or was tried
 	changed chan struct{}
@@ -165,7 +195,7 @@ func NewRetryingMta(settings *RetryingMtaSettings) *RetryingMta {
 	self := &RetryingMta{
 		settings:       settings,
 		clock:          settings.Clock,
-		domainPolicies: map[string]*sidecar.SmtpMtaStsPolicy{},
+		domainPolicies: map[string]*RetryingMtaPolicy{},
 		changed:        make(chan struct{}),
 	}
 	if self.clock == nil {
@@ -372,8 +402,8 @@ func (self *RetryingMta) deliver(ctx context.Context, mail *RetryingMtaMail) ([]
 		mxHost := strings.TrimSuffix(strings.ToLower(host.Mx), ".")
 		attempt := RetryingMtaAttempt{At: now, MxHost: mxHost}
 		if policy != nil {
-			attempt.PolicyId, attempt.PolicyMode = policy.Id, retryingMtaPolicyMode(policy)
-			if policy.Enforced() && !policy.MatchesMx(mxHost) {
+			attempt.PolicyId, attempt.PolicyMode = policy.Id, policy.Mode
+			if policy.Mode == "enforce" && !policy.MatchesMx(mxHost) {
 				attempt.Err = fmt.Errorf("%w: %w: the policy names no %s", ErrRetryingMtaDeferred, ErrRetryingMtaTls, mxHost)
 				attempts = append(attempts, attempt)
 				continue
@@ -388,7 +418,7 @@ func (self *RetryingMta) deliver(ctx context.Context, mail *RetryingMtaMail) ([]
 		for _, address := range addresses {
 			attempt.Address = address
 			attempt.Tls, attempt.TlsVerified, attempt.Reply = false, false, ""
-			attempt.Err = self.session(ctx, mail, &attempt, policy != nil && policy.Enforced(), tlsas)
+			attempt.Err = self.session(ctx, mail, &attempt, policy != nil && policy.Mode == "enforce", tlsas)
 			attempts = append(attempts, attempt)
 			if attempt.Err == nil || errors.Is(attempt.Err, ErrRetryingMtaBounced) {
 				return attempts, attempt.Err
@@ -396,17 +426,6 @@ func (self *RetryingMta) deliver(ctx context.Context, mail *RetryingMtaMail) ([]
 		}
 	}
 	return attempts, attempts[len(attempts)-1].Err
-}
-
-func retryingMtaPolicyMode(policy *sidecar.SmtpMtaStsPolicy) string {
-	switch policy.Mode {
-	case sidecar.SmtpMtaStsModeEnforce:
-		return "enforce"
-	case sidecar.SmtpMtaStsModeTesting:
-		return "testing"
-	default:
-		return "none"
-	}
 }
 
 // An MX's addresses, and its TLSA records where DANE applies.
@@ -574,16 +593,16 @@ func (self *RetryingMta) verifyMx(state tls.ConnectionState, mxHost string, enfo
 // The MTA-STS policy that applies to domain now, or nil (RFC 8461 section 5.1): the cached one while its id
 // stands, a new one when the id changed, and the cached one again where the record or the host is gone but
 // max_age has not passed.
-func (self *RetryingMta) policy(ctx context.Context, domain string) *sidecar.SmtpMtaStsPolicy {
+func (self *RetryingMta) policy(ctx context.Context, domain string) *RetryingMtaPolicy {
 	if self.client == nil {
 		return nil
 	}
 	now := self.clock.Now()
-	cached := func() *sidecar.SmtpMtaStsPolicy {
+	cached := func() *RetryingMtaPolicy {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		policy := self.domainPolicies[domain]
-		if policy == nil || !now.Before(policy.ExpireTime()) {
+		if policy == nil || !now.Before(policy.FetchTime.Add(policy.MaxAge)) {
 			delete(self.domainPolicies, domain)
 			return nil
 		}
@@ -609,7 +628,7 @@ func (self *RetryingMta) policy(ctx context.Context, domain string) *sidecar.Smt
 	}
 	policy, err := self.fetchPolicy(ctx, domain)
 	if err == nil {
-		policy.Id, policy.FetchTime = ids[0], now
+		policy.Id, policy.FetchTime, policy.MaxAge = ids[0], now, min(policy.MaxAge, self.settings.PolicyMaxAge)
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -621,7 +640,7 @@ func (self *RetryingMta) policy(ctx context.Context, domain string) *sidecar.Smt
 	return policy
 }
 
-func (self *RetryingMta) fetchPolicy(ctx context.Context, domain string) (*sidecar.SmtpMtaStsPolicy, error) {
+func (self *RetryingMta) fetchPolicy(ctx context.Context, domain string) (*RetryingMtaPolicy, error) {
 	ctx, cancel := context.WithTimeout(ctx, self.settings.PolicyTimeout)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://mta-sts."+domain+"/.well-known/mta-sts.txt", nil)
@@ -643,5 +662,39 @@ func (self *RetryingMta) fetchPolicy(ctx context.Context, domain string) (*sidec
 	if err != nil {
 		return nil, err
 	}
-	return sidecar.ParseSmtpMtaStsPolicy(body)
+	return parseRetryingMtaPolicy(string(body))
+}
+
+// A policy file (RFC 8461 section 3.2): a field a line, the first of each kept, and every mx.
+func parseRetryingMtaPolicy(body string) (*RetryingMtaPolicy, error) {
+	fields := map[string]string{}
+	policy := &RetryingMtaPolicy{}
+	for line := range strings.Lines(body) {
+		if line = strings.TrimRight(line, "\r\n\t "); line == "" {
+			continue
+		}
+		name, value, found := strings.Cut(line, ":")
+		if !found {
+			return nil, fmt.Errorf("%w: %q", ErrRetryingMtaPolicy, line)
+		}
+		value = strings.TrimSpace(value)
+		if name == "mx" {
+			policy.MxPatterns = append(policy.MxPatterns, strings.ToLower(value))
+		} else if _, ok := fields[name]; !ok {
+			fields[name] = value
+		}
+	}
+	seconds, err := strconv.ParseUint(fields["max_age"], 10, 31)
+	policy.Mode, policy.MaxAge = fields["mode"], time.Duration(seconds)*time.Second
+	switch {
+	case fields["version"] != "STSv1":
+		return nil, fmt.Errorf("%w: version %q", ErrRetryingMtaPolicy, fields["version"])
+	case !slices.Contains([]string{"enforce", "testing", "none"}, policy.Mode):
+		return nil, fmt.Errorf("%w: mode %q", ErrRetryingMtaPolicy, policy.Mode)
+	case err != nil:
+		return nil, fmt.Errorf("%w: max_age %q", ErrRetryingMtaPolicy, fields["max_age"])
+	case policy.Mode != "none" && len(policy.MxPatterns) == 0:
+		return nil, fmt.Errorf("%w: it names no mx", ErrRetryingMtaPolicy)
+	}
+	return policy, nil
 }

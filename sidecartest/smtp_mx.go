@@ -28,6 +28,7 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"net/netip"
 	"os"
 	"strconv"
 	"strings"
@@ -212,6 +213,9 @@ type MxEvent struct {
 // One transaction the MX took: the effect a test looks for.
 type MxTransaction struct {
 	Secure bool
+	// Where the connection came from, invalid when it names no address, and the name its EHLO gave.
+	Source netip.Addr
+	Helo   string
 	// MAIL's path and RCPT's accepted paths, angle brackets kept.
 	Sender     string
 	Recipients []string
@@ -312,8 +316,10 @@ type mxSmtpSession struct {
 	reader *bufio.Reader
 	writer io.Writer
 	secure bool
+	source netip.Addr
 
 	ehloSeen    bool
+	helo        string
 	transaction *MxTransaction
 	// MAIL has been accepted in the current transaction
 	mailAccepted bool
@@ -372,6 +378,15 @@ func (self *mxSmtpSession) replyFor(verb string, fallback string) string {
 		}
 	}
 	return fallback
+}
+
+// The address conn came from, or none.
+func mxSource(conn net.Conn) netip.Addr {
+	source, err := netip.ParseAddrPort(conn.RemoteAddr().String())
+	if err != nil {
+		return netip.Addr{}
+	}
+	return source.Addr().Unmap()
 }
 
 func mxAccepts(reply string) bool {
@@ -449,6 +464,7 @@ func (self *mxSmtpSession) handle(verb string, command string, event *MxEvent) (
 	case verb == "EHLO" || verb == "HELO":
 		self.reset()
 		self.ehloSeen = true
+		self.helo = strings.TrimSpace(command[len(verb):])
 		reply := "250-" + self.host
 		keywords := self.keywords()
 		if verb == "HELO" {
@@ -485,7 +501,7 @@ func (self *mxSmtpSession) handle(verb string, command string, event *MxEvent) (
 			event.Reply = self.replyFor("MAIL", "250 2.1.0 Ok")
 			if mxAccepts(event.Reply) {
 				path := strings.Fields(strings.TrimSpace(command[len("MAIL FROM:"):]) + " ")[0]
-				self.transaction = &MxTransaction{Secure: self.secure, Sender: path}
+				self.transaction = &MxTransaction{Secure: self.secure, Source: self.source, Helo: self.helo, Sender: path}
 				self.mailAccepted = true
 			}
 		}

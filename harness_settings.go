@@ -212,6 +212,9 @@ type HarnessSettings struct {
 	// The most bytes the model reads in the Harness's refusal of a tool call it made (DESIGN-COMPUTE §31.5): 1 KiB,
 	// the design's bound. Non-positive takes the default.
 	ToolRefusalByteCount int
+	// The most entries of a workspace looked at for the nearest path to one a call named that is not there (§31.5).
+	// Non-positive names none.
+	NearestPathEntryCount int
 	// Return immediately after asking an attended question. Disable for models that need the answer in the tool result.
 	AskAndContinue bool
 	// How long an attended question waits before using the recommendation. Zero waits until an answer or stop.
@@ -490,6 +493,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		JobConcurrentCount:      max(8, runtime.NumCPU()),
 		JobExcerptByteCount:     4096,
 		ToolRefusalByteCount:    1024,
+		NearestPathEntryCount:   10_000,
 		AskAndContinue:          true,
 		QuestionStrongCallCount: 3,
 		QuestionWeakCallCount:   5,

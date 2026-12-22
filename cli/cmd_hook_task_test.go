@@ -54,6 +54,38 @@ func TestHookAttachedTurn(t *testing.T) {
 	}
 }
 
+// At the end of its turn a session waits for the task the daemon is signing
+// the start of, past HookExitTimeout, which has passed before the hook
+// starts. A subagent's end hands nothing over and keeps the shorter bound.
+func TestHookTurnEndWaitsForTheTask(t *testing.T) {
+	d := startTestHookDaemon(t, shortTestDirectory(t))
+	cli, stdout, stderr := newTestHookCli(t, d.socketPath)
+	cli.ingest.HookExitTimeout = 0
+	finished := runTestHook(t.Context(), cli, `{"session_id":"only","hook_event_name":"Stop"}`, "claude")
+	call := d.next(t, finished)
+	select {
+	case code := <-finished:
+		t.Fatalf("ur hook exited %d before the task was handed over", code)
+	default:
+	}
+	call.taskReply = &mcp.HookTaskReply{Version: 1, Session: "only", Kind: "task", Text: "a new task"}
+	close(call.release)
+	if code := awaitTestHook(t, finished); code != urExitOk || stdout.String() != `{"decision":"block","reason":"a new task"}`+"\n" || stderr.Len() != 0 {
+		t.Fatalf("exit %d stdout %q stderr %q", code, stdout, stderr)
+	}
+	short, stdout, _ := newTestHookCli(t, d.socketPath)
+	short.ingest.HookExitTimeout = 0
+	short.spawnDaemon = func(args []string) error { return nil }
+	if code := awaitTestHook(t, runTestHook(t.Context(), short, `{"session_id":"only","hook_event_name":"SubagentStop"}`, "claude")); code != urExitOk || stdout.Len() != 0 {
+		t.Fatalf("a subagent's end: exit %d stdout %q", code, stdout)
+	}
+	select {
+	case <-d.calls:
+		t.Fatal("a subagent's end waited past HookExitTimeout")
+	default:
+	}
+}
+
 // Only a version 2 silent receipt may renew the App process. An old
 // monitor, task text or different conversation terminates it immediately.
 func TestHookAttachedApp(t *testing.T) {

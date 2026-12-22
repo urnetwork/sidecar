@@ -233,7 +233,7 @@ func TestDirectUsageEventCarriesTheCharge(t *testing.T) {
 		}
 	}
 	if usage == nil || usage.InputTokens != 20 || usage.OutputTokens != 2 || usage.ChargeNanoUsd != 1_400_000_000 ||
-		usage.ProviderChargeNanoUsd != 1_400_000_000 || usage.CoveredNanoUsd != 0 || usage.OverrunNanoUsd != 1_150_000_000 {
+		usage.ProviderChargeNanoUsd != 1_400_000_000 || usage.CoveredNanoUsd != 0 || usage.OverrunNanoUsd != 1_150_000_000 || usage.ChargeUnknown() {
 		t.Fatalf("the usage event %+v", usage)
 	}
 }
