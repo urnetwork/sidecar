@@ -74,7 +74,7 @@ func TestProgramTemplateReaderVerdicts(t *testing.T) {
 		{reader: "json", output: `[{"name":"unused"},{"name":"stale"}]`, want: 2},
 		{reader: "mutation", output: mutation, want: 1},
 		{reader: "mutation", output: strings.Replace(mutation, "Survived", "unknown", 1), want: -1},
-		{reader: "mutation", output: strings.Replace(mutation, `"line":2`, `"line":1`, 1), want: -1},
+		{reader: "mutation", output: strings.ReplaceAll(strings.Replace(mutation, `"line":2`, `"line":1`, 1), "Killed", "Survived"), exit: 1, want: 1},
 		{reader: "pit", output: `<mutations><mutation status="SURVIVED"><sourceFile>Calc.kt</sourceFile><lineNumber>7</lineNumber><mutator>Replace</mutator></mutation></mutations>`, want: 1},
 		{reader: "unknown", output: `{}`, want: -1},
 	} {
