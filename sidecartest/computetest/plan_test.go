@@ -634,6 +634,52 @@ func testFakePlanReadStream(t *testing.T, body string) {
 	}
 }
 
+// Requests with a lapsed token are refused once all of the group have come, and later ones on their own.
+func TestFakePlanApiRefusesTogether(t *testing.T) {
+	issuer, _, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
+	api := newTestFakePlanApi(t, issuer, nil)
+	const count = 3
+	if err := api.RefuseTogether(0); err == nil {
+		t.Fatal("a group of none was taken")
+	}
+	if err := api.RefuseTogether(count); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.RefuseTogether(count); err == nil {
+		t.Fatal("a second group began inside the first")
+	}
+	type answer struct {
+		status int
+		before int
+		err    error
+	}
+	answers := make(chan answer, count)
+	for range count {
+		go func() {
+			request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, api.Url()+"/models", nil)
+			if err != nil {
+				answers <- answer{err: err}
+				return
+			}
+			request.Header.Set("Authorization", "Bearer lapsed")
+			response, err := client.Do(request)
+			if err != nil {
+				answers <- answer{err: err}
+				return
+			}
+			response.Body.Close()
+			answers <- answer{status: response.StatusCode, before: len(api.Requests())}
+		}()
+	}
+	for range count {
+		if one := <-answers; one.err != nil || one.status != http.StatusUnauthorized || one.before != count {
+			t.Fatalf("a request of the group was answered %+v", one)
+		}
+	}
+	alone := testFakePlanRequest(t, client, http.MethodGet, api.Url()+"/models", "", "", "lapsed")
+	testFakePlanRead(t, alone, http.StatusUnauthorized)
+}
+
 func TestFakePlanApiRefusalsAndReset(t *testing.T) {
 	issuer, clock, client := newTestFakePlanIssuer(t, FakePlanChatGpt, nil, nil)
 	clientId := testFakePlanRegister(t, issuer, client, fakePlanTestPerson, "first-host", http.StatusCreated)

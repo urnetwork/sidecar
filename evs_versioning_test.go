@@ -9,8 +9,10 @@ package sidecar
 // writing 0; and the gate read from core's answer, false with no source.
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -165,9 +167,9 @@ func TestEvsVersioningForRefusesNoSettingAndKeepsWhatItCannotRead(t *testing.T) 
 }
 
 // Format2Admitted reads core's gates through the composition's source: false with none, true only while the gates
-// list format2.
+// list format2, and false at once while the client reaches a held store, whose holder keeps format 2 off.
 func TestEvsFormat2AdmittedReadsCoresGates(t *testing.T) {
-	client := &EvsClient{}
+	client := &EvsClient{http: &evsHttp{baseUrl: "https://evs.example"}}
 	if client.Format2Admitted() {
 		t.Error("admitted with no source")
 	}
@@ -184,8 +186,54 @@ func TestEvsFormat2AdmittedReadsCoresGates(t *testing.T) {
 	if !client.Format2Admitted() {
 		t.Error("not admitted while the gates list format2")
 	}
+	hosted := StorageEndpoint{Url: "https://evs.example", Transport: http.DefaultTransport,
+		Token: func(ctx context.Context, resource string, scopes []string) (string, error) { return "", nil }}
+	held := StorageEndpoint{Url: "https://holder.example", Transport: http.DefaultTransport, PeerAuthenticated: true}
+	if err := client.SetStoreEndpoint(held); err != nil {
+		t.Fatal(err)
+	}
+	if admitted, known := client.Format2Gate(); admitted || !known {
+		t.Errorf("a held store's gate reads %v, known %v", admitted, known)
+	}
+	if err := client.SetStoreEndpoint(hosted); err != nil {
+		t.Fatal(err)
+	}
+	if !client.Format2Admitted() {
+		t.Error("not admitted once back on the hosted store")
+	}
 	client.SetFormat2Source(nil)
 	if client.Format2Admitted() {
 		t.Error("admitted once the source was removed")
+	}
+}
+
+// api's gates speak for its own stores: with format2 open there, a client of an island or of a network's store on a NAS
+// still writes format 1, which that store takes, and it needs no core answer to know so.
+func TestEvsFormat2GateOfAHeldStoreIsClosed(t *testing.T) {
+	open := &SidecarSyncCore{Version: 2, Gates: []string{EvsFormat2GateName}}
+	for _, c := range []struct {
+		held     bool
+		core     *SidecarSyncCore
+		admitted bool
+		known    bool
+	}{
+		{held: false, core: open, admitted: true, known: true},
+		{held: false, core: nil},
+		{held: true, core: open, known: true},
+		{held: true, core: nil, known: true},
+	} {
+		if admitted, known := evsFormat2GateOf(c.held, c.core); admitted != c.admitted || known != c.known {
+			t.Errorf("held %t, core %v: admitted %t, known %t", c.held, c.core, admitted, known)
+		}
+	}
+	device := &Sidecar{settings: DefaultSidecarSettings()}
+	tracker := device.storeTracker()
+	for mode, held := range map[StorageMode]bool{StorageModeHosted: false, StorageModeIsland: true, StorageModeNetwork: true} {
+		tracker.stateLock.Lock()
+		tracker.initialized, tracker.inUse = true, StorageStoreRef{Mode: mode}
+		tracker.stateLock.Unlock()
+		if device.storeInUseHeld() != held {
+			t.Errorf("a client on the %s store reads held %t", mode, !held)
+		}
 	}
 }

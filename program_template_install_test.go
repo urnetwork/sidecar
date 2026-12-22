@@ -134,7 +134,7 @@ func (self *templateFixture) Check(ctx context.Context, check sidecar.ProgramTem
 	case "biome":
 		return []byte(`{"diagnostics":[]}`), 0, nil
 	case "sarif":
-		return []byte(`{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"example"}},"results":[]}]}`), 0, nil
+		return []byte(`{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"a"}},"results":[]}]}`), 0, nil
 	}
 	return nil, 0, nil
 }
