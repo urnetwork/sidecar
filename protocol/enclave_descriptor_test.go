@@ -67,6 +67,8 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 	"EnclaveList":             {"1 enclaves repeated EnclaveView"},
 	"EnclaveProvisionRequest": {"1 incarnation uint64", "2 bootstrap_sha256 bytes", "3 sealed_bundle bytes", "4 ready EnclaveReadyReport"},
 	"EnclaveReadyReport":      {"1 role EnclaveRole", "2 host_key_verified bool", "3 harness_serving bool", "4 cards_taken_over bool", "5 mail_receiver_up bool", "6 search_up bool"},
+	"EnclaveCatalogSection":   {"1 shapes repeated EnclaveCatalogShape"},
+	"EnclaveCatalogShape":     {"1 provider string", "2 shape_id string", "3 cpu string", "4 label string", "5 hour_nano_usd int64", "6 region_claim string"},
 }
 
 // Each enum's values in declaration order, zero unspecified.

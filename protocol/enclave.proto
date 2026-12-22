@@ -253,3 +253,20 @@ message EnclaveReadyReport {
   bool mail_receiver_up = 5;
   bool search_up = 6;
 }
+
+// The body of the remote catalog's "enclave" section (§6.3, §11.3): the machines a broker offers for an enclave now.
+// Like the catalog it is public and unsigned: a device takes a seller, a shape and a price from it, which the broker
+// holds a launch to, and neither where a room runs nor what boots there, which the signed policy says (§5.4).
+message EnclaveCatalogSection {
+  repeated EnclaveCatalogShape shapes = 1; // by provider, then shape id
+}
+
+// One machine of one seller.
+message EnclaveCatalogShape {
+  string provider = 1;                  // the provider's code
+  string shape_id = 2;                  // cpu-2 ... (§11.5)
+  string cpu = 3;                       // the policy's word for a verified CPU; empty where the seller proves none
+  string label = 4;                     // §4.3's label; empty for a machine offered with none (Cathedral's, QD-1632)
+  int64 hour_nano_usd = 5;              // the retail price an hour, what the create signs
+  string region_claim = 6;              // the seller's own claim, never evidence; empty for none
+}
