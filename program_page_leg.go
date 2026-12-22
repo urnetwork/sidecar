@@ -19,6 +19,8 @@
 //	program_import          {review, models?}: that review's program, untrusted (ProgramImport.Import)
 //	program_trust_review    {program}: the instructions the person reads before Trust (ProgramList.TrustReview)
 //	program_trust           {program, version?}: Trust, refused where the program changed since the version read
+//	program_instructions    {program, version, agent?, instructions}: the person's own text for one agent, over the
+//	                        version program_trust_review answered (ProgramList.SetInstructions)
 //	program_schedule_review {program, schedule}: kind 29's sheet (ProgramStanding.Review), held here by a review id
 //	program_schedule        {review}: files kind 29 (ProgramStanding.File); until a person approves it on an
 //	                        approval-capable device the answer is pending with the approval's id and the review stays held
@@ -103,6 +105,7 @@ const (
 	ProgramPageOpImport         = "program_import"
 	ProgramPageOpTrustReview    = "program_trust_review"
 	ProgramPageOpTrust          = "program_trust"
+	ProgramPageOpInstructions   = "program_instructions"
 	ProgramPageOpScheduleReview = "program_schedule_review"
 	ProgramPageOpSchedule       = "program_schedule"
 	ProgramPageOpShareReview    = "program_share_review"
@@ -378,7 +381,7 @@ func ProgramPageOperation(op string) bool {
 	switch op {
 	case ProgramPageOpList, ProgramPageOpShow, ProgramPageOpRun, ProgramPageOpStop, ProgramPageOpFavorite,
 		ProgramPageOpExportReview, ProgramPageOpExport, ProgramPageOpImportReview, ProgramPageOpImport,
-		ProgramPageOpTrustReview, ProgramPageOpTrust, ProgramPageOpScheduleReview, ProgramPageOpSchedule,
+		ProgramPageOpTrustReview, ProgramPageOpTrust, ProgramPageOpInstructions, ProgramPageOpScheduleReview, ProgramPageOpSchedule,
 		ProgramPageOpShareReview, ProgramPageOpShare, ProgramPageOpUnshare, ProgramPageOpUnshareAll,
 		ProgramPageOpStatus, ProgramPageOpSubscribe, ProgramPageOpUnsubscribe:
 		return true
@@ -399,6 +402,7 @@ var programPageFields = map[string][]string{
 	ProgramPageOpImport:         {"review", "models"},
 	ProgramPageOpTrustReview:    {"program"},
 	ProgramPageOpTrust:          {"program", "version"},
+	ProgramPageOpInstructions:   {"program", "version", "agent", "instructions"},
 	ProgramPageOpScheduleReview: {"program", "schedule"},
 	ProgramPageOpSchedule:       {"review"},
 	ProgramPageOpShareReview:    {"program", "history", "goal"},
@@ -426,7 +430,10 @@ type programPageRequest struct {
 	Version   string                      `json:"version,omitempty"`
 	Schedule  *ProgramPageScheduleRequest `json:"schedule,omitempty"`
 	Goal      string                      `json:"goal,omitempty"`
-	Share     string                      `json:"share,omitempty"`
+	Agent     string                      `json:"agent,omitempty"`
+	// Required for its operation, "" to leave the agent none.
+	Instructions *string `json:"instructions,omitempty"`
+	Share        string  `json:"share,omitempty"`
 	// The page's own id for a status subscription.
 	Subscription string `json:"subscription,omitempty"`
 }
@@ -841,6 +848,16 @@ func (self *ProgramPageHost) operate(ctx context.Context, request *programPageRe
 			read = &version
 		}
 		return list.Trust(ctx, id, read, true)
+	case ProgramPageOpInstructions:
+		id, list, err := self.programAndList(request)
+		if err != nil {
+			return nil, err
+		}
+		version, err := programPageId(request.Version)
+		if err != nil || request.Instructions == nil {
+			return nil, errProgramPageRequest
+		}
+		return list.SetInstructions(ctx, id, &ProgramInstructionsChange{Version: version, Agent: request.Agent, Instructions: *request.Instructions}, true)
 	case ProgramPageOpScheduleReview:
 		return self.scheduleReview(ctx, request)
 	case ProgramPageOpSchedule:
