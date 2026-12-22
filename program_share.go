@@ -23,6 +23,8 @@
 //	         the version by its header's action_id in the vault and the writer's journal, and a retry after a crash
 //	         writes no second share. A review this daemon no longer holds, or a file that renders other bytes, is
 //	         not_done: the person shares again
+//	list     Shares lists the member's active shares. One with a piece erased, expired or lost since is unavailable:
+//	         its page and its download answer 404 (RECORD.md, section 7), so the list and the program's page say so
 //	revoke   Unshare and UnshareAll write a kind-60 version naming the one it replaces with its revocation time, the
 //	         person's act, with no approval since it narrows; every serving device answers 404 at its next request
 //	         (PROG-M13-16's)
@@ -199,6 +201,8 @@ type ProgramShareView struct {
 	AgentxSha256 string    `json:"agentx_sha256"`
 	AgentxSize   uint64    `json:"agentx_size"`
 	Created      time.Time `json:"created"`
+	// A piece of its frozen file is gone from the vault, so its page and its download answer 404.
+	Unavailable bool `json:"unavailable,omitempty"`
 	// Its newest version.
 	EntryId Id `json:"entry_id"`
 }
@@ -1026,7 +1030,7 @@ func (self *ProgramShares) Shares(ctx context.Context, programId Id) ([]*Program
 		views = append(views, &ProgramShareView{Warning: warning,
 			ShareId: ProgramShareIdText(body.GetShareId()), ProgramId: recordIdOf(body.GetProgramId()), Host: body.GetHost(),
 			History: body.GetHistory(), AgentxSha256: hex.EncodeToString(body.GetAgentxSha256()), AgentxSize: body.GetAgentxSize(),
-			Created: time.UnixMilli(body.GetCreatedMillis()).UTC(), EntryId: tips[0].entryId,
+			Created: time.UnixMilli(body.GetCreatedMillis()).UTC(), Unavailable: tips[0].pieceGone, EntryId: tips[0].entryId,
 		})
 	}
 	slices.SortFunc(views, func(a *ProgramShareView, b *ProgramShareView) int {
@@ -1036,6 +1040,20 @@ func (self *ProgramShares) Shares(ctx context.Context, programId Id) ([]*Program
 		return cmp.Compare(a.ShareId, b.ShareId)
 	})
 	return views, nil
+}
+
+// The member's active shares as the program list reads them (ProgramListSources.Shares).
+func (self *ProgramShares) listShares(ctx context.Context) ([]*ProgramListShare, error) {
+	views, err := self.Shares(ctx, Id{})
+	if err != nil {
+		return nil, err
+	}
+	listed := make([]*ProgramListShare, 0, len(views))
+	for _, view := range views {
+		listed = append(listed, &ProgramListShare{ProgramId: view.ProgramId, ShareId: view.ShareId, Host: view.Host,
+			History: view.History, Created: view.Created, Unavailable: view.Unavailable})
+	}
+	return listed, nil
 }
 
 // Revokes one share: the person's act, with no approval, since it narrows (see the file header).
@@ -1146,6 +1164,10 @@ type programShareVersion struct {
 	body     *protocol.ProgramShareBody
 	leaf     [sha256.Size]byte
 	actionId []byte
+	// the version is in the log, so its pieces, written before it, are too
+	landed bool
+	// a piece of its frozen file is gone from the vault (markGonePieces)
+	pieceGone bool
 }
 
 // The member's kind-60 versions, as programScheduleCatalog holds kind 59's.
@@ -1229,7 +1251,7 @@ func programShareVersions(ctx context.Context, record *SidecarRecord, vaultId Id
 			if entry.State == RecordEntryLive && !entry.BodyInvalid && len(entry.Body) != 0 {
 				body := &protocol.ProgramShareBody{}
 				if proto.Unmarshal(entry.Body, body) == nil {
-					version.body = body
+					version.body, version.landed = body, true
 				}
 			}
 			catalog.versions = append(catalog.versions, version)
@@ -1242,8 +1264,45 @@ func programShareVersions(ctx context.Context, record *SidecarRecord, vaultId Id
 				catalog.versions = append(catalog.versions, version)
 			}
 		}
+		catalog.markGonePieces(log)
 	})
 	return catalog, err
+}
+
+// Marks each unrevoked version whose frozen file lost a piece for good, so no device can serve it whole. A piece whose
+// body only waits to be fetched, or for its writer to send it, is not lost, nor is one of a version still in the
+// writer's journal, whose pieces wait there with it. The caller views log.
+func (self *programShareCatalog) markGonePieces(log *recordReadLog) {
+	held := map[Id]bool{}
+	for _, version := range self.versions {
+		if version.body == nil || version.body.GetRevokedMillis() != 0 {
+			continue
+		}
+		for _, raw := range version.body.GetBlobEntryIds() {
+			held[recordIdOf(raw)] = false
+		}
+	}
+	if len(held) == 0 {
+		return
+	}
+	for _, entry := range log.ordered {
+		if _, named := held[entry.EntryId]; !named {
+			continue
+		}
+		switch entry.State {
+		case RecordEntryLive, RecordEntryDeferred, RecordEntryWithheld:
+			held[entry.EntryId] = true
+		}
+	}
+	for _, version := range self.versions {
+		if version.body == nil || version.body.GetRevokedMillis() != 0 {
+			continue
+		}
+		version.pieceGone = slices.ContainsFunc(version.body.GetBlobEntryIds(), func(raw []byte) bool {
+			id := recordIdOf(raw)
+			return log.erasedEntryIds[id] || (version.landed && !held[id])
+		})
+	}
 }
 
 // The writer's unpushed kind-60 versions in the vault and the verified journal links to their captured head, as
