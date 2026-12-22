@@ -315,6 +315,19 @@ func (self *harnessAgent) setDeadlineWithLock(reading HarnessDeadline, at time.T
 	state.pending = append(state.pending, record)
 }
 
+// The instant the first pass is due: at its own estimate, and at the latest where the run's buffer starts. After it the
+// first pass is behind.
+func (self *HarnessDeadline) firstPassTarget(settings HarnessDeadlineSettings) time.Time {
+	span := max(0, self.Due.Sub(self.Requested))
+	target := self.Due.Add(-span / 100 * time.Duration(settings.BufferPercent))
+	if self.EstimateMinutes > 0 && self.EstimateMinutes < harnessDueMinutes(span) {
+		if estimated := self.Requested.Add(time.Duration(self.EstimateMinutes) * time.Minute); estimated.Before(target) {
+			target = estimated
+		}
+	}
+	return target
+}
+
 // Recompute phase from absolute times, including the interval spent asleep.
 func (self *HarnessDeadline) phaseAt(at time.Time, settings HarnessDeadlineSettings) {
 	self.Tier, self.Phase, self.BehindMinutes = "", "first pass", 0
@@ -330,12 +343,7 @@ func (self *HarnessDeadline) phaseAt(at time.Time, settings HarnessDeadlineSetti
 	}
 	span := max(0, self.Due.Sub(self.Requested))
 	left := self.Due.Sub(at)
-	target := self.Due.Add(-span / 100 * time.Duration(settings.BufferPercent))
-	if self.EstimateMinutes > 0 && self.EstimateMinutes < harnessDueMinutes(span) {
-		if estimated := self.Requested.Add(time.Duration(self.EstimateMinutes) * time.Minute); estimated.Before(target) {
-			target = estimated
-		}
-	}
+	target := self.firstPassTarget(settings)
 	if self.FirstReady.IsZero() && target.Before(at) {
 		self.BehindMinutes = harnessDueMinutes(at.Sub(target))
 	}

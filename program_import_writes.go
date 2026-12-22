@@ -67,6 +67,13 @@ type ProgramImportWriteHost interface {
 	ConsumeImportWrite(ctx context.Context, request ProgramImportWrite, digest ProgramSha256) (*ProgramImportWriteUse, error)
 }
 
+// A write host that also takes an import's pushed branch further, to its person's review and their git host. It is told
+// once a push has committed, and answers a line for the import, or nothing: a host without it leaves the branch in the
+// store.
+type ProgramImportBranchHost interface {
+	ImportBranchPushed(ctx context.Context, execution ProgramImportExecution, repoId Id, branch string, tip EvsGitOid) string
+}
+
 // Bound once when provisioning the enrolled enclave. Nothing in a tool
 // call, RPC hello or supplied environment can install or clear this scope.
 type ProgramImportWrites struct {
