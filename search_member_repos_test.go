@@ -129,6 +129,7 @@ func TestMemberSearchFollowsARepoThisDeviceHasNotRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	source.evs = newEvsTestClient(t, nil, newEvsTestStore(t)).client
+	source.evs.args.NetworkId = net.networkId
 	syncWorld := newTestSyncWorld(t, false)
 	source.syncer, source.policy = syncWorld.sync, newTestEngineWorld(t, nil).policy
 	refKey, err := NewEvsRefKey(keys[0])
