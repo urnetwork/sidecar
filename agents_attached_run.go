@@ -56,7 +56,7 @@ func (self *AgentAttachedRun) accepts(field string) bool {
 	case "request":
 		return slices.Contains([]string{"model", "effort", "task", "offer", "refs", "when_busy", "dir", "read_only"}, field)
 	case "queued":
-		return field == "device" || field == "label" || field == "place"
+		return field == "device" || field == "label" || field == "place" || field == "reason"
 	case "started":
 		return field == "path"
 	case "progress":
@@ -104,7 +104,8 @@ func (self *AgentAttachedRun) valid(settings *SkillSettings) bool {
 			len(self.Dir) <= settings.MessageRefPathByteCount && !strings.ContainsRune(self.Dir, 0) &&
 			slices.Contains([]string{"", "auto", "queue", "new_session"}, self.WhenBusy)
 	case "queued":
-		return word(self.Device) && word(self.Label) && 1 <= self.Place && self.Place <= settings.Attached.QueueMaxCount
+		return word(self.Device) && word(self.Label) && 1 <= self.Place && self.Place <= settings.Attached.QueueMaxCount &&
+			(self.Reason == "" || word(self.Reason))
 	case "started":
 		return word(self.Path)
 	case "progress":

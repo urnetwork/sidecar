@@ -25,6 +25,10 @@ const (
 	HarnessWhenBusyQueue HarnessWhenBusy = "queue"
 )
 
+// Why a run queued whose harness no second session can be started of, whatever
+// its sender picked. Its card offers no switch.
+const harnessQueuedNoStart = "queued: this harness can't start another session"
+
 var (
 	ErrHarnessBusyChoice       = errors.New("when_busy must be auto, new_session or queue")
 	ErrHarnessSessionQueueFull = errors.New("the attached session's queue is full")
@@ -146,16 +150,17 @@ func (self *HarnessSessionQueue) decide(facts HarnessSessionFacts, request Harne
 		decision.Reason = "started in the attached session"
 		return decision
 	}
-	queue := func(reason string) HarnessSessionDecision {
+	queueAs := func(reason string) HarnessSessionDecision {
 		decision.Queued = true
-		decision.Reason = "queued: " + reason
+		decision.Reason = reason
 		return decision
 	}
+	queue := func(reason string) HarnessSessionDecision { return queueAs("queued: " + reason) }
 	switch {
 	case request.WhenBusy == HarnessWhenBusyQueue:
 		return queue("the sender chose to queue")
 	case !facts.CanStart || !facts.CanPrompt || request.ReadOnly && !facts.CanReadOnly:
-		return queue("this harness can't start another session")
+		return queueAs(harnessQueuedNoStart)
 	}
 	reason := "the sender chose a new session"
 	if request.WhenBusy != HarnessWhenBusyNew {
