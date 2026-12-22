@@ -98,10 +98,7 @@ var ComputetestRelease = sync.OnceValue(func() *ComputetestReleaseRegion {
 	}
 	return region
 })
-`
 
-// What the overlay appends to program_import_featured.go.
-const fakeReleaseFeaturedSource = `
 func computetestFeatured(shipped []byte) []byte {
 	if featured := ComputetestRelease().Featured; featured != nil {
 		return featured
@@ -160,6 +157,10 @@ type FakeReleaseUrBuildArgs struct {
 func BuildFakeReleaseUr(ctx context.Context, args *FakeReleaseUrBuildArgs, log io.Writer) error {
 	source, err := filepath.Abs(args.Source)
 	if err != nil {
+		return err
+	}
+	// the go command knows its files by their folder's real path, and passes over an overlay that names another
+	if source, err = filepath.EvalSymlinks(source); err != nil {
 		return err
 	}
 	output, err := filepath.Abs(args.Output)
@@ -229,7 +230,6 @@ func fakeReleaseOverlay(source string, directory string) (map[string]string, err
 		}
 		contents[replacement.file] = replacement.pattern.ReplaceAll(content, []byte(replacement.with))
 	}
-	contents["program_import_featured.go"] = append(contents["program_import_featured.go"], fakeReleaseFeaturedSource...)
 	contents["zz_computetest_release_region.go"] = []byte(fakeReleaseRegionSource)
 	region := make([]byte, fakeReleaseRegionByteCount)
 	copy(region, fakeReleaseRegionMagic)
@@ -250,6 +250,8 @@ type FakeReleaseUr struct {
 	binary []byte
 	// Where the region starts.
 	offset int
+	// The folder it was opened in, which may hold the site's scripts too.
+	folder string
 }
 
 // The binary at path; ErrFakeReleaseUrAbsent where it holds no region.
@@ -263,7 +265,7 @@ func OpenFakeReleaseUr(path string) (*FakeReleaseUr, error) {
 	if offset < 0 || len(binary) < offset+fakeReleaseRegionByteCount || bytes.Contains(binary[offset+1:], magic) {
 		return nil, fmt.Errorf("%w: %s holds no release region", ErrFakeReleaseUrAbsent, path)
 	}
-	return &FakeReleaseUr{binary: binary, offset: offset}, nil
+	return &FakeReleaseUr{binary: binary, offset: offset, folder: filepath.Dir(path)}, nil
 }
 
 // The binary FakeReleaseUrVariable names. A test that has none is not run, and says so with this error.
@@ -273,6 +275,15 @@ func FindFakeReleaseUr() (*FakeReleaseUr, error) {
 		return nil, ErrFakeReleaseUrAbsent
 	}
 	return OpenFakeReleaseUr(path)
+}
+
+// A script ur.io serves, install.sh or uninstall.sh, from beside the binary, where releaseur's -scripts put it.
+func (self *FakeReleaseUr) Script(name string) ([]byte, error) {
+	script, err := os.ReadFile(filepath.Join(self.folder, filepath.Base(name)))
+	if err != nil {
+		return nil, fmt.Errorf("%w: its scripts: %w", ErrFakeReleaseUrAbsent, err)
+	}
+	return script, nil
 }
 
 // Which release a `ur` is.
