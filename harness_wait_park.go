@@ -908,7 +908,12 @@ func (self *harnessParkedCalls) watchDialog(ctx context.Context, entry *harnessP
 	case ctx.Err() != nil:
 		return true
 	case !self.harness.clock.Now().Before(entry.view.Expires):
-		self.settle(ctx, entry, HarnessParkedExpired, "no decision came before the call expired")
+		why := "no decision came before the call expired"
+		if entry.dialog.Method == HarnessUiDisclosure {
+			// the code the call fails with wherever the acknowledgment is missing (K-1)
+			why = string(InferErrorDisclosureRequired) + ": nobody acknowledged it before the call expired, so it did not run"
+		}
+		self.settle(ctx, entry, HarnessParkedExpired, why)
 		return true
 	case err != nil:
 		self.settle(ctx, entry, HarnessParkedRefused, err.Error())
