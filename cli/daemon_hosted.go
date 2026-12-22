@@ -1,0 +1,37 @@
+// How what a daemon hosts ends (§5.8, §16.7). A signal cancels the daemon's own context at once, and each open run's
+// coverage is sealed by its network's Sidecar, whose record is closed once its context is: so the Sidecars run under a
+// context of their own, which outlives the signal until the runs are sealed. They are sealed while the daemon still
+// holds the instance's lock, since the next daemon continues the same record.
+
+package main
+
+import "context"
+
+// The context the daemon's instance and Sidecars run under, and what ends with them.
+type urDaemonHosted struct {
+	ctx context.Context
+	// Ends ctx. Safe to call again.
+	stop context.CancelFunc
+	// Seals the coverage of every run still open. Nil until the daemon has an ingest.
+	sealRuns func()
+	// the daemon's own context, which a signal cancels
+	signalled context.Context
+}
+
+// Of a daemon whose own context, which a signal cancels, is ctx.
+func newUrDaemonHosted(ctx context.Context) *urDaemonHosted {
+	hostedCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
+	return &urDaemonHosted{ctx: hostedCtx, stop: stop, signalled: ctx}
+}
+
+// Seals the open runs, once, and then, after a signal, stops the Sidecars, which have no time left to release what they
+// claimed. With no signal they stop as each is closed. On the daemon's own goroutine only.
+func (self *urDaemonHosted) end() {
+	if sealRuns := self.sealRuns; sealRuns != nil {
+		self.sealRuns = nil
+		sealRuns()
+	}
+	if self.signalled.Err() != nil {
+		self.stop()
+	}
+}

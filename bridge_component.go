@@ -193,8 +193,11 @@ type BridgeComponentArgs struct {
 	ServedRoutes func(servedRoutes *AclServedRoutes)
 	// Rule 0's input, DaemonLocalListen's binds, host:port. Nil for none.
 	DaemonListeners func() []string
-	// The zones the names answer under (§12.9), and the labels the zone publishes, which no client name shadows.
-	NameZones      []string
+	// The zones the names answer under (§12.9), the network's label's first, read at each compile and each listing
+	// (Sidecar.PrivateNameZones): the label may land after the bridge starts, and RefreshNameZones then asks for a
+	// compile. Nil and an empty answer give no private names. And the labels the zone publishes, which no client name
+	// shadows.
+	NameZones      func() []string
 	PublishedNames func() []string
 	// The network's acknowledgment of listeners:publish, read at each compile (Sidecar.ListenersNetworkAck), which the
 	// implicit document's listeners rule admits tagged sources under alone (BridgeCompileLocal.ListenersNetworkAck). Nil
@@ -264,6 +267,7 @@ type BridgeComponent struct {
 	requests chan func()
 	// Local selection changes share the compile's normal coalescing and rate limit.
 	modelExitsChanged chan time.Time
+	nameZonesChanged  chan time.Time
 	// moves when the entry callback adds to pending
 	tip          *MonitorValue[uint64]
 	removeEntry  func()
@@ -348,6 +352,7 @@ func NewBridgeComponent(ctx context.Context, args *BridgeComponentArgs) (*Bridge
 		done:              make(chan struct{}),
 		requests:          make(chan func()),
 		modelExitsChanged: make(chan time.Time, 1),
+		nameZonesChanged:  make(chan time.Time, 1),
 		tip:               NewMonitorValue[uint64](0),
 		bindings:          NewBridgeBindingCache(settings.BindingRetainTimeout, settings.BindingMaxCount),
 		bindingsWake:      make(chan struct{}, 1),
@@ -766,6 +771,8 @@ func (self *BridgeComponent) run() {
 		case <-tipChanged:
 		case at := <-self.modelExitsChanged:
 			self.wantCompileAt(at)
+		case at := <-self.nameZonesChanged:
+			self.wantCompileAt(at)
 		case at := <-pairedChanged:
 			self.holdPairedReach(self.currentSink())
 			self.wantCompileAt(at)
@@ -782,6 +789,18 @@ func (self *BridgeComponent) RefreshModelExits() {
 	}
 	select {
 	case self.modelExitsChanged <- self.clock.Now():
+	default:
+	}
+}
+
+// Requests a compile that reads the name zones again: the network's label landed, or its alias changed, after the last
+// one read them. A nil component, and one its host hands no zones, wants none.
+func (self *BridgeComponent) RefreshNameZones() {
+	if self == nil || self.args.NameZones == nil {
+		return
+	}
+	select {
+	case self.nameZonesChanged <- self.clock.Now():
 	default:
 	}
 }
@@ -1017,7 +1036,6 @@ func (self *BridgeComponent) compileNow() {
 			Bindings:            self.bindings.Snapshot(),
 			PreviousBlock:       self.block,
 			PreviousBlockRecord: self.blockRecord,
-			NameZones:           self.args.NameZones,
 			ShareTables:         self.shareTables.Rows(),
 			Settings:            self.settings.Compile,
 
@@ -1031,6 +1049,9 @@ func (self *BridgeComponent) compileNow() {
 		}
 		if self.args.DaemonListeners != nil {
 			local.DaemonListeners = self.args.DaemonListeners()
+		}
+		if self.args.NameZones != nil {
+			local.NameZones = self.args.NameZones()
 		}
 		if self.args.PublishedNames != nil {
 			local.PublishedNames = self.args.PublishedNames()

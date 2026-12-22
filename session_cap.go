@@ -108,6 +108,8 @@ type SessionStoreStatus struct {
 	CapBytes     int64 `json:"cap_bytes"`
 	DiskBytes    int64 `json:"disk_bytes"`
 	FreeBytes    int64 `json:"free_bytes"`
+	// The free space the holder keeps: under it the store refuses payload as at its cap.
+	ReserveBytes int64 `json:"reserve_bytes,omitempty"`
 	// When this device read it, Unix milliseconds.
 	ReadMillis int64 `json:"read_millis"`
 	// The originating store selection. A restart rebinds an offline snapshot only after checking its identity.
@@ -1219,7 +1221,7 @@ func SessionStoreStatusOf(ctx context.Context, endpoint StorageEndpoint, setting
 	return status, nil
 }
 
-// Keep the four counters of EvsStoreStatus. The migration list may fill the entire reply.
+// Keep the five counters of EvsStoreStatus. The migration list may fill the entire reply.
 // Validate its framing one row at a time and keep no migration objects.
 func sessionReadStoreStatus(body *Blob, counted bool) (*SessionStoreStatus, error) {
 	reader := body.Reader()
@@ -1243,6 +1245,8 @@ func sessionReadStoreStatus(body *Blob, counted bool) (*SessionStoreStatus, erro
 			status.DiskBytes = count
 		case 4:
 			status.FreeBytes = count
+		case 5:
+			status.ReserveBytes = count
 		}
 		return nil
 	})
