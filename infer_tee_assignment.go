@@ -257,7 +257,7 @@ func (self *inferTeePath) verifiedRelayed(ctx context.Context, call *InferCall, 
 	if err != nil {
 		admission.spend()
 		var refusal *ComputeServiceError
-		if ctx.Err() == nil && errors.As(err, &refusal) && refusal.Code == InferErrorCapacity {
+		if ctx.Err() == nil && errors.As(err, &refusal) && refusal.Code == string(InferErrorCapacity) {
 			if refusal.Reason == inferTeeBrokerNoBeacon {
 				self.assignments.limit(scope, false)
 			}
