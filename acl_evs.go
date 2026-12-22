@@ -326,12 +326,22 @@ func (self *AclState) EvsAccess(subject AclSubject, repoId Id, audience AclToken
 
 // The exchange, readers, writers and wrap deliveries all use this check at their own evaluation time.
 func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audience AclTokenAudience, nowMs int64) AclEvsAccess {
-	if (audience == AclTokenAudienceEvs || audience == AclTokenAudienceGkm) &&
-		sidecar.agentsVaultId == repoId && sidecar.holdsSponsorVault(nowMs) {
-		// Only the verified sponsor vault. Its writer gets the usual deposit (QD-1173) and no admin scope.
-		return AclEvsAccess{
-			AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
-			Rights:      AclEvsRead | AclEvsWrite | AclEvsDeposit,
+	if (audience == AclTokenAudienceEvs || audience == AclTokenAudienceGkm) && sidecar.holdsSponsorVault(nowMs) {
+		if sidecar.agentsVaultId == repoId {
+			// Only the verified sponsor vault. Its writer gets the usual deposit (QD-1173) and no admin scope.
+			return AclEvsAccess{
+				AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
+				Rights:      AclEvsRead | AclEvsWrite | AclEvsDeposit,
+			}
+		}
+		if repo := self.repos[repoId]; repo != nil && repo.kind == protocol.RepoKind_REPO_KIND_CONFIG && !repo.deleted {
+			// Every admitted sidecar reads the config (owner decision 6), and the incarnation's daemon stands on it
+			// before it opens the vault. Its row takes no subject class, so the kind default below never reaches it.
+			// It reads alone at gkm too, where it commits nothing.
+			return AclEvsAccess{
+				AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
+				Rights:      AclEvsRead,
+			}
 		}
 	}
 	if reason := sidecar.hardDeny(nowMs); reason != 0 {
