@@ -754,6 +754,12 @@ message EnclaveReadyReport {
   bool mail_receiver_up = 5;
   bool search_up = 6;
 }
+// §6.3's enclave section, the catalog's machines (§11.3), a design addition of §6.3's "The enclave section"
+message EnclaveCatalogSection { repeated EnclaveCatalogShape shapes = 1; }
+message EnclaveCatalogShape {
+  string provider = 1; string shape_id = 2; string cpu = 3; string label = 4; int64 hour_nano_usd = 5;
+  string region_claim = 6;
+}
 
 // sidecar/protocol/infer.proto
 // DESIGN-COMPUTE.md §6.3's remote catalog, its fields, sources and version rows written as field lists without numbers:
