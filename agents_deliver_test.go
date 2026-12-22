@@ -197,6 +197,38 @@ func TestClosedRunTakesOnceOnReopen(t *testing.T) {
 	}
 }
 
+// A reply stands in the repo its thread was opened in. One that waits for the agent that opened the thread is untaken
+// there too, and its watch delivers it.
+func TestUntakenReadsReplyInAnotherAgentsRepo(t *testing.T) {
+	env := newTestAgentDeliverEnv(t)
+	world := env.world
+	opened, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "run the tests"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := env.laptop.Send(world.ctx, &AgentSendArgs{From: "fix", To: "orchestrator", Thread: opened.Message.Thread,
+		ThreadRepoId: opened.RepoId, Body: "all pass"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opened.RepoId != env.fix.InboxRepoId || reply.RepoId != opened.RepoId || env.boss.InboxRepoId == opened.RepoId {
+		t.Fatalf("the reply stands in %s, wanted fix's own repo", reply.RepoId)
+	}
+	untaken, err := env.laptop.Untaken(world.ctx, &AgentUntakenArgs{Agent: "orchestrator"})
+	if err != nil || len(untaken) != 1 || untaken[0].Message.Id != reply.Message.Id {
+		t.Fatalf("the orchestrator's untaken messages: %d, %v", len(untaken), err)
+	}
+	delivery := newTestAgentsDelivery("orchestrator")
+	watch := newTestAgentsWatch(t, env.laptop, &AgentWatchArgs{Agents: []AgentName{"orchestrator"}, Delivery: delivery})
+	watch.pass(t)
+	if delivered := delivery.drain(); len(delivered) != 1 || delivered[0].Message.Message.Id != reply.Message.Id {
+		t.Fatalf("the orchestrator was handed %d messages", len(delivered))
+	}
+	if untaken, err := env.laptop.Untaken(world.ctx, &AgentUntakenArgs{Agent: "orchestrator"}); err != nil || len(untaken) != 0 {
+		t.Fatalf("untaken after its watch: %d, %v", len(untaken), err)
+	}
+}
+
 func TestStarThreadWakesOnlyNamedAgent(t *testing.T) {
 	env := newTestAgentDeliverEnv(t)
 	world := env.world
