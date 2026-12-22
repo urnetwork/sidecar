@@ -53,6 +53,12 @@ func TestHumanInputParkedNativeExpired(t *testing.T) {
 	testHumanInputParkedNative(t, "expire")
 }
 
+// With no schedule cap the prompt waits as an approval does (K-100): it is still open past the eight hours a value may
+// be held, and the answer runs the call.
+func TestHumanInputParkedNativeOvernight(t *testing.T) {
+	testHumanInputParkedNative(t, "overnight")
+}
+
 // Give every parked call its own run, host and deadline.
 func testHumanInputParkedNative(t *testing.T, action string) {
 	t.Helper()
@@ -104,7 +110,9 @@ func testHumanInputParkedNative(t *testing.T, action string) {
 	agent := world.agent(t, nil)
 	log := harnessCollect(t, agent)
 	deadline := world.clock.Now().Add(time.Minute)
-	if err := agent.Run().ParkUnder("K-86", deadline); err != nil {
+	if action == "overnight" {
+		deadline = world.clock.Now().Add(DefaultHarnessSettings().ParkedCallTimeout)
+	} else if err := agent.Run().ParkUnder("K-86", deadline); err != nil {
 		t.Fatal(err)
 	}
 	world.router.script(harnessToolsCall([3]string{"secret", "write", `{"path":"a"}`}, [3]string{"other", "read", `{"path":"b"}`}),
@@ -140,9 +148,13 @@ func testHumanInputParkedNative(t *testing.T, action string) {
 	case "expire":
 		wanted = HarnessParkedExpired
 	}
-	if action == "expire" {
+	switch action {
+	case "expire":
 		world.clock.Advance(time.Minute)
-	} else {
+	case "overnight":
+		world.clock.Advance(settings.RunLifetime + time.Hour)
+		close(host.release)
+	default:
 		close(host.release)
 	}
 	events = log.until(t, HarnessEventCallResumed)
@@ -157,7 +169,8 @@ func testHumanInputParkedNative(t *testing.T, action string) {
 			t.Fatal("a private response reached an ordinary event")
 		}
 	}
-	if (action == "submit" && (effects.Load() != 1 || checks.Load() != 2)) || (action != "submit" && effects.Load() != 0) {
+	answered := action == "submit" || action == "overnight"
+	if (answered && (effects.Load() != 1 || checks.Load() != 2)) || (!answered && effects.Load() != 0) {
 		t.Fatal("effect was repeated or authorized by the wrong request")
 	}
 }
