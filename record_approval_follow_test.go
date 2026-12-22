@@ -17,7 +17,13 @@ func TestPhoneApprovalLeasesOutliveTheApp(t *testing.T) {
 	whole := ApprovalPhoneLease{RepoId: world.repoId, EveryRef: true}
 	field := evsTestLeaseField(world.refId.Bytes(), 1, world.tokens("a").Bytes())
 
-	older := newEvsSubscribeTest(t, world, leases, store)
+	// the rounds a lease starts wait on their timers, and the test runs its own once they ended
+	open := func() *evsTestClient {
+		app := newEvsSubscribeTest(t, world, leases, store)
+		app.client.clock = &evsSubscribeLoopClock{evsTestClock: app.clock, armed: make(chan time.Duration, 1), fire: make(chan time.Time)}
+		return app
+	}
+	older := open()
 	if _, err := older.client.Repo(world.repoId).Subscribe(t.Context(), &EvsSubscribeArgs{}); err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +56,7 @@ func TestPhoneApprovalLeasesOutliveTheApp(t *testing.T) {
 		t.Fatalf("the closed app's leases at evs: %q", got)
 	}
 
-	next := newEvsSubscribeTest(t, world, leases, store)
+	next := open()
 	leaser = &approvalPhoneSubscriptions{ctx: t.Context(), evs: next.client}
 	standing, err := leaser.Standing(world.repoId)
 	if err != nil || len(standing) != 2 || !slices.Contains(standing, notices) || !slices.Contains(standing, whole) {
