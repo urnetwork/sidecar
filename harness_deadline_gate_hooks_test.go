@@ -355,3 +355,64 @@ func TestHarnessGoLinesRun(t *testing.T) {
 		t.Fatalf("read %v", run)
 	}
 }
+
+// §35.7. A kept item that changed the first pass's own work, a pruned one too,
+// is read by the mentor again. One that added a file of its own is not.
+func TestHarnessDeadlineMentorReadsChangedWork(t *testing.T) {
+	mentored := func(files map[string]string) *testGateRun {
+		router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh), testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh))
+		return newTestGateRunOf(t, files, router, &HarnessAgentSpec{Test: testGateTest, Mentor: "engy-mentor-high"})
+	}
+	reviewed := func(run *testGateRun, want ...string) {
+		t.Helper()
+		reviews := []string{}
+		results := run.results(t)
+		for i, result := range results {
+			reviews = append(reviews, result.Review)
+			if i != 0 && result.Stage != "kept" || i >= len(want) || want[i] == "" && result.Review != "" || !strings.Contains(result.Review, want[i]) {
+				t.Fatalf("result %d is %+v, want the review %q", i, result, want)
+			}
+		}
+		if len(reviews) != len(want) {
+			t.Fatalf("the reviews are %q, want %q", reviews, want)
+		}
+	}
+
+	plan := func(done bool) string {
+		return strings.Replace(testGatePlan(t, done, "Tidy the handler", "Note the rule"), `"id":"note","makes":["login.py"]`, `"id":"note","makes":["notes.md"]`, 1)
+	}
+	run := mentored(map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan(false)}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", testGateFixed})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, plan(true)}),
+		harnessTextCall("The first pass reads well."),
+		harnessTextCall("The login is fixed."),
+		harnessToolsCall(testGateWrite(t, "tidy", [2]string{"login.py", strings.Replace(testGateFixed, "    return 200", "    answer = 200\n    return answer", 1)})),
+		harnessTextCall("The handler is tidy."),
+		harnessTextCall("The tidy handler reads well."),
+		harnessToolsCall(testGateWrite(t, "note", [2]string{"notes.md", "# Signing in\n"})),
+		harnessTextCall("The rule is noted."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	reviewed(run, "The first pass reads well.", "The tidy handler reads well.", "")
+
+	run = mentored(map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false, "Prune the change")}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", testGateFixed + "\n\nretries = 3\n"})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true, "Prune the change")}),
+		harnessTextCall("The first pass reads well."),
+		harnessTextCall("The login is fixed."),
+		harnessTextCall("The pruned change reads well."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	reviewed(run, "The first pass reads well.", "The pruned change reads well.")
+	calls := run.world.router.made()
+	if len(calls) != 6 {
+		t.Fatalf("the pruned run made %d calls", len(calls))
+	}
+	if asked, err := json.Marshal(calls[5].Messages); err != nil || !strings.Contains(string(asked), "+    return 200") || strings.Contains(string(asked), "+retries = 3") {
+		t.Fatalf("the mentor was not shown what the run delivers now: %.4000s, %v", asked, err)
+	}
+}

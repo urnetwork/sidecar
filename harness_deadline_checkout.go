@@ -264,6 +264,19 @@ func (self *harnessAgent) checkoutSlice(ctx context.Context) bool {
 	return err == nil && strings.HasPrefix(output, ":000000 100644 ")
 }
 
+// Whether the checked candidate changes a file the first pass changed, before the parent moves to it. The answer only
+// asks for a review, so where git can't say, it is yes.
+func (self *harnessAgent) checkoutReplaces(ctx context.Context) bool {
+	c := self.delivery.checkout
+	const names = "g diff --name-only --no-ext-diff --no-renames "
+	shared, err := self.checkoutCommand(ctx, `tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+`+names+c.original+" "+c.first+` > "$tmp/first"
+`+names+c.parent+" "+c.verified+` > "$tmp/item"
+grep -Fxc -f "$tmp/first" "$tmp/item" || test $? = 1`)
+	return err != nil || strings.TrimSpace(shared) != "0"
+}
+
 // Only a generated run branch receives an object, by compare-and-create.
 var harnessCheckoutBranch = regexp.MustCompile(`^ur/[a-zA-Z0-9_-]+/(first(-[1-9][0-9]*)?|(later|tried)/[1-9][0-9]*)$`)
 
