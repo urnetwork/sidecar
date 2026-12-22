@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // What running's follower answers evs now (VerifiedState), and whether a follower runs there to ask.
