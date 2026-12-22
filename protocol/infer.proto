@@ -79,6 +79,17 @@ message InferCatalogModel {
   string holder = 26;
   string custodian = 27;
   string region = 28;
+  // Why a listed model takes no new work now (DESIGN-COMPUTE 4.3's E7); unspecified while it takes some. A device that
+  // does not know the value still refuses the model.
+  InferCatalogUnavailable unavailable = 29;
+}
+
+// Why a listed model takes no new work.
+enum InferCatalogUnavailable {
+  // It takes new work.
+  INFER_CATALOG_UNAVAILABLE_UNSPECIFIED = 0;
+  // Its provider runs fewer instances of it than E7 asks.
+  INFER_CATALOG_UNAVAILABLE_FEW_INSTANCES = 1;
 }
 
 // The published interactive or batch tier, with a batch completion bound.
