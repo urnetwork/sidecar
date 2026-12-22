@@ -111,13 +111,18 @@ func templatePullTrigger(on *yaml.Node) (bool, bool) {
 
 // Builds a repository-owned workflow from the release's commands alone.
 func templateWorkflow(preview *ProgramTemplatePreview) string {
+	other := `  push:
+  schedule:
+    - cron: '0 6 * * 1'
+`
+	if preview.Template == "guardrails" {
+		// a push has no change to hold to, and what the repository had before is the program's to shrink
+		other = ""
+	}
 	text := `name: ur-` + preview.Template + `
 on:
   pull_request:
-  push:
-  schedule:
-    - cron: '0 6 * * 1'
-permissions:
+` + other + `permissions:
   contents: read
 jobs:
 ` + templateChecksJob(preview, "checks")
@@ -149,12 +154,7 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
           if [ -f mise.lock ]; then mise install --locked; fi
 `)
 	if preview.Template == "guardrails" {
-		// every check runs whatever another finds
-		text := "if [ -n \"${GITHUB_BASE_REF:-}\" ]; then\n" + templateNotesStep(preview) + "fi\nfailed=0\n"
-		for _, check := range preview.Checks {
-			text += strings.Join(check.Command, " ") + " || failed=1\n"
-		}
-		for line := range strings.Lines(text + "exit \"$failed\"\n") {
+		for line := range strings.Lines(templateNotesStep(preview)) {
 			result.WriteString("          " + line)
 		}
 		return result.String()

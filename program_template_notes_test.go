@@ -82,7 +82,11 @@ func (self *testTemplateChange) step(preview *ProgramTemplatePreview, tools map[
 			self.t.Fatal(err)
 		}
 	}
-	steps := testTemplateWorkflowJobs(self.t, templateWorkflow(preview))["checks"].Steps
+	workflow := templateWorkflow(preview)
+	if strings.Contains(workflow, "push:") || !strings.Contains(workflow, "pull_request:") {
+		self.t.Fatalf("the job runs where there is no change: %s", workflow)
+	}
+	steps := testTemplateWorkflowJobs(self.t, workflow)["checks"].Steps
 	step := filepath.Join(self.bin, "step.sh")
 	if err := os.WriteFile(step, []byte(steps[len(steps)-1].Run), 0o600); err != nil {
 		self.t.Fatal(err)
