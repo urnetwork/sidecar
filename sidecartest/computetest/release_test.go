@@ -486,8 +486,10 @@ func TestFakeFileSiteFaultsCountWhereTheyAct(t *testing.T) {
 
 // An endless answer goes on as long as its reader does, and a reader with no bound is a failure and never a full disk.
 func TestFakeFileSiteEndlessAnswer(t *testing.T) {
+	// less than a connection's buffers hold would blame the bounded reader for what the kernel took
+	maxByteCount := int64(64 << 20)
 	site, err := computetest.NewFakeFileSite(&computetest.FakeFileSiteArgs{
-		Settings: &computetest.FakeFileSiteSettings{ChunkByteCount: 1024, EndlessMaxByteCount: 1 << 20},
+		Settings: &computetest.FakeFileSiteSettings{ChunkByteCount: 32 * 1024, EndlessMaxByteCount: maxByteCount},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -518,7 +520,7 @@ func TestFakeFileSiteEndlessAnswer(t *testing.T) {
 	if err := site.Err(); err != nil {
 		t.Fatalf("a bounded reader: %v", err)
 	}
-	if count, err := read(1 << 30); err == nil || 1<<21 < count {
+	if count, err := read(1 << 30); err == nil || maxByteCount+32*1024 < count {
 		t.Fatalf("an unbounded reader read %d: %v", count, err)
 	}
 	if err := site.Err(); !errors.Is(err, computetest.ErrFakeFileUnbounded) || fault.Acted() != 2 {

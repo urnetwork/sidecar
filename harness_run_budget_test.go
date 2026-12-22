@@ -146,19 +146,31 @@ func TestHarnessRunBudgetRefusesTurnAtAdmission(t *testing.T) {
 // web_search names the budgets of the run that asks, its own and those of the run it was launched from, so the search
 // client holds the price there before anything leaves.
 func TestHarnessRunBudgetRidesASearch(t *testing.T) {
-	world := newHarnessTestWorld(t, nil, nil, nil)
-	agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: testBudgetUsd(.30)}}).(*harnessAgent)
-	parent := &harnessAgent{run: &HarnessRun{runId: NewId()}, spec: &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: testBudgetUsd(1)}}}
-	agent.parent = parent
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessLaunchTestWorld(t, router, nil)
+	parent := world.agent(t, &HarnessAgentSpec{Name: "lead", Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: testBudgetUsd(.30)}}).(*harnessAgent)
+	router.script(harnessTextCall("done"))
+	launched, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel, Instructions: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := launched.(*harnessAgent)
+	if err := child.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	search := newTestWebSearchToolWorld(t)
-	call := agent.newLoopCall(search.run, &HarnessPiToolCall{Id: "search-1", Name: WebSearchToolName})
+	call := child.newLoopCall(search.run, &HarnessPiToolCall{Id: "search-1", Name: WebSearchToolName})
 	if _, err := search.tool.Execute(harnessCallContext(t.Context(), call), call.toolCallId, []byte(testWebSearchToolArgs), nil); err != nil {
 		t.Fatal(err)
 	}
 	budgets := search.searcher.queries[0].RunBudgets
-	if len(budgets) != 2 || budgets[0].SubjectId != agent.run.Id() || budgets[0].CapNanoUsd != testBudgetUsd(.30) ||
-		budgets[1].SubjectId != parent.run.Id() || budgets[1].CapNanoUsd != testBudgetUsd(1) {
-		t.Fatalf("the search named %+v", budgets)
+	if len(budgets) != 2 || budgets[0].SubjectId != child.run.Id() || budgets[1].SubjectId != parent.run.Id() {
+		t.Fatalf("the search named the budgets %+v", budgets)
+	}
+	for _, budget := range budgets {
+		if budget.Name != ComputeBudgetNameRun || budget.Period != ComputeBudgetPeriodRun || budget.CapNanoUsd != testBudgetUsd(.30) || !budget.DeviceCounts {
+			t.Errorf("a run's budget reads %+v", budget)
+		}
 	}
 }
 
