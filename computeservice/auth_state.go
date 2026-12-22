@@ -8,7 +8,8 @@
 //	                 verified state, and in standing as the exchange judges one (not parked or suspended, its
 //	                 not_after unpassed), with its member, role, tags and admission flags read from its row through
 //	                 the state's view. The token's (ur_sidecar_id, ur_client_id) pair is §5's binding as the exchange
-//	                 bound it (QD-717)
+//	                 bound it (QD-717). An agents' enclave's incarnation in standing is a caller too, with its tags and
+//	                 no member, for the read of its own row (QD-1808)
 //	Features         the newest base's ProjectionSettings.auth_features (field 3, §16.6's reserve row), read by number,
 //	                 so a build from before CACL's reservation still sees a bit a newer writer set, as an unknown
 //	                 field, and holds the network rather than serve it under rules it does not know
@@ -171,7 +172,12 @@ func (self *AclComputeAuthState) caller(ctx context.Context, principal *sidecar.
 	sidecarId := sidecar.Id(*principal.SidecarId)
 	view := snapshot.Acl.View()
 	admitted := view.Sidecar(sidecarId)
-	if admitted == nil || admitted.Row == nil || !snapshot.Acl.Admitted(sidecarId) || view.Parked(sidecarId) || snapshot.Acl.Suspended(sidecarId) {
+	if admitted == nil || admitted.Row == nil || view.Parked(sidecarId) || snapshot.Acl.Suspended(sidecarId) {
+		return nil, ComputeAuthDenied
+	}
+	// an agents' enclave names its sponsor and its tags at once, which Admitted answers for no sidecar. Its incarnation
+	// is a caller of its own, which checkAuth lets read its own row and nothing else (§11.11, QD-1808)
+	if !snapshot.Acl.Admitted(sidecarId) && !snapshot.Acl.AgentsEnclaveStanding(sidecarId, self.clock.Now().UnixMilli()) {
 		return nil, ComputeAuthDenied
 	}
 	row := admitted.Row
