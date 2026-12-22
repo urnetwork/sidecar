@@ -332,6 +332,8 @@ func TestThreadProseCheckIsPrecise(t *testing.T) {
 		"All set.\n\n**Would you like** me to open a pull request?":      {"Would you like me to open a pull request?"},
 		"Done.\n\n- Do you want the old cache kept?":                     {"Do you want the old cache kept?"},
 		"Tests pass. Shall we ship it? Let me know if you want changes.": {"Shall we ship it?"},
+		"Done. Which do you prefer, the flag or the setting?":           {"Which do you prefer, the flag or the setting?"},
+		"Done. Should it be faster? It is.":                             nil,
 	} {
 		if got := harnessThreadProseQuestions(text, settings); !slices.Equal(got, want) {
 			t.Errorf("%q: %q, want %q", text, got, want)
