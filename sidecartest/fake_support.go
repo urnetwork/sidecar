@@ -266,19 +266,22 @@ type FakeSupport struct {
 	// The workspace's own credential, 32 random bytes a fake.
 	deskKey []byte
 
-	stateLock   sync.Mutex
-	principals  map[string]*sidecar.Principal
-	nextEntryId int64
-	entries     []*fakeSupportEntry
+	stateLock       sync.Mutex
+	tokenPrincipals map[string]*sidecar.Principal
+	nextEntryId     int64
+	entries         []*fakeSupportEntry
 	// By the member's id, each thread's last place.
-	threadSeqs  map[sidecar.Id]int64
-	threads     map[sidecar.Id][]*fakeSupportEvent
-	replays     map[string]*fakeSupportReplay
-	messages    []*FakeSupportMessage
-	attachments []*FakeSupportAttachment
-	pauses      map[string]bool
-	triageTerms map[FakeSupportTriageTerms]bool
-	triageReads []*FakeSupportTriageRead
+	memberThreadSeqs map[sidecar.Id]int64
+	memberEvents     map[sidecar.Id][]*fakeSupportEvent
+	refReplays       map[string]*fakeSupportReplay
+	messages         []*FakeSupportMessage
+	attachments      []*FakeSupportAttachment
+	// Every network a token named, the ones a pause may name.
+	networkIds map[sidecar.Id]bool
+	// A network's id and an agent's name, "" for the whole network.
+	pausedSenders map[string]bool
+	triageTerms   map[FakeSupportTriageTerms]bool
+	triageReads   []*FakeSupportTriageRead
 }
 
 // The workspace, answering at once and until Close. A nil args takes every default.
@@ -299,17 +302,18 @@ func NewFakeSupport(args *FakeSupportArgs) (*FakeSupport, error) {
 		return nil, err
 	}
 	self := &FakeSupport{
-		args:        args,
-		settings:    settings,
-		clock:       clock,
-		deskKey:     deskKey,
-		principals:  map[string]*sidecar.Principal{},
-		nextEntryId: settings.FirstEntryId,
-		threadSeqs:  map[sidecar.Id]int64{},
-		threads:     map[sidecar.Id][]*fakeSupportEvent{},
-		replays:     map[string]*fakeSupportReplay{},
-		pauses:      map[string]bool{},
-		triageTerms: map[FakeSupportTriageTerms]bool{},
+		args:             args,
+		settings:         settings,
+		clock:            clock,
+		deskKey:          deskKey,
+		tokenPrincipals:  map[string]*sidecar.Principal{},
+		nextEntryId:      settings.FirstEntryId,
+		memberThreadSeqs: map[sidecar.Id]int64{},
+		memberEvents:     map[sidecar.Id][]*fakeSupportEvent{},
+		refReplays:       map[string]*fakeSupportReplay{},
+		networkIds:       map[sidecar.Id]bool{},
+		pausedSenders:    map[string]bool{},
+		triageTerms:      map[FakeSupportTriageTerms]bool{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/entries", self.customer(self.servePost))
@@ -362,13 +366,14 @@ func (self *FakeSupport) Admit(token string, principal *sidecar.Principal) {
 	principalCopy.Scopes = slices.Clone(principal.Scopes)
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.principals[token] = &principalCopy
+	self.tokenPrincipals[token] = &principalCopy
+	self.networkIds[sidecar.Id(principal.NetworkId)] = true
 }
 
 func (self *FakeSupport) Revoke(token string) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	delete(self.principals, token)
+	delete(self.tokenPrincipals, token)
 }
 
 // A principal of the support audience for a member's device: the scopes the exchange gives an untagged sidecar.
@@ -576,17 +581,20 @@ func (self *FakeSupport) callerOf(r *http.Request) (*fakeSupportCaller, *fakeSup
 	principal := func() *sidecar.Principal {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.principals[token]
+		return self.tokenPrincipals[token]
 	}()
+	if principal != nil && (principal.Validate() != nil || !self.clock.Now().Before(principal.ExpiresAt)) {
+		return nil, fakeSupportUnauthorized
+	}
 	if principal == nil && self.args.Authenticator != nil {
+		// an Authenticator answers only what it has judged, expiry included
 		verified, err := self.args.Authenticator.Authenticate(r.Context(), FakeSupportAudience, token)
 		if err != nil && !errors.Is(err, sidecar.ErrAuthenticationRefused) {
 			return nil, fakeSupportUnavailable
 		}
 		principal = verified
 	}
-	if principal == nil || principal.Validate() != nil || principal.Audience != FakeSupportAudience || principal.SidecarId == nil ||
-		!self.clock.Now().Before(principal.ExpiresAt) {
+	if principal == nil || principal.Audience != FakeSupportAudience || principal.SidecarId == nil {
 		return nil, fakeSupportUnauthorized
 	}
 	caller := &fakeSupportCaller{networkId: sidecar.Id(principal.NetworkId), sidecarId: sidecar.Id(*principal.SidecarId)}
@@ -599,6 +607,11 @@ func (self *FakeSupport) callerOf(r *http.Request) (*fakeSupportCaller, *fakeSup
 			caller.scopes = append(caller.scopes, scope)
 		}
 	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.networkIds[caller.networkId] = true
+	}()
 	isAutoAlone := len(caller.scopes) == 1 && caller.has(sidecar.AclFeedbackScopeAuto)
 	if len(caller.scopes) == 0 || caller.memberId == nil && !isAutoAlone ||
 		caller.has(sidecar.AclFeedbackScopeReadMember) && !caller.has(sidecar.AclFeedbackScopeReadOwn) {
@@ -637,7 +650,7 @@ func fakeSupportReplayKey(sidecarId sidecar.Id, clientRef string) string {
 
 // Whether a pause covers the network, or the agent in it.
 func (self *FakeSupport) isPausedWithLock(networkId sidecar.Id, agent string) bool {
-	return self.pauses[networkId.String()+"/"] || self.pauses[networkId.String()+"/"+agent]
+	return self.pausedSenders[networkId.String()+"/"] || self.pausedSenders[networkId.String()+"/"+agent]
 }
 
 // Appends an event to entry, moving its status as the event says, and answers the event's seq with its hint.
@@ -653,9 +666,9 @@ func (self *FakeSupport) appendWithLock(entry *fakeSupportEntry, event *fakeSupp
 	}
 	entry.events = append(entry.events, event)
 	if memberId := entry.caller.memberId; memberId != nil {
-		self.threadSeqs[*memberId] += 1
-		event.threadSeq = self.threadSeqs[*memberId]
-		self.threads[*memberId] = append(self.threads[*memberId], event)
+		self.memberThreadSeqs[*memberId] += 1
+		event.threadSeq = self.memberThreadSeqs[*memberId]
+		self.memberEvents[*memberId] = append(self.memberEvents[*memberId], event)
 	}
 	return &FakeSupportHint{
 		NetworkId:       entry.caller.networkId,
@@ -903,7 +916,7 @@ func (self *FakeSupport) file(caller *fakeSupportCaller, entryText string, messa
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	replayKey := fakeSupportReplayKey(caller.sidecarId, message.ClientRef)
-	if replay := self.replays[replayKey]; replay != nil {
+	if replay := self.refReplays[replayKey]; replay != nil {
 		if entryText != "" && replay.entry.text() != entryText {
 			return nil, nil, fakeSupportNotFound
 		}
@@ -953,7 +966,7 @@ func (self *FakeSupport) file(caller *fakeSupportCaller, entryText string, messa
 			if earlier.fingerprint == fingerprint && earlier.caller.networkId == caller.networkId && !earlier.isRemoved {
 				earlier.updated = self.clock.Now().UTC()
 				seq := len(earlier.events)
-				self.replays[replayKey] = &fakeSupportReplay{entry: earlier, seq: seq}
+				self.refReplays[replayKey] = &fakeSupportReplay{entry: earlier, seq: seq}
 				self.keepWithLock(message, earlier, seq)
 				answer := fakeSupportAnswerOf(earlier, seq)
 				answer.IsCoalesced = true
@@ -976,7 +989,7 @@ func (self *FakeSupport) file(caller *fakeSupportCaller, entryText string, messa
 		self.entries = append(self.entries, entry)
 	}
 	hint := self.appendWithLock(entry, event)
-	self.replays[replayKey] = &fakeSupportReplay{entry: entry, seq: event.seq}
+	self.refReplays[replayKey] = &fakeSupportReplay{entry: entry, seq: event.seq}
 	self.keepWithLock(message, entry, event.seq)
 	return fakeSupportAnswerOf(entry, event.seq), hint, nil
 }
@@ -1106,7 +1119,7 @@ func (self *FakeSupport) serveLookup(w http.ResponseWriter, r *http.Request, cal
 	answer := func() *fakeSupportAnswer {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		replay := self.replays[fakeSupportReplayKey(caller.sidecarId, clientRef)]
+		replay := self.refReplays[fakeSupportReplayKey(caller.sidecarId, clientRef)]
 		if replay == nil {
 			return nil
 		}
@@ -1255,7 +1268,7 @@ func (self *FakeSupport) serveEvents(w http.ResponseWriter, r *http.Request, cal
 			return
 		}
 		sentCount := 0
-		for _, event := range self.threads[*caller.memberId] {
+		for _, event := range self.memberEvents[*caller.memberId] {
 			if event.threadSeq <= cursor || !isMember && event.entry.caller.sidecarId != caller.sidecarId {
 				continue
 			}
@@ -1518,11 +1531,19 @@ func (self *FakeSupport) serveDeskPause(w http.ResponseWriter, r *http.Request) 
 		fakeSupportInvalid("invalid_sender", "").write(w)
 		return
 	}
-	func() {
+	isKnown := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.pauses[networkId.String()+"/"+pause.Agent] = true
+		if !self.networkIds[networkId] {
+			return false
+		}
+		self.pausedSenders[networkId.String()+"/"+pause.Agent] = true
+		return true
 	}()
+	if !isKnown {
+		fakeSupportNotFound.write(w)
+		return
+	}
 	fakeSupportWrite(w, http.StatusOK, map[string]bool{"paused": true})
 }
 
