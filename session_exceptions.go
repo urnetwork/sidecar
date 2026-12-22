@@ -130,9 +130,18 @@ func sessionResultTextRead(item any, result map[string]any) string {
 	return harnessQuoteMeterLines(text)
 }
 
-// Applies §24.9's exceptions to value, a decoded item, in place: the tool result's form, then the secret rules over
-// every string left (see the file header). ErrSessionMailAsText for a mail tool's result with no reference.
-func sessionApplyExceptions(value any, tool *SessionToolResult, redactor *Redactor) (any, *sessionExceptionCounts, error) {
+// Where the redactor meets the text of runId's session entries, so a new value's question is its run's
+// (DESIGN-COMPUTE §37.7). The journal seals each item before a model reads it, so it is where most values are new.
+func sessionRedactWhere(runId Id) *RedactWhere {
+	return &RedactWhere{RunId: &runId, Place: sessionRedactPlace}
+}
+
+// The place a session entry's text is met. A format value.
+const sessionRedactPlace = "session_entry"
+
+// Applies §24.9's exceptions to value, a decoded item met at where, in place: the tool result's form, then the secret
+// rules over every string left (see the file header). ErrSessionMailAsText for a mail tool's result with no reference.
+func sessionApplyExceptions(value any, tool *SessionToolResult, redactor *Redactor, where *RedactWhere) (any, *sessionExceptionCounts, error) {
 	counts := &sessionExceptionCounts{form: SessionItemWhole}
 	if tool != nil {
 		result := sessionToolResultObject(value)
@@ -179,22 +188,23 @@ func sessionApplyExceptions(value any, tool *SessionToolResult, redactor *Redact
 	if redactor == nil {
 		return nil, nil, fmt.Errorf("%w: no redactor", ErrSessionNodeRefused)
 	}
-	redacted, matches := sessionRedactStrings(value, redactor)
+	redacted, matches := sessionRedactStrings(value, redactor, where)
 	counts.redactions = matches
 	return redacted, counts, nil
 }
 
 // value with every string redacted under the secret rules, kinds 54 and 55's exemption from PII hashing applied, and
-// how many matches were marked. Object keys are the item's schema and are left as they are.
-func sessionRedactStrings(value any, redactor *Redactor) (any, int) {
+// how many matches were marked; where is the run the item is of. Object keys are the item's schema and are left as they
+// are.
+func sessionRedactStrings(value any, redactor *Redactor, where *RedactWhere) (any, int) {
 	switch typed := value.(type) {
 	case string:
-		redacted, matches := redactor.RedactKind(RecordKindSessionEntry, []byte(typed))
+		redacted, matches := redactor.RedactKindAt(RecordKindSessionEntry, where, []byte(typed))
 		return string(redacted), len(matches)
 	case map[string]any:
 		total := 0
 		for key, member := range typed {
-			redacted, count := sessionRedactStrings(member, redactor)
+			redacted, count := sessionRedactStrings(member, redactor, where)
 			typed[key] = redacted
 			total += count
 		}
@@ -202,7 +212,7 @@ func sessionRedactStrings(value any, redactor *Redactor) (any, int) {
 	case []any:
 		total := 0
 		for index, element := range typed {
-			redacted, count := sessionRedactStrings(element, redactor)
+			redacted, count := sessionRedactStrings(element, redactor, where)
 			typed[index] = redacted
 			total += count
 		}
