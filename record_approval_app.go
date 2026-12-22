@@ -36,7 +36,10 @@
 //	            backs is ignored and alarmed. Close releases nothing: evs keeps each lease until it lapses, so a closed
 //	            app is still woken, and the next process takes them again. A device that is no approval-capable device
 //	            of its member leases nothing and raises nothing. FollowApprovalNotices (record_approval_follow.go) is
-//	            the host's side: it binds the part over the app's evs client and runs those resyncs
+//	            the host's side: it binds the part over the app's evs client and runs those resyncs. Where the member
+//	            has no vault yet, a Resync asks the app's record to make it: a request of `ur` waits for the vault it
+//	            goes to, and a daemon files no RepoCreate unasked (§16.6's control mode), so the person would be asked
+//	            nothing on any device
 //
 // An approver log that does not say which of its logs is a vault, one a test installs, is leased whole, as every log
 // was before M11 (QD-1009's interim, which D-CTXH-10 ends for the record's own log).
@@ -292,6 +295,11 @@ type approvalPhoneLogSource interface {
 	approvalPhoneLogs() ([]ApprovalPhoneLog, error)
 }
 
+// An approver log that has its author's vault made where there is none: the record's own.
+type approvalPhoneVaultAsker interface {
+	AskVault() bool
+}
+
 // An approver log that checks a vault's notices against its requests: the record's own, once its notices part is made.
 type approvalPhoneNoticeChecker interface {
 	CheckNotices(ctx context.Context, vaultId Id) (*ApprovalNoticesChecked, error)
@@ -457,6 +465,9 @@ func (self *ApprovalPhone) Resync(ctx context.Context) (*ApprovalPhoneResynced, 
 	wanted := map[ApprovalPhoneLease]bool{}
 	vaultIds := []Id{}
 	if _, _, _, err := approver.standing(); err == nil {
+		if asker, ok := approver.log.(approvalPhoneVaultAsker); ok {
+			asker.AskVault()
+		}
 		wanted, vaultIds, err = self.wantedLeases(args, approver)
 		if err != nil {
 			return nil, err

@@ -178,7 +178,9 @@ forward dials over a userspace stack.
 
 ```text
 ur bridge [--network=<name>]                       list addresses, private names, rules and forwards
-ur bridge expose <ranges>... [--remap]             advertise this host's subnets; 0.0.0.0/0 alone is its exit
+ur bridge expose <ranges>... [--remap] [--site=<site>]
+                                                   advertise this host's subnets; 0.0.0.0/0 alone is its exit;
+                                                   hosts of one site with one range stand in for each other
 ur bridge expose :<port>[=<ip>:<port>] [--udp]     map a port of this host's overlay address
 ur bridge forward <client>:<port>[:<local ip>]:<local port> [--listen=<ip>] [--udp]
                                                    listen locally and dial the client's port
@@ -192,6 +194,8 @@ ur bridge activate <share_id>                      show an accepted share, then 
 
 - The listing shows pinned and unpinned counts, what the bridge waits on, a block another network on this host
   shares, and local addresses carved out of the block (§17.17). Rules and forwards are named by their ids.
+- `expose` refuses a subnet wider than a /8, the widest private range, before it asks anybody: `0.0.0.0/0` alone, this
+  host's exit, is how the rest of the internet is offered.
 - Without an active grant, `expose` and `forward` print `ur approve <id>` and wait, asking the daemon again until
   the decision lands; a wait that runs out exits 1 and the same command picks the decision up later (§16.6).
 - A forward listens on every interface unless a local ip or `--listen` narrows it, and then serves every host that
@@ -349,6 +353,12 @@ ur admin settings --feature=<feature> [--network=<name>]
   that would pause until they update, and on a yes the Confirm method `admin.settings.feature` files the bit into the
   head's ServiceSettings, which the daemon refuses as it refuses the other options, a harness ancestor included. The
   apps' prompt calls the same method in remote mode.
+- `--feature=implicit_tag_owners` is a review (DESIGN §7.9 and §8.8; QD-1754, QD-1801). It prints the config head's
+  tags, those an Owner's or Admin's device could then admit a device with by itself while the network keeps no policy
+  document, and those it leaves to their own authorizers, from `admin.settings.tags`. On a yes to exactly those, the
+  Confirm method `admin.settings.tags.activate` names the review and seals the inventory into the head's
+  ServiceSettings. Tags that changed since they were shown are refused. The seal is for those tags alone, so the
+  command asks again where the feature is on.
 
 ## ur admin scopes (§7.9, §12.5, §13.8)
 

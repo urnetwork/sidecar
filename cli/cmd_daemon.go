@@ -661,6 +661,9 @@ func decodeUrParams(call *sidecar.DaemonCall, params any) error {
 type urSidecarHost struct {
 	store    sidecar.SidecarStore
 	keyStore sidecar.SidecarKeyStore
+	// The private dialogs its runs ask through, which ur harness shows (harness_console_human.go). Nil on a device with
+	// no person at it, an enclave's, and where ur has no console to show one: calls are then refused.
+	humanInputs *sidecar.DaemonHumanInputs
 }
 
 func (self *urSidecarHost) Store() sidecar.SidecarStore {
@@ -673,6 +676,16 @@ func (self *urSidecarHost) KeyStore() sidecar.SidecarKeyStore {
 
 func (self *urSidecarHost) TokenSource() sidecar.SidecarTokenSource {
 	return nil
+}
+
+// See sidecar.HumanInputProvider.
+func (self *urSidecarHost) HumanInputFor(owner *sidecar.Sidecar) *sidecar.HumanInput {
+	return self.humanInputs.HumanInputFor(owner)
+}
+
+// See sidecar.DaemonHumanInputHost.
+func (self *urSidecarHost) DaemonHumanInputs() *sidecar.DaemonHumanInputs {
+	return self.humanInputs
 }
 
 // Fills settings' service urls from §18.9's embedded host table, the one copy of those names (QD-119), and the compute
@@ -856,6 +869,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		return err
 	}
 	defer instance.Close()
+	// idle is the time since the last local request, whatever the daemon itself reads meanwhile
+	daemon.ServeKeychain(instance, urMethodUnlock)
 
 	// where the local git tier keeps its trees: an ephemeral daemon's go with it, once every Sidecar has closed
 	gitStateDirectory := stateDirectory
@@ -988,7 +1003,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		log.Warningf("[ur]%s", urlsErr)
 	} else {
 		network.start = func(networkId *sidecar.Id) (*sidecar.Sidecar, error) {
-			running, err := sidecar.NewSidecar(hosted.ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore}, nil, settings)
+			// each network's own queue, over the one authenticator of this computer
+			humanInputs := newUrHumanInputs(daemon, settings.Clock)
+			running, err := sidecar.NewSidecar(hosted.ctx, &urSidecarHost{store: instance.Store(networkId), keyStore: keyStore, humanInputs: humanInputs}, nil, settings)
 			if err != nil {
 				return nil, err
 			}
@@ -1019,13 +1036,14 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			startUrNetworkLabels(running, nil, log)
 			// the network's one judge of its log, which starts at the Sidecar's first client generation; one that does
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
-			if follower := startUrConfigFollower(running, log); follower != nil {
+			follow := func(follower *sidecar.SidecarConfigFollower) { network.bridges.follow(running, follower) }
+			if follower := startUrConfigFollowerJoining(running, follow, log); follower != nil {
 				startUrDesktopTls(ctx, running, follower, stateDirectory, network, log)
 				// the member's active shares on their share hosts, once the TLS component it publishes through stands
 				// (§29.11; daemon_program_shares.go)
 				startUrProgramShares(ctx, running, log)
 				// the network's bridge once its follower stands, whether or not ur tun ever asks (QD-1478)
-				network.bridges.follow(running, follower)
+				follow(follower)
 			}
 			return running, nil
 		}

@@ -208,6 +208,8 @@ type Ingest struct {
 	runs      map[restorePointKey]*ingestRun
 	// events seen while a network was Locked, by session, each a missed_event once its run binds
 	lockedEvents map[restoreLockedKey]int
+	// each network's answers to its redactor's questions (ingest_private.go)
+	answers ingestAnswers
 }
 
 // Ingest over the server, installed on it: its hook capture and MCP-M3-20's holds.
@@ -264,7 +266,7 @@ func NewIngest(args *IngestArgs) *Ingest {
 		lockedEvents: map[restoreLockedKey]int{},
 	}
 	server.stateLock.Lock()
-	server.threadSource = self.threadSource
+	server.threadSession = self.threadSession
 	server.stateLock.Unlock()
 	server.SetHookCapture(self.captureHook)
 	if self.restore != nil {
@@ -336,6 +338,11 @@ type ingestRunState struct {
 	TranscriptPath string `json:"transcript_path"`
 	TranscriptAt   int64  `json:"transcript_at"`
 	TranscriptLine uint64 `json:"transcript_line"`
+	// the transcript's revision the offset is of: another says that its bytes moved and its lines did not
+	// (ingest_stores.go)
+	TranscriptRevision uint64 `json:"transcript_revision,omitempty"`
+	// the harness's vendor keeps a copy of the session as it goes (ingest_sent.go)
+	Synced bool `json:"synced,omitempty"`
 	// the run-hour budget: the hour's start and what was captured in it
 	HourStartMillis int64 `json:"hour_start_millis"`
 	HourByteCount   int64 `json:"hour_byte_count"`
@@ -599,6 +606,7 @@ func (self *Ingest) captureHook(ctx context.Context, captured *HookCaptured) err
 		state.TranscriptPath = event.TranscriptPath
 	}
 	run.dirty = true
+	self.noteStoresWithLock(run, event)
 	reopened := state.Covered
 	if reopened || event.Kind == HookEventSessionStart || event.Kind == HookEventSessionEnd {
 		run.fileReads = nil

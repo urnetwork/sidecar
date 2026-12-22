@@ -7,8 +7,8 @@
 //	bridge.forwarding.setup    the component's ForwardingKeys in, Sidecar.SetUpForwarding's hand-off out; with
 //	                           confirm_after_revocation the person's confirmation in the app first
 //	                           (ConfirmForwardingSetup), which only a confirmed call carries
-//	bridge.forwarding.witness  Sidecar.ForwardingWitness: the pin, whether it is §6.4's witnessed one, a fork, and why
-//	                           a setup is due
+//	bridge.forwarding.witness  Sidecar.ForwardingWitness: the pin, whether it is §6.4's witnessed one, a fork, why a
+//	                           setup is due, and the zones the component's names answer under
 //
 // Both answer a control session alone, for a network whose Sidecar is a paired child (§5.8): a hook session, and a
 // control session for a sidecar no app paired, are refused; MCP sessions speak MCP and reach no method. The names are
@@ -65,6 +65,8 @@ type DaemonForwardingWitnessReply struct {
 	Fork      bool   `json:"fork"`
 	// A ForwardingSetupReason, empty when no setup is due.
 	SetupDue string `json:"setup_due,omitempty"`
+	// The zones the component's names answer under (§12.9), empty before the network's label is known.
+	NameZones []string `json:"name_zones,omitempty"`
 }
 
 // The forwarding methods, which ur daemon registers.
@@ -130,7 +132,7 @@ func daemonForwardingMethods(paired func(sidecar *Sidecar) bool) []*DaemonMethod
 				if err != nil {
 					return nil, err
 				}
-				return &DaemonForwardingWitnessReply{Pin: pin, Witnessed: witness.Witnessed, Fork: witness.Fork, SetupDue: string(witness.SetupDue)}, nil
+				return &DaemonForwardingWitnessReply{Pin: pin, Witnessed: witness.Witnessed, Fork: witness.Fork, SetupDue: string(witness.SetupDue), NameZones: witness.NameZones}, nil
 			},
 		},
 	}

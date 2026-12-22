@@ -129,6 +129,34 @@ func TestFileFindSaysWhatItDidNotSearch(t *testing.T) {
 	}
 }
 
+// Search more asks for the repos that were away when it began. A device with room for two puts one away to read the third,
+// and must not take that one for a repo the person asked for.
+func TestFileFindSearchesMoreOnlyWhatWasAway(t *testing.T) {
+	room, held, searched := 2, []string{"app.md", "docs.md"}, []string{}
+	repos := []*FileFindRepo{}
+	for _, name := range []string{"archive.md", "app.md", "docs.md"} {
+		repos = append(repos, &FileFindRepo{Remote: EvsRepoRemote{Url: (&GitRemoteUrl{Network: "acme", RepoId: NewId()}).String()}, Allow: func(string) bool { return true },
+			Names: func(context.Context, []byte, bool) (*FileNames, error) {
+				if !slices.Contains(held, name) {
+					// the one it read last goes first
+					held = append([]string{name}, held...)[:room]
+				}
+				return &FileNames{Files: []*FileName{{Path: name, Kind: "file"}}}, nil
+			},
+			Away: func(context.Context, []byte) string {
+				if slices.Contains(held, name) {
+					return ""
+				}
+				return "on this phone"
+			},
+			Searched: func(context.Context, []byte) { searched = append(searched, name) }})
+	}
+	out, err := FindRepoFiles(t.Context(), FileFindArgs{Pattern: "*.md", More: true}, repos, time.Unix(0, 0), false)
+	if err != nil || len(out.Files) != 3 || len(out.Coverage) != 0 || !slices.Equal(searched, []string{"archive.md"}) {
+		t.Fatalf("Search more gave %+v after it asked for %v: %v", out, searched, err)
+	}
+}
+
 // Offline, one line says when each repo's names were last known current, and which hosts were not asked. The find waits
 // for the store once, and takes the other repos' names from the device.
 func TestFileFindOfflineLine(t *testing.T) {

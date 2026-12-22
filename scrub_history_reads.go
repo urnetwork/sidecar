@@ -10,6 +10,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -49,7 +50,8 @@ type scrubHistoryReads struct {
 	harnesses map[Id]string
 	captured  map[Id]int64
 	called    map[Id]bool
-	// Runs the record may lack a call of: one to a model that is not local has no context, or their coverage names a gap.
+	// Runs the record may lack a call of: one to a model that is not local has no context, or their coverage names a gap
+	// other than a value kept back, whose marker stands where the value was.
 	unread map[Id]bool
 	// Runs with a match, and whether a match stands where the text may have left with nothing naming where to.
 	matched  map[Id]bool
@@ -182,7 +184,10 @@ func (self *scrubHistoryReads) collect(entry *RecordReadEntry, projection scrubH
 	switch entry.Kind() {
 	case RecordKindCoverage:
 		body := &protocol.Coverage{}
-		if proto.Unmarshal(entry.Body, body) != nil || len(body.GetGaps()) != 0 {
+		if proto.Unmarshal(entry.Body, body) != nil || slices.ContainsFunc(body.GetGaps(), func(gap string) bool {
+			code, _, known := RecordCoverageGapParse(gap)
+			return !known || code != RecordCoverageGapRedaction
+		}) {
 			self.unread[run] = true
 		}
 	case RecordKindContext:
@@ -384,4 +389,37 @@ func (self *scrubHistoryReads) appendCaveats(ctx context.Context, preview *Redac
 		}
 	}
 	return nil
+}
+
+// An attached harness's name as a person reads it, and the company whose service answers it.
+type scrubHarnessReader struct {
+	name    string
+	company string
+}
+
+// The harnesses ur hooks, by the name their runs keep. mcp's install says the same words, held equal by its test.
+var scrubHarnessReaders = map[string]scrubHarnessReader{
+	"claude":  {name: "Claude Code", company: "Anthropic"},
+	"codex":   {name: "Codex", company: "OpenAI"},
+	"gemini":  {name: "Gemini CLI", company: "Google"},
+	"grok":    {name: "Grok Build", company: "SpaceXSI"},
+	"agy":     {name: "Antigravity", company: "Google"},
+	"copilot": {name: "Copilot CLI", company: "GitHub"},
+}
+
+// The destination a session of harness's sent its text to by itself, in run: the harness's own model, neither local nor
+// in a TEE. A harness this build has no company for is named alone.
+func RedactionSentToOwnModel(harness string, run Id, atMs int64) *RedactionSentTo {
+	reader, ok := scrubHarnessReaders[harness]
+	if !ok {
+		reader.name = harness
+	}
+	return &RedactionSentTo{Kind: RedactionSentToHarness, Provider: reader.company, Model: reader.name, Label: "none", RunId: &run, AtMs: atMs}
+}
+
+// What a session of harness's sent to its vendor in run, kept there in the person's account (RedactionSentToSync) or
+// with their feedback (RedactionSentToFeedback). possible says that it may not have gone.
+func RedactionSentToVendor(kind string, harness string, run Id, atMs int64, possible bool) *RedactionSentTo {
+	reader := scrubHarnessReaders[harness]
+	return &RedactionSentTo{Kind: kind, Provider: reader.company, Model: cmp.Or(reader.name, harness), RunId: &run, AtMs: atMs, Possible: possible}
 }

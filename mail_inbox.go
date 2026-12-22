@@ -218,6 +218,12 @@ type MailInboxMessage struct {
 	TlsLabel string `json:"tls_label"`
 	// A sign-in code ingest found in it, "" for none.
 	Code string `json:"code,omitempty"`
+	// A sent copy's send, which SendResult takes: what became of it at each recipient domain (B12). nil for received
+	// mail, and for a copy that names no internet send (mail_send_list.go).
+	SendId *Id `json:"send_id,omitempty"`
+	// It waits in a mailbox a plan's end made read-only, to be filed once the network pays or the mail moves
+	// (mail_grace_list.go): read as any other, and no flag of it can be set yet.
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 // One page as ListSelected answers it.
@@ -428,6 +434,12 @@ func mailInboxMessageOf(viewEntry *MailViewEntry, root string, kinds map[string]
 		Trust:           string(MailTrustMember),
 		TlsLabel:        mailLabelName(entry.GetTlsLabel()),
 		Code:            entry.GetOneTimeCode(),
+		Waiting:         viewEntry.Waiting,
+	}
+	if flags.HasLabel(MailLabelSent) {
+		if sendId, ok := mailOutboxSendIdOfMessageId(entry.GetMessageId()); ok {
+			message.SendId = &sendId
+		}
 	}
 	if label, reverseAlias := mailInboxBurnerOf(root, entry.GetAddress()); label != "" {
 		message.BurnerLabel = label
@@ -550,9 +562,10 @@ func (self *MailClient) ListSelected(ctx context.Context, selection *MailInboxSe
 		return label != "" && labels[label]
 	}
 	page := &MailInboxPage{Messages: []*MailInboxMessage{}}
+	pages := self.listPages(ctx, view)
 	scanned := 0
 	for {
-		listed, err := view.List(ctx, scan)
+		listed, err := pages.List(ctx, scan)
 		if err != nil {
 			return nil, err
 		}
@@ -594,7 +607,7 @@ func (self *MailClient) ReadMessage(ctx context.Context, ref MailMessageRef) (*M
 		return nil, err
 	}
 	root := self.inboxRoot()
-	message := mailInboxMessageOf(&MailViewEntry{RepoId: read.RepoId, Entry: read.Entry, Flags: read.Flags, Spam: read.Spam}, root, self.inboxAddressKinds(ctx))
+	message := mailInboxMessageOf(&MailViewEntry{RepoId: read.RepoId, Entry: read.Entry, Flags: read.Flags, Spam: read.Spam, Waiting: read.Waiting}, root, self.inboxAddressKinds(ctx))
 	result := &MailInboxRead{
 		MailInboxMessage: *message,
 		Headers:          []*MailInboxHeader{},

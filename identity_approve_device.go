@@ -64,7 +64,7 @@ func (self *Sidecar) memberDeviceAdmissionRequest(ctx context.Context, target Id
 		return nil, nil, ErrDeviceAdmissionTarget
 	}
 	if !self.admitsFor(authority, target, memberId, nil) {
-		return nil, nil, ErrSidecarApprovalAuthority
+		return nil, nil, self.admissionRefusal(authority, memberId)
 	}
 	if self.StorageMode() == StorageModeIsland {
 		return nil, nil, ErrDeviceAdmissionIsland

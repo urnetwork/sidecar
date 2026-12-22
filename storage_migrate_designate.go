@@ -21,17 +21,19 @@
 //	once        a move already recorded and not done is answered again rather than recorded twice
 //	            (storageMoveProposeOnce): the same reason, whole or merge, source and destinations
 //
-// A whole move's run fails closed (storage_migrate_whole.go), so these record the bar's moves and the wizard's
-// choices; a merge runs through the engine's merge provider, which a Sidecar's own engine has none of yet
-// (StorageMigrationEngineArgs.MergeAccess), so its Start fails closed too.
+// Each names what its source holds of every repo, counted as it is recorded, which the bar shows before anyone starts
+// it. A host that runs no evs client counts nothing.
 //
-// Incomplete: the island kept open as its migration's source after the join, which the storage component closes once
-// this device no longer holds the current store (storage_component.go's holds), and the indexer's second store beside
-// its own island; a merge proposal lost to a restart between a join's completion and its record (the join keeps no
-// island Genesis); the new designation or the retire a store move's wizard signs, which the designation refuses while
-// a store indexer stands and storage.designate's retire refuses while the store is held (daemon_storage_migrate.go); a
-// lost holder's move, which is the recovery's (storage_recover.go); and the removal's other devices, whose islands
-// are built from their write queues (storage_migrate_removal.go is not built).
+// A whole move's run fails closed (storage_migrate_whole.go), so these record the bar's moves and the wizard's
+// choices. A merge runs through the engine's merge provider (storage_migrate_scoped_merge.go), with the island the
+// device left reopened as its source (storage_component_source.go).
+//
+// Incomplete: the indexer's second store beside its own island; a merge proposal lost to a restart between a join's
+// completion and its record (the join keeps no island Genesis); the new designation or the retire a store move's
+// wizard signs, which the designation refuses while a store indexer stands and storage.designate's retire refuses
+// while the store is held (daemon_storage_migrate.go); a lost holder's move, which is the recovery's
+// (storage_recover.go); and the removal's other devices, whose islands are built from their write queues
+// (storage_migrate_removal.go is not built).
 
 package sidecar
 
@@ -93,7 +95,7 @@ func (self *Sidecar) ProposeStorageMoves(ctx context.Context) (*SidecarMigration
 	if len(repos) == 0 {
 		return nil, nil
 	}
-	proposal.Repos = repos
+	proposal.Repos, proposal.Count = repos, self.EvsClient() != nil
 	return storageMoveProposeOnce(ctx, engine, proposal, true)
 }
 
@@ -167,7 +169,8 @@ func (self *Sidecar) proposeIslandMerge(ctx context.Context, holderId Id, genesi
 	if len(repos) == 0 {
 		return nil
 	}
-	proposal.Repos = repos
+	// counted while this device still reads its island: once joined it no longer does
+	proposal.Repos, proposal.Count = repos, self.EvsClient() != nil
 	_, err = storageMoveProposeOnce(ctx, engine, proposal, false)
 	return err
 }
@@ -235,6 +238,7 @@ func (self *Sidecar) proposeStoreMove(ctx context.Context, params *StorageMovePa
 			Mode: params.Mode, HolderId: &holderId, GenesisSha256: bytes.Clone(genesis),
 		}},
 		Repos: repos,
+		Count: self.EvsClient() != nil,
 	}, true)
 }
 

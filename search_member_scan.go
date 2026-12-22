@@ -276,7 +276,6 @@ func (self *memberSearchSource) recordScan(ctx context.Context, repo, ref Id, ki
 		return nil, nil
 	}
 	scan := &memberRecordSearchScan{record: record, ref: ref, kind: kind, day: retention.settings.Day, history: history}
-	var erased bool
 	err := reader.viewSynced(ctx, repo, nil, func(log *recordReadLog) {
 		if log == nil || !log.complete {
 			return
@@ -287,7 +286,6 @@ func (self *memberSearchSource) recordScan(ctx context.Context, repo, ref Id, ki
 				if err == nil && verified == ref {
 					scan.log, scan.writer, scan.revision, scan.length = log, writer, log.searchRevision, len(log.ordered)
 					if indexRunCardLog(kind) {
-						erased = log.erasureVersion != 0
 						scan.collectCardsWithLock()
 					}
 				}
@@ -313,10 +311,9 @@ func (self *memberSearchSource) recordScan(ctx context.Context, repo, ref Id, ki
 			scan.epoch = snap.manifest.IndexEpoch
 			snap.Release()
 		case errors.Is(err, ErrSidecarStoreAbsent), errors.Is(err, ErrSearchSyncUnfollowed):
-			if erased {
-				// With erasures and no verified index epoch, the card version cannot be established.
-				scan.cards = nil
-			}
+			// With no index of the log there is no epoch, so a card's version is its stream version alone, after an
+			// erasure as before it. That shows nothing an erasure took: a run with an erased source makes no card, and a
+			// card an erasure names stays masked, since a version too low only hides it (searchEngineScan.page).
 		default:
 			scan.cards = nil
 		}
@@ -413,7 +410,15 @@ func (self *memberRecordSearchScan) card(card *memberScanCard) (*SearchScanDocum
 	if err != nil {
 		return nil, err
 	}
-	return &SearchScanDocument{RefId: self.ref, Kind: doc.Kind, Name: doc.Name, Version: doc.Version, TimeMs: latest, Signer: self.writer, Tainted: tainted || doc.Tainted, Documents: append([]*IndexDocument{doc}, turns...)}, nil
+	scanned := func(doc *IndexDocument) *SearchScanDocument {
+		return &SearchScanDocument{RefId: self.ref, Kind: doc.Kind, Name: doc.Name, Version: doc.Version, TimeMs: latest, Signer: self.writer, Tainted: tainted || doc.Tainted, Documents: []*IndexDocument{doc}}
+	}
+	run := scanned(doc)
+	for _, turn := range turns {
+		// a turn is a document of its own name, which its hits and an erasure's masks go by
+		run.Folded = append(run.Folded, scanned(turn))
+	}
+	return run, nil
 }
 
 // Reads only the next page of verified entries and run cards from the held reader.

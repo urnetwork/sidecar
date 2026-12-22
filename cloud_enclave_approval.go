@@ -40,7 +40,7 @@ func cloudEnclaveEstimate(price *CloudPrice) (uint64, error) {
 // earlier invite count and returned resource names vary across retries.
 func cloudEnclaveInstruction(device *Sidecar, record *CloudStackRecord) (*cloudCreateInstruction, error) {
 	bound := &CloudStackRecord{
-		Version: record.Version, StackId: record.StackId, Cloud: record.Cloud, Kind: record.Kind, Shape: record.Shape,
+		Version: record.Version, StackId: record.StackId, Cloud: record.Cloud, Kind: record.Kind, Name: record.Name, Shape: record.Shape,
 		Region: record.Region, MachineType: record.MachineType, DataDiskGiB: record.DataDiskGiB, Services: record.Services,
 		Store: record.Store, CreatorSidecarId: record.CreatorSidecarId, EnclaveId: record.EnclaveId,
 		Bootstrap: record.Bootstrap, Nonce: record.Nonce, EnclaveAction: record.EnclaveAction,
@@ -134,6 +134,10 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 	if cloudStepIndex(record.Step) >= cloudStepIndex(CloudStepCreate) {
 		// A provider's later prices do not rewrite a completed VM purchase.
 		fields.PricePerHour = stored.Action.GetEnclave().GetPricePerHour()
+	} else if record.Cloud == CloudGcp && fields.PricePerHour == 0 && stored.Action.GetEnclave().GetPricePerHour() != 0 {
+		// Google's catalog is read through a sign-in alone (cloud_gcp_rate.go). A price that cannot be read is no new
+		// price to review, but nor is the approved one still known to hold.
+		return nil, cloudRefusal(CloudCodeSignIn, "the price this enclave was approved at cannot be checked: sign in to Google Cloud again")
 	}
 	if stored.Action.GetKind() != clear.GetKind() || stored.Action.GetEgressMode() != clear.GetEgressMode() ||
 		!proto.Equal(stored.Action.GetEnclave(), fields) || fields.Region == "" {
@@ -195,6 +199,7 @@ func (self *cloudCreateRun) approveEnclave(ctx context.Context, read *CloudStack
 	if outcome == nil || outcome.State != ApprovalOutcomeDone || outcome.Err != nil || !bytes.Equal(outcome.EffectRef, instruction.stack[:]) {
 		return read, "", ErrSidecarGateDenied
 	}
+	self.effectKey = enclaveWireKey(outcome.effectKey)
 	found, err := device.cloudCreateLookup(ctx, stored.Bytes, outcome.effectKey)
 	if err != nil || !bytes.Equal(found.EffectRef, instruction.stack[:]) {
 		return read, "", ErrSidecarGateDenied

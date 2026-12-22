@@ -129,6 +129,11 @@ type SidecarRequestItem struct {
 	Channel protocol.ApprovalChannel
 	// approve and deny where this device may answer, empty where it may not.
 	Decisions []string
+	// The rule that governs the action counts no approval on Channel, so Decide signs none here; a denial counts. Read
+	// on a daemon's host alone, as Elsewhere is.
+	Uncounted bool
+	// The member's other devices whose approval the rule counts, by name.
+	Elsewhere []string
 	// A calendar write's cards, one per event with its switch, and the link as this device read it (§23.9); nil for
 	// every other kind and a request shown refused.
 	Calendar *CalendarActionCards
@@ -201,6 +206,10 @@ type ApprovalApprover struct {
 	asks ApprovalAutoAskReasons
 	// what an import's model costs, where the device's leg reads the catalog
 	importPrices ApprovalImportPrices
+	// the import an enclave belongs to, where the device's leg reads the person's imports
+	importNames ApprovalImportNames
+	// what the config calls the member's other devices, where this build reads its names
+	deviceNames ApprovalDeviceNames
 }
 
 // The reason this device's check journaled for an approval's ask: §27.6's number, false where it journaled none, so the
@@ -212,6 +221,12 @@ type ApprovalAutoAskReasons interface {
 // What an import's model costs by this device's own catalog, in the words its card shows (DESIGN-COMPUTE §43.13).
 type ApprovalImportPrices interface {
 	ApprovalImportPrice(ctx context.Context, model string) (string, error)
+}
+
+// The name of the installed import whose enclave this is, from the person's own vault, or empty: what the card of a
+// removal says goes and stays then (DESIGN-COMPUTE §43.16).
+type ApprovalImportNames interface {
+	ApprovalImportName(ctx context.Context, enclaveId Id) string
 }
 
 // The approver side of sidecar over log, opening each action's sealed_detail on sidecar (Sidecar.OpenActionDetail,
@@ -235,6 +250,12 @@ func NewApprovalApprover(sidecar *Sidecar, log ApproverLog) *ApprovalApprover {
 		}
 		if prices, ok := any(sidecar).(ApprovalImportPrices); ok {
 			approver.importPrices = prices
+		}
+		if names, ok := any(sidecar).(ApprovalImportNames); ok {
+			approver.importNames = names
+		}
+		if names, ok := any(sidecar).(ApprovalDeviceNames); ok {
+			approver.deviceNames = names
 		}
 	}
 	return approver
@@ -358,6 +379,11 @@ func (self *ApprovalApprover) render(ctx context.Context, request *StoredApprova
 		if fields := detail.GetImport(); fields != nil && self.importPrices != nil {
 			// a device that lists no such model says so on the card
 			args.ImportPrice, _ = self.importPrices.ApprovalImportPrice(ctx, fields.Model)
+		}
+		if action := request.Action.Action; action.GetKind() == uint32(SidecarActionEnclaveDelete) && self.importNames != nil {
+			if enclaveId, err := IdFromBytes(action.GetEnclave().GetEnclaveId()); err == nil {
+				args.ImportName = self.importNames.ApprovalImportName(ctx, enclaveId)
+			}
 		}
 		render := RenderApprovalRequestCompute(args)
 		return render, approvalCalendarRender(ctx, self.calendars, self.sources, request, render), err
@@ -483,6 +509,9 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 			// what it could not show or check it may only refuse
 			item.Decisions = []string{SidecarDecisionDeny}
 		}
+		if self.host == ApprovalHostDaemon {
+			self.readWhere(ctx, item, waiting.Request, identity.SidecarId, own.MemberId)
+		}
 		if render.Kind == SidecarActionDeliveryReview && approvalHostApp(self.host) {
 			if counts[item.ApprovalId] == 1 && detailErr == nil && nameErr == nil && len(item.Decisions) != 0 {
 				item.ReviewBinding = self.deliveryBinding(waiting, render, identity, own, item.Channel)
@@ -555,6 +584,11 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	}
 	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE && check == nil {
 		return ErrApprovalOwnRequest
+	}
+	if decision.Decision == SidecarDecisionApprove {
+		if err := self.checkCounted(request, channel); err != nil {
+			return err
+		}
 	}
 
 	delivery := approvalHostApp(self.host) && SidecarActionKind(request.Action.Action.GetKind()) == SidecarActionDeliveryReview

@@ -25,6 +25,16 @@ const (
 	EvsMigrationRefsPageMaxCount = 128
 )
 
+// The snapshot a store's holder keeps for a device that exports the store (§11.12's store row; D-EVS-79): the query
+// parameter of GET /evs/v1/store/objects and /evs/v1/store/object/<key>, EvsStoreSnapshotNew to take one and then its id,
+// and the reply headers that name it and when it was taken, in ms since the epoch.
+const (
+	EvsStoreSnapshotParameter  = "snapshot"
+	EvsStoreSnapshotNew        = "new"
+	EvsStoreSnapshotHeader     = "Evs-Store-Snapshot"
+	EvsStoreSnapshotTimeHeader = "Evs-Store-Snapshot-Time"
+)
+
 // What an EvsClient reads.
 type EvsSettings struct {
 	// The longest one call to evs takes, its body streamed: 55 s, the lb's 60 s idle bound less a margin, since a
