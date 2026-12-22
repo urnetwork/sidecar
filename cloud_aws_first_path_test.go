@@ -487,3 +487,38 @@ func TestCloudAwsDeleteLeavesNoVmDiskOrAnchor(t *testing.T) {
 		t.Fatalf("the device made a stack itself: %v", err)
 	}
 }
+
+// An account AWS holds back stops the VM in AWS's words and refuses its start CLOUD_REFUSED, the device's access kept;
+// a VM the person stopped gives no reason; a spent quota refuses the start naming AWS's code.
+func TestCloudAwsAccountHoldAndQuota(t *testing.T) {
+	ctx := t.Context()
+	clock := &cloudAwsTestClock{now: time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)}
+	aws := sidecartest.NewFakeAws(clock.Now, cloudAwsTestTemplateUrl)
+	device := newCloudAwsTestDevice(t, aws, clock, true)
+	resources := device.createStack(t, aws, "ur-authkey-synthetic-held")
+	status := func(what string, state string, reason string) {
+		t.Helper()
+		if read, err := device.adapter.Status(ctx, resources); err != nil || read.State != state || read.Reason != reason {
+			t.Fatalf("%s: %+v, %v", what, read, err)
+		}
+	}
+
+	aws.HoldAccount()
+	status("a VM AWS stopped", "stopped", sidecartest.FakeAwsAccountStop)
+	if err := device.adapter.Start(ctx, resources); sidecar.CloudErrorCode(err) != sidecar.CloudCodeRefused || !strings.Contains(err.Error(), "Blocked") {
+		t.Fatalf("a start in a held account: %v", err)
+	}
+	aws.ReleaseAccount()
+	if err := device.adapter.Start(ctx, resources); err != nil {
+		t.Fatalf("a start once the account is released: %v", err)
+	}
+	status("the VM started again", "running", "")
+	if err := device.adapter.Stop(ctx, resources); err != nil {
+		t.Fatal(err)
+	}
+	status("a VM the person stopped", "stopped", "")
+	aws.SetQuotaSpent(true)
+	if err := device.adapter.Start(ctx, resources); sidecar.CloudErrorCode(err) != sidecar.CloudCodeRefused || !strings.Contains(err.Error(), "VcpuLimitExceeded") {
+		t.Fatalf("a start past the quota: %v", err)
+	}
+}

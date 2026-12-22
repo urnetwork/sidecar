@@ -594,6 +594,7 @@ func (self *harnessAgent) emitResponseUsage(model string, response *harnessRespo
 		usage.CacheWriteTokens, usage.CacheWriteLongTokens = call.CacheWriteTokens, call.CacheWriteLongTokens
 		usage.ChargeNanoUsd = call.ChargeNanoUsd
 		usage.CacheMiss = call.CacheMiss
+		usage.DirectCharge = newInferDirectChargeNote(model, self.name, call)
 	}
 	event := NewHarnessUsageEvent(usage)
 	if response.ProviderMove != "" {

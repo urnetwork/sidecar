@@ -831,6 +831,8 @@ message InferSettleAnswer {
   int64 charge_nano_usd = 5; int64 covered_nano_usd = 6; int64 retry_after_ms = 7;
   // overrun-second-pass-usage, §44.4. URnetwork covers nothing.
   int64 overrun_nano_usd = 8;
+  // the budget the usage event names, §44.4 and QD-1979
+  string binding_budget = 9;
 }
 // DESIGN-COMPUTE.md §6.7's charge_mismatch on POST compute/v1/infer/dispute: compute-8's fields, the request id with
 // the device's and the provider's usage numbers, and the provider and the charge they name, which the design writes

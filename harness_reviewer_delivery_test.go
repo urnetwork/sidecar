@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"strings"
 	"testing"
@@ -262,9 +263,9 @@ func TestHarnessReviewFilesAtDelivery(t *testing.T) {
 	}
 }
 
-// The person reads the verdict on an attended run and sends nothing. The
-// run ends with that verdict as its result, and the send never starts.
-func TestHarnessReviewAttendedStop(t *testing.T) {
+// An attended run with a file of its own, whose send fails its review, and what the person's choice comes to.
+func testHarnessReviewAttended(t *testing.T, choice string) (*harnessAgent, *HarnessAuthorizeRequest, harnessReviewBatch, bool, *harnessRunEnd) {
+	t.Helper()
 	approvals := newTestApprovalWorld(t)
 	draft := &MailSendArgs{From: "me@example.com", To: []string{"recipient@example.com"}, Subject: "Release note", Text: "Version one."}
 	original, err := mailSendAction(draft, &mailSendPlan{fromAddress: draft.From, recipients: draft.To}, DefaultMailSendSettings())
@@ -276,7 +277,7 @@ func TestHarnessReviewAttendedStop(t *testing.T) {
 	send := &harnessTestOutwardTool{harnessTestTool: &harnessTestTool{name: "send_note", tier: HarnessToolTierOutward,
 		outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) { return request, nil },
 		execute: func(context.Context, string, []byte, func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
-			t.Error("the stopped send ran")
+			t.Error("the send ran before its release")
 			return &HarnessToolResult{Trust: HarnessToolTrusted}, nil
 		}}}
 	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"send_note": harnessTestSpec(send, true, HarnessProfileLocal)}, nil)
@@ -294,6 +295,10 @@ func TestHarnessReviewAttendedStop(t *testing.T) {
 	}}
 	reviewer.task.Task.Request = "Send the release note for version two."
 	agent.reviewer = reviewer
+	if _, err := agent.workspace.WriteFile("notes.md", []byte("Version one.\n")); err != nil {
+		t.Fatal(err)
+	}
+	agent.amplifier.files["notes.md"] = true
 	broker := world.harness.UiBroker()
 	defer broker.AttachPerson(agent.run.Id())()
 	asked := make(chan *HarnessUiRequest, 1)
@@ -306,8 +311,7 @@ func TestHarnessReviewAttendedStop(t *testing.T) {
 	go func() {
 		select {
 		case request := <-asked:
-			stop := "Stop"
-			answered <- broker.Respond(&HarnessUiResponse{Id: request.Id, Value: &stop})
+			answered <- broker.Respond(&HarnessUiResponse{Id: request.Id, Value: &choice})
 		case <-ended:
 			answered <- errors.New("the delivery ended and nobody was asked")
 		}
@@ -320,7 +324,36 @@ func TestHarnessReviewAttendedStop(t *testing.T) {
 	if err := <-answered; err != nil {
 		t.Fatalf("%v: end %+v", err, end)
 	}
+	return agent, request, batch, retry, end
+}
+
+// The person reads the verdict on an attended run and sends nothing. The
+// run ends with that verdict as its result, and the send never starts.
+func TestHarnessReviewAttendedStop(t *testing.T) {
+	_, _, batch, retry, end := testHarnessReviewAttended(t, "Stop")
 	if batch != nil || retry || end == nil || end.stopReason != HarnessStopCheckFailed || end.errorMessage != "Didn't pass review" {
 		t.Fatalf("batch %v, retry %t, end %+v", batch, retry, end)
+	}
+}
+
+// IREV-4. The person who is there and chooses Send anyway sends what they were
+// shown, whatever the run's other work does to its files while the action
+// waits for an approval of its own.
+func TestHarnessReviewAttendedSendAnyway(t *testing.T) {
+	agent, request, batch, retry, end := testHarnessReviewAttended(t, "Send anyway")
+	if retry || end != nil || batch["send"] == nil || batch["send"].files["notes.md"] == [sha256.Size]byte{} {
+		t.Fatalf("batch %v, retry %t, end %+v", batch, retry, end)
+	}
+	if _, err := agent.workspace.WriteFile("notes.md", []byte("Version two.\n")); err != nil {
+		t.Fatal(err)
+	}
+	call := NewHarnessCall(&HarnessCallArgs{Run: agent.run, Profile: HarnessProfileLocal, ToolCallId: "send", ToolName: "send_note"})
+	call.agent, call.reviewRequired, call.review = agent, true, batch["send"]
+	if err := call.releaseDelivery(t.Context(), request); err != nil {
+		t.Fatalf("Send anyway was refused after the run's other work: %v", err)
+	}
+	other := &HarnessAuthorizeRequest{Kind: SidecarActionDeliveryReview, Action: request.Action, Effect: request.Effect}
+	if err := call.releaseDelivery(t.Context(), other); !errors.Is(err, ErrHarnessReviewBlocked) {
+		t.Fatalf("another action was released as the one the person saw: %v", err)
 	}
 }

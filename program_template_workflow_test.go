@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 // A job as a forge reads it.
 type testTemplateJob struct {
+	Name  string
 	If    string
 	Needs []string
 	Steps []struct{ Run string }
@@ -87,9 +89,9 @@ func TestProgramTemplateGateWorkflow(t *testing.T) {
 		want    string
 		passes  bool
 	}{
-		{[3]string{"success", "success", "success"}, "", true},
-		{[3]string{"success", "success", "skipped"}, "::error title=ur-gate::skipped: unit-tests\n", false},
-		{[3]string{"failure", "success", "cancelled"}, "::error title=ur-gate::failure: ur-checks\n::error title=ur-gate::cancelled: unit-tests\n", false},
+		{results: [3]string{"success", "success", "success"}, want: "", passes: true},
+		{results: [3]string{"success", "success", "skipped"}, want: "::error title=ur-gate::skipped: unit-tests\n", passes: false},
+		{results: [3]string{"failure", "success", "cancelled"}, want: "::error title=ur-gate::failure: ur-checks\n::error title=ur-gate::cancelled: unit-tests\n", passes: false},
 	} {
 		job := gate
 		job.Steps = slices.Clone(gate.Steps)
@@ -254,7 +256,18 @@ exit 10`
 	}
 	for _, row := range ProgramTemplates() {
 		preview := &ProgramTemplatePreview{Template: row.Id, Checks: releaseTemplate(row.Id).Template.Checks}
-		steps := testTemplateWorkflowJobs(t, templateWorkflow(preview))["checks"].Steps
+		jobs := testTemplateWorkflowJobs(t, templateWorkflow(preview))
+		steps := jobs["checks"].Steps
+		// a host asks for a required check by its job's name, or by its id where it has none
+		required := 0
+		for id, job := range jobs {
+			if cmp.Or(job.Name, id) == preview.requiredCheck() {
+				required++
+			}
+		}
+		if required != 1 {
+			t.Errorf("%s's workflow has %d jobs named %s", row.Id, required, preview.requiredCheck())
+		}
 		command := exec.Command("bash", "-n")
 		command.Stdin = strings.NewReader(steps[len(steps)-1].Run)
 		if output, err := command.CombinedOutput(); err != nil {

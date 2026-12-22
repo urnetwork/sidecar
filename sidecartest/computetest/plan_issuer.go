@@ -569,13 +569,19 @@ func (self *FakePlanIssuer) servePlanRevocation(w http.ResponseWriter, request *
 		return
 	}
 	token := form.Get("token")
+	kind := FakeOauthRefreshToken
 	var grant *fakeOauthGrant
+	generation := 0
 	if refresh := self.oauth.refreshTokens[token]; refresh != nil {
-		grant = refresh.grant
+		grant, generation = refresh.grant, refresh.generation
 	} else if access := self.oauth.accessTokens[token]; access != nil {
-		grant = access.grant
+		kind, grant = FakeOauthAccessToken, access.grant
 	}
+	// logged as at the plain issuer, so a test counts the revocations a login was ended by
+	presentation := self.oauth.presentWithLock(FakeOauthEndpointRevocation, kind, token, client.args.Id, fakeConnectionId(request.Context()))
+	presentation.Accepted = true
 	if grant != nil && grant.clientId == client.args.Id {
+		presentation.GrantId, presentation.Generation = grant.id, generation
 		self.oauth.endGrantWithLock(grant, FakeOauthGrantRevoked)
 	}
 	w.WriteHeader(http.StatusOK)

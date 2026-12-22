@@ -95,6 +95,30 @@ func TestHarnessWriterBranchCap(t *testing.T) {
 	}
 }
 
+// The files of an agents' image, which no test here opens.
+type harnessTestImageFiles struct{ harnessContainerFiles }
+
+// In the agents' image a writing child works on the container's own files, and an attempt in the clone its parent made
+// for it: neither copies a tree, and neither needs the host directory an enclave's workspace does not have.
+func TestHarnessEnclaveChildCopiesNoTree(t *testing.T) {
+	_, parent := harnessTestWriterParent(t)
+	image := &harnessWorkspace{container: harnessTestImageFiles{}}
+	for _, test := range []struct {
+		name   string
+		parent *harnessAgent
+		spec   *HarnessAgentSpec
+	}{
+		{name: "writer", parent: &harnessAgent{workspace: image, run: parent.run, workspaceRef: &harnessWorkspaceRef{workspace: image, owners: 1}}, spec: &HarnessAgentSpec{}},
+		{name: "attempt", parent: parent, spec: &HarnessAgentSpec{attemptDir: "/tmp/ur-attempt-1"}},
+	} {
+		child := newGitTestToolWorld(t, nil)
+		writer := &harnessAgent{workspace: child.workspace, run: child.run, spec: test.spec}
+		if err := writer.admitParentBranches(t.Context(), test.parent); err != nil || len(writer.branches) != 0 {
+			t.Fatalf("%s: copied %v, %v", test.name, writer.branches, err)
+		}
+	}
+}
+
 // A later edit in the workspace must not turn a broken merge into a pass.
 // Schedule exactly one job even when the next commit still contains the tip.
 func TestHarnessWriterMergeChecksUseCommit(t *testing.T) {

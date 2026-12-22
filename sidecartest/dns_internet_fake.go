@@ -28,6 +28,7 @@ type FakeDnsInternetServer struct {
 	Authority FakeDnsAuthority
 }
 
+// The zones, hosts, name servers and resolvers of one internet. Start from DefaultFakeDnsInternetSettings.
 type FakeDnsInternetSettings struct {
 	// nil is real time
 	Clock Clock
@@ -92,6 +93,7 @@ type FakeDnsInternet struct {
 	relays    map[string]*FakeDnsRelay
 }
 
+// Starts everything the settings name. After an error nothing is left running.
 func NewFakeDnsInternet(settings *FakeDnsInternetSettings) (*FakeDnsInternet, error) {
 	self := &FakeDnsInternet{
 		settings:  settings,
@@ -107,6 +109,7 @@ func NewFakeDnsInternet(settings *FakeDnsInternetSettings) (*FakeDnsInternet, er
 	return self, nil
 }
 
+// The registry first, then the hosts, the resolvers that trust its root, and the relays its delegation of Root names.
 func (self *FakeDnsInternet) start() error {
 	settings := self.settings
 	registrySettings := DefaultFakeDnsHostSettings()
@@ -203,6 +206,7 @@ func (self *FakeDnsInternet) Close() {
 	}
 }
 
+// The network everything here stands on, for a dialer or one more server.
 func (self *FakeDnsInternet) Network() *FakeDnsNetwork {
 	return self.network
 }

@@ -71,9 +71,11 @@ func (self *testMcpEnclaveStore) Update(ctx context.Context, networkId sidecar.I
 func (self *testMcpEnclaveStore) Remove(ctx context.Context, networkId sidecar.Id, enclaveId sidecar.Id) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if row := self.rows[networkId]; row != nil && row.EnclaveId == enclaveId {
-		delete(self.rows, networkId)
+	row := self.rows[networkId]
+	if row != nil && (row.EnclaveId != enclaveId || row.SuccessorEnclaveId != (sidecar.Id{}) || row.PredecessorEnclaveId != (sidecar.Id{})) {
+		return ErrEnclaveConflict
 	}
+	delete(self.rows, networkId)
 	return nil
 }
 
@@ -283,10 +285,19 @@ func (self *testMcpEnclaveScene) holdLease(enclaveId sidecar.Id) func() {
 	return func() { self.orchestrator.releaseLease(self.t.Context(), lease) }
 }
 
-// The orchestrator, with an act of another caller's just before it holds a launch.
+// The orchestrator, with an act of another caller's just before it holds a launch, or a removal.
 type testMcpEnclaveRacingLauncher struct {
 	McpEnclaveLauncher
 	beforeCreate func()
+	beforeDelete func()
+}
+
+func (self *testMcpEnclaveRacingLauncher) Delete(ctx context.Context, ref EnclaveIncarnation) (*EnclaveRecord, error) {
+	if act := self.beforeDelete; act != nil {
+		self.beforeDelete = nil
+		act()
+	}
+	return self.McpEnclaveLauncher.Delete(ctx, ref)
 }
 
 func (self *testMcpEnclaveRacingLauncher) Create(ctx context.Context, request *EnclaveLaunchRequest) (*EnclaveRecord, error) {
@@ -395,6 +406,99 @@ func TestMcpEnclaveBirthInAnAgentOnlyNetwork(t *testing.T) {
 	person.accounts.ready(person.request.NetworkId, false)
 	if _, err := person.broker.Create(t.Context(), person.birthArgs("first")); !errors.Is(err, ErrMcpEnclaveNotAgentOnly) {
 		t.Fatalf("a birth in a network with a person answered %v", err)
+	}
+}
+
+// The broker's launch for an agent's birth in the scene's network, as Create makes it once the row is claimed.
+func (self *testMcpEnclaveScene) birthRequest(provider ComputeProviderId) *EnclaveLaunchRequest {
+	self.t.Helper()
+	birth := self.birthArgs("first").Birth
+	request, err := self.broker.birthRequest(self.request.NetworkId, provider, &McpEnclaveRow{
+		NetworkId: self.request.NetworkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1, SidecarId: sidecar.NewId(),
+		AgentOnly: true, BirthKey: mcpEnclaveBirthKey(birth),
+	}, birth)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return request
+}
+
+// AGENT-7 (§51.6): the agent's call authorizes exactly the launch it asks for. On any other terms the orchestrator
+// refuses it as it refuses a launch past its approval: nothing is recorded, held, reserved or sent to a provider.
+func TestMcpEnclaveBirthIsExactlyItsCall(t *testing.T) {
+	changes := []string{"", "shape", "price", "provider", "egress", "enclave", "network", "call", "action", "month", "kept", "role"}
+	for _, change := range changes {
+		scene := newTestMcpEnclaveScene(t)
+		calls := []string{}
+		scene.orchestrator.monthly = &testEnclaveMonthReserve{calls: &calls}
+		holds := scene.orchestrator.firstHold.(*testEnclaveFirstHold)
+		formats := scene.orchestrator.settings.Enclave.Formats
+		request := scene.birthRequest(ComputeProviderIdCathedral)
+		switch change {
+		case "shape":
+			request.Shape = &ComputeProviderShape{ShapeId: "cpu-4", Label: sidecar.ComputeLabelNone}
+			request.Spec.ShapeId = "cpu-4"
+		case "price":
+			request.PricePerHourNanoUsd++
+		case "provider":
+			request = scene.birthRequest(ComputeProviderIdReference)
+		case "egress":
+			request.Egress = sidecar.EnclaveEgressNone
+		case "enclave":
+			ref := EnclaveIncarnation{NetworkId: request.NetworkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
+			request.Spec = testEnclaveLaunchSpec(t, ref, request.SidecarId, request.Role, formats)
+		case "network":
+			request.NetworkId = sidecar.NewId()
+			ref := EnclaveIncarnation{NetworkId: request.NetworkId, EnclaveId: request.Spec.EnclaveId, Incarnation: 1}
+			request.Spec = testEnclaveLaunchSpec(t, ref, request.SidecarId, request.Role, formats)
+		case "call":
+			request.birthKey = mcpEnclaveBirthKey(scene.birthArgs("second").Birth)
+		case "action":
+			request.ApprovedAction = nil
+		case "month":
+			request.ReserveMonth = new(true)
+		case "kept":
+			request.Kept = true
+		case "role":
+			request.Role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
+		}
+		record, err := scene.orchestrator.Create(t.Context(), request)
+		if change == "" {
+			if err != nil || record.State != enclaveCreating || scene.provider.createCount != 1 || len(calls) != 0 {
+				t.Fatalf("the call's own launch: %+v, %v, %d rooms, months %v", record, err, scene.provider.createCount, calls)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrEnclaveInvalid) || len(scene.store.records) != 0 || scene.provider.createCount != 0 || holds.holds != 0 || len(calls) != 0 {
+			t.Errorf("another %s: %v, %d records, %d rooms, %d holds, months %v", change, err, len(scene.store.records), scene.provider.createCount, holds.holds, calls)
+		}
+	}
+}
+
+// §51.6 and §51.7: a network with a person starts its MCP enclave on that person's approval alone. A launch with none is
+// refused, and so is one that shows an agent's call in its place, which no parser takes as an approval.
+func TestMcpEnclaveWithAPersonNeedsTheirApproval(t *testing.T) {
+	scene := newTestMcpEnclaveScene(t)
+	scene.accounts.ready(scene.request.NetworkId, false)
+	birth := scene.birthRequest(ComputeProviderIdCathedral)
+	unapproved := *birth
+	unapproved.Authorization, unapproved.ApprovedAction, unapproved.birthKey = nil, nil, [sha256.Size]byte{}
+	call := *birth
+	call.birthKey = [sha256.Size]byte{}
+	named := call
+	approvalId := named.Authorization.ApprovalId
+	named.Authorization = &EnclaveAuthorization{
+		ApprovalId: approvalId, EffectKey: sidecar.ApprovalEffectKey(approvalId, sidecar.ApprovalActionId(approvalId, named.ApprovedAction)),
+	}
+	for name, launch := range map[string]*EnclaveLaunchRequest{"no approval": &unapproved, "an agent's call": &call, "a call keyed as an approval": &named} {
+		args := scene.launchArgs()
+		args.Launch = launch
+		if _, err := scene.broker.Create(t.Context(), args); !errors.Is(err, ErrEnclaveInvalid) {
+			t.Errorf("%s answered %v", name, err)
+		}
+	}
+	if len(scene.store.records) != 0 || scene.provider.createCount != 0 {
+		t.Fatalf("%d records and %d rooms with no approval", len(scene.store.records), scene.provider.createCount)
 	}
 }
 
@@ -607,6 +711,31 @@ func TestMcpEnclaveIdleStopIsMadeAgain(t *testing.T) {
 	}
 }
 
+// A session that comes while an idle stop's room is not gone yet waits for the wake, which no incarnation can start
+// before. It was once refused.
+func TestMcpEnclaveSessionWaitsForAStoppingRoom(t *testing.T) {
+	scene := newTestMcpEnclaveScene(t)
+	idle := scene.personEnclave()
+	scene.clock.Advance(scene.broker.settings.IdleStopAfter + time.Minute)
+	scene.provider.deletePending = true
+	if stopped, err := scene.broker.IdleSweep(t.Context()); err != nil || stopped != 1 {
+		t.Fatalf("stopped %d: %v", stopped, err)
+	}
+	wake := scene.launch(EnclaveIncarnation{NetworkId: idle.NetworkId, EnclaveId: idle.EnclaveId, Incarnation: 2})
+	status, err := scene.broker.Session(t.Context(), idle.NetworkId, wake)
+	if err != nil || !status.Starting || status.RetryAfter != scene.broker.settings.StartingRetryAfter || status.Row.Incarnation != 1 {
+		t.Fatalf("a session beside a room that stops: %+v, %v", status, err)
+	}
+	scene.provider.deletePending = false
+	if record, err := scene.orchestrator.Reconcile(t.Context(), idle); err != nil || record.State != enclaveStopped {
+		t.Fatalf("the room's end: %+v, %v", record, err)
+	}
+	status, err = scene.broker.Session(t.Context(), idle.NetworkId, wake)
+	if err != nil || !status.Starting || status.Row.Incarnation != 2 {
+		t.Fatalf("the wake once the room is gone: %+v, %v", status, err)
+	}
+}
+
 // A successor that never ran gives its place to the next one: its provider refused the room, the orchestrator refused
 // the launch, or the room failed. It once held the place for good, so the enclave could not be replaced.
 func TestMcpEnclaveSuccessorThatEndedIsReplaced(t *testing.T) {
@@ -725,6 +854,42 @@ func TestMcpEnclaveDeleteEndsItsReplacementToo(t *testing.T) {
 	}
 }
 
+// A replacement that begins or ends while its network's enclave is deleted leaves no enclave the row does not name, and
+// no row a delete said it freed.
+func TestMcpEnclaveDeleteBesideAReplacement(t *testing.T) {
+	scene := newTestMcpEnclaveScene(t)
+	networkId := scene.agentEnclave().NetworkId
+	launcher := &testMcpEnclaveRacingLauncher{McpEnclaveLauncher: scene.orchestrator}
+	scene.broker.launcher = launcher
+	var began EnclaveIncarnation
+	launcher.beforeDelete = func() { began = scene.successor() }
+	if err := scene.broker.Delete(t.Context(), networkId); !errors.Is(err, ErrEnclaveConflict) {
+		t.Fatalf("a delete a replacement began beside: %v", err)
+	}
+	if row, err := scene.mcpStore.Read(t.Context(), networkId); err != nil || row.SuccessorEnclaveId != began.EnclaveId {
+		t.Fatalf("the row names %+v, %v", row, err)
+	}
+	if err := scene.broker.Delete(t.Context(), networkId); err != nil {
+		t.Fatalf("the delete's repeat: %v", err)
+	}
+	scene.requireLive()
+
+	scene.agentEnclave()
+	ended := scene.successor()
+	launcher.beforeDelete = func() {
+		if _, err := scene.broker.Replaced(t.Context(), networkId, ended.EnclaveId); err != nil {
+			t.Error(err)
+		}
+	}
+	if err := scene.broker.Delete(t.Context(), networkId); err != nil {
+		t.Fatalf("a delete a replacement ended beside: %v", err)
+	}
+	scene.requireLive()
+	if row, err := scene.mcpStore.Read(t.Context(), networkId); !errors.Is(err, ErrMcpEnclaveNotFound) {
+		t.Fatalf("the row after its delete %+v, %v", row, err)
+	}
+}
+
 // A launch the orchestrator refused before it held it leaves a row a delete can free, so the network may make another.
 func TestMcpEnclaveDeleteFreesARefusedLaunch(t *testing.T) {
 	scene := newTestMcpEnclaveScene(t)
@@ -748,8 +913,8 @@ func TestMcpEnclaveDeleteFreesARefusedLaunch(t *testing.T) {
 	scene.requireLive(ref)
 }
 
-// A launch whose place was deleted, or went to another successor, before the orchestrator held it does not run on
-// with no row naming it.
+// A launch whose place was deleted, or went to another enclave or successor, before the orchestrator held it does not
+// run on with no row naming it.
 func TestMcpEnclaveLaunchThatLostItsPlaceEnds(t *testing.T) {
 	scene := newTestMcpEnclaveScene(t)
 	networkId := scene.request.NetworkId
@@ -765,6 +930,27 @@ func TestMcpEnclaveLaunchThatLostItsPlaceEnds(t *testing.T) {
 		t.Fatalf("an enclave deleted as it launched: %v", err)
 	}
 	scene.requireLive()
+
+	lost, other := scene.launchArgs(), scene.launchArgs()
+	_, lost.Launch = scene.successorLaunch()
+	kept, launch := scene.successorLaunch()
+	other.Launch = launch
+	launcher.beforeCreate = func() {
+		err := scene.broker.Delete(t.Context(), networkId)
+		if err == nil {
+			_, err = scene.broker.Create(t.Context(), other)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}
+	if status, err := scene.broker.Create(t.Context(), lost); !errors.Is(err, ErrMcpEnclaveExists) || status == nil || status.Record.Ref != kept {
+		t.Fatalf("an enclave whose place went to another: %+v, %v", status, err)
+	}
+	scene.requireLive(kept)
+	if err := scene.broker.Delete(t.Context(), networkId); err != nil {
+		t.Fatal(err)
+	}
 
 	running := scene.agentEnclave()
 	var next EnclaveIncarnation

@@ -20,6 +20,7 @@ type programImportTunnel struct {
 	once    sync.Once
 }
 
+// Closes the connection, and with it the session it left through, once.
 func (self *programImportTunnel) Close() error {
 	err := self.Conn.Close()
 	self.once.Do(func() { err = errors.Join(err, self.session.Close()) })

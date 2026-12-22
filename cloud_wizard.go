@@ -383,6 +383,20 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 	return read, nil
 }
 
+// How long step may run: StepTimeout, and for a step that waits on the VM that wait whole, so a slow first boot
+// reaches its replacement invite and a slow enclave its evidence rather than the step's end.
+func (self *CloudSettings) stepTimeout(step string) time.Duration {
+	switch step {
+	case CloudStepBoot:
+		return self.StepTimeout + time.Duration(1+max(self.InviteReplacementCount, 0))*max(self.ConsoleWaitTimeout, self.InviteLifetime)
+	case CloudStepEvidence:
+		if self.Enclave != nil {
+			return self.StepTimeout + self.Enclave.EvidenceWaitTimeout
+		}
+	}
+	return self.StepTimeout
+}
+
 // The steps after read's, each written once done.
 func (self *CloudWizard) runCreate(ctx context.Context, read *CloudStackRead) (*CloudCreateResult, error) {
 	adapter, _, err := self.adapter(read.Record.Cloud)
@@ -414,7 +428,7 @@ func (self *CloudWizard) runCreate(ctx context.Context, read *CloudStackRead) (*
 		next := cloudSteps[index+1]
 		// the record is the read's own: a step works on a copy, kept only once written
 		record := cloneCloudStackRecord(read.Record)
-		stepCtx, cancel := context.WithTimeout(ctx, self.settings.StepTimeout)
+		stepCtx, cancel := context.WithTimeout(ctx, self.settings.stepTimeout(next))
 		pending, err := run.step(stepCtx, next, record)
 		cancel()
 		if err != nil {
@@ -889,6 +903,10 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 		if err := adapter.Delete(ctx, resources); err != nil {
 			return err
 		}
+	} else if partial, ok := adapter.(CloudPartialStackDeleter); ok {
+		if err := partial.DeletePartialStack(ctx, stackId, record.Region); err != nil {
+			return err
+		}
 	}
 	if err := self.args.Keyring.Delete(stackId); err != nil {
 		return err
@@ -1242,9 +1260,13 @@ func (self *Sidecar) newEnrolledCloudWizard(host *CloudWizardHostArgs) (*CloudWi
 	if minter == nil {
 		minter = &cloudDeviceInviteMinter{sidecar: self}
 	}
+	clock := self.clock
+	if settings != nil && settings.wizardClock != nil {
+		clock = settings.wizardClock
+	}
 	return NewCloudWizard(&CloudWizardArgs{
 		Sidecar: self, Adapters: host.Adapters, Stacks: stacks, Keyring: keyring, Credentials: NewCloudCredentialStore(secrets),
-		Minter: minter, Enclaves: enclaves, Clock: self.clock, Settings: settings,
+		Minter: minter, Enclaves: enclaves, Clock: clock, Settings: settings,
 	})
 }
 

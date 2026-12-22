@@ -4,6 +4,8 @@ package sidecar
 
 import (
 	"context"
+	"crypto/tls"
+	"net/http"
 	"time"
 )
 
@@ -12,4 +14,19 @@ import (
 // is made.
 func (self *CloudSettings) SetRegionConnectForTest(connect func(ctx context.Context, host string) time.Duration) {
 	self.regionConnect = connect
+}
+
+// Stands the given transports in for the networks the adapters reach Google Cloud and AWS on, for the wizard and for
+// the access removal of a revoked device alike: gcp carries the REST calls, gcpMtls the token exchange under a device's
+// leaf, aws every AWS call; a nil one leaves the adapter its own. Set it before the Sidecar is made.
+func (self *CloudSettings) SetTransportsForTest(gcp http.RoundTripper,
+	gcpMtls func(certificate *tls.Certificate) http.RoundTripper, aws http.RoundTripper) {
+	self.gcpTransport, self.gcpMtlsTransport, self.awsTransport = gcp, gcpMtls, aws
+}
+
+// Stands clock in for the Sidecar's in the wizard's own waits and lapses, its invites', its console waits' and its
+// sign-ins', so a test passes an invite's fifteen minutes without living them. The adapters keep the Sidecar's clock.
+// Set it before the Sidecar is made.
+func (self *CloudSettings) SetWizardClockForTest(clock Clock) {
+	self.wizardClock = clock
 }

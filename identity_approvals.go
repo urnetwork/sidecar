@@ -2,8 +2,8 @@
 // approve <id>`, for the kinds §5.6's alarms and admissions open, dispatched by kind in one table that §16's track
 // (the request kind, MCP-M3-07) and CORE-M6-04 (cleanup, identity_cleanup.go) join:
 //
-//	admission         approve signs this device's member's new device's SidecarAdmit, after the safety number;
-//	                  deny dismisses
+//	admission         approve signs the new device's SidecarAdmit, after the safety number: its member's consented
+//	                  device for the member's own, an admin's device for another member's; deny dismisses
 //	admission_alarm   approve signs OwnerConfirm{sidecar_id}, after the safety number; revoke signs the device's
 //	                  compromise revocation from the alarm's entry through RevokeDevice
 //	                  (identity_revoke_device.go); deny dismisses it, and a parked device stays parked
@@ -20,8 +20,9 @@
 // or an unconfirmed control call (D-CORE-13), and a covered act takes its one presence check (identity_act.go).
 // Whether this device may sign is read from the verified state, never decided here: a read_only, ephemeral or tagged
 // device signs none of these (§7.9), only the member's consented device signs its OwnerConfirm and scoped admission
-// (§8.5), and only an AdminSet member's device vetoes. What needs k of n, an admin's admission of another member's
-// device or a cosign, refuses until the verified state exposes §7.9's counted rule (TEAM-M2-10).
+// (§8.5), an Owner's, Admin's or IT admin's device admits another member's where its one signature does (owner
+// decision 110), and only an AdminSet member's device vetoes. What needs k of n, a new device of an AdminSet member's
+// at k > 1 or a cosign, refuses here.
 //
 // On every leg: root Id, no connect type.
 
@@ -57,7 +58,7 @@ var (
 	// This device may not sign it: read_only, ephemeral or tagged, not consented for the member, or not an AdminSet
 	// member's device.
 	ErrSidecarApprovalNotEligible = errors.New("this device may not sign it")
-	// The signature needs k of n, which the verified state does not yet say how to count (TEAM-M2-10).
+	// The signature needs k of n, which this device does not gather.
 	ErrSidecarApprovalAuthority = errors.New("this needs more than one counted signer, which this device cannot gather yet")
 	// The decision's effect is another task's, not built yet. No kind of this file answers it now: a track whose
 	// kind's effect waits on another task does.
@@ -179,9 +180,28 @@ func (self *Sidecar) consentedFor(authority SidecarAuthority, memberId Id) bool 
 	return identity != nil && authority.Consented(identity.SidecarId, memberId)
 }
 
-// An admission: only the member's consented device approves it; anyone may dismiss.
+// Whether this device may sign the admission of memberId's new device sidecarId: the member's consented device, or for
+// another member's an approval-capable device whose one signature the log takes, an admin's (§7.9's SidecarAdmit row). A
+// browser's admission is its own member's alone.
+func (self *Sidecar) admitsFor(authority SidecarAuthority, sidecarId Id, memberId Id, browser *BrowserAdmissionTerms) bool {
+	if self.consentedFor(authority, memberId) {
+		return true
+	}
+	if browser != nil {
+		return false
+	}
+	own, ok := self.approvalCapableAdmission(authority)
+	if !ok || own.MemberId == memberId {
+		return false
+	}
+	identity := self.currentIdentity()
+	admissions, ok := authority.(SidecarAdmissionAuthority)
+	return ok && identity != nil && admissions.AdmitsAlone(identity.SidecarId, sidecarId, memberId)
+}
+
+// An admission: the member's consented device approves it, or an admin's for another member; anyone may dismiss.
 func sidecarAdmissionEligible(self *Sidecar, authority SidecarAuthority, item *sidecarApprovalRecord) []string {
-	if item.MemberId == nil || !self.consentedFor(authority, *item.MemberId) {
+	if item.MemberId == nil || item.SidecarId == nil || !self.admitsFor(authority, *item.SidecarId, *item.MemberId, item.Browser) {
 		return []string{SidecarDecisionDeny}
 	}
 	return []string{SidecarDecisionApprove, SidecarDecisionDeny}

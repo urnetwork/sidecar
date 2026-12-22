@@ -383,16 +383,21 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 		return nil, self.refuse(ctx, vault, session, card, err)
 	}
 	if _, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "started", Path: session.session.Path}, AgentMessageId{}); err != nil {
-		self.release(session, id)
+		self.endUndelivered(ctx, vault, session, held)
 		return nil, err
 	}
 	if !self.holdsRegistration(ctx, vault, session) {
-		self.release(session, id)
+		self.endUndelivered(ctx, vault, session, held)
 		return nil, errAttachedStale
 	}
 	// Writing the start receipt can outlive that policy read as well. No task
 	// text has left yet, but the card reads started, so the run ends in words.
-	if err := self.eligible(ctx, vault, session.relay); err != nil {
+	err = self.eligible(ctx, vault, session.relay)
+	if ctx.Err() != nil {
+		self.endUndelivered(ctx, vault, session, held)
+		return nil, errAttachedStale
+	}
+	if err != nil {
 		ended := self.endRefused(ctx, vault, session, held, err)
 		if attachedPolicyRefusal(session.session.Harness, err) {
 			return nil, ended
@@ -406,6 +411,22 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 		text = HarnessUntrustedText(string(origin.Agent), text)
 	}
 	return &AttachedDelivery{Thread: id, Op: "request", Model: task.Model, Effort: task.Effort, Text: attachedDeliveryText(session.session, task, text), ReadOnly: task.ReadOnly, NewSession: decision.NewSession}, nil
+}
+
+// The adapter left while its task's start was being written, so the task
+// reaches no harness. The asking device may already read that it started, and
+// nothing later can answer for it, so the run ends here as failed. A session
+// that is no longer this device's answers nothing.
+func (self *AttachedHarnessHost) endUndelivered(ctx context.Context, vault *attachedVault, session *attachedHostSession, held *attachedReservation) {
+	defer self.release(session, held.opening.Message.Thread)
+	if ctx.Err() == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), vault.agents.settings.Attached.WatchTimeout)
+	defer cancel()
+	if self.holdsRegistration(ctx, vault, session) {
+		held.end(ctx, vault, "failed")
+	}
 }
 
 // The only pick-up point for an idle adapter. The identity of the relay
@@ -432,6 +453,9 @@ func (self *AttachedHarnessHost) nextWithLock(ctx context.Context, relay *Attach
 		return nil, err
 	}
 	if !self.holdsRegistration(ctx, vault, session) {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Join(errAttachedStale, err)
+		}
 		self.forget(name)
 		return nil, errors.Join(errAttachedStale, self.publish(ctx))
 	}

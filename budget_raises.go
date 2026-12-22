@@ -99,7 +99,8 @@ func budgetRaiseAnswers(state *ApprovalLedgerState, request *StoredApprovalReque
 	if state.FindReserve(actionId[:]) != nil {
 		outcome := state.Outcome(actionId[:])
 		if outcome == nil || !outcome.State.final() {
-			// the gate finishes this use, unless whatever it came to has ended: the broker takes it before its expiry
+			// the gate finishes this use, or past its time asks the broker what came of it, unless whatever that is has
+			// ended: the broker takes it before its expiry
 			return !budgetRaiseEnded(request.Action, status.NotAfter, now)
 		}
 		if outcome.State != ApprovalOutcomeDone {

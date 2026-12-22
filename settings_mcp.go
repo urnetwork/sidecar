@@ -23,7 +23,7 @@ type SidecarMcpSettings struct {
 	// resource: 256 KiB (D-MCP-13).
 	ResultByteCount int
 	// When a call times out: 30 s, under Codex's 60 s tool_timeout_sec default. A call awaiting a
-	// person returns pending at once.
+	// person returns pending at once, but for an import's, which waits outside this time (mcp/limits.go).
 	CallTimeout time.Duration
 	// The most of one file a read through MCP holds in memory, evs_read's and ur://evs's: 16 MiB, a reading, since
 	// §16.4 bounds a result, not a resource, and an over-limit result links to its resource. A larger file is refused,
@@ -147,10 +147,10 @@ type SidecarIngestSettings struct {
 	// How long `ur hook` waits on a PreToolUse until the daemon holds the paths it names, past which it exits 0 and
 	// those paths' before is unknown (§16.7): 10 s, a reading, far under a harness's own hook timeout.
 	HookPathTimeout time.Duration
-	// How long `ur hook` waits at the end of a session's turn for the daemon to hand it a waiting task (§7.12): 10 s,
-	// a reading, far under a harness's own hook timeout. The task leaves the daemon only after its signed start is on
-	// the network, which outlasts HookExitTimeout on an ordinary connection. Only a session the daemon already has a
-	// task for waits; any other turn ends within HookExitTimeout.
+	// How long `ur hook` waits at the end of a session's turn for the daemon to hand it a waiting task (§7.12): 20 s,
+	// a reading, under the 30 s a harness gives a hook by default. The task leaves the daemon only after its signed
+	// start is on the network, which outlasts HookExitTimeout on an ordinary connection. Only a session the daemon
+	// already has a task for waits; any other turn ends within HookExitTimeout.
 	HookTaskTimeout time.Duration
 	// How long `ur hook` waits at the end of a session's turn for the daemon to say whether it has a task for the
 	// session, before it passes the event on: 150 ms, half of HookExitTimeout, so the event keeps the rest where the
@@ -427,7 +427,7 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		AttachedObserveTimeout: 30 * time.Second,
 		PresencePromptTimeout:  60 * time.Second,
 		HookPathTimeout:        10 * time.Second,
-		HookTaskTimeout:        10 * time.Second,
+		HookTaskTimeout:        20 * time.Second,
 		HookTaskAskTimeout:     150 * time.Millisecond,
 		HookLapseTimeout:       60 * time.Second,
 		ConfigCheckInterval:    5 * time.Minute,
