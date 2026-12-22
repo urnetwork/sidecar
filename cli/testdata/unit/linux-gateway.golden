@@ -24,6 +24,7 @@ FileDescriptorName=gateway
 WantedBy=sockets.target
 --- install
 systemctl --user daemon-reload
+systemctl --user stop ur@work.socket ur@work
 systemctl --user enable --now ur@work.socket
 systemctl --user enable ur@work
 systemctl --user restart ur@work
