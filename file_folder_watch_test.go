@@ -105,14 +105,14 @@ func TestFileFindFolderRestart(t *testing.T) {
 	if err := os.Remove(filepath.Join(folder, "moved.md")); err != nil {
 		t.Fatal(err)
 	}
-	rows, _, err := sc.folderCandidates(context.Background(), FileFindArgs{Path: index.root})
-	if err != nil || len(rows) != 2 || rows[0].scope.where != 3 {
-		t.Fatalf("held snapshot looked at the tree: %d %v", len(rows), err)
+	sets, _, err := sc.folderSets(context.Background(), FileFindArgs{Path: index.root})
+	if err != nil || len(sets) != 1 || sets[0].rowCount() != 2 || sets[0].scope.where != 3 || sets[0].own {
+		t.Fatalf("held snapshot looked at the tree: %d %v", len(sets), err)
 	}
 	sc.identity.SidecarId = NewId()
-	rows, _, err = sc.folderCandidates(context.Background(), FileFindArgs{Everywhere: true})
-	if err != nil || len(rows) != 0 {
-		t.Fatalf("other enrollment: %d %v", len(rows), err)
+	sets, _, err = sc.folderSets(context.Background(), FileFindArgs{Everywhere: true})
+	if err != nil || len(sets) != 0 {
+		t.Fatalf("other enrollment: %d %v", len(sets), err)
 	}
 }
 

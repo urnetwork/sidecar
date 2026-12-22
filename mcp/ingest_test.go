@@ -580,6 +580,64 @@ func TestMcpCallObserved(t *testing.T) {
 	}
 }
 
+// A call of ur's that the daemon recorded is one tool_call, the daemon's: the hook that reports it writes no other, in
+// any harness's words, and a call the daemon did not record is the hook's (RECORD.md section 6.3).
+func TestObservedCallIsRecordedOnce(t *testing.T) {
+	for _, kind := range []string{sidecartest.FakeHarnessClaudeCode, sidecartest.FakeHarnessCodex, sidecartest.FakeHarnessGrok, sidecartest.FakeHarnessGemini,
+		sidecartest.FakeHarnessCopilot, sidecartest.FakeHarnessAgy} {
+		env := newIngestTestEnv(t)
+		env.server.settings.Ingest.ObservedCallCount = 2
+		harness := env.harnessIn(kind)
+		if err := harness.SessionStart("s1", "startup"); err != nil {
+			t.Fatal(err)
+		}
+		call := env.call(env.server.newSession(harness.RelayHello("")))
+		write := func(path string, reported bool) {
+			env.ingest.RecordMcpCall(t.Context(), call, "evs_write", []byte(`{"repo":"notes", "path":"`+path+`"}`), []byte(`{}`), 1, 2, nil)
+			if !reported {
+				return
+			}
+			if err := harness.ToolCall("s1", false, "mcp__ur__evs_write", map[string]any{"path": path, "repo": "notes"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check := func(what string, want ...sidecar.RecordSource) {
+			t.Helper()
+			sources := []sidecar.RecordSource{}
+			for _, draft := range env.writer.of(sidecar.RecordKindToolCall) {
+				sources = append(sources, draft.Source)
+			}
+			if !slices.Equal(sources, want) {
+				t.Fatalf("%s: %s is recorded from %v, not %v", kind, what, sources, want)
+			}
+		}
+		const observed, hook = sidecar.RecordSourceObserved, sidecar.RecordSourceHook
+		write("a.md", true)
+		check("a write", observed)
+		write("a.md", true)
+		check("the same write again", observed, observed)
+		if capture := env.ingest.Capture(env.networkId, env.runOf(kind, "s1")); capture == nil || capture.ToolCounts["ur/evs_write"] != 2 {
+			t.Fatalf("%s: the run's card counts %+v", kind, capture)
+		}
+		if err := harness.ToolCall("s1", false, "mcp__ur__evs_write", map[string]any{"path": "b.md", "repo": "notes"}); err != nil {
+			t.Fatal(err)
+		}
+		check("a write the daemon did not record", observed, observed, hook)
+		// the oldest of three unreported calls is past the bound
+		write("c.md", false)
+		write("d.md", false)
+		write("e.md", true)
+		if err := harness.ToolCall("s1", false, "mcp__ur__evs_write", map[string]any{"path": "d.md", "repo": "notes"}); err != nil {
+			t.Fatal(err)
+		}
+		check("calls within the bound", observed, observed, hook, observed, observed, observed)
+		if err := harness.ToolCall("s1", false, "mcp__ur__evs_write", map[string]any{"path": "c.md", "repo": "notes"}); err != nil {
+			t.Fatal(err)
+		}
+		check("a call past the bound", observed, observed, hook, observed, observed, observed, hook)
+	}
+}
+
 // A session whose hooks nobody trusted is on the record all the same: its calls' coverage names the harness, with mcp
 // its one source, once it idles, and again after a later call. It is what ur doctor finds untrusted hooks by.
 func TestMcpCallWithoutHooks(t *testing.T) {
@@ -653,6 +711,38 @@ func TestScanWritesChangeAndBlob(t *testing.T) {
 	harness.SessionEnd("s1", "exit")
 	if coverage := env.writer.of(sidecar.RecordKindCoverage); len(coverage) != 1 || !slices.Contains(coverage[0].Body.(*protocol.Coverage).Sources, sidecar.RecordCoverageSourceScan) {
 		t.Errorf("the coverage's sources: %+v", coverage)
+	}
+}
+
+// A change entry names the commit its interval started from and the commits made in it, so whoever holds it can tell the
+// fix from what it was made on (RECORD.md's ChangeBody).
+func TestChangeNamesTheCommitItStartedFrom(t *testing.T) {
+	restoreEnv := newRestoreTestEnv(t)
+	env := newIngestTestEnv(t)
+	env.cwd = restoreEnv.dir
+	env.restore = NewRestorePoints(&RestorePointsArgs{Clock: env.clock, Ingest: env.server.settings.Ingest})
+	env.install()
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	harness.SessionStart("s1", "startup")
+	head := func() string { return strings.TrimSpace(restoreEnv.git("rev-parse", "HEAD")) }
+	want := []*protocol.ChangeBody{}
+	for _, content := range []string{"one\n2\nthree\n", "one\n2\n3\n"} {
+		base := head()
+		harness.ToolCall("s1", true, "Bash", map[string]any{"command": "git commit"})
+		restoreEnv.write("committed.txt", content)
+		restoreEnv.git("commit", "-q", "-a", "-m", content)
+		harness.ToolCall("s1", false, "Bash", map[string]any{"command": "git commit"})
+		want = append(want, &protocol.ChangeBody{BaseCommit: base, Commits: []string{head()}})
+	}
+	changes := env.writer.of(sidecar.RecordKindChange)
+	if len(changes) != len(want) {
+		t.Fatalf("%d change entries, want %d", len(changes), len(want))
+	}
+	for index, entry := range changes {
+		change := entry.Body.(*protocol.ChangeBody)
+		if change.BaseCommit != want[index].BaseCommit || !slices.Equal(change.Commits, want[index].Commits) {
+			t.Errorf("change %d is %v on %s, want %v on %s", index, change.Commits, change.BaseCommit, want[index].Commits, want[index].BaseCommit)
+		}
 	}
 }
 

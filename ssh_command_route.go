@@ -28,6 +28,7 @@ func (self *Sidecar) resolveSshCommand(ctx context.Context, name, user string) (
 	if ctx.Err() != nil || name == "" || user != "agent" && user != "root" {
 		return nil, ErrSshCommandRefused
 	}
+	self.followSshConfig(ctx)
 	local, err := self.sshAttachIdentity()
 	if err != nil {
 		return nil, ErrSshCommandRefused
@@ -82,7 +83,7 @@ func (self *Sidecar) resolveSshCommand(ctx context.Context, name, user string) (
 	}
 	grant := &sshDeviceGrant{login: user, local: local, enclave: instance, source: AclSidecarSubject(local.device), target: target.writer,
 		sourceKey: local.signer.PublicKey(), targetKey: key}
-	if grant.verify() != nil || !target.currentScope() {
+	if grant.verifyFollowed(ctx) != nil || !target.currentScope() {
 		return nil, ErrSshCommandRefused
 	}
 	return &sshCommandRoute{core: self, host: host, target: target, grant: grant, read: read}, nil
@@ -93,7 +94,7 @@ func (self *Sidecar) resolveSshCommand(ctx context.Context, name, user string) (
 func (self *sshCommandRoute) current(ctx context.Context) bool {
 	self.lock.Lock()
 	defer self.lock.Unlock()
-	if ctx.Err() != nil || self.grant.verify() != nil || !self.target.currentScope() {
+	if ctx.Err() != nil || self.grant.verifyFollowed(ctx) != nil || !self.target.currentScope() {
 		return false
 	}
 	component, err := sidecarComputeComponent[remoteHarnessComponent](self.core, remoteHarnessComponentName)
@@ -111,7 +112,7 @@ func (self *sshCommandRoute) current(ctx context.Context) bool {
 	latest, err := store.readAt(ctx, place, self.target.EnclaveId)
 	return err == nil && latest != nil && latest.File != nil && latest.Version != 0 && latest.base == latest.Version && len(latest.PassedOver) == 0 &&
 		latest.vaultId == self.read.vaultId && latest.Version == self.read.Version && latest.base == self.read.base &&
-		latest.WriterSidecarId == self.read.WriterSidecarId && self.target.currentScope() && self.grant.verify() == nil
+		latest.WriterSidecarId == self.read.WriterSidecarId && self.target.currentScope() && self.grant.verifyFollowed(ctx) == nil
 }
 
 // Pin both sides of the authenticated exchange to the reviewed

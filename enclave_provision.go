@@ -291,7 +291,7 @@ func (self *enclaveAttempt) run(ctx context.Context, request *protocol.EnclaveCr
 	request.BootstrapSha256 = self.hash[:]
 	view, err := p.client.launchRoom(ctx, request, self.state.EffectKey, v.Incarnation > 1)
 	if err != nil {
-		return err
+		return enclaveLimitRefused(err, p.device.clock.Now())
 	}
 	if !self.matches(view) || view.State != protocol.EnclaveState_ENCLAVE_STATE_CREATING && view.State != protocol.EnclaveState_ENCLAVE_STATE_ATTESTING {
 		return ErrEnclaveLaunchChanged
@@ -303,8 +303,10 @@ func (self *enclaveAttempt) run(ctx context.Context, request *protocol.EnclaveCr
 		}
 		// A terminal failure records the consumed try, never a nonce,
 		// enrollment key, secret or pending instruction for a new device.
-		_, saveErr := self.save(ctx, EnclaveStepCreate)
-		return errors.Join(err, saveErr)
+		if _, saveErr := self.save(ctx, EnclaveStepCreate); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
+		return &EnclaveUnprovenStartError{Try: self.state.Tries, TryMaxCount: p.store.settings.TryMaxCount, cause: err}
 	}
 	if err = self.admit(ctx); err != nil {
 		return err

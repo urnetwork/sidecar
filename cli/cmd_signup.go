@@ -565,7 +565,8 @@ func runUrSignup(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		fmt.Fprintf(cli.stdout, "bought %s, settlement %s\n", args.BuySkuId, result.Transaction)
 	}
 	if result.Resumed && args.BuySkuId != "" {
-		fmt.Fprintf(cli.stdout, "%s: an earlier run had made the network, so this run sent no payment; if that run's payment settled, its purchase is on the network\n", args.BuySkuId)
+		fmt.Fprintf(cli.stdout, "%s: an earlier run had made the network, so this run sent no payment; if that run's payment settled, its purchase is on the network, and if not, the agent key buys it at %s/x402/agent/%s\n",
+			args.BuySkuId, strings.TrimRight(args.ApiUrl, "/"), args.BuySkuId)
 	}
 	return nil
 }

@@ -440,7 +440,7 @@ func TestShareResumeBySameGetterOnly(t *testing.T) {
 	}
 	// the getter takes a part of the file and the stream is lost
 	cut := &testShareCutStream{conn: conn, limit: socketShareOkByteCount + 10000}
-	if err := part.Get(cut, link); !errors.Is(err, ErrShareRefused) {
+	if err := part.Get(cut, link); !errors.Is(err, ErrShareStopped) {
 		t.Fatalf("the cut get: %v", err)
 	}
 	if info, err := os.Stat(out + ".part"); err != nil || info.Size() != 10000 {

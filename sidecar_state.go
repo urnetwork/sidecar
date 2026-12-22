@@ -71,6 +71,9 @@ type sidecarTransition struct {
 	verifiedRevocation bool
 	// Set when the paused app's stored credential and committed network row match its restored identity.
 	verifiedPausedEnrollment bool
+	// What a generation's client reports of itself while the generation runs. A refusal leaves the client up until the
+	// run loop ends it, and what it reports in between must not undo the refusal and its reason.
+	clientReport bool
 	// A loss observed while reconciling this record may outlast a concurrent start-over.
 	lostNetworkRecord *SidecarNetworkRecord
 }
@@ -81,8 +84,8 @@ type sidecarTransitionResult int
 const (
 	// The move is not in the machine: the lifecycle stands, and nothing may act as if it happened.
 	sidecarTransitionRefused sidecarTransitionResult = iota
-	// A stale input from an older client generation, ignored as D-SDK-14 says. Not an error: it
-	// reports on a client that is gone.
+	// A stale input from an older client generation, ignored as D-SDK-14 says, or from a client whose
+	// generation a refusal has ended. Not an error: it reports on a client that is gone.
 	sidecarTransitionDropped
 	// Already there.
 	sidecarTransitionUnchanged
@@ -98,6 +101,9 @@ const (
 // generation this sidecar has not bound is refused.
 func nextSidecarLifecycle(current sidecarLifecycle, transition sidecarTransition) (sidecarLifecycle, sidecarTransitionResult) {
 	if transition.generation < current.generation {
+		return current, sidecarTransitionDropped
+	}
+	if transition.clientReport && current.state == SidecarStateUnenrolled {
 		return current, sidecarTransitionDropped
 	}
 	reasonFits := func() bool {

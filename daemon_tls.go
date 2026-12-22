@@ -147,6 +147,9 @@ type DaemonTlsPublishStatus struct {
 	Passthrough string `json:"passthrough"`
 	// A raw link's client key and certificate: the file's path, never its bytes.
 	ClientCertificateFile string `json:"client_certificate_file,omitempty"`
+	// An http link's signed link, which admits whoever holds it: tls.publish's reply alone carries it, for the person
+	// who published to hand on, never tls.status.
+	GuestLink string `json:"guest_link,omitempty"`
 	// The target answered the probe.
 	Serving bool `json:"serving"`
 }
@@ -235,6 +238,7 @@ func newDaemonTlsPublishStatus(result *TlsPublishResult) *DaemonTlsPublishStatus
 		VisitorPays:           result.VisitorPays,
 		Passthrough:           result.Passthrough,
 		ClientCertificateFile: result.ClientCertificateFile,
+		GuestLink:             result.GuestLink,
 		Serving:               result.Serving,
 	}
 	if !result.Expires.IsZero() {

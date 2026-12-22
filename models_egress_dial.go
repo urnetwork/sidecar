@@ -78,7 +78,8 @@ func modelExitId(names map[Id]string, target string) (Id, bool) {
 // installed permission. Direct uses the device stack, including its VPN (QD-1775).
 func (self *Sidecar) modelEgressRoute(ctx context.Context, request *modelEgressRequest) (ServiceEgressDialer, string, error) {
 	read, err := self.ModelsKey(ctx)
-	if err != nil || read.Unreadable || read.Key.ModelEgressFor(request.provider, request.plan) != request.choice {
+	page := modelEgressInPage || (request.plan && self.modelEgressPage())
+	if err != nil || read.Unreadable || read.Key.modelEgressOnLeg(request.provider, request.plan, page) != request.choice {
 		return nil, "", ErrServiceEgressUnavailable
 	}
 	state, installed, err := self.computePolicySnapshot()
@@ -103,7 +104,7 @@ func (self *Sidecar) modelEgressRoute(ctx context.Context, request *modelEgressR
 			}
 			return &modelEnclaveLocalDialer{open: self.fetchSessionOpener(nil)}, installed.self.Id.String(), nil
 		}
-		if modelEgressInPage {
+		if page {
 			return nil, "", ErrServiceEgressUnavailable
 		}
 	case "auto":

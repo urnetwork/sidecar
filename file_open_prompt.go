@@ -39,7 +39,15 @@ func (self *FilePromptSave) Line() string {
 			fmt.Fprintf(&safe, "%%%02X", b)
 		}
 	}
-	return fmt.Sprintf("[sidecar] The person saved %s at %02d:%02d (version %d): +%d −%d lines. Don't undo it unless they ask.", safe.String(), self.Hour, self.Minute, self.Version, self.Added, self.Removed)
+	return fmt.Sprintf("[sidecar] The person saved %s at %02d:%02d%s: +%d −%d lines. Don't undo it unless they ask.", safe.String(), self.Hour, self.Minute, fileSavedVersion(self.Version), self.Added, self.Removed)
+}
+
+// How a line about a save names the saved version, with nothing for a file on a disk, which has none.
+func fileSavedVersion(version uint64) string {
+	if version == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (version %d)", version)
 }
 
 // Keep just one summary per mounted file. A stale or replaced file id

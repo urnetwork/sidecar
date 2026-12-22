@@ -5,7 +5,9 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -92,15 +94,30 @@ func (self *workspaceNames) localActivity(ctx context.Context, callId, held stri
 
 // Cache only paths whose read guard succeeded. A later query resolves
 // each link through a newly authorized snapshot, never these spellings.
-func (self *workspaceNames) rememberRepos(rows []*fileCandidate) {
+func (self *workspaceNames) rememberRepos(sets []*fileNameSet) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.remotes == nil {
 		self.remotes = map[string]*fileCandidate{}
 	}
-	for _, row := range rows {
-		if row.scope.where == 1 && row.file.FileId != (Id{}) && !row.file.Tainted && !row.file.Outside {
-			self.remotes[row.file.Path] = row
+	for _, set := range sets {
+		if set.scope.where != 1 {
+			continue
+		}
+		for _, layout := range set.layouts {
+			for _, row := range layout.rows {
+				file := row.file
+				if file.FileId == (Id{}) || file.Tainted || file.Outside {
+					continue
+				}
+				name := set.full(file.Path)
+				if held := self.remotes[name]; held != nil && held.scope == set.scope && held.file.FileId == file.FileId && held.file.Version == file.Version {
+					continue
+				}
+				display := *file
+				display.Path = name
+				self.remotes[name] = &fileCandidate{scope: set.scope, file: &display, folded: row.folded}
+			}
 		}
 	}
 }
@@ -141,10 +158,8 @@ func harnessEvsActivity(ctx context.Context, call *HarnessCall, network harnessD
 		if file.Path != name || file.Version != version || file.FileId == (Id{}) {
 			continue
 		}
-		display := *file
-		display.Path = remote.Url + "/" + name
-		row := &fileCandidate{scope: fileScope{where: 1, repoId: repoId, refId: snapshot.RefId}, file: &display, folded: fileFoldName(name)}
-		call.workspace.names.rememberRepos([]*fileCandidate{row})
+		set := newFileNameSet(fileScope{where: 1, repoId: repoId, refId: snapshot.RefId}, remote.Url+"/", &fileCandidate{file: file, folded: fileFoldName(name)})
+		call.workspace.names.rememberRepos([]*fileNameSet{set})
 		call.noteFileActivity(&call.workspace.names, &protocol.FileLink{Kind: kind, Who: 2, AgentId: call.AgentId().Bytes(), Where: 1, RepoId: repoId.Bytes(), RefId: snapshot.RefId.Bytes(), FileId: file.FileId.Bytes(), Written: name, Path: name, Version: version})
 		return
 	}
@@ -174,9 +189,54 @@ func (self *harnessRecorder) fileActivity(node *HarnessJournalNode, agentId Id, 
 		}
 	}
 	if len(links) != 0 {
-		node.names.remember([]fileWords{{paths: paths}}, links, now, node.Tainted, node.Marks != 0)
+		node.names.remember(node.session, []fileWords{{paths: paths}}, links, now, node.Tainted, node.Marks != 0)
 	}
 	return links, paths
+}
+
+// A ur:// name a message writes out links to its file though no tool has been there. Read the ref's names for it
+// first, under the agent's own access. A name that does not read, or not in time, is text with no link.
+func (self *harnessAgent) rememberMentions(ctx context.Context, entry *HarnessPiEntry) {
+	names, message := self.workspaceNames(), entry.Message()
+	if names == nil || self.harness.network == nil || message == nil || message.Role() != HarnessPiRoleUser && message.Role() != HarnessPiRoleAssistant {
+		return
+	}
+	item, err := json.Marshal(entry)
+	if err != nil || !bytes.Contains(item, []byte("ur://")) {
+		return
+	}
+	settings := DefaultFileFindSettings()
+	limit, cancel := context.WithTimeout(ctx, settings.MentionTimeout)
+	defer cancel()
+	var repos []*FileFindRepo
+	for _, part := range fileVisibleWords(item) {
+		for _, token := range fileMentionPattern.FindAllString(part.text, settings.LinkCount) {
+			name := strings.TrimPrefix(strings.TrimRight(token, ".:"), "@")
+			if !strings.HasPrefix(name, "ur://") || names.remembers(name) {
+				continue
+			}
+			if repos == nil {
+				repos = harnessFindRepos(limit, self.harness.network, self.harness.clock)
+			}
+			sets, _, err := fileRepoSets(limit, FileFindArgs{Path: name}, repos)
+			if err != nil {
+				continue
+			}
+			for _, set := range sets {
+				// A set that is still under the name has a folder's names, and the text names no one file.
+				if set.under == "" {
+					names.rememberRepos([]*fileNameSet{set})
+				}
+			}
+		}
+	}
+}
+
+// Whether a name written out in full is known already.
+func (self *workspaceNames) remembers(name string) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.remotes[name] != nil
 }
 
 // A canonical uri is a distinct exact spelling. The basename participates

@@ -1689,8 +1689,22 @@ func TestTeePathChecksTheChargeAgainstTheSealedUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if usages := testTeeEventsOf(events, InferEventUsage); len(usages) != 1 || usages[0].Usage.OutputTokens != 2000 {
+	usages := testTeeEventsOf(events, InferEventUsage)
+	if len(usages) != 1 || usages[0].Usage.OutputTokens != 2000 {
 		t.Fatal("the usage shown is not the sealed usage")
+	}
+	// the call's model_call names the catalog version its prepare did
+	attested := testTeeEventsOf(events, InferEventAttestation)
+	if len(attested) != 1 || usages[0].Usage.catalogVersion == 0 {
+		t.Fatalf("%d attestations, usage under catalog version %d", len(attested), usages[0].Usage.catalogVersion)
+	}
+	body, err := InferModelCall(&InferModelCallArgs{Usage: usages[0].Usage, Attestation: attested[0].Attest,
+		Call: testInferResolvedCall(t, testInferRemoteEntry("teeone", "teeone-model", ComputeLabelAp, InferEffortHigh), InferEffortHigh)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body.GetCatalogVersion() != usages[0].Usage.catalogVersion {
+		t.Fatalf("the record names catalog version %d, wanted %d", body.GetCatalogVersion(), usages[0].Usage.catalogVersion)
 	}
 	world.watch.Wait()
 	mismatches := world.watch.Mismatches()

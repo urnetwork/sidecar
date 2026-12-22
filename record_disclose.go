@@ -329,13 +329,16 @@ func recordDisclosurePieces(auth RecordAuthView, logId Id, ids []Id, local []*Re
 }
 
 // Header-only choices carry no private bytes. A session item that would
-// need a projection cannot be sent as an original.
+// need a projection cannot be sent as an original, nor can a body with a
+// value the person redacted (QD-2050).
 func recordDisclosureBodyAllowed(auth RecordAuthView, entry *RecordReadEntry, record *SidecarRecord) bool {
 	if !recordFileBodyAllowed(auth, entry, record) {
 		return false
 	}
-	return entry.Kind() != RecordKindSessionEntry || entry.Body == nil ||
-		entry.State == RecordEntryErased || recordSessionOriginalAllowed(entry.Body)
+	if entry.Body == nil || entry.State == RecordEntryErased {
+		return true
+	}
+	return (entry.Kind() != RecordKindSessionEntry || recordSessionOriginalAllowed(entry.Body)) && record.redactionAllows(entry.Kind(), entry.Body)
 }
 
 // Reads the log and chooses the entries the request's profile takes, in the log's read order.
