@@ -1039,6 +1039,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			return nil, nil, err
 		}
 		defer engine.completed(false)
+		if harnessHostLater <= engine.request.work.rank {
+			ctx = withInferLaterCall(ctx)
+		}
 	}
 	var lastToken time.Time
 	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)
