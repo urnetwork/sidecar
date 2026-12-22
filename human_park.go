@@ -145,9 +145,7 @@ func (self *harnessParkedCalls) watchHuman(ctx context.Context, entry *harnessPa
 	}
 	resume := harnessObserveWorkWait(ctx, entry.view.RunId, entry.view.AgentId,
 		harnessHumanWaitingOn, AgentWorkAttentionApproval, pending.request.RequestId.String())
-	if err := entry.agent.emitHumanInput(newHarnessHumanInput(HarnessHumanInputWaiting, entry.view.CallId, &pending.request, self.harness.clock.Now())); err != nil {
-		self.harness.log.Warningf("[harness]a private input's wait was not shown: %v", err)
-	}
+	entry.agent.emitHumanInput(newHarnessHumanInput(HarnessHumanInputWaiting, entry.view.CallId, &pending.request, self.harness.clock.Now()))
 	entry.agent.parkedWorkers.Go(func() { pending.ask(life) })
 	err := self.harness.Wait(life, wait, pending.ready, func() error {
 		cancel()

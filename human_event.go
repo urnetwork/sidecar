@@ -13,6 +13,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -103,13 +104,15 @@ func newHarnessHumanInput(state HarnessHumanInputState, callId string, request *
 	return input
 }
 
-// Tells the run's views.
-func (self *harnessAgent) emitHumanInput(input *HarnessHumanInput) error {
-	_, err := self.harness.publishEvent(self.id, newHarnessEventOf(HarnessEventHumanInput, "input", input), nil)
-	return err
+// Tells the run's views. An event nobody receives changes nothing of the call, so one that fails is logged.
+func (self *harnessAgent) emitHumanInput(input *HarnessHumanInput) {
+	if _, err := self.harness.publishEvent(self.id, newHarnessEventOf(HarnessEventHumanInput, "input", input), nil); err != nil &&
+		!errors.Is(err, ErrHarnessAgentClosed) {
+		self.harness.log.Warningf("[harness]a private input's event did not emit: %v", err)
+	}
 }
 
-// Records input beside the run, then tells its views.
+// Records input beside the run, then tells its views. Its error says input is not on record.
 func (self *harnessAgent) recordHumanInput(ctx context.Context, input *HarnessHumanInput) error {
 	data, err := json.Marshal(input)
 	if err != nil {
@@ -119,7 +122,8 @@ func (self *harnessAgent) recordHumanInput(ctx context.Context, input *HarnessHu
 	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
 		return err
 	}
-	return self.emitHumanInput(input)
+	self.emitHumanInput(input)
+	return nil
 }
 
 // Whether entry is a stand-in's record, which no run continues from.
