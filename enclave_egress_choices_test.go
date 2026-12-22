@@ -80,6 +80,32 @@ func newTestEnclaveEgressChoices(t *testing.T) *testEnclaveEgressChoices {
 	return test
 }
 
+// The enclave's own setting can't change what a rule before it decides, and the refusal says whose rule that is and who
+// removes it (ATTACH-16, QD-1704).
+func TestEnclaveEgressChoicesNameTheOverridingRule(t *testing.T) {
+	test := newTestEnclaveEgressChoices(t)
+	id := test.file.EnclaveId
+	none := bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
+	device := &BridgeLedgerEgress{Subject: test.facts.Target.SidecarId, Mode: none}
+	network := &BridgeLedgerEgress{Subject: EnclaveTagAtom(), Mode: none}
+	for _, c := range []struct {
+		specs []*BridgeLedgerEgress
+		says  string
+	}{
+		{specs: []*BridgeLedgerEgress{network, device}, says: "an egress rule for this enclave's device overrides the enclave's own; ask who set it, or a network admin, to remove that rule first"},
+		{specs: []*BridgeLedgerEgress{network}, says: "the network's egress rule for all its enclaves overrides this enclave's own; ask a network admin to remove that rule first"},
+	} {
+		test.world.specs = append(slices.Clone(c.specs), &BridgeLedgerEgress{Subject: EnclaveIdTagAtom(id), Mode: none})
+		if _, err := test.choices.Plan(t.Context(), id, "none"); !errors.Is(err, ErrEnclaveEgressRefused) || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("want %q, got %v", c.says, err)
+		}
+	}
+	test.world.specs = test.world.specs[len(test.world.specs)-1:]
+	if _, err := test.choices.Plan(t.Context(), id, "none"); err != nil {
+		t.Errorf("no rule before the enclave's own, and yet %v", err)
+	}
+}
+
 // Only kind 5 can carry the signed warning. No refusal silently asks for a
 // different decision, and a fresh kind 20 request is a separate action.
 func TestEnclaveEgressChoicesSignedWarning(t *testing.T) {

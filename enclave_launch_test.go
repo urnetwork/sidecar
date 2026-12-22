@@ -239,6 +239,8 @@ func TestEnclaveLaunchCapacityRefusal(t *testing.T) {
 // isn't known, with what kept it from being known (IMP-4).
 func TestEnclaveLaunchOutcome(t *testing.T) {
 	stopped := errors.Join(ErrSidecarEffectNotDone, ErrProgramImportChanged)
+	unproven := &EnclaveUnprovenStartError{Try: 1, TryMaxCount: 3, cause: ErrEnclaveEvidenceInvalid}
+	spent := &EnclaveUnprovenStartError{Try: 3, TryMaxCount: 3, cause: ErrEnclaveEvidenceInvalid}
 	for _, c := range []struct {
 		outcome *SidecarOutcome
 		want    error
@@ -249,6 +251,10 @@ func TestEnclaveLaunchOutcome(t *testing.T) {
 		{outcome: &SidecarOutcome{State: ApprovalOutcomeNotDone}, want: ErrEnclaveLaunchPending, says: ErrEnclaveLaunchPending.Error()},
 		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: ErrComputeServiceAnswer}, want: ErrEnclaveLaunchPending,
 			says: ErrEnclaveLaunchPending.Error() + ": " + ErrComputeServiceAnswer.Error()},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: unproven}, want: ErrEnclaveEvidenceInvalid,
+			says: "the new machine did not prove that it runs this enclave, so it was destroyed and nothing is running (try 1 of 3); start the enclave again"},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: spent}, want: ErrEnclaveEvidenceInvalid,
+			says: "the new machine did not prove that it runs this enclave, so it was destroyed and nothing is running (try 3 of 3); remove the enclave and create a new one"},
 		{want: ErrEnclaveLaunchPending, says: ErrEnclaveLaunchPending.Error()},
 	} {
 		err := enclaveLaunchOutcome(c.outcome)

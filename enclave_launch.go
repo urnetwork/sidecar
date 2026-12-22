@@ -577,9 +577,34 @@ func (self *EnclaveLauncher) Launch(ctx context.Context, spec EnclaveLaunchSpec,
 	return enclaveLaunchOutcome(action.Outcome)
 }
 
-// What an approved launch answers. A refusal that started nothing leaves nothing to wait for, so it says what stopped
-// it; only a launch whose effect isn't known is pending, with what kept it from being known.
+// A create's or a start's machine that never proved it runs the enclave. The provider destroyed it and the try is used.
+type EnclaveUnprovenStartError struct {
+	// Which try this was since the enclave last ran, and how many there are.
+	Try         int
+	TryMaxCount int
+	// What the device saw of it, for a log.
+	cause error
+}
+
+// What happened and what to do about it, in the person's words.
+func (self *EnclaveUnprovenStartError) Error() string {
+	next := "start the enclave again"
+	if self.TryMaxCount <= self.Try {
+		next = "remove the enclave and create a new one"
+	}
+	return fmt.Sprintf("the new machine did not prove that it runs this enclave, so it was destroyed and nothing is running (try %d of %d); %s", self.Try, self.TryMaxCount, next)
+}
+
+// What the device saw of the machine.
+func (self *EnclaveUnprovenStartError) Unwrap() error {
+	return self.cause
+}
+
+// What an approved launch answers. A refusal that started nothing and a start whose machine is gone leave nothing to
+// wait for, so each says what stopped it; only a launch whose effect isn't known is pending, with what kept it from
+// being known.
 func enclaveLaunchOutcome(outcome *SidecarOutcome) error {
+	var unproven *EnclaveUnprovenStartError
 	switch {
 	case outcome == nil:
 	case outcome.State == ApprovalOutcomeDone:
@@ -587,6 +612,8 @@ func enclaveLaunchOutcome(outcome *SidecarOutcome) error {
 	case outcome.Err == nil:
 	case outcome.State == ApprovalOutcomeNotDone:
 		return outcome.Err
+	case errors.As(outcome.Err, &unproven):
+		return unproven
 	default:
 		// in words alone: the launch is pending, whatever kept its answer away
 		return fmt.Errorf("%w: %v", ErrEnclaveLaunchPending, outcome.Err)
