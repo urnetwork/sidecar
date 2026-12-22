@@ -2,8 +2,8 @@
 
 // The island this device left, kept open as its move's source (§11.13.1's moves, copy and verify rows; D-EVS-77).
 //
-// Once a device joins the network's store, the storage component closes the island it held, since no client uses it
-// any more. The island's repos are still only there until the person moves them, so while a migration of this device's
+// Once a device joins the network's store, or an upgrade's move ends, the storage component closes the store it held,
+// since no client uses it any more. The island's repos are still only there until the person moves them, so while a migration of this device's
 // names the island as its source the component opens it again beside whatever store the device uses:
 //
 //	who       this device's own Sidecar alone, in process: no pairing, no remote mail, no driver's route and no
@@ -54,7 +54,7 @@ func (self *Sidecar) storageMigrationSourceIsland() (StorageStoreRef, bool, erro
 	}
 	ofIsland := func(migration *SidecarMigration) bool {
 		source := migration.Source
-		return source.Mode == StorageModeIsland && source.HolderId != nil && *source.HolderId == identity.SidecarId &&
+		return !storageRefHosted(source) && source.HolderId != nil && *source.HolderId == identity.SidecarId &&
 			len(source.GenesisSha256) != 0
 	}
 	migrations = slices.DeleteFunc(migrations, func(migration *SidecarMigration) bool { return !ofIsland(migration) })
