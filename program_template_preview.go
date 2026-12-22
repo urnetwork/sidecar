@@ -100,7 +100,9 @@ type ProgramTemplatePreview struct {
 	// Private to the installation. Only the verified lock digests are part of the preview.
 	baseLocks map[string]string
 	// The checks by name that a recurring run adds for the repository's own tests (addSuite).
-	suites             map[string]bool
+	suites map[string]bool
+	// What Guardrails' job looks for on a pull request beside its own checks (addFinders).
+	finders            []ProgramTemplateCheck
 	Instructions       string                  `json:"instructions"`
 	Prefix             string                  `json:"prefix"`
 	Trigger            string                  `json:"trigger"`
@@ -465,6 +467,7 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 	}
 	options := preview.detectChecks(template, snapshot)
 	if len(preview.Checks) != 0 {
+		preview.addFinders(snapshot)
 		files := slices.Clone(template.Install)
 		if len(preview.MissingPins) == 0 {
 			manifest, err := programCanonicalJson(preview.ToolPins)

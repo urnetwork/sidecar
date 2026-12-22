@@ -148,6 +148,17 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
           set -euo pipefail
           if [ -f mise.lock ]; then mise install --locked; fi
 `)
+	if preview.Template == "guardrails" {
+		// every check runs whatever another finds
+		text := "if [ -n \"${GITHUB_BASE_REF:-}\" ]; then\n" + templateNotesStep(preview) + "fi\nfailed=0\n"
+		for _, check := range preview.Checks {
+			text += strings.Join(check.Command, " ") + " || failed=1\n"
+		}
+		for line := range strings.Lines(text + "exit \"$failed\"\n") {
+			result.WriteString("          " + line)
+		}
+		return result.String()
+	}
 	for _, check := range preview.Checks {
 		pull, full := templateCiCommands(check)
 		if !check.Holds {
@@ -169,8 +180,6 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
 func templateCiCommands(check ProgramTemplateCheck) (string, string) {
 	command := strings.Join(check.Command, " ")
 	switch check.Tool {
-	case "golangci-lint":
-		return command + ` --new-from-merge-base="origin/$GITHUB_BASE_REF"`, command
 	case "Gremlins":
 		// its log's survivors as notes on their lines
 		notes := ` | sed -E 's|^ *LIVED (.+) at ([^:]+):([0-9]+):[0-9]+ *$|::notice file=\2,line=\3,title=Gremlins::No test sees this change: \1|'`
