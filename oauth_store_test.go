@@ -638,9 +638,9 @@ func TestConnectionScopesPerTokenEntry(t *testing.T) {
 	if opened := desktop.openToken(t, entry.RepoId); string(opened) != "the desktop's token" {
 		t.Fatalf("the desktop's token moved to %q", opened)
 	}
-	// each new token is sealed to its writer alone until the other device's ask is answered (QD-1659)
-	if connection.Token(iosClient).RefreshToken.Entry(desktop.id) != nil || connection.Tokens[0].RefreshToken.Entry(phone.id) != nil {
-		t.Error("a token sealed at its write to a device that holds no copy of it")
+	// each new token is sealed at its write for the member's other device too, whatever its platform (§25.6, QD-1659)
+	if connection.Token(iosClient).RefreshToken.Entry(desktop.id) == nil || connection.Tokens[0].RefreshToken.Entry(phone.id) == nil {
+		t.Error("a token sealed at its write for its writer alone")
 	}
 	scopes := append(slices.Clone(google.Identity.Scopes), google.Feature("calendar").Scopes...)
 	added, err := phone.store.WriteToken(ctx, &ConnectionWriteTokenArgs{
@@ -854,13 +854,14 @@ func TestConnectionUpdateAndKeepExit(t *testing.T) {
 	}
 }
 
-// A second device of the member asks for its entry and the first seals it one at its next sync, through the kind
+// A device that joined as the connection was saved asks for its entry and the first seals it one at its next sync, through the kind
 // connection.json registers; a device of another platform asks for and holds a per_platform token too (QD-1659), though it
 // uses none, and a removed connection opens nothing.
 func TestConnectionKeeperSealsAnAsker(t *testing.T) {
 	world, member, definitions, desktop := newTestConnectionWorld(t)
 	laptop := newTestConnectionDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, definitions, nil)
 	phone := newTestConnectionDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true, platform: DeviceSealPlatformIos}, definitions, nil)
+	world.unseen(laptop.id, phone.id)
 	ctx := context.Background()
 	token := []byte("the desktops' token")
 	entry, err := desktop.store.Save(ctx, testConnectionGoogleSave(t, "personal", token))

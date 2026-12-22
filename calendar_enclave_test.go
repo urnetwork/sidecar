@@ -71,6 +71,8 @@ func TestEnclaveIncarnationAsksSealedEntry(t *testing.T) {
 	args := &testDeviceSealDeviceArgs{member: &memberId, consented: true}
 	desktop := newTestCalendarLinkDevice(t, world, args, nil)
 	incarnation := newTestCalendarLinkDevice(t, world, args, nil)
+	// the incarnation starts as the link is saved
+	world.unseen(incarnation.id)
 	const secret = "synthetic calendar credential"
 	saved, err := desktop.store.Save(ctx, testCalendarLinkCaldavArgs("enclave", secret))
 	if err != nil {
