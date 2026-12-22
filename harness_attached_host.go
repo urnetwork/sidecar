@@ -227,12 +227,13 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		name = previous.session.Agent
 		hook.Codex = previous.hook.Codex
 		if previous.codex != nil {
+			temporary := previous.codex.leaving && previous.session.Path == "app-server"
 			for _, task := range previous.tasks {
-				if task.started {
-					// A temporary turn model cannot replace the user's settings.
-					hook.Model, hook.Effort = previous.hook.Model, previous.hook.Effort
-					break
-				}
+				temporary = temporary || task.started
+			}
+			if temporary {
+				// A temporary turn model cannot replace the user's settings.
+				hook.Model, hook.Effort = previous.hook.Model, previous.hook.Effort
 			}
 		}
 		hook.Directory = previous.hook.Directory

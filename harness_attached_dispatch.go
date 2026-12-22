@@ -374,8 +374,17 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 		self.release(session, id)
 		return nil, err
 	}
-	if !self.holdsSession(ctx, vault, session) {
+	if !self.holdsRegistration(ctx, vault, session) {
 		self.release(session, id)
+		return nil, errAttachedStale
+	}
+	// Writing the start receipt can outlive that policy read as well. No task
+	// text has left yet, but the card reads started, so the run ends in words.
+	if err := self.eligible(ctx, vault, session.relay); err != nil {
+		ended := self.endRefused(ctx, vault, session, held, err)
+		if attachedPolicyRefusal(session.session.Harness, err) {
+			return nil, ended
+		}
 		return nil, errAttachedStale
 	}
 	held.last = self.clock.Now()
