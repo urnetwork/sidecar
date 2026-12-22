@@ -129,7 +129,7 @@ const harnessEvsDropPendingWarning = "a drop lists this version: from not_before
 var (
 	errHarnessEvsUnavailable = errors.New("this sidecar holds no evs client for the network yet: the person can run ur status in their own terminal")
 	errHarnessEvsRepo        = errors.New("repo is a repo's id")
-	errHarnessEvsPath        = errors.New("path is names joined by /, with no empty name")
+	errHarnessEvsPath        = errors.New("path is names joined by /, with no empty name and no . or ..")
 	errHarnessEvsErased      = errors.New("this version was erased")
 	errHarnessEvsAbsent      = errors.New("nothing stands at that path")
 	errHarnessEvsConflict    = errors.New("the path moved past base_version: read it again and write on its version")
@@ -204,7 +204,8 @@ func harnessEvsRepoId(text string) (Id, error) {
 	return repoId, nil
 }
 
-// A path a call names: names joined by /, none empty, "" the root alone where root is allowed.
+// A path a call names: names joined by /, none empty, "" the root alone where root is allowed. No name is . or .., which
+// a clone could not hold and which ur refuses in its own paths (harness_ur_paths.go).
 func harnessEvsPath(path string, root bool) (string, error) {
 	if path == "" {
 		if root {
@@ -216,7 +217,7 @@ func harnessEvsPath(path string, root bool) (string, error) {
 		return "", errHarnessEvsPath
 	}
 	for _, name := range strings.Split(path, "/") {
-		if name == "" {
+		if name == "" || name == "." || name == ".." {
 			return "", errHarnessEvsPath
 		}
 	}

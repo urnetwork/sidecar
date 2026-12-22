@@ -115,8 +115,8 @@ func urLfsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		}
 	}
 	return []*sidecar.DaemonMethod{
-		{Name: urMethodLfsUpload, Handler: handle(false)},
-		{Name: urMethodLfsDownload, Handler: handle(true)},
+		{Name: urMethodLfsUpload, Long: true, Handler: handle(false)},
+		{Name: urMethodLfsDownload, Long: true, Handler: handle(true)},
 	}
 }
 
@@ -203,7 +203,7 @@ func (self *urLfsBackend) call(ctx context.Context, method string, oid sidecar.E
 	}
 	reply := &urLfsReply{}
 	params := &urLfsParams{Repo: self.repo, Oid: oid.String(), Size: size, Path: absolute}
-	if err := self.cli.callDaemon(ctx, method, params, false, reply); err != nil {
+	if err := self.cli.awaitDaemon(ctx, method, params, false, reply); err != nil {
 		return err
 	}
 	return reply.err(oid)

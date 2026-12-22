@@ -37,6 +37,10 @@ type DaemonMethod struct {
 	allNetworks func(json.RawMessage) bool
 	// Signs or approves what only a person may (D-CORE-13): runs only from control, with Confirmed set.
 	Confirm bool
+	// Its work is as long as what the person gave it, a repository's history or a file of gigabytes, so no
+	// RequestTimeout ends it. It runs until it is done, until its caller's session ends, as with a Ctrl-C in ur, or
+	// until the daemon ends.
+	Long bool
 	// Runs the call. Its result is JSON-encoded as the response's result, after the secret walk; its error's text
 	// is the response's message.
 	Handler func(ctx context.Context, call *DaemonCall) (any, error)
@@ -65,8 +69,9 @@ type DaemonCall struct {
 	// any same-uid process can forge it (owner decision 47).
 	Confirmed bool
 	// Closed once the session's caller is gone: its connection ended or failed, or it sent a line past the request
-	// bound. The handler's context does not end with it, so a call a caller left still finishes as before; a long
-	// poll ends its wait on it (daemon_events.go). Nil, which never closes, for a call no session reader watches.
+	// bound. The handler's context does not end with it, a Long method's aside, so a call a caller left still finishes
+	// as before; a long poll ends its wait on it (daemon_events.go). Nil, which never closes, for a call no session
+	// reader watches.
 	SessionDone <-chan struct{}
 	// Sends a JSON-RPC notification, a method and its params with no id, on the call's session before its answer: what
 	// a method streams as it runs, as search's search.progress (§16.10's wire row). Its params pass the reply walk, so
@@ -208,7 +213,7 @@ func daemonCallNetwork(params json.RawMessage) string {
 }
 
 // The response to one request line of a session, or nil for a notification, which has no id and gets no answer. run
-// runs the method's handler under the request bound, which the session gives.
+// runs the method's handler under the request bound, which the session gives; a Long method's runs under its session.
 func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handler func(ctx context.Context) (any, error)) (any, error, bool)) *daemonRpcResponse {
 	hello := session.hello
 	request := &daemonRpcRequest{}
@@ -260,6 +265,11 @@ func (self *Daemon) dispatch(line []byte, session *daemonSession, run func(handl
 		return answer(daemonRpcInvalidParams, err.Error())
 	}
 	call.Agent = agent
+	if method.Long {
+		run = func(handler func(ctx context.Context) (any, error)) (any, error, bool) {
+			return self.runForSession(session.done, handler)
+		}
+	}
 	result, err, timedOut := run(func(ctx context.Context) (any, error) {
 		return method.Handler(ctx, call)
 	})
