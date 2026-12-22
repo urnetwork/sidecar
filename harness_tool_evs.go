@@ -889,7 +889,7 @@ func harnessEvsReadCall(ctx context.Context, tool *harnessDesignTool, call *Harn
 	if ref.RefName != "" {
 		readArgs.RefName = []byte(ref.RefName)
 	}
-	info, err := harnessReadForJob(ctx, call.job, harnessQueuedReads{repo}, readArgs, content)
+	info, err := harnessReadForJob(ctx, call.job, harnessQueuedReads{harnessEvsRepo: repo}, readArgs, content)
 	if err == nil && call.job != nil {
 		// A job may have outlived the local grant it started under.
 		if err := harnessDesignAllow(network, tool.now(), harnessDesignRepoAccess(ref.RepoId, protocol.AclAction_ACL_ACTION_READ)); err != nil {

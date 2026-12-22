@@ -101,9 +101,9 @@ func TestProgramScheduleRunnerSignsItsClaim(t *testing.T) {
 		auth RecordAuthView
 		sign bool
 	}{
-		{"granted", granted, true},
-		{"no write", &testProgramRunnerAuth{RecordAuthView: granted, missing: "write"}, false},
-		{"no read", &testProgramRunnerAuth{RecordAuthView: granted, missing: "read"}, false},
+		{name: "granted", auth: granted, sign: true},
+		{name: "no write", auth: &testProgramRunnerAuth{RecordAuthView: granted, missing: "write"}, sign: false},
+		{name: "no read", auth: &testProgramRunnerAuth{RecordAuthView: granted, missing: "read"}, sign: false},
 	} {
 		if deposit, ok := recordLogMode(row.auth, runner.sidecarId, vault); deposit || ok != row.sign {
 			t.Fatal(row.name, "the vault's log mode", deposit, ok)

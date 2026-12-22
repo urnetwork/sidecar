@@ -10,11 +10,11 @@ import "testing"
 func TestProgramTemplateCargoLints(t *testing.T) {
 	const lints = "\n[lints.clippy]\nallow_attributes_without_reason = \"warn\"\n"
 	for _, row := range []struct{ before, after string }{
-		{"[package]\nname = \"engine\" # ours\n", "[package]\nname = \"engine\" # ours\n" + lints},
-		{"[package]\nname = \"engine\"\n\n[lints.clippy]\npedantic = \"allow\"\n", "[package]\nname = \"engine\"\n\n[lints.clippy]\nallow_attributes_without_reason = \"warn\"\npedantic = \"allow\"\n"},
-		{"[workspace]\nmembers = [\"engine\"]\n", ""},
-		{"[package]\nname = \"engine\"\n[lints]\nworkspace = true\n", ""},
-		{"lints.workspace = true\n[package]\nname = \"engine\"\n", ""},
+		{before: "[package]\nname = \"engine\" # ours\n", after: "[package]\nname = \"engine\" # ours\n" + lints},
+		{before: "[package]\nname = \"engine\"\n\n[lints.clippy]\npedantic = \"allow\"\n", after: "[package]\nname = \"engine\"\n\n[lints.clippy]\nallow_attributes_without_reason = \"warn\"\npedantic = \"allow\"\n"},
+		{before: "[workspace]\nmembers = [\"engine\"]\n", after: ""},
+		{before: "[package]\nname = \"engine\"\n[lints]\nworkspace = true\n", after: ""},
+		{before: "lints.workspace = true\n[package]\nname = \"engine\"\n", after: ""},
 	} {
 		if takes := templateCargoLints(row.before); takes != (row.after != "") {
 			t.Fatalf("%q takes lints: %t", row.before, takes)

@@ -888,10 +888,27 @@ func (self *harnessQuestions) replayPersonWords(answer *HarnessQuestionResolutio
 		}
 		for i, record := range prompt.Records {
 			if matchesHarnessQuestionOnPath(agent, position, &record, turns[record.Turn.Key], identify) {
+				noteHarnessQuestionTargets(inputs, &record.Request)
 				noteHarnessQuestionPersonWords(inputs, record.Resolution, position.Order, i+1)
 			}
 		}
 	}
+}
+
+// Keeps a tainted run's question among what the run may have copied from untrusted text, so that a target the person only
+// picked there is not taken for one they named.
+func noteHarnessQuestionTargets(inputs *SafetyInputs, request *HarnessQuestionRequest) {
+	if inputs == nil || !request.Tainted {
+		return
+	}
+	texts := []string{}
+	for _, question := range request.Questions {
+		texts = append(texts, question.Question, question.Header)
+		for _, option := range question.Options {
+			texts = append(texts, option.Label, option.Description, option.Preview)
+		}
+	}
+	inputs.questionTargets(request.RunId, texts)
 }
 
 // Records exact Other text from the person with its durable prompt and call order.
@@ -1033,6 +1050,7 @@ func (self *harnessQuestions) restore(ctx context.Context, agent *harnessAgent, 
 		}
 		for i, record := range prompt.Records {
 			if matchesHarnessQuestionOnPath(agent, position, &record, turns[record.Turn.Key], identify) {
+				noteHarnessQuestionTargets(inputs, &record.Request)
 				noteHarnessQuestionPersonWords(inputs, record.Resolution, position.Order, i+1)
 				key := harnessQuestionReceiptKey{turn: record.Turn.Key, question: record.Request.Id}
 				if record.Resolution == nil && record.hasReceipt(receipts[key]) {

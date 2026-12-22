@@ -5,8 +5,9 @@
 // at its restart takes each up again, read back from the record, under the same agent and run:
 //
 //	registry  each open run's agent, run, name, model, profile, tools, budget, parent and depth, one record a run in the
-//	          Harness's sealed store, written when the agent starts and removed when it closes; it holds no item of
-//	          the run. A failed first vault write can leave its redacted program definition pending here (QD-2049)
+//	          Harness's sealed store, written when the agent starts and removed when it closes, but not when the
+//	          Harness closes with its host; it holds no item of the run. A failed first vault write can leave its
+//	          redacted program definition pending here (QD-2049)
 //	reopen    Harness.Reopen reads each registered run's nodes back (CTXH's SessionReader on a Sidecar), restores its
 //	          session tree to the agent, its leaf the last node the run journaled on its path and its system node the
 //	          system message in force there, and the run's taint and marks from its run file, which never lose a bit;
@@ -364,7 +365,7 @@ func (self *Harness) openRunMentorUpdate(agent *harnessAgent) {
 	}
 }
 
-// Removes a closed agent's run from the registry.
+// Removes from the registry the run of an agent its person, its parent or its schedule closed.
 func (self *Harness) openRunClosed(agent *harnessAgent) {
 	if self.openRuns == nil {
 		return

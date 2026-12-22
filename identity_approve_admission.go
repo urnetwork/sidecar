@@ -12,8 +12,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
-// approve: the member's consented device admits its member's new device alone, the scoped case (§7.9's signers row).
-// Every other admission needs counted signers, which the verified state does not yet expose.
+// approve: the member's consented device admits its member's new device alone, the scoped case (§7.9's signers row), and
+// an Owner's, Admin's or IT admin's device admits another member's (owner decision 110). An AdminSet member's new device
+// at k > 1 needs a proposal and its cosigns, which this does not file.
 func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority SidecarAuthority, item *sidecarApprovalRecord, decision string, origin SidecarActOrigin, check SidecarPresenceCheck) error {
 	if decision != SidecarDecisionApprove {
 		return nil
@@ -26,7 +27,7 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 	if identity == nil {
 		return ErrSidecarNoIdentity
 	}
-	if !self.consentedFor(authority, request.MemberId) {
+	if !self.admitsFor(authority, request.SidecarId, request.MemberId, request.browser) {
 		return ErrSidecarApprovalAuthority
 	}
 	if request.browser != nil {
@@ -60,9 +61,10 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 	}, confirm)
 }
 
-// Opens an admission item for a new device of this device's member, which PendingApprovals lists with its safety
-// number, over the request's identity key's hash, until a person decides it. A request's key must have a signing key's
-// length, so the number is never missing from an item a person may approve. Answers its id.
+// Opens an admission item for a new device of this device's member, or of another member's for an admin's device, which
+// PendingApprovals lists with its safety number, over the request's identity key's hash, until a person decides it. A
+// request's key must have a signing key's length, so the number is never missing from an item a person may approve.
+// Answers its id.
 func (self *Sidecar) OpenAdmission(request *SidecarAdmissionRequest) (Id, error) {
 	if request == nil || !isSigningKeyLength(request.IdentityPublicKey) {
 		return Id{}, ErrSidecarApprovalUnknown
