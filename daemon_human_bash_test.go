@@ -1,0 +1,103 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"io"
+	"slices"
+	"testing"
+)
+
+// A core's host that counts the commands it is given, and says whose each is.
+type testHumanBashHost struct {
+	SidecarHost
+	input    *HumanInput
+	requests []HumanInputRequest
+}
+
+func (self *testHumanBashHost) HumanInputFor(*Sidecar) *HumanInput { return self.input }
+
+func (self *testHumanBashHost) Begin(ctx context.Context, request HumanInputRequest, enclave string) (HumanEnclaveSession, error) {
+	self.requests = append(self.requests, request)
+	return self, nil
+}
+
+func (self *testHumanBashHost) Destination() HumanDestination {
+	return HumanDestination{EnclaveId: Id{1}, IncarnationId: Id{2}, Origin: "demo", Provider: "synthetic", Label: "A1", Egress: "none"}
+}
+
+func (self *testHumanBashHost) Run(ctx context.Context, command string, descriptors []io.Reader) ([]byte, []byte, int, error) {
+	return []byte("ran"), nil, 0, nil
+}
+
+func (self *testHumanBashHost) Close() {}
+
+// The daemon reads whose a command is from the process that sent it. The person's own that shows no dialog waits for
+// their terminal; an agent's is its run's, tainted before it runs, and takes no confirmation; an unreadable caller's
+// does not run.
+func TestHumanBashCaller(t *testing.T) {
+	network := testNetworkId
+	instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	host := &testHumanBashHost{input: newTestHuman(t, &testHumanHost{text: "synthetic plum"})}
+	core := &Sidecar{settings: DefaultSidecarSettings(), networkId: &network, instance: instance, host: host}
+	runs, err := core.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := testProcessTable{}
+	table.add(40, 30, 400, "ur")
+	table.add(30, 20, 300, "sh")
+	table.add(20, 1, 200, "test harness")
+	var bound *Id
+	server := &sshRunDaemon{hosted: func() []DaemonNetwork { return []DaemonNetwork{{Sidecar: core, NetworkId: network}} }, table: table, depth: 5,
+		bound: func(ctx context.Context, s *Sidecar, pid int) (*Id, error) { return bound, nil }}
+	call := func(params string, confirmed bool) *DaemonCall {
+		return &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 40, Pid: 80}, NetworkId: network, Sidecar: core, SessionDone: make(chan struct{}),
+			Params: []byte(params), Confirmed: confirmed}
+	}
+	const plain, asking = `{"command":"echo hi"}`, `{"command":"read < ⟦ask:text:Demo⟧"}`
+	ctx := t.Context()
+
+	reply, err := server.humanBash(ctx, call(plain, false))
+	if err != nil || !reply.(*DaemonHumanBashReply).NeedsTerminal || len(host.requests) != 0 {
+		t.Fatalf("an unconfirmed command: %+v, %v, %d sent", reply, err, len(host.requests))
+	}
+	for i, sent := range []*DaemonCall{call(plain, true), call(asking, false)} {
+		reply, err := server.humanBash(ctx, sent)
+		if err != nil || reply.(*DaemonHumanBashReply).NeedsTerminal || reply.(*DaemonHumanBashReply).Stdout != "ran" || len(host.requests) != i+1 ||
+			host.requests[i].Tool != "ur bash" || host.requests[i].AgentId != (Id{}) {
+			t.Fatalf("the person's command %d: %+v, %v", i, reply, err)
+		}
+	}
+	for _, params := range []string{`{}`, `{"command":"echo ⟦secret:Demo⟧"}`, `{"command":"echo","run_id":"x"}`, `{"command":"echo","agent":"x"}`, `{"command":null}`, `{"command":"echo","network":"other"}`} {
+		if reply, err := server.humanBash(ctx, call(params, true)); err == nil || reply != nil || len(host.requests) != 2 {
+			t.Errorf("%s ran: %+v, %v", params, reply, err)
+		}
+	}
+
+	run, agent := NewId(), NewId()
+	if err := runs.Create(ctx, &RunFile{RunId: run, Harness: "example", ProcessId: 20, ProcessStartMillis: 200}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.humanBash(ctx, call(plain, true)); !errors.Is(err, errHumanBashCaller) || len(host.requests) != 2 {
+		t.Fatalf("a run its binder does not know: %v", err)
+	}
+	bound = &run
+	if _, err := server.humanBash(ctx, call(plain, true)); !errors.Is(err, errHumanBashAgent) || len(host.requests) != 2 {
+		t.Fatalf("a run with no agent: %v", err)
+	}
+	attached := call(plain, false)
+	attached.Agent = &SidecarAgent{Id: &agent}
+	reply, err = server.humanBash(ctx, attached)
+	if err != nil || reply.(*DaemonHumanBashReply).NeedsTerminal || len(host.requests) != 3 {
+		t.Fatalf("the agent's command: %+v, %v", reply, err)
+	}
+	if sent := host.requests[2]; sent.RunId != run || sent.AgentId != agent || sent.Tool != "enclave_exec" || !sent.Tainted {
+		t.Fatalf("whose the agent's command was: %+v", sent)
+	}
+	if file, err := runs.Get(run); err != nil || !file.Tainted || !slices.Contains(file.TaintReasons, RunTaintUntrustedData) {
+		t.Fatalf("the run that reads the output: %+v, %v", file, err)
+	}
+}
