@@ -14,6 +14,9 @@ import (
 
 // The overlay replaces each declaration the release writes, in this tree as it is, and no other line.
 func TestFakeReleaseUrOverlayFindsItsDeclarations(t *testing.T) {
+	if _, err := os.Stat(filepath.Join("..", "..", "sidecar.go")); errors.Is(err, os.ErrNotExist) {
+		t.Skip("not run: this binary has no source tree beside it")
+	}
 	directory := t.TempDir()
 	replace, err := fakeReleaseOverlay(filepath.Join("..", ".."), directory)
 	if err != nil {
