@@ -65,6 +65,8 @@ const (
 	storageRefusedCacheClosed     = "this device's files are not open yet"
 	storageRefusedBackupHost      = "only a phone's island goes into its OS backup"
 	storageRefusedBackupIsland    = "only the island this phone holds goes into its OS backup"
+	storageRefusedDiskFull        = "that disk is full: make room there and start again, to go on from where it stopped"
+	storageRefusedFolderAccess    = "this device may not use that folder"
 )
 
 // A choice of bytes, none or default that the act does not take, or a count out of its range. The text names no
@@ -302,7 +304,7 @@ func StorageActRefusal(err error) *StorageRefusalError {
 	if errors.As(err, &refusal) {
 		return &StorageRefusalError{Code: refusal.Code, Message: refusal.Message}
 	}
-	code := ""
+	code, message := "", err.Error()
 	switch {
 	case errors.Is(err, ErrStorageClashOpen):
 		code = StorageRefusalClashOpen
@@ -310,7 +312,12 @@ func StorageActRefusal(err error) *StorageRefusalError {
 		code = StorageRefusalExportInvalid
 	case errors.Is(err, ErrStorageExportIncomplete):
 		code = StorageRefusalNotDriver
-	case errors.Is(err, ErrStorageFolderName), errors.Is(err, fs.ErrPermission), errors.Is(err, syscall.ENOSPC):
+	case errors.Is(err, syscall.ENOSPC):
+		// the system's error names the file
+		code, message = StorageRefusalFolder, storageRefusedDiskFull
+	case errors.Is(err, fs.ErrPermission):
+		code, message = StorageRefusalFolder, storageRefusedFolderAccess
+	case errors.Is(err, ErrStorageFolderName):
 		code = StorageRefusalFolder
 	case errors.Is(err, ErrStorageMigrationUnknown), errors.Is(err, ErrStorageMigrationState),
 		errors.Is(err, ErrStorageClashChoice), errors.Is(err, ErrStorageMigrationIncomplete), errors.Is(err, ErrStorageRefused):
@@ -318,7 +325,7 @@ func StorageActRefusal(err error) *StorageRefusalError {
 	default:
 		return nil
 	}
-	return &StorageRefusalError{Code: code, Message: err.Error()}
+	return &StorageRefusalError{Code: code, Message: message}
 }
 
 // A pairing act's error as its refusal, nil for any other error: STORAGE_PAIR_MISMATCH where either person said the
