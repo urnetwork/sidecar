@@ -55,6 +55,9 @@ type HumanInputRequest struct {
 	Tainted     bool              `json:"tainted"`
 	Fields      []HumanInputField `json:"fields"`
 	NotAfterMs  int64             `json:"not_after_ms"`
+	// What the run calls the asking agent, for the dialog's own words alone (§37.15); empty where no agent asks. The
+	// authorization binds AgentId and never this, so the signed fields stay QD-2000's.
+	AgentName string `json:"-"`
 }
 
 // The host transfers ownership of each buffer on return. Neither the
@@ -119,9 +122,10 @@ type HumanInputSettings struct {
 	Host     HumanInputHost
 	Vault    HumanInputVault
 	Clock    Clock
-	// The default dialog window in the absence of a shorter request deadline. Must be positive.
+	// The dialog window of a caller that holds its call open, in the absence of a shorter request deadline. A parked
+	// call waits as an approval does instead (K-100, HarnessSettings.ParkedCallTimeout). Must be positive.
 	PromptTimeout time.Duration
-	// The reuse limit in hours, up to eight per §37.18. Must be positive.
+	// How long a value is held for reuse, in hours, up to eight per §37.18. Must be positive.
 	RunLifetime time.Duration
 	// The largest accepted field in bytes. Non-positive values disable the broker.
 	ValueByteCount int
@@ -143,14 +147,20 @@ type humanInputKey struct {
 	destination HumanDestination
 }
 
-// One run's transient state, discarded at end or expiry. Sealed values
-// have fresh nonces. The scrub list holds only keyed fingerprints.
+// One value held for reuse, erased with its run or at until, whichever comes first (§37.18).
+type humanInputHeld struct {
+	sealed []byte
+	until  time.Time
+	stop   func() bool
+}
+
+// One run's transient state, discarded at the run's end. Sealed values
+// have fresh nonces and their own expiry. The scrub list holds only keyed
+// fingerprints, which last as long as the run may echo a value (§37.17).
 type humanInputRun struct {
 	key      []byte
-	sealed   map[humanInputKey][]byte
+	held     map[humanInputKey]*humanInputHeld
 	declines map[HumanInputField]int
-	until    time.Time
-	stop     func() bool
 	echoes   *RedactionList
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -174,41 +184,41 @@ func NewHumanInput(settings *HumanInputSettings) (*HumanInput, error) {
 	return input, nil
 }
 
-// Ends this incarnation of a run only. A delayed timer cannot revoke
-// a later incarnation using the same id.
-func (self *HumanInput) endWithLock(id Id, run *humanInputRun) {
-	if run == nil || self.runs[id] != run {
+// Erases a held value. A delayed timer cannot erase a later value under the same key.
+func (self *humanInputRun) eraseWithLock(key humanInputKey, held *humanInputHeld) {
+	if held == nil || self.held[key] != held {
 		return
 	}
-	delete(self.runs, id)
-	run.cancel()
-	clear(run.key)
-	clear(run.sealed)
-	clear(run.declines)
-	if run.stop != nil {
-		run.stop()
-	}
+	delete(self.held, key)
+	held.stop()
+	clear(held.sealed)
 }
 
-// Revokes pending prompts as well as cached values.
+// Revokes pending prompts as well as held values.
 func (self *HumanInput) EndRun(id Id) {
 	if self == nil {
 		return
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.endWithLock(id, self.runs[id])
+	run := self.runs[id]
+	if run == nil {
+		return
+	}
+	delete(self.runs, id)
+	run.cancel()
+	for key, held := range run.held {
+		run.eraseWithLock(key, held)
+	}
+	clear(run.key)
+	clear(run.declines)
 }
 
 // Creates a volatile list for the run. Even a short code embedded inside
 // a larger word must not survive an echo.
 func (self *HumanInput) runWithLock(id Id) (*humanInputRun, error) {
-	now := self.settings.Clock.Now()
 	if existing := self.runs[id]; existing != nil {
-		if now.Before(existing.until) {
-			return existing, nil
-		}
-		self.endWithLock(id, existing)
+		return existing, nil
 	}
 	settings := DefaultScrubSettings()
 	settings.StandaloneUnderByteCount = 0
@@ -217,15 +227,28 @@ func (self *HumanInput) runWithLock(id Id) (*humanInputRun, error) {
 		return nil, ErrHumanInputUnavailable
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	run := &humanInputRun{key: make([]byte, humanInputKeySize), sealed: map[humanInputKey][]byte{}, declines: map[HumanInputField]int{}, until: now.Add(self.settings.RunLifetime), echoes: echoes, ctx: ctx, cancel: cancel}
+	run := &humanInputRun{key: make([]byte, humanInputKeySize), held: map[humanInputKey]*humanInputHeld{}, declines: map[HumanInputField]int{}, echoes: echoes, ctx: ctx, cancel: cancel}
 	rand.Read(run.key)
 	self.runs[id] = run
-	run.stop = self.settings.Clock.AfterFunc(self.settings.RunLifetime, func() {
+	return run, nil
+}
+
+// Holds a value for the run's later calls until its own expiry. A wait for the
+// person does not count: the hours start when they answered.
+func (self *HumanInput) holdWithLock(run *humanInputRun, key humanInputKey, value []byte) error {
+	sealed, err := run.cryptWithLock(key, value, false)
+	if err != nil {
+		return err
+	}
+	run.eraseWithLock(key, run.held[key])
+	held := &humanInputHeld{sealed: sealed, until: self.settings.Clock.Now().Add(self.settings.RunLifetime)}
+	held.stop = self.settings.Clock.AfterFunc(self.settings.RunLifetime, func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.endWithLock(id, run)
+		run.eraseWithLock(key, held)
 	})
-	return run, nil
+	run.held[key] = held
+	return nil
 }
 
 // A sealed run entry is authenticated for its exact field and destination.
@@ -335,8 +358,8 @@ func (self *HumanInput) prepare(request *HumanInputRequest, fields []HumanInputF
 			return nil, nil, ErrHumanInputRepeated
 		}
 		key := humanInputKey{field: field, destination: request.Destination}
-		if sealed := run.sealed[key]; len(sealed) > 0 && !request.Tainted {
-			opened, err := run.cryptWithLock(key, sealed, true)
+		if held := run.held[key]; held != nil && self.settings.Clock.Now().Before(held.until) && !request.Tainted {
+			opened, err := run.cryptWithLock(key, held.sealed, true)
 			if err != nil {
 				return nil, nil, ErrHumanInputUnavailable
 			}
@@ -359,7 +382,12 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	request.DeviceId = self.settings.DeviceId
 	request.RequestId = NewId()
 	now := self.settings.Clock.Now()
+	call, _ := HarnessCallFromContext(ctx)
 	deadline := now.Add(self.settings.PromptTimeout)
+	if call != nil && call.agent != nil {
+		// it parks, so nothing but the person's answer waits on it
+		deadline = now.Add(call.agent.harness.settings.ParkedCallTimeout)
+	}
 	if request.NotAfterMs != 0 && request.NotAfterMs < deadline.UnixMilli() {
 		deadline = time.UnixMilli(request.NotAfterMs)
 	}
@@ -382,7 +410,6 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	if err != nil {
 		return nil, err
 	}
-	call, _ := HarnessCallFromContext(ctx)
 	var pending *harnessHumanPrompt
 	if call != nil && call.agent != nil {
 		if call.run == nil || call.run.Id() != request.RunId || call.agentId != request.AgentId {
@@ -391,6 +418,7 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 		if request.Task == "" {
 			request.Task = call.humanTask()
 		}
+		request.AgentName = call.agent.name
 		if call.human != nil {
 			pending = call.human
 			call.human = nil
@@ -495,11 +523,9 @@ func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, re
 			continue
 		}
 		key := humanInputKey{field: standIns[i], destination: request.Destination}
-		sealed, err := run.cryptWithLock(key, values.byField[standIns[i]], false)
-		if err != nil {
+		if err := self.holdWithLock(run, key, values.byField[standIns[i]]); err != nil {
 			return ErrHumanInputUnavailable
 		}
-		run.sealed[key] = sealed
 	}
 	return nil
 }

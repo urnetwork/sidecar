@@ -63,6 +63,12 @@ func TestHumanInputDeviceProof(t *testing.T) {
 	}
 	identity := world.sidecar.Identity()
 	digest := sha256.Sum256(transcript)
+	// the agent's name is shown and never signed: AgentId is what the authorization binds (QD-2000)
+	named := *request
+	named.AgentName = "build-helper"
+	if same, err := named.Approval(answer.Uses); err != nil || !bytes.Equal(same, transcript) {
+		t.Fatal("the shown name changed the signed request")
+	}
 	expected := bytes.Join([][]byte{{1}, identity.NetworkId.Bytes(), world.memberId.Bytes(), digest[:]}, nil)
 	keys := world.authority.LiveKeys(identity.SidecarId)
 	if !bytes.Equal(expected, signed.GetBody()) || len(keys) != 1 ||
