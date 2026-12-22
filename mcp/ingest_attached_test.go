@@ -82,11 +82,11 @@ func TestAttachedHookRecordAfterWaitingEntries(t *testing.T) {
 	env := newIngestTestEnv(t)
 	ctx := t.Context()
 	args, vaultId := env.recordArgs(t)
-	spool, err := env.network.Spool()
+	spool, err := sidecar.NewSpool(env.network.LocalStore(), sidecar.DefaultSidecarSettings().Ingest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	args.Spool = spool
+	env.network.spool, args.Spool = spool, spool
 	record, err := sidecar.NewSidecarRecord(args)
 	if err != nil {
 		t.Fatal(err)
