@@ -322,6 +322,8 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	tools := map[string]*HarnessToolSpec{}
 	if scenario == "advisory calls" {
 		tools["count"] = harnessLoopTool("count", "", HarnessToolTierRead, nil)
+		// a weak model's turn is offered the small set only
+		settings.SmallToolNames = []string{"count"}
 	}
 	harness, err := NewHarness(&HarnessArgs{Settings: settings, Router: &harnessSidecarRouter{sidecar: host}, Journal: journal,
 		Observer: observe, Runs: runs, Skill: &harnessTestSkill{text: "Answer briefly."}, Clock: clock,
