@@ -155,7 +155,13 @@ func runUrPackDecision(ctx context.Context, cli *urCli, request *sidecar.Program
 		return err
 	}
 	var done bool
-	if err := cli.callDaemon(ctx, method, request, true, &done); err != nil {
+	call := cli.callDaemon
+	if !keep {
+		// the removal waits for the person's approval, which another device may give
+		fmt.Fprintf(cli.stderr, "%s: waiting for your approval where a device asks for it.\n", sidecar.HarnessSanitizeLine(request.Input))
+		call = cli.awaitDaemon
+	}
+	if err := call(ctx, method, request, true, &done); err != nil {
 		return err
 	}
 	if !done {
