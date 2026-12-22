@@ -6,12 +6,15 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"path"
 	"slices"
 	"strings"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -186,7 +189,7 @@ func (self *Sidecar) fileWriter(ctx context.Context, signer Id, provenance *EvsP
 		device = signer.String()
 	}
 	if provenance != nil && provenance.AgentId != nil {
-		if name := self.fileAgentName(ctx, *provenance.AgentId); name != "" {
+		if name := self.fileAgentName(ctx, signer, *provenance.AgentId); name != "" {
 			return name
 		}
 		return "an agent on " + device
@@ -197,9 +200,10 @@ func (self *Sidecar) fileWriter(ctx context.Context, signer Id, provenance *EvsP
 	return device
 }
 
-// An agent's registered name, from this device's live agents and then the person's agents directory; "" for an agent
-// neither knows. A name found is kept, since an agent keeps its own.
-func (self *Sidecar) fileAgentName(ctx context.Context, agentId Id) string {
+// The registered name of an agent of signer's, from this device's live agents, the record its run left in the person's
+// vault, and then the person's agents directory; "" for an agent none of them knows. A name found is kept, since an agent
+// keeps its own.
+func (self *Sidecar) fileAgentName(ctx context.Context, signer, agentId Id) string {
 	if agent := self.fileSessionAgent(agentId.String()); agent != nil && agent.name != "" {
 		return agent.name
 	}
@@ -209,6 +213,18 @@ func (self *Sidecar) fileAgentName(ctx context.Context, agentId Id) string {
 	active.stateLock.Unlock()
 	if name != "" {
 		return name
+	}
+	if record, _, vault, err := self.fileRecorder(); err == nil {
+		entries, _ := record.Reader().EntriesOfKinds(vault, 0, RecordKindContext)
+		if name := fileRecordedAgentName(entries, signer, agentId); name != "" {
+			active.stateLock.Lock()
+			defer active.stateLock.Unlock()
+			if active.agentNames == nil {
+				active.agentNames = map[Id]string{}
+			}
+			active.agentNames[agentId] = name
+			return name
+		}
 	}
 	client, err := self.AgentsClient()
 	if err != nil {
@@ -229,6 +245,25 @@ func (self *Sidecar) fileAgentName(ctx context.Context, agentId Id) string {
 		}
 	}
 	return active.agentNames[agentId]
+}
+
+// The name a run's own record gives its agent. A Harness's agent signs its writes by the id its runs carry, and its
+// directory card has another. Only the device that signed the version names the agent.
+func fileRecordedAgentName(entries []*RecordReadEntry, signer, agentId Id) string {
+	for _, entry := range slices.Backward(entries) {
+		if entry == nil || entry.Header == nil || entry.State != RecordEntryLive || entry.BodyInvalid || entry.BodyGeneric {
+			continue
+		}
+		header := entry.Header.Header
+		if !bytes.Equal(header.GetAgentId(), agentId.Bytes()) || !bytes.Equal(header.GetWriterSidecarId(), signer.Bytes()) {
+			continue
+		}
+		run := &protocol.ContextBody{}
+		if proto.Unmarshal(entry.Body, run) == nil && run.GetAgentLabel() != "" {
+			return run.GetAgentLabel()
+		}
+	}
+	return ""
 }
 
 // The fixed words for the person's save: which file, when, its versions and how much changed.

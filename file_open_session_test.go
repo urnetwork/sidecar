@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -140,5 +142,25 @@ func TestFileWriterNames(t *testing.T) {
 	}
 	if core.fileSessionAgent(NewId().String()) != nil || core.fileSessionAgent("") != nil || core.fileSessionAgent(agentId.String()) == nil {
 		t.Error("an open belongs to another session")
+	}
+}
+
+// Another device's agent has the name its own run recorded, and no other device can name it.
+func TestFileRecordedAgentName(t *testing.T) {
+	signer, agentId := NewId(), NewId()
+	entry := func(writer, agent Id, label string) *RecordReadEntry {
+		body, err := proto.Marshal(&protocol.ContextBody{Stage: 1, AgentLabel: label})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &RecordReadEntry{State: RecordEntryLive, Body: body,
+			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{WriterSidecarId: writer.Bytes(), AgentId: agent.Bytes()}}}
+	}
+	entries := []*RecordReadEntry{entry(signer, agentId, "build-helper"), entry(signer, agentId, ""), entry(signer, NewId(), "other"), entry(NewId(), agentId, "impostor")}
+	if name := fileRecordedAgentName(entries, signer, agentId); name != "build-helper" {
+		t.Errorf("the agent is %q", name)
+	}
+	if name := fileRecordedAgentName(entries, NewId(), agentId); name != "" {
+		t.Errorf("another device's agent is %q", name)
 	}
 }
