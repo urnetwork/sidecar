@@ -1353,9 +1353,9 @@ func TestHarnessDaemonAgentFilesItsReposForItsPerson(t *testing.T) {
 		caller *testHarnessCaller
 		files  bool
 	}{
-		{&testHarnessCaller{pid: 100, confirmed: true}, true},
-		{&testHarnessCaller{pid: 100}, false},
-		{&testHarnessCaller{pid: 200, confirmed: true}, false},
+		{caller: &testHarnessCaller{pid: 100, confirmed: true}, files: true},
+		{caller: &testHarnessCaller{pid: 100}},
+		{caller: &testHarnessCaller{pid: 200, confirmed: true}},
 	} {
 		agent, _ := testHarnessDaemonAgent(t, world, methods, c.caller, &HarnessAgentParams{Name: fmt.Sprintf("agent-%d", i), Model: harnessTestModel})
 		if registration := world.skill.registrations[i]; (registration.fileStatement != nil) != c.files {
