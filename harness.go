@@ -6,7 +6,7 @@
 // every area emits through (HarnessEventSink).
 //
 // What it is built on are seams their owners fill: the router (INFER's), the context journal and its renderer (CTXH's
-// SessionJournal and harness-1, HarnessContextJournal, wired by HARN-M11-08), the sidecar skill and agent registration
+// SessionJournal and the Harness renderer, HarnessContextJournal, wired by HARN-M11-08), the sidecar skill and agent registration
 // (SKILL's, HarnessSkill), the run store and the gate, the approvals a waiting action watches, CTRUST's acknowledgment
 // store, BAL's purchase rights and kind 21's builder for the failure choice, and the host's foreground state on
 // phones. A seam left nil fails closed: no skill, no agent; no journal, no call, since a context that cannot be
