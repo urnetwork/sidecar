@@ -184,6 +184,84 @@ type HarnessReviewerPreview struct {
 	Quote            string                   `json:"quote"`
 	WorstCaseNanoUsd uint64                   `json:"worst_case_nano_usd"`
 	Disclosure       *HarnessReviewDisclosure `json:"disclosure,omitempty"`
+	// The model Auto takes now for the open agent or the program named, and whether it shares the worker's family
+	// because no other is allowed. Empty for a scope that names no worker yet.
+	Auto       string `json:"auto,omitempty"`
+	SameFamily bool   `json:"same_family,omitempty"`
+}
+
+// The reviewer sheet: the model, and for Auto the one it takes now, before the person turns it on.
+func (self *HarnessReviewerPreview) sheet(where, cost string) string {
+	choice := self.Choice.Model
+	if self.Auto != "" {
+		choice += ", now " + self.Auto + ","
+	}
+	if self.SameFamily {
+		cost = programReviewerSameFamilyText + " " + cost
+	}
+	return fmt.Sprintf("Use %s for independent review before delivery for %s? Only the task, the result and the evidence. Never the conversation. %s", choice, where, cost)
+}
+
+// Resolves Auto as the scope's next run would, so the person reads the model before turning it on (§49.10). False
+// where the scope names no worker yet, or none can check it now: the sheet then names Auto alone.
+func (self *Sidecar) reviewerAuto(ctx context.Context, edit *harnessReviewerEdit) (string, bool, uint64, bool) {
+	harness, err := self.Harness()
+	if err != nil {
+		return "", false, 0, false
+	}
+	auto := HarnessReviewer{Model: "auto", On: true}
+	if edit.program != nil {
+		program := edit.program.Program.clone()
+		names := make([]string, 0, len(program.Agents))
+		for _, agent := range program.Agents {
+			names = append(names, agent.Spec.Model)
+		}
+		for i := range program.Agents {
+			spec := &program.Agents[i].Spec
+			if spec.Name != program.Entry {
+				continue
+			}
+			spec.Reviewer, spec.ReviewerDisclosure = &auto, nil
+			card, err := self.programReviewer(ctx, harness, spec, names)
+			return card.Model, card.SameFamily, card.WorstCaseNanoUsd, err == nil && card.Model != ""
+		}
+		return "", false, 0, false
+	}
+	agent := harness.personAgent(edit.Params.Agent)
+	if agent == nil {
+		return "", false, 0, false
+	}
+	pick, err := harness.selectDeliveryReviewer(ctx, agent.spec, []string{agent.currentModel()}, agent.run, &harnessReviewChoice{Reviewer: auto}, nil, true)
+	if err != nil {
+		return "", false, 0, false
+	}
+	worst := uint64(0)
+	if harnessRunBudgetBinds(pick.selection.Entry) {
+		if harness.runBudgets == nil {
+			return "", false, 0, false
+		}
+		held, ok := harness.runBudgets.WorstCase(pick.selection.Entry)
+		if !ok || held > math.MaxUint64/2 {
+			return "", false, 0, false
+		}
+		worst = held
+	}
+	return pick.selection.Name, pick.sameFamily, worst, true
+}
+
+// The person's own open agent of this name, nil for none.
+func (self *Harness) personAgent(name string) *harnessAgent {
+	if name == "" {
+		return nil
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, agent := range self.agents {
+		if agent.name == name && agent.parent == nil && agent.run != nil && !agent.isClosed() {
+			return agent
+		}
+	}
+	return nil
 }
 
 // Internal state behind the preview. None of these ids are accepted from
@@ -197,6 +275,11 @@ type harnessReviewerEdit struct {
 	Serving      string
 	config       *MemberHarnessConfig
 	program      *ProgramVersion
+}
+
+// The reviewer's price on its sheet: one check, and the two a run holds.
+func harnessReviewCostText(worst uint64) string {
+	return fmt.Sprintf("Up to %s a check. The run holds %s at its start.", approvalComputeUsd(worst), approvalComputeUsd(2*worst))
 }
 
 // Match a program once, with no first-name-wins fallback on ambiguity.
@@ -318,7 +401,7 @@ func (self *Sidecar) reviewerEdit(ctx context.Context, params *HarnessReviewerPa
 				}
 				view.WorstCaseNanoUsd = worst
 			}
-			cost = fmt.Sprintf("Up to %s a check. The run holds %s at its start.", approvalComputeUsd(view.WorstCaseNanoUsd), approvalComputeUsd(2*view.WorstCaseNanoUsd))
+			cost = harnessReviewCostText(view.WorstCaseNanoUsd)
 			if model.Entry.Kind != InferCatalogKindLocal {
 				registry, err := self.ComputeDisclosureRegistry()
 				if err != nil {
@@ -336,7 +419,13 @@ func (self *Sidecar) reviewerEdit(ctx context.Context, params *HarnessReviewerPa
 				}
 			}
 		}
-		view.Summary = fmt.Sprintf("Use %s for independent review before delivery for %s? Only the task, the result and the evidence. Never the conversation. %s", view.Choice.Model, where, cost)
+		if view.Choice.Model == "auto" && !params.Template {
+			if model, same, worst, ok := self.reviewerAuto(ctx, edit); ok {
+				view.Auto, view.SameFamily, view.WorstCaseNanoUsd = model, same, worst
+				cost = harnessReviewCostText(worst)
+			}
+		}
+		view.Summary = view.sheet(where, cost)
 		if disclosure != "" {
 			view.Summary += " " + disclosure
 		}
