@@ -130,6 +130,13 @@ type InferAcknowledgments interface {
 	Covering(ctx context.Context) (*InferAcknowledgmentSet, error)
 }
 
+// InferAcknowledgments that also give those this sidecar last read, where the store that holds them is away or slow, so
+// a call never waits for the store (§34.10). Versions only rise, so what they cover stays covered; what they lack may
+// have been acknowledged since.
+type inferAcknowledgmentsKept interface {
+	CoveringKept(ctx context.Context) (*InferAcknowledgmentSet, error)
+}
+
 // A run's marks and a gateway binding's (§25.10, §8.9): HARN's run store holds them, CONN adds limited_use, and GW's
 // binder unions a binding's.
 type InferMarkSource interface {

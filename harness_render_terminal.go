@@ -279,6 +279,9 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 				}
 				self.noteWithLock(prefix, "Problem reported: "+view.Title+mark)
 			}
+			for _, line := range HarnessThreadsLeftOpenLines(views) {
+				self.noteWithLock(prefix, line)
+			}
 		}
 		var waits []HarnessWaitRecord
 		if event.Decode("longWaits", &waits) {

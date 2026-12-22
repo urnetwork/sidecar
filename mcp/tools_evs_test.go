@@ -909,6 +909,25 @@ func TestNoLocalTierAnswersEvsGitRef(t *testing.T) {
 		McpCodeFailedPrecondition, "EVS_GIT_REF")
 }
 
+// A shared write that holds a credential is refused before anything is written, in its content and in the message a git
+// ref commits it with, which goes to everyone the files do (DESIGN §16.7).
+func TestSharedWriteRefusesACredential(t *testing.T) {
+	env := newTestEvsToolEnv(t)
+	conn := env.conn("2025-11-25")
+	repo := env.evs.repos[env.general]
+	token := "ghp_" + strings.Repeat("aB3dE9xK2", 4)
+	for _, arguments := range []map[string]any{
+		{"content": "push with " + token},
+		{"content": "plain words", "message": "push with " + token},
+	} {
+		arguments["repo"], arguments["path"], arguments["base_version"] = env.general.String(), "notes.md", 0
+		wantMcpError(t, env.callTool(conn, "2025-11-25", "evs_write", arguments), McpCodeRefused, "reads as a secret")
+	}
+	if len(repo.writes) != 0 || len(repo.atTips) != 0 {
+		t.Errorf("a refused write reached the repo: %d writes, %d commits", len(repo.writes), len(repo.atTips))
+	}
+}
+
 // A git-mode ref's write rebuilds on a newer tip inside EvsRepo.WriteAtTip, up to the evs settings' tries, three by
 // default (§16.5; owner decision 141), the count itself proven on the local tier by the root's
 // TestEvsWriteAtTipRetriesOnANewTipAndStopsAfterThree. The tool calls WriteAtTip once per evs_write and keeps no loop

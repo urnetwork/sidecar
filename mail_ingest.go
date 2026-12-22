@@ -68,6 +68,9 @@
 //	          labels, the row marked merged, its m/ written as carried, and no receipt, use or forward follows; from any
 //	          other the row is dropped with the merged alarm and the deposit ingested as any other, so no depositor
 //	          gains a label it could not write itself. An erasure naming the row's id consumes it with no message
+//	trash     a pass ends by erasing what has stood in trash for its 30 days (mail_erase_trash.go), at most once a
+//	          TrashInterval and only on a device that administers the repo; a failure is logged and never fails the
+//	          pass, whose mail is in already
 //	waits     while the repo is read-only, the hosted store in a downgrade's grace (MailIngestArgs.Waits; D-MAIL-20,
 //	          D-MAIL-21; mail_grace.go), a pass reads, writes, consumes and alarms nothing, and tries again after
 //	          RetryInterval; MailIngestor.Waiting shows the standing deposits from this device's own read meanwhile
@@ -303,6 +306,12 @@ type MailIngestSettings struct {
 	Spam *MailSpamSettings
 	// The i/ writer's; nil takes DefaultMailStoreSettings.
 	Store *MailStoreSettings
+	// How often a device that administers the repo erases what has stood in trash for its retention
+	// (mail_erase_trash.go; §15.7's 30 days): at the first pass, then at the first pass this long after the last, so a
+	// message leaves at most this and one ResyncInterval late: a day. Non-positive erases no trash.
+	TrashInterval time.Duration
+	// The eraser's, its trash retention among them; nil takes DefaultMailEraseSettings.
+	Erase *MailEraseSettings
 	// The most waiting deposits one read shows while the repo is read-only (MailIngestor.Waiting): each is a row of at
 	// most 16 KiB held in memory, so 1,024 hold at most 16 MiB and a lapse's grace of more says only that more stand.
 	WaitingMaxCount int
@@ -319,6 +328,7 @@ func DefaultMailIngestSettings() *MailIngestSettings {
 		ResyncInterval:      time.Hour,
 		RetryInterval:       30 * time.Second,
 		MinPassInterval:     time.Second,
+		TrashInterval:       24 * time.Hour,
 		WaitingMaxCount:     1024,
 	}
 }
@@ -449,6 +459,11 @@ type MailIngestArgs struct {
 	// moves them (D-MAIL-20, D-MAIL-21; mail_grace.go): a pass then neither writes nor consumes nor alarms, its
 	// deposits waiting for the network to pay or the repos to move, which MailIngestor.Waiting shows. Nil is never.
 	Waits func() bool
+	// The erasures' (MailEraserArgs' own): this device's decrypted copies, nil for none, and the directory of the mail
+	// component's sealed store its erasures are journaled in, each repo's in a directory of its own, nil journaling
+	// none.
+	Purge   MailLocalPurge
+	Journal SidecarStore
 	// Nil is real time.
 	Clock Clock
 	// Nil logs nothing.
@@ -480,6 +495,9 @@ type MailIngestor struct {
 	// A finished sweep covers only these two signed ref versions. A restart starts at zero.
 	reconciledMain    uint64
 	reconciledErasure uint64
+	// When this device last looked for trash to erase, on the eraser's trash clock; zero before the first time. Under
+	// passLock.
+	lastTrashTime time.Time
 	// One pending wake.
 	wake chan struct{}
 }
@@ -503,7 +521,19 @@ func NewMailIngestor(args *MailIngestArgs) (*MailIngestor, error) {
 	if !ok {
 		authority = &mailIngestEvsRepo{repo: args.Repo}
 	}
-	eraser, err := NewMailEraser(&MailEraserArgs{Repo: args.Repo, SidecarId: args.SidecarId, Authority: authority, Clock: args.Clock, Log: args.Log})
+	journal := args.Journal
+	if journal != nil {
+		// a resume runs every erasure its journal holds, so each repo has its own
+		repoJournal, err := journal.Directory(args.Repo.RepoId().String(), "")
+		if err != nil {
+			return nil, err
+		}
+		journal = repoJournal
+	}
+	eraser, err := NewMailEraser(&MailEraserArgs{
+		Repo: args.Repo, SidecarId: args.SidecarId, Authority: authority, Purge: args.Purge, Journal: journal,
+		Clock: args.Clock, Log: args.Log, Settings: settings.Erase,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -687,7 +717,25 @@ func (self *MailIngestor) Ingest(ctx context.Context) (*MailIngestPass, error) {
 			return pass, err
 		}
 	}
+	self.eraseTrash(ctx)
 	return pass, nil
+}
+
+// Erases what has stood in trash for its retention, at most once a TrashInterval: see the file header's trash row. An
+// erasure that waits on its allowance is finished by the passes after it (reconcileErased); a failure waits for the
+// next interval, since a repo whose mail no erasure can take would otherwise be asked again at every pass.
+func (self *MailIngestor) eraseTrash(ctx context.Context) {
+	if self.eraser == nil || self.settings.TrashInterval <= 0 || !self.eraser.allowed() {
+		return
+	}
+	now := self.eraser.trashClock.Now()
+	if !self.lastTrashTime.IsZero() && now.Before(self.lastTrashTime.Add(self.settings.TrashInterval)) {
+		return
+	}
+	self.lastTrashTime = now
+	if _, err := self.eraser.ShredTrash(ctx); err != nil && ctx.Err() == nil {
+		self.log.Warningf("[mail]ingest %s: the trash was not erased: %v", self.repoId, err)
+	}
 }
 
 // One depositor's ref: each standing deposit ingested, then one CONSUME of those that settled.
