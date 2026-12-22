@@ -150,7 +150,7 @@ func (self *storageJoinVerifier) verifyPage(ctx context.Context, page *ConfigPro
 	if len(self.entry.IdentityPublicKey) != 0 && !state.IdentityKeyMatches(self.entry.SidecarId, self.entry.IdentityPublicKey) {
 		return nil, storageJoinRefused("the store's log admits its holder under another identity key")
 	}
-	return &storageJoinVerified{genesis: state.Genesis(), genesisSha256: state.genesisChain, state: state}, nil
+	return &storageJoinVerified{genesis: state.Genesis(), genesisSha256: state.genesisChain, state: state, log: self.log}, nil
 }
 
 // Checks the first page's signed Genesis against the listing and any later copy against the same digest.

@@ -126,6 +126,8 @@ type DirectoryClient struct {
 	viewPending bool
 	// when the last sync started, Unix milliseconds; 0 before any
 	lastSyncMillis int64
+	// no loop syncs this client, so what a person asks is synced for first (syncForAsk)
+	syncOnAsk bool
 	// the fold of the directory read now, nil until one is asked for and after a lost read
 	fold *DirectoryFold
 	// the highest version of each repo's item this client wrote, until the copy reads it back
@@ -484,6 +486,38 @@ func (self *DirectoryClient) ViewSync() {
 		self.viewPending = true
 	}()
 	self.signal()
+}
+
+// Whether each ask syncs first, for a host that runs no loop: an app's, which keeps the directory only as fresh as what
+// the person last asked of it.
+func (self *DirectoryClient) setSyncOnAsk(on bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.syncOnAsk = on
+}
+
+// Syncs and runs the parts' upkeep before a person's ask where no loop does, once a ViewCoalesce for a list and at once
+// for an act (fresh). A sync that fails leaves the ask the copy as it stands.
+func (self *DirectoryClient) syncForAsk(ctx context.Context, fresh bool) {
+	nowMillis := self.clock.Now().UnixMilli()
+	due := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.syncOnAsk || (!fresh && self.lastSyncMillis != 0 && nowMillis < self.lastSyncMillis+self.settings.ViewCoalesce.Milliseconds()) {
+			return false
+		}
+		self.lastSyncMillis = nowMillis
+		self.viewPending = false
+		return true
+	}()
+	if !due {
+		return
+	}
+	if err := self.Sync(ctx); err != nil {
+		self.log.Infof("[directory]the sync before an ask: %s", err)
+		return
+	}
+	self.runSyncHooks(ctx)
 }
 
 // One alarm through the record's sink.
