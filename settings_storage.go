@@ -152,6 +152,9 @@ type SidecarStorageMigrateSettings struct {
 	CopyRangeByteCount int64
 	// 4 MiB/s: the inventory's time estimate's rate (§11.13.1's inventory row).
 	EstimateByteRate int64
+	// 1 min: how long a proposed move's count of its repos in their source may take, which the bar shows
+	// (StorageMigrationProposal.Count).
+	ProposalCountTimeout time.Duration
 	// 64 KiB: the largest request the migration driver's route on a held store takes (storage_migrate_remote.go).
 	DriverRequestMaxByteCount int64
 	// 16 MiB: the largest answer a driver reads from that route, every migration's record with its repos and clashes.
@@ -220,6 +223,7 @@ func DefaultSidecarStorageSettings() *SidecarStorageSettings {
 			CopyRoundCount:            3,
 			CopyRangeByteCount:        1024 * 1024,
 			EstimateByteRate:          4 * 1024 * 1024,
+			ProposalCountTimeout:      1 * time.Minute,
 			DriverRequestMaxByteCount: 64 * 1024,
 			DriverAnswerMaxByteCount:  16 * 1024 * 1024,
 		},

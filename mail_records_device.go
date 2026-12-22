@@ -147,8 +147,13 @@ func (self *MailClient) mailRecordKeys(ctx context.Context, repair *mailRecordRe
 	}
 	owner := "_25._tcp." + receiver.args.Host + "." + network.Label + "." + network.Root
 	values, err := receiver.recordLookup(ctx, owner, DnsWatchTypeTlsa)
+	if ctx.Err() != nil {
+		return keys, ctx.Err()
+	}
 	if err != nil {
-		return keys, err
+		// A name server that is down, or a load behind the other, says nothing of the key, as for a selector: the
+		// page still shows what the check on the servers found.
+		return keys, nil
 	}
 	want := dnsWatchTlsaValue(status.SpkiSha256)
 	for _, value := range values {

@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -103,5 +104,37 @@ func TestProgramImportApprovalRefusals(t *testing.T) {
 		if err := CheckCanonicalActionDetail5(action, detail); !errors.Is(err, ErrCanonicalActionDetailInvalid) {
 			t.Fatal(err)
 		}
+	}
+}
+
+// The import a removed enclave runs, as this device's own copy of the person's vault names it.
+type testApprovalImportNames map[Id]string
+
+func (self testApprovalImportNames) ApprovalImportName(_ context.Context, enclaveId Id) string {
+	return self[enclaveId]
+}
+
+// Kind 22's card for an import's enclave names the import and says what is deleted and what stays (§43.16). The signed
+// action holds no import's name, and any other enclave's card says neither (IMP-14).
+func TestProgramImportRemovalApproval(t *testing.T) {
+	action := testComputeActions(t)[SidecarActionEnclaveDelete]
+	enclaveId := NewId()
+	action.Enclave.EnclaveId = enclaveId.Bytes()
+	stored := testComputeBuilt(t, action, nil)
+	world := newTestApproverWorld(t)
+	request := world.put(world.requesterId, stored, "")
+	const name, says = "paper-folding", "It runs your import paper-folding. This deletes the enclave and its snapshot. Your program history, branches and open pull requests stay."
+	for _, names := range []testApprovalImportNames{{enclaveId: name}, {NewId(): name}} {
+		world.approver.importNames = names
+		render, _, err := world.approver.render(t.Context(), request)
+		if err != nil || !render.Whole() {
+			t.Fatalf("the card: %v\n%s", err, render.Text())
+		}
+		if strings.Contains(render.Text(), says) != (names[enclaveId] != "") || strings.Contains(render.Text(), name) != (names[enclaveId] != "") {
+			t.Fatalf("the card of a removal, with the imports %v:\n%s", names, render.Text())
+		}
+	}
+	if bytes.Contains(stored.Bytes, []byte(name)) {
+		t.Fatal("the signed action names the import")
 	}
 }

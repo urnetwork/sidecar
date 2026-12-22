@@ -1092,7 +1092,7 @@ message ThreadClose {
   string who = 5;                           // the host's name for who closed it, else empty
 }
 
-// QD-2021. Reserved for the owner vault. No v1 writer publishes either kind.
+// QD-2021. The owner's vault alone holds these, kinds 62, 63 and 44, each written by the owner's own daemon or sdk.
 message RedactionBody {                     // redaction: one version for (epoch, value_hmac)
   bytes value_hmac = 1;                     // whole 32 B HMAC-SHA256(K_r, value)
   ContentRef replaces = 2;                  // absent on the first, otherwise the preceding decision
@@ -1120,4 +1120,15 @@ message RedactedBody {                      // redacted: replacement for one sig
   uint32 original_kind = 2;
   bytes body = 3;                           // rewritten body of original_kind
   bytes erasure_id = 4;                     // the following reason-5 erasure
+}
+message RedactionConfirmBody {              // redaction_confirm: one holder's word on a redaction, or its rewriter's
+  repeated bytes decision_ids = 1;          // <= 256 redaction entries this holder applies to all it writes after this
+  repeated bytes erasure_ids = 2;           // <= 256 reason-5 erasures no copy this holder keeps outlives
+  repeated RedactionSweep sweeps = 3;       // <= 64, by the device that rewrote
+}
+message RedactionSweep {                    // one decision's rewrite of the whole log, read past confirm_ids
+  bytes decision_id = 1;                    // the redaction entry
+  repeated bytes confirm_ids = 2;           // <= 256 holders' confirmations of it that the sweep read past
+  repeated bytes erasure_ids = 3;           // <= 256 the erasures it made
+  uint32 place_count = 4;                   // the entries it rewrote
 }
