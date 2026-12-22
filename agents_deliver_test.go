@@ -219,8 +219,7 @@ func TestUntakenReadsReplyInAnotherAgentsRepo(t *testing.T) {
 		t.Fatalf("the orchestrator's untaken messages: %d, %v", len(untaken), err)
 	}
 	delivery := newTestAgentsDelivery("orchestrator")
-	watch := newTestAgentsWatch(t, env.laptop, &AgentWatchArgs{Agents: []AgentName{"orchestrator"}, Delivery: delivery})
-	watch.pass(t)
+	newTestAgentsWatch(t, env.laptop, &AgentWatchArgs{Agents: []AgentName{"orchestrator"}, Delivery: delivery})
 	if delivered := delivery.drain(); len(delivered) != 1 || delivered[0].Message.Message.Id != reply.Message.Id {
 		t.Fatalf("the orchestrator was handed %d messages", len(delivered))
 	}
