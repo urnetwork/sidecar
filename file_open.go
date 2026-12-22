@@ -220,6 +220,7 @@ type fileEditors struct {
 	nativeFolder   FileFolderEventSource
 	watchFolder    func(string, func(string)) (func(), error)
 	hosts          map[string]*fileSessionHost
+	hostDevices    map[string]Id
 	draftClaims    fileDraftClaims
 	recoveryOnce   sync.Once
 	recoveryWake   func()

@@ -92,7 +92,9 @@ type HarnessAgentParams struct {
 	// An open agent's id.
 	Agent string `json:"agent,omitempty"`
 	// A registered name: the open agent of it, else a new agent registered under it.
-	Name                    string `json:"name,omitempty"`
+	Name string `json:"name,omitempty"`
+	// The folder the person runs the command in, whose open threads a new agent of theirs starts with (§36.14).
+	Folder                  string `json:"folder,omitempty"`
 	Model                   string `json:"model,omitempty"`
 	Mentor                  string `json:"mentor,omitempty"`
 	MentorLabelAcknowledged bool   `json:"mentor_label_acknowledged,omitempty"`
@@ -597,6 +599,9 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				}
 				spec := &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
 					Tools: params.Tools, Instructions: params.Instructions, SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback}
+				if params.Folder != "" && person(ctx, call) {
+					spec.Folder = threadSessionFolder(ctx, params.Folder)
+				}
 				if source.statements != nil && person(ctx, call) {
 					// the agent's repos are made by the person's own command, or by nobody (§5.8, §16.6)
 					spec.fileStatement = source.statements(call)

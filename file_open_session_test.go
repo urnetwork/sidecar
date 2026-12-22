@@ -26,6 +26,7 @@ func TestFileCardLines(t *testing.T) {
 		{file: &HarnessFile{Action: HarnessFileMerged, Name: "a.md", Version: 9, Added: 2, Writer: "desktop", ChangedSeconds: at}, line: "Merged with desktop's change of 14:02 · Saved a.md · version 9 · +2"},
 		{file: &HarnessFile{Action: HarnessFileMerged, Name: "a.md", Writer: "you"}, line: "Merged with your change · Saved a.md"},
 		{file: &HarnessFile{Action: HarnessFileWaiting, Name: "out/report.txt", Location: "enclave:build1"}, line: "Waits for build1 · out/report.txt"},
+		{file: &HarnessFile{Action: HarnessFileWaiting, Name: "notes/123.md", Location: "ur://dana/notes"}, line: "Waits for the store · notes/123.md"},
 		{file: &HarnessFile{Action: HarnessFileConflict, Name: "a.md", Writer: "desktop"}, line: "a.md changed while you edited"},
 		{file: &HarnessFile{Action: HarnessFileOpened, Name: "a.md"}, line: "Opened a.md"},
 		{file: &HarnessFile{Action: "unchanged", Name: "a.md"}, line: "a.md is unchanged"},

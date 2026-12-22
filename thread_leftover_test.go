@@ -185,6 +185,33 @@ func TestThreadMentorTakesBackAWrongMark(t *testing.T) {
 	}
 }
 
+// The mentor's one delivery consult comes before the last message where the run delivered a first pass, so the result
+// that marks an ask is read too, once, and a result with no mark is not.
+func TestThreadMentorReadsAMarkMadeAfterTheFirstPass(t *testing.T) {
+	const plan = `{"goal":"Review","done":"report","asks":[{"text":"Is the retry safe?","answered":"in my last message"}],"steps":[]}`
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh), testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh))
+	store, _ := newThreadTestStore(nil)
+	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, &HarnessArgs{Threads: store})
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, &HarnessAgentSpec{Mentor: "engy-mentor-high"}).(*harnessAgent)
+	agent.stateLock.Lock()
+	agent.mentor.consults, agent.mentor.delivered = 1, true
+	agent.stateLock.Unlock()
+	log := harnessCollect(t, agent)
+	router.script(harnessTextCall("The tests pass."))
+	harnessPromptIdle(t, agent, "Run the tests.")
+	log.until(t, HarnessEventAgentSettled)
+	router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan}), harnessTextCall("There is a race."), harnessTextCall("PASS\nUNANSWERED: Is the retry safe?"))
+	harnessPromptIdle(t, agent, "Is the retry safe?")
+	left := harnessThreadTestLeftOpen(t, log.until(t, HarnessEventAgentSettled))
+	if made := router.made(); len(made) != 4 || made[3].Model != "engy-mentor-high" {
+		t.Fatalf("the runs made %d calls", len(made))
+	}
+	if len(left) != 1 || left[0].Title != "Is the retry safe?" {
+		t.Fatalf("left open %+v", left)
+	}
+}
+
 // The terminal ends a run's result with the mark of each request of the person's.
 func TestThreadTerminalShowsEachAskWithItsMark(t *testing.T) {
 	ended := NewHarnessAgentEndEvent(nil, false)
@@ -228,5 +255,30 @@ func TestThreadRefutedMarkNeedsANewAnswer(t *testing.T) {
 	}
 	if named := harnessMentorUnanswered("[Mentor m]\nThe ask UNANSWERED: no\n UNANSWERED: \"Is it safe?\"\nUNANSWERED: \n[/Mentor]"); !slices.Equal(named, []string{"Is it safe?"}) {
 		t.Fatalf("the advice names %q", named)
+	}
+}
+
+// Work saved from a workspace is one thread, its branch's: those of the folder close with it, and no other thread does.
+func TestThreadSavedWorkspaceClosesItsFoldersThreads(t *testing.T) {
+	store, _ := newThreadTestStore(nil)
+	runId := NewId()
+	file := func(what ThreadWhat, repository, title string) *Thread {
+		t.Helper()
+		filed, err := store.File(t.Context(), &ThreadFileArgs{Thread: &Thread{Kind: ThreadKindWork, What: what, Title: title, Next: "commit them",
+			Source: ThreadSource{Kind: ThreadSourceRun, RunId: &runId}, Where: ThreadWhere{Repository: repository, Worktree: repository}, Found: true}, Source: RecordSourceObserved})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return filed.Version.Thread
+	}
+	saved, other := file(ThreadWhatUncommitted, "/work/app", "changes in app"), file(ThreadWhatUncommitted, "/work/site", "changes in site")
+	if err := threadsCloseSaved(t.Context(), store, []*Thread{saved}, "ur/run/open"); err != nil {
+		t.Fatal(err)
+	}
+	if now := threadLeftoverTestState(t, store, saved.Id); now.State != ThreadStateFinished || now.Close.By != ThreadCloserEvidence || now.Close.Text != "saved on ur/run/open" {
+		t.Fatalf("the saved folder's thread is %+v", now)
+	}
+	if now := threadLeftoverTestState(t, store, other.Id); now.State != ThreadStateOpen {
+		t.Fatalf("the other folder's thread is %+v", now)
 	}
 }
