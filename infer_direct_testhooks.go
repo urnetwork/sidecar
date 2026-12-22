@@ -102,6 +102,8 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		Settings: settings, Log: device.log, Clock: device.clock, RemoteCatalog: catalog,
 		RemotePaths: &inferRemotePaths{paths: paths},
 		Checker:     newInferSourceChecker(settings, sources, nil),
+		// as the device's own router raises it (infer_router.go)
+		ComputeNeeded: sidecarComputeNeeded(device),
 	})
 	if err != nil {
 		return nil, err
