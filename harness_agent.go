@@ -365,6 +365,9 @@ type HarnessContinuation struct {
 	// The cache salt's line the continued run's system text starts with, which the new run keeps (§6.6). Empty where the
 	// text taken over starts with none: the new run draws its own.
 	CacheSaltLine string
+	// The continued run is the person's own session, which only its first prompt made a program (promptSession). They
+	// have it open, so it stays an attended agent and takes no program's reviewer (§49.10).
+	attended bool
 }
 
 // Starts an agent's run on a context the journal rebuilt (CTXH's continue and fork): its first node hangs from the
@@ -598,7 +601,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy := *spec
 	specCopy.Tools = toolCeiling
 	specCopy.Program = program
-	start.review.program = spec.Program != nil && spec.Parent == nil
+	start.review.program = spec.Program != nil && spec.Parent == nil && (continuation == nil || !continuation.attended)
 	lifeCtx, lifeCancel := lease.lifetime()
 	lifeCtx = scheduled.modelContext(lifeCtx, spec.Model)
 	agent := &harnessAgent{
