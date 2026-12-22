@@ -66,7 +66,7 @@ func inferHarnessModelRefusal(name string) *InferError {
 		checkAgentMessageSubject(model, len(model)) != nil {
 		return nil
 	}
-	return newInferError(InferErrorHarnessModel, "an attached session runs a whole task. Choose it with harness_models, "+
+	return newInferError(InferErrorHarnessModel, "a connected harness runs a whole task. Choose it with harness_models, "+
 		"start with harness_run, then use harness_run_wait, harness_run_steer or harness_run_stop")
 }
 

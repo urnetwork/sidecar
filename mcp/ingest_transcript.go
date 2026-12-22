@@ -8,7 +8,8 @@
 // stood before is unknown. Cursor's null path, or a path that cannot be opened, is a gap once per run. The offset
 // and next line number persist in the run's ingest state, so a restart resumes where it left. A line holding a
 // web_search result is replaced whole by its stub line before it is redacted (DESIGN-COMPUTE §24.9), keeping the
-// framing.
+// framing. A transcript the person had rewritten in place (DESIGN-COMPUTE §37.13) is found again by line
+// (ingest_stores.go).
 
 package mcp
 
@@ -36,7 +37,7 @@ func (self *Ingest) tailTranscriptWithLock(ctx context.Context, run *ingestRun, 
 		}
 		return
 	}
-	file, err := os.Open(state.TranscriptPath)
+	file, err := self.openTranscriptWithLock(run)
 	if err != nil {
 		run.threadAssistant = ""
 		if !state.TranscriptGapped {
@@ -102,6 +103,7 @@ func (self *Ingest) tailTranscriptWithLock(ctx context.Context, run *ingestRun, 
 			continue
 		}
 		redacted := self.redact(ctx, run, redactor, stubbed)
+		self.noteVendorCopiesWithLock(run, redactor, stubbed)
 		redacted, cut := ingestCut(redacted, cap)
 		if cut && !truncated {
 			truncated = true

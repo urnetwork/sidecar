@@ -10,6 +10,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -49,7 +50,8 @@ type scrubHistoryReads struct {
 	harnesses map[Id]string
 	captured  map[Id]int64
 	called    map[Id]bool
-	// Runs the record may lack a call of: one to a model that is not local has no context, or their coverage names a gap.
+	// Runs the record may lack a call of: one to a model that is not local has no context, or their coverage names a gap
+	// other than a value kept back, whose marker stands where the value was.
 	unread map[Id]bool
 	// Runs with a match, and whether a match stands where the text may have left with nothing naming where to.
 	matched  map[Id]bool
@@ -182,7 +184,10 @@ func (self *scrubHistoryReads) collect(entry *RecordReadEntry, projection scrubH
 	switch entry.Kind() {
 	case RecordKindCoverage:
 		body := &protocol.Coverage{}
-		if proto.Unmarshal(entry.Body, body) != nil || len(body.GetGaps()) != 0 {
+		if proto.Unmarshal(entry.Body, body) != nil || slices.ContainsFunc(body.GetGaps(), func(gap string) bool {
+			code, _, known := RecordCoverageGapParse(gap)
+			return !known || code != RecordCoverageGapRedaction
+		}) {
 			self.unread[run] = true
 		}
 	case RecordKindContext:
@@ -410,4 +415,11 @@ func RedactionSentToOwnModel(harness string, run Id, atMs int64) *RedactionSentT
 		reader.name = harness
 	}
 	return &RedactionSentTo{Kind: RedactionSentToHarness, Provider: reader.company, Model: reader.name, Label: "none", RunId: &run, AtMs: atMs}
+}
+
+// What a session of harness's sent to its vendor in run, kept there in the person's account (RedactionSentToSync) or
+// with their feedback (RedactionSentToFeedback). possible says that it may not have gone.
+func RedactionSentToVendor(kind string, harness string, run Id, atMs int64, possible bool) *RedactionSentTo {
+	reader := scrubHarnessReaders[harness]
+	return &RedactionSentTo{Kind: kind, Provider: reader.company, Model: cmp.Or(reader.name, harness), RunId: &run, AtMs: atMs, Possible: possible}
 }

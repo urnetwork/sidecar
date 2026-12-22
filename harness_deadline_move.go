@@ -160,9 +160,10 @@ func harnessRankLater(later, ranked []agentWorkLaterItem) []agentWorkLaterItem {
 	})
 }
 
-// Keeps the order the person gave the later items in a report that lists the same ones, whose agent may not know of it.
+// Keeps the order the person or the mentor gave the later items in a report that lists the same ones, whose agent may
+// not know of it.
 func (self *agentWorkGoal) keepMoved(plan *AgentWorkPlan, intent *agentWorkIntent) (*AgentWorkPlan, *agentWorkIntent) {
-	if !self.moved {
+	if !self.moved && !self.ranked {
 		return plan, intent
 	}
 	kept := *plan
@@ -308,25 +309,73 @@ func (self *harnessAgent) restoredSteer() string {
 	return "Your person moved steps back into the first pass. Keep them there. Step ids follow.\n" + string(ids)
 }
 
-// Takes the next agreed later item off the order, once a move under way is done. What is taken keeps its place, which
-// names its result.
-func (self *harnessAgent) takeLater() (agentWorkLaterItem, int) {
+// Takes the next agreed later item off the order, once a move under way is done, passing over those that wait. What is
+// taken keeps its place, which names its result.
+func (self *harnessAgent) takeLater(waits func(agentWorkLaterItem) bool) (agentWorkLaterItem, int) {
 	work, state := &self.run.work, &self.deadline
 	work.writeLock.Lock()
 	defer work.writeLock.Unlock()
 	state.lock.Lock()
 	defer state.lock.Unlock()
-	if state.scope == nil || state.laterTaken >= len(state.scope.Later) {
+	if state.scope == nil {
 		return agentWorkLaterItem{}, 0
 	}
-	state.laterTaken++
-	return state.scope.Later[state.laterTaken-1], state.laterTaken
+	position := slices.IndexFunc(state.scope.Later[state.laterTaken:], func(item agentWorkLaterItem) bool { return !waits(item) })
+	if position < 0 {
+		return agentWorkLaterItem{}, 0
+	}
+	index := self.placeLaterWithLock(position, agentWorkLaterItem{})
+	return state.scope.Later[index-1], index
 }
 
-// Serialize a personal edit with the ordinary native work receipts. Keep
-// the private entry off the model's active leaf. A failed write leaves the
-// previous work and its authorization intact.
+// One change to the order of the plan: the entry it is replayed from, when the clock permits it, and what it does to a
+// staged copy of the plan and of the agreed scope.
+type harnessPlanChange struct {
+	entry   string
+	data    any
+	permits func(clock HarnessDeadline, checking bool) bool
+	apply   func(work *agentWorkRun, at time.Time, scope *agentWorkIntent) error
+	// Runs with the clock's lock held once the change is recorded.
+	settled func(state *harnessDeadlineState, at time.Time)
+}
+
+// Applies the person's own edit of the plan.
 func (self *harnessAgent) movePlan(ctx context.Context, move HarnessPlanMove) error {
+	var back *HarnessPlanCut
+	err := self.changePlan(ctx, harnessPlanChange{
+		entry: harnessPlanMoveEntry,
+		data:  move,
+		// once the first pass is delivered the person still orders what is left, but nothing goes back into it (Q-DUE-6)
+		permits: func(clock HarnessDeadline, checking bool) bool {
+			return clock.Revision == move.Revision && !checking && (clock.FirstReady.IsZero() || !move.MoveBack)
+		},
+		apply: func(work *agentWorkRun, at time.Time, scope *agentWorkIntent) error {
+			return work.applyPlanMove(move, at, scope)
+		},
+		settled: func(state *harnessDeadlineState, at time.Time) {
+			if !move.MoveBack {
+				return
+			}
+			state.cuts = slices.DeleteFunc(state.cuts, func(cut HarnessPlanCut) bool {
+				if cut.Step != move.Step {
+					return false
+				}
+				back = &HarnessPlanCut{Step: cut.Step, Title: cut.Title, Why: "Moved back by the person.", Back: true, At: at}
+				return true
+			})
+			state.restored = append(state.restored, move.Step)
+		},
+	})
+	if back != nil {
+		self.emitClockEvent(newHarnessEventOf(HarnessEventPlanCut, "cut", *back))
+	}
+	return err
+}
+
+// Serialize a change with the ordinary native work receipts. Keep the
+// private entry off the model's active leaf. A failed write leaves the
+// previous work and its authorization intact.
+func (self *harnessAgent) changePlan(ctx context.Context, change harnessPlanChange) error {
 	work, state := &self.run.work, &self.deadline
 	work.writeLock.Lock()
 	defer work.writeLock.Unlock()
@@ -334,8 +383,7 @@ func (self *harnessAgent) movePlan(ctx context.Context, move HarnessPlanMove) er
 	state.lock.Lock()
 	clock := state.current
 	clock.phaseAt(at, self.harness.settings.Deadline)
-	// once the first pass is delivered the person still orders what is left, but nothing goes back into it (Q-DUE-6)
-	if clock.Revision != move.Revision || state.scope == nil || state.moving || state.checking || !clock.FirstReady.IsZero() && move.MoveBack ||
+	if state.scope == nil || state.moving || !change.permits(clock, state.checking) ||
 		clock.Phase == "stop" || clock.Phase == "Overdue" || clock.Phase == "wrap-up" {
 		state.lock.Unlock()
 		return errHarnessPlanMove
@@ -351,39 +399,31 @@ func (self *harnessAgent) movePlan(ctx context.Context, move HarnessPlanMove) er
 	}()
 	settings := self.harness.workSettings()
 	staged := self.run.stageWorkWithLock(&HarnessPiToolCall{}, settings)
-	if err := staged.work.applyPlanMove(move, at, scope); err != nil {
+	if err := change.apply(&staged.work, at, scope); err != nil {
 		return err
 	}
 	if len(scope.Later) < len(taken) || !slices.Equal(scope.Later[:len(taken)], taken) {
 		return errHarnessPlanMove
 	}
-	data, err := json.Marshal(move)
+	data, err := json.Marshal(change.data)
 	if err != nil {
 		return err
 	}
 	self.stateLock.Lock()
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
-	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, at, harnessPlanMoveEntry, data)
+	entry := NewHarnessPiCustomEntry(NewHarnessPiEntryId(), leaf, at, change.entry, data)
 	if err := self.appendJournalNode(ctx, entry, nil, false, "", nil); err != nil {
 		return err
 	}
 	if !work.commitWorkWithLock(&staged.work, settings) {
 		return errHarnessPlanMove
 	}
-	var back *HarnessPlanCut
 	state.lock.Lock()
 	if state.current.Requested.Equal(clock.Requested) {
 		state.scope = scope
-		if move.MoveBack {
-			state.cuts = slices.DeleteFunc(state.cuts, func(cut HarnessPlanCut) bool {
-				if cut.Step != move.Step {
-					return false
-				}
-				back = &HarnessPlanCut{Step: cut.Step, Title: cut.Title, Why: "Moved back by the person.", Back: true, At: at}
-				return true
-			})
-			state.restored = append(state.restored, move.Step)
+		if change.settled != nil {
+			change.settled(state, at)
 		}
 		reading := state.current
 		reading.FirstCount = len(scope.FirstPass)
@@ -392,9 +432,6 @@ func (self *harnessAgent) movePlan(ctx context.Context, move HarnessPlanMove) er
 		state.reviewNeeded = true
 	}
 	state.lock.Unlock()
-	if back != nil {
-		self.emitClockEvent(newHarnessEventOf(HarnessEventPlanCut, "cut", *back))
-	}
 	self.acceptDeadlinePlan(at)
 	self.workChanged()
 	return self.journalDeadlines(ctx)
