@@ -567,6 +567,22 @@ func (self *SidecarConfigFollower) CurrentConfigKey(ctx context.Context) (*EvsRe
 	return self.args.Gkm.EnsureWritable(ctx, repoId)
 }
 
+// A channel closed once this device's keychain next takes a generation of the network's config repo, armed before the
+// caller looks at the one it holds. It never closes where the key client gives no such signal, or before the network's
+// state stands.
+func (self *SidecarConfigFollower) ConfigKeyTaken() <-chan struct{} {
+	joiner, ok := self.args.Gkm.(GkmConfigJoiner)
+	if !ok {
+		return nil
+	}
+	configRepoId, ok := aclFollowerConfigRepoId(self.VerifiedState())
+	if !ok {
+		return nil
+	}
+	_, taken := joiner.RepoKeyHeld(configRepoId)
+	return taken
+}
+
 // The config repo's key of generation, from the key client: nil before the follower stands, with no key client, and for
 // a generation the client does not give within RepoKeyTimeout, every refusal alike.
 func (self *SidecarConfigFollower) RepoKeyAt(generation uint64) *EvsRepoKey {

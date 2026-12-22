@@ -276,8 +276,15 @@ func (self *SshExecTool) current(ctx context.Context) bool {
 	}
 	view, err := self.route.reach(ctx)
 	return err == nil && view.guest == self.reach.guest && view.sponsor == self.reach.sponsor && view.mode == self.op.egress && view.dials == self.op.dials &&
-		proto.Equal(view.pin, self.reach.pin) && proto.Equal(view.enclave, self.reach.enclave) &&
+		self.samePin(view) && proto.Equal(view.enclave, self.reach.enclave) &&
 		sshExecOutward(file, view) == (self.request != nil)
+}
+
+// An approval still being asked is for one configuration, and any later one ends it. A command that needs none, or that
+// started, goes on past a later one: the route refuses each that changed more than the network's repos, and the run's own
+// agent makes one as it starts, which is when its first command runs.
+func (self *SshExecTool) samePin(view *harnessCrossingView) bool {
+	return self.request == nil || self.started.Load() || proto.Equal(view.pin, self.reach.pin)
 }
 
 // A nil request means a verified write, never permission to retry.
@@ -365,11 +372,11 @@ func (self *SshExecTool) invoke(ctx context.Context, key []byte) error {
 	if err := owner.Wait(ctx, wait, done, nil); err != nil {
 		return err
 	}
+	if invokeErr != nil && core.log != nil {
+		// the run is told no more than that the enclave did not confirm it, or that it was refused
+		core.log.Infof("[ssh]enclave %s gave no result of a command, begun %t: %v", self.route.target.EnclaveId, begun.Load(), invokeErr)
+	}
 	if invokeErr != nil && !begun.Load() {
-		// the run is told no more than that the enclave did not confirm it
-		if core.log != nil {
-			core.log.Infof("[ssh]enclave %s did not confirm a command: %v", self.route.target.EnclaveId, invokeErr)
-		}
 		return errSshCommandUnconfirmed
 	}
 	if invokeErr != nil || !client.current() {

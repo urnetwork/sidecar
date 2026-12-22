@@ -247,6 +247,32 @@ func TestThreadFinishBatchChecksEveryBranchUnderOneApproval(t *testing.T) {
 	}
 }
 
+// With no session to take the work up, or none installed, the sheet names the device to open one on and offers no act.
+func TestThreadFinishNamesTheDeviceWithoutASession(t *testing.T) {
+	h, store, archive := threadDropFixture(t, t.TempDir())
+	work := &h.threads.work
+	version := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: "work", Where: ThreadWhere{Repository: "/src/app", Branch: "work"}})
+	choice := &ThreadChoice{Verb: ThreadFinish, Id: threadReviewId(version.Thread.Id)}
+	for _, runner := range []ThreadFinishRunner{nil, &threadRecordedRunner{missing: true}} {
+		work.runner = runner
+		for name, where := range map[string]string{"dana-laptop": "dana-laptop", "": "the device holding /src/app"} {
+			work.drops.name = func(device Id) string {
+				if device != archive.place.Holder {
+					t.Errorf("the sheet asked for the name of %s", device)
+				}
+				return name
+			}
+			sheet, err := h.PreviewThread(t.Context(), choice)
+			if err != nil || sheet.Digest != "" || sheet.Blocked != "Open Claude Code or another harness with sidecar on "+where+" to finish this" {
+				t.Errorf("runner %T on %q: the sheet %+v, %v", runner, name, sheet, err)
+			}
+		}
+	}
+	if held, err := store.Get(t.Context(), version.Thread.Id); err != nil || held.Thread.State != ThreadStateOpen || held.Thread.WaitsOn == ThreadWaitsOnReviewer {
+		t.Fatalf("the thread after the sheets: %+v, %v", held, err)
+	}
+}
+
 func TestThreadFinishStandingScopePullAndRevoke(t *testing.T) {
 	store, _ := newThreadTestStore(nil)
 	ctx := t.Context()
