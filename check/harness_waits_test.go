@@ -31,6 +31,7 @@ var harnessWaitExceptions = map[string]string{
 
 	"harness_agent.go:closeAgent:self.jobs.workers.Wait()":                     "Join tool workers after lifetime cancellation before reclaiming the workspace.",
 	"harness_agent.go:closeAgent:self.summaries.Wait()":                        "Join the canceled provisional summary after the owning turn has stopped.",
+	"harness_outcome.go:outcome:checks.Wait()":                                 "Join the checks once K-93 settles, before the workspace can be reclaimed.",
 	"harness_job.go:runJobCall:<-job.foreground":                               "Receive the single tool result or K-21 and K-23 job receipt after admission.",
 	"harness_agent_wait.go:harnessAwaitTargets:group.Wait()":                   "Join K-32 target listeners after cancellation.",
 	"harness_agent_wait.go:harnessAwaitTargets:<-watches.Done()":               "Cancel a detached K-32 listener when the waiter settles.",
