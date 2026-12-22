@@ -289,6 +289,8 @@ type MailClient struct {
 	sidecar *Sidecar
 	// rises at each message this device's ingest writes: IDLE's hint (mail_imap.go)
 	imapHints *MonitorValue[uint64]
+	// rises at each local credential made, which ends the sessions of the one before (mail_local_credential.go)
+	credentialInstalls *MonitorValue[uint64]
 	// held across one registration of the mailcfg reader's Lookups on its gate, so a reader the client no longer
 	// keeps never registers after the one that replaced it (registerConfigLookups); never taken with stateLock held
 	configLookupLock sync.Mutex
@@ -378,18 +380,19 @@ func NewMailClient(args *MailClientArgs) (*MailClient, error) {
 		log = NewNoopLogger()
 	}
 	return &MailClient{
-		networkId:  args.NetworkId,
-		sidecarId:  args.SidecarId,
-		store:      args.Store,
-		secrets:    args.Secrets,
-		settings:   settings,
-		clock:      clockOrReal(args.Clock),
-		log:        log,
-		imapHints:  NewMonitorValue(uint64(0)),
-		views:      map[Id]*MailView{},
-		imapStores: map[Id]*MailImapStore{},
-		vaults:     map[Id]*MailVault{},
-		changed:    make(chan struct{}),
+		networkId:          args.NetworkId,
+		sidecarId:          args.SidecarId,
+		store:              args.Store,
+		secrets:            args.Secrets,
+		settings:           settings,
+		clock:              clockOrReal(args.Clock),
+		log:                log,
+		imapHints:          NewMonitorValue(uint64(0)),
+		credentialInstalls: NewMonitorValue(uint64(0)),
+		views:              map[Id]*MailView{},
+		imapStores:         map[Id]*MailImapStore{},
+		vaults:             map[Id]*MailVault{},
+		changed:            make(chan struct{}),
 	}, nil
 }
 
