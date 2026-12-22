@@ -482,7 +482,9 @@ type Harness struct {
 	hosts     *HarnessHostPool
 	openHosts func(current *HarnessHostPool) *HarnessHostPool
 	// Writes of this device's status to the vault, joined at Close.
-	hostSaves     sync.WaitGroup
+	hostSaves sync.WaitGroup
+	// Writers' copies on their way out (freeCopy), joined at Close.
+	copyCloses    sync.WaitGroup
 	workspaceRate harnessVolumeRate
 	firstPassWake func()
 	deadlineZone  *time.Location
@@ -867,6 +869,7 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.copyCloses.Wait()
 	self.hostSaves.Wait()
 	self.tokens.close()
 	self.subscribers.close()
