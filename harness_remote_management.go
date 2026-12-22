@@ -324,7 +324,13 @@ func (self *HarnessManagement) Close() error {
 // Every action is a fresh admission on the exact owned link.
 func (self *HarnessManagement) currentWithLock(ctx context.Context) (*HarnessRemoteSession, error) {
 	host := self.host
-	if _, run := HarnessCallFromContext(ctx); run || !host.owners[self] || self.life.Err() != nil || host.link == nil || !host.link.allowed(ctx) {
+	if _, run := HarnessCallFromContext(ctx); run || !host.owners[self] || self.life.Err() != nil || host.link == nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	if err := host.link.refusal(ctx, host.link.codec.Mode()); err != nil {
+		if !host.link.down() && ctx.Err() == nil && host.core != nil && host.core.log != nil {
+			host.core.log.Infof("[harness]the link to %s may not be used: %v", host.name, err)
+		}
 		return nil, ErrHarnessRpcRefused
 	}
 	return host.link, nil
@@ -333,14 +339,7 @@ func (self *HarnessManagement) currentWithLock(ctx context.Context) (*HarnessRem
 // Where the shared link is down, dial it now for a person who acts, instead
 // of refusing them until the next scheduled dial.
 func (self *harnessManagementHost) redialWithLock() error {
-	if self.link != nil {
-		select {
-		case <-self.link.closed:
-		default:
-			return nil
-		}
-	}
-	if self.grant == nil {
+	if self.grant == nil || self.link != nil && !self.link.down() {
 		return nil
 	}
 	self.disconnectWithLock()
