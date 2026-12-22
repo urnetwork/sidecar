@@ -86,6 +86,7 @@ type FakeProviderAccount struct {
 	failing        bool
 	balanceReads   []time.Time
 	billReads      []time.Time
+	usageReads     []time.Time
 }
 
 var _ computeservice.ComputeDirectUsdUsageSource = (*FakeProviderAccount)(nil)
@@ -192,7 +193,7 @@ func (self *FakeProviderAccount) SetFailing(failing bool) {
 	self.failing = failing
 }
 
-// When the balance, and the daily bill, were read, oldest first.
+// When the balance, the daily bill, and a single request's record were read, oldest first.
 func (self *FakeProviderAccount) BalanceReads() []time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -203,6 +204,12 @@ func (self *FakeProviderAccount) BillReads() []time.Time {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.billReads)
+}
+
+func (self *FakeProviderAccount) UsageReads() []time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.usageReads)
 }
 
 // The balance now, in nano-USD, as the provider's API answers it.
@@ -251,6 +258,13 @@ func fakeDirectUsdUsage(record *FakeUsageRecord) *computeservice.ComputeDirectUs
 func (self *FakeProviderAccount) RequestUsage(ctx context.Context, requestId operator.Id) (*computeservice.ComputeDirectUsdUsage, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	self.stateLock.Lock()
+	self.usageReads = append(self.usageReads, self.clock.Now())
+	failing := self.failing
+	self.stateLock.Unlock()
+	if failing {
+		return nil, ErrFakeAccountFailing
 	}
 	record, err := self.records.ByRequestId(requestId[:])
 	switch {

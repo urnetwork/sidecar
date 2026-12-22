@@ -13,7 +13,9 @@
 //	                the config heads; a key of any other repo the keychain does not hold refuses with
 //	                ErrGkmUnavailable until a verified state is held
 //	EnsureWritable  §8.12's primary control, in order:
-//	                1  this device writes the repo at its state, else ErrGkmNotWriter
+//	                1  this device writes the repo at its state, else ErrGkmNotWriter. Of the config repo a device that
+//	                   reads it alone, an agents' enclave or a tagged server, takes what gkm holds and goes on to
+//	                   step 4: it seals its own statements and commits nothing
 //	                2  it takes what gkm holds past its own generation and epoch, then commits the pending Removes
 //	                   and Adds it may (the pending engine), a wrapped writer committing nothing
 //	                3  it rotates when the newest generation does not cover its state's holders_shrunk_at or an
@@ -45,6 +47,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The newest generation of the repo this sidecar holds a key of. See the file header.
@@ -192,8 +196,19 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 		return nil, fmt.Errorf("%w: repo %s", ErrGkmNoRepo, self.repoId)
 	}
 	row := state.SidecarRow(client.args.SidecarId)
-	if !gkmRowStanding(row) || gkmRowReadOnly(row) || !gkmWrites(state, self.repoId, client.args.SidecarId) {
+	if !gkmRowStanding(row) || gkmRowReadOnly(row) {
 		return nil, ErrGkmNotWriter
+	}
+	if !gkmWrites(state, self.repoId, client.args.SidecarId) {
+		if _, reads := gkmFindId(state.RepoReaders(self.repoId), client.args.SidecarId); !reads || repo.GetKind() != protocol.RepoKind_REPO_KIND_CONFIG {
+			return nil, ErrGkmNotWriter
+		}
+		// a device's own statements seal to the config's generation, an agents' enclave's address among them (owner
+		// decision 737), whoever writes the config's heads
+		if err := self.takeGenerationsInFlow(ctx, state); err != nil && !gkmUnreachable(ctx, err) {
+			return nil, err
+		}
+		return self.sealableInFlow()
 	}
 	if err := GkmDirectoryRepoCheck(repo); err != nil {
 		return nil, err
@@ -228,8 +243,14 @@ func (self *gkmGroupManager) ensureWritableInFlow(ctx context.Context) (*EvsRepo
 		return nil, err
 	}
 
+	return self.sealableInFlow()
+}
+
+// EnsureWritable's steps 4 and 5, which commit and rotate nothing.
+func (self *gkmGroupManager) sealableInFlow() (*EvsRepoKey, error) {
+	client := self.client
 	// 4
-	state, err = client.currentState()
+	state, err := client.currentState()
 	if err != nil {
 		return nil, err
 	}

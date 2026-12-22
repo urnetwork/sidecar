@@ -130,11 +130,13 @@ func TestAttachedQueuedReason(t *testing.T) {
 	if d.next(t, false) != nil {
 		t.Fatal("a busy session started a task")
 	}
-	if chosen := d.card(t); chosen.Reason != "starts when that session next finishes a turn" || chosen.SwitchTo != "new_session" {
+	chosen := d.card(t)
+	if chosen.Reason != "starts when that session next finishes a turn" || chosen.SwitchTo != "new_session" {
 		t.Fatalf("the queued task reads %q and offers %q", chosen.Reason, chosen.SwitchTo)
 	}
 	d.sent = asked
-	if refused := d.card(t); refused.Position != 2 || refused.Reason != "queued: this harness can't start another session" || refused.SwitchTo != "" {
+	// sent in one instant, the two stand in either order
+	if refused := d.card(t); chosen.Position+refused.Position != 3 || refused.Reason != "queued: this harness can't start another session" || refused.SwitchTo != "" {
 		t.Fatalf("the task that asked for a new session stands at %d, reads %q and offers %q", refused.Position, refused.Reason, refused.SwitchTo)
 	}
 }

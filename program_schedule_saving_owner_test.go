@@ -44,12 +44,12 @@ func TestProgramScheduleSavingOwner(t *testing.T) {
 	if approval(member, device, &moved) != (sidecar.Id{}) {
 		t.Fatal("changed terms")
 	}
-	action := w.gate.actions[w.gate.approvalId]
-	delete(w.gate.actions, w.gate.approvalId)
+	action := w.gate.decided[w.gate.approvalId]
+	delete(w.gate.decided, w.gate.approvalId)
 	if approval(member, device, row) != (sidecar.Id{}) {
 		t.Fatal("missing approval")
 	}
-	w.gate.actions[w.gate.approvalId] = action
+	w.gate.decided[w.gate.approvalId] = action
 	if _, err := sheet.Unschedule(t.Context(), w.program.Id); err != nil {
 		t.Fatal(err)
 	}

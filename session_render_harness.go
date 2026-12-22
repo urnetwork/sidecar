@@ -191,7 +191,10 @@ func sessionHarnessRender(context *SessionRenderContext, id string, meterShare b
 	if system != "" {
 		request.Messages = append(request.Messages, &InferMessage{Role: InferRoleSystem, Parts: []*InferPart{{Kind: InferPartText, Text: system}}})
 	}
-	request.Tools = tools
+	// a consult's or a judge's call may use no tool, and is sent without the list
+	if request.ToolChoice != "none" {
+		request.Tools = tools
+	}
 	request.harnessSkillSectionByteCounts = skillSectionByteCounts
 	untrustedResults := make(map[Id]bool, len(params.UntrustedToolResults))
 	for _, id := range params.UntrustedToolResults {

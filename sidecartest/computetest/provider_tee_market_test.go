@@ -368,6 +368,9 @@ func TestFakeProviderAccountBalancesAndBills(t *testing.T) {
 	if usage, err := account.RequestUsage(ctx, operator.Id(sidecar.NewId())); err != nil || usage != nil {
 		t.Fatalf("a request it never saw: %+v %v", usage, err)
 	}
+	if reads := account.UsageReads(); len(reads) != 2 || !reads[0].Equal(started) {
+		t.Fatalf("the reads of single records: %v", reads)
+	}
 	day := started.UTC().Truncate(24 * time.Hour)
 	if billed, err := account.BilledDay(ctx, day, 10); err != nil || len(billed) != 2 {
 		t.Fatalf("the day's bill: %d %v", len(billed), err)
@@ -387,7 +390,13 @@ func TestFakeProviderAccountBalancesAndBills(t *testing.T) {
 	if _, err := account.Provider().Balance(ctx); !errors.Is(err, ErrFakeAccountFailing) {
 		t.Fatalf("a failing account: %v", err)
 	}
-	if len(account.BalanceReads()) != 6 || len(account.BillReads()) != 3 {
+	if usage, err := account.RequestUsage(ctx, requestId); !errors.Is(err, ErrFakeAccountFailing) || usage != nil {
+		t.Fatalf("a failing account's record: %+v %v", usage, err)
+	}
+	if billed, err := account.BilledDay(ctx, day, 10); !errors.Is(err, ErrFakeAccountFailing) || billed != nil {
+		t.Fatalf("a failing account's bill: %d %v", len(billed), err)
+	}
+	if len(account.BalanceReads()) != 6 || len(account.BillReads()) != 4 {
 		t.Fatalf("%d balance reads, %d bill reads", len(account.BalanceReads()), len(account.BillReads()))
 	}
 }

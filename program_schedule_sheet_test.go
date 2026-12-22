@@ -26,8 +26,8 @@ func newTestScheduleSheet(t *testing.T) (*testStandingWorld, *sidecar.ProgramSch
 			Ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}, MemberId: w.records.memberId, Rows: []*bridge.SidecarRow{row},
 		}}, nil
 	}, func(ctx context.Context, id sidecar.Id) ([]byte, error) {
-		action, found := w.gate.actions[id]
-		if !found {
+		action := w.gate.decided[id]
+		if action == nil {
 			return nil, sidecar.ErrProgramStandingHistoryUnproved
 		}
 		return bytes.Clone(action), nil
@@ -153,7 +153,6 @@ func TestProgramScheduleListShowsAChangedProgramHeld(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// the review reads the last approval, and only what is filed now gets one of its own
 		w.gate.approvalId = sidecar.NewId()
 		filed, err := sheet.Schedule(t.Context(), preview.ReviewId)
 		if err != nil || filed.State != sidecar.ProgramPageStateFiled || filed.ScheduleId == nil {
