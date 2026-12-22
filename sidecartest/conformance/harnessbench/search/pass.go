@@ -159,7 +159,7 @@ func (self *Pass) Run(ctx context.Context, fixtures []Fixture) (*Report, error) 
 	if self == nil || strings.TrimSpace(self.Id) == "" || strings.TrimSpace(self.Frontier) == "" || self.Authority == nil || self.Executor == nil || self.Tripwire == nil || self.Surface == nil {
 		return nil, errors.New("incomplete bench pass")
 	}
-	if _, err := self.Surface.Check(nil); err != nil {
+	if _, err := self.check(nil); err != nil {
 		return nil, err
 	}
 	var tasks []harnessbench.ImprovementTask
@@ -262,6 +262,19 @@ func (self *Pass) evidence(taskId string, files []harnessbench.EvidenceFile) (st
 	return sidecar.HarnessUntrustedText("bench", string(data)), selected, nil
 }
 
+// The surface's own checks, then whether its pack still makes a signed row. A pack no policy could carry goes back to
+// its session like any other failed check.
+func (self *Pass) check(edits []harnessbench.ImprovementEdit) (*harnessbench.CheckedImprovement, error) {
+	checked, err := self.Surface.Check(edits)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := RowOf(self.Surface, checked.Files, sidecar.InferEffortOff); err != nil {
+		return nil, &harnessbench.ImprovementRefusal{File: "pack", Reason: err.Error(), CanCorrect: true}
+	}
+	return checked, nil
+}
+
 // A content check can return once to its own session, with the same evidence and the remaining
 // balance. No second correction, off-surface file or pinned edit can reach the executor.
 func (self *Pass) draft(ctx context.Context, report *Report, entry *Entry, body string, files []harnessbench.EvidenceFile) (*harnessbench.CheckedImprovement, error) {
@@ -274,7 +287,9 @@ func (self *Pass) draft(ctx context.Context, report *Report, entry *Entry, body 
 			Id: entry.SessionId, Scope: entry.Scope, Model: self.Frontier, Tainted: true,
 			Evidence: body, Correction: entry.Correction, RemainingNanoUsd: remaining,
 		})
-		if err != nil {
+		// a reply that is no draft was still paid for, and its session may correct it
+		var refusal *harnessbench.ImprovementRefusal
+		if err != nil && !errors.As(err, &refusal) {
 			return nil, err
 		}
 		if proposal.SpentNanoUsd > remaining {
@@ -290,21 +305,26 @@ func (self *Pass) draft(ctx context.Context, report *Report, entry *Entry, body 
 			entry.Refusal = "missing source observation"
 			return nil, nil
 		}
-		checked, err := self.Surface.Check(proposal.Edits)
-		if err == nil {
-			entry.Dropped = checked.Dropped
-			return checked, nil
-		}
-		var refusal *harnessbench.ImprovementRefusal
-		if !errors.As(err, &refusal) {
-			return nil, err
+		if refusal == nil {
+			checked, err := self.check(proposal.Edits)
+			if err == nil {
+				entry.Dropped = checked.Dropped
+				return checked, nil
+			}
+			if !errors.As(err, &refusal) {
+				return nil, err
+			}
 		}
 		if !refusal.CanCorrect || entry.Correction != "" || remaining == 0 {
 			entry.Refusal = refusal.Error()
 			return nil, nil
 		}
-		previous, _ := json.Marshal(proposal.Edits)
-		corrected, err := self.Tripwire.Evidence([]harnessbench.EvidenceFile{{Step: "correction", Path: "draft/rejected", Text: refusal.Error() + "\n" + string(previous)}})
+		message := refusal.Error()
+		if len(proposal.Edits) > 0 {
+			previous, _ := json.Marshal(proposal.Edits)
+			message += "\n" + string(previous)
+		}
+		corrected, err := self.Tripwire.Evidence([]harnessbench.EvidenceFile{{Step: "correction", Path: "draft/rejected", Text: message}})
 		if err != nil {
 			return nil, err
 		}
