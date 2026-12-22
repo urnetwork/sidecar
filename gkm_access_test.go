@@ -20,6 +20,7 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // An agent that reads the repo, with its flows and a ReaderKey at gkm.
@@ -331,6 +332,40 @@ func TestEnsureWritableCommitsThenRotatesThenRefuses(t *testing.T) {
 	world.stateFor()
 	if _, err := world.flows[world.p].client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
 		t.Errorf("a read_only device's EnsureWritable: %v", err)
+	}
+}
+
+// An agents' enclave reads the config and writes none of its heads, and its own address still seals to the newest
+// generation (owner decision 737). It commits and rotates nothing, so past a shrink it waits for a writer's rotation.
+func TestEnsureWritableSealsAnEnclavesOwnConfigStatements(t *testing.T) {
+	world := newGkmEngineWorld(t, protocol.RepoKind_REPO_KIND_CONFIG)
+	enclave := world.admitEnclaveSigner()
+	world.grant(false, enclave)
+	world.stateFor()
+	client := world.hold(enclave, world.gen1).client
+	if key, err := client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != 1 {
+		t.Fatalf("the enclave's key of the config: %v", err)
+	}
+
+	world.revoke(world.c)
+	world.stateFor()
+	if _, err := client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmWait) {
+		t.Fatalf("a key a revoked device holds: %v", err)
+	}
+	if commits, claims := world.store.callCount("CommitEpoch"), world.store.callCount("ClaimGeneration"); commits != 0 || claims != 0 {
+		t.Fatalf("the enclave made %d commits and %d claims", commits, claims)
+	}
+	if _, err := world.flows[world.a].client.EnsureWritable(world.ctx, world.repoId); err != nil {
+		t.Fatal(err)
+	}
+	if key, err := client.EnsureWritable(world.ctx, world.repoId); err != nil || key.Generation() != 2 {
+		t.Fatalf("the enclave's key once a writer rotated: %v", err)
+	}
+
+	enclave.row.Capabilities |= uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
+	world.stateFor()
+	if _, err := client.EnsureWritable(world.ctx, world.repoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("a read_only reader of the config: %v", err)
 	}
 }
 

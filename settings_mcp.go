@@ -135,12 +135,22 @@ type SidecarIngestSettings struct {
 	TranscriptSkipByteCount int
 	// `ur hook` passes its stdin to the daemon and exits 0 within this: 300 ms.
 	HookExitTimeout time.Duration
+	// How long the daemon may take to offer an open session, or to change its offer, after a hook or a handshake
+	// reports it (§7.12): 30 s, a reading. Its lease, its agent's card and the offer are each written to the network,
+	// which outlasts HookExitTimeout on an ordinary connection, so the caller leaves and the daemon goes on. Past it
+	// the session is withdrawn.
+	AttachedObserveTimeout time.Duration
 	// How long the daemon's presence prompt may wait for the person, and ur hook on a PermissionRequest it answers by
 	// one, past which the hook gives no decision and the call returns pending: 60 s (plan-MCP-presence-hook-timing).
 	PresencePromptTimeout time.Duration
 	// How long `ur hook` waits on a PreToolUse until the daemon holds the paths it names, past which it exits 0 and
 	// those paths' before is unknown (§16.7): 10 s, a reading, far under a harness's own hook timeout.
 	HookPathTimeout time.Duration
+	// How long `ur hook` waits at the end of a session's turn for the daemon to hand it a waiting task (§7.12): 10 s,
+	// a reading, far under a harness's own hook timeout. The task leaves the daemon only after its signed start is on
+	// the network, which outlasts HookExitTimeout on an ordinary connection. With no task the daemon answers as soon
+	// as it has looked.
+	HookTaskTimeout time.Duration
 	// A hook coverage lapse: a tool call of a bound session with no hook event of its run within this either side
 	// of it taints the run and counts a missed_event gap (§16.6's taint row): 60 s.
 	HookLapseTimeout time.Duration
@@ -409,8 +419,10 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		SpoolCursorRecordCount: 64,
 		TranscriptTailInterval: 30 * time.Second,
 		HookExitTimeout:        300 * time.Millisecond,
+		AttachedObserveTimeout: 30 * time.Second,
 		PresencePromptTimeout:  60 * time.Second,
 		HookPathTimeout:        10 * time.Second,
+		HookTaskTimeout:        10 * time.Second,
 		HookLapseTimeout:       60 * time.Second,
 		ConfigCheckInterval:    5 * time.Minute,
 		WebToolNames:           []string{"WebFetch", "WebSearch", "web_search", "web_fetch", "curl", "wget"},

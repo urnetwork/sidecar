@@ -281,6 +281,16 @@ func (self *ConnectWorldForTest) dropEntries(sidecarId Id) {
 	}
 }
 
+// Leaves device out of what the member's others seal new tokens for, as where it joined while they wrote.
+func (self *ConnectWorldForTest) Unseen(device *ConnectDeviceForTest) {
+	self.world.unseen(device.Id)
+}
+
+// Lets the member's others seal new tokens for device again.
+func (self *ConnectWorldForTest) Seen(device *ConnectDeviceForTest) {
+	self.world.seen(device.Id)
+}
+
 // Whether the verified state holds repoId deleted.
 func (self *ConnectWorldForTest) Deleted(repoId Id) bool {
 	self.world.stateLock.Lock()

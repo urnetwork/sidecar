@@ -29,6 +29,12 @@ type PlanSettings struct {
 	SignInOn bool
 	// Tries to save a login, allowing one new read after a concurrent sign-in.
 	SignInSaveAttempts int
+	// How long a sign-in waits before it lists the person's logins again, where another of their devices is making or
+	// deleting a repo at that moment: a quarter of a second, a repo's group forming in less.
+	SignInRepoWait time.Duration
+	// How many times it waits so before the sign-in ends with the repo's error: 40, ten seconds in all. Non-positive
+	// waits never.
+	SignInRepoWaitCount int
 	// The longest a device-code sign-in waits for the company's answer once it shows the code: §30.5's 15 minutes, or
 	// the code's own life where the company's is shorter (plan_signin_grok.go).
 	DeviceCodeWaitMax time.Duration
@@ -79,6 +85,8 @@ func DefaultPlanSettings() *PlanSettings {
 		HostMaxByteCount:             253,
 		SignInOn:                     false,
 		SignInSaveAttempts:           2,
+		SignInRepoWait:               250 * time.Millisecond,
+		SignInRepoWaitCount:          40,
 		DeviceCodeWaitMax:            15 * time.Minute,
 		EgressRetryInterval:          time.Second,
 		DeviceCodeIntervalDefault:    5 * time.Second,

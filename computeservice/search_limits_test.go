@@ -8,6 +8,7 @@ import (
 	"context"
 	"net/http"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -81,6 +82,37 @@ func TestSearchLimitsAbsentKeyRebuilt(t *testing.T) {
 	requireComputeSearchRefusal(t, recorder, ComputeRefusalRateLimited, ComputeSearchRateLimitedReasonDay)
 	if open := fixture.ledger.openCount(); open != 3 {
 		t.Fatalf("%d holds after the refusal, want 3", open)
+	}
+}
+
+// Eight searches at once on a day that has counted none, every one of them held before any comes to the limits: day_max
+// are admitted, not fewer, since the day's count is rebuilt before the holds and counts none of them.
+func TestSearchLimitsHeldTogetherReachDayMax(t *testing.T) {
+	const dayMax, searches = 3, 8
+	fixture := newComputeSearchFixture(t, &computeSearchFixtureOptions{settings: testComputeSearchRoomySettings()})
+	fixture.setAcl(fixture.networkId, &fakeComputeSearchAcl{rows: &protocol.AclComputeRows{SearchEnabled: true, SearchDayMax: dayMax}, allowed: true})
+	fixture.ledger.holdTogether(searches)
+	codes := make([]int, searches)
+	waitGroup := sync.WaitGroup{}
+	for i := range codes {
+		waitGroup.Go(func() {
+			recorder, _ := fixture.authorize(fixture.request(testSearchRequestId("together "+strconv.Itoa(i)), 1))
+			codes[i] = recorder.Code
+		})
+	}
+	waitGroup.Wait()
+	admitted := 0
+	for _, code := range codes {
+		if code == http.StatusOK {
+			admitted += 1
+		}
+	}
+	if open := fixture.ledger.openCount(); admitted != dayMax || open != dayMax {
+		t.Fatalf("%d searches were admitted with %d holds left under a day_max of %d: %v", admitted, open, dayMax, codes)
+	}
+	count, found, err := fixture.redis.HashGet(context.Background(), ComputeSearchRateRedisKey(fixture.networkId), "c")
+	if err != nil || !found || string(count) != strconv.Itoa(dayMax) {
+		t.Fatalf("the day counts %q, want %d", count, dayMax)
 	}
 }
 

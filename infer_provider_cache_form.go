@@ -92,6 +92,7 @@ type inferCacheBlock struct {
 // agents its runs launch share (D-CACHE-5, D-CACHE-12). A marked cache keeps
 // entries only at markers, so the system text's end takes a mark that is left,
 // or a launched agent would read nothing of the run that launched it.
+// A keep-alive ping marks only the head it renews (§50.9).
 // The receipt and the recorded request never acquire any of these fields.
 func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*inferCacheBlock, head int, summary int, prior int, remaining int) error {
 	request := args.Call.Request
@@ -113,7 +114,12 @@ func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*infer
 		for shared+1 < len(blocks) && blocks[shared+1].leading {
 			shared += 1
 		}
-		for _, index := range []int{head, summary, tail, prior, shared} {
+		places := []int{head, summary, tail, prior, shared}
+		if request.cachePing != nil {
+			// A mark on a renewal's own last word would be the entry its next one reads, and the head's would lapse.
+			places = []int{head}
+		}
+		for _, index := range places {
 			if index >= 0 && index <= tail && len(selected) < remaining {
 				selected[index] = true
 			}

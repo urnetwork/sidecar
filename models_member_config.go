@@ -24,8 +24,10 @@
 //	            another landed before reads the file again and applies the change again, up to ConfigWriteAttemptCount
 //	            times
 //
-// The store reads the vault at each call and keeps nothing between calls but which versions it alarmed on. A key is a
-// path of names, models or compute then disclosures, so `compute.disclosures` is the member disclosures of the member
+// The store reads the vault at each call. Between calls it keeps which versions it alarmed on, and each file as the
+// vault last gave it, for ReadKept alone: what a run reads for each prompt and model call, which goes on from that file
+// while the store is away or slow (R-HARN-13, D-PAR-10). Every other read, and every write, is the vault's answer or an
+// error. A key is a path of names, models or compute then disclosures, so `compute.disclosures` is the member disclosures of the member
 // compute. Nothing here creates, derives or unwraps a key. Safe for concurrent use.
 
 package sidecar
@@ -38,7 +40,10 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"time"
 	"unicode/utf8"
+
+	"github.com/urnetwork/connect"
 )
 
 // The file's path on the member's vault's main ref (DESIGN §16.7).
@@ -176,6 +181,8 @@ type MemberHarnessConfigArgs struct {
 	FileVault func(ctx context.Context) error
 	// record_alarm's one sink (RecordAlarm): a version passed over. Nil drops it.
 	Alarm func(alarm *RecordAlarm)
+	// What ends a read ReadKept no longer waits for, which goes on without its caller. Nil ends each with its caller.
+	Lifetime context.Context
 	// Nil is DefaultModelsKeySettings.
 	Settings *ModelsKeySettings
 }
@@ -261,6 +268,36 @@ type MemberHarnessConfig struct {
 	stateLock sync.Mutex
 	// the pushes whose versions were alarmed on, each once
 	alarmedPushIds map[Id]bool
+	// each file as the vault last gave it, for ReadKept
+	keptFiles map[memberHarnessConfigFile]*memberHarnessConfigKept
+}
+
+// A member's file in a vault.
+type memberHarnessConfigFile struct {
+	memberId Id
+	vaultId  Id
+	path     string
+}
+
+// What ReadKept knows of one file.
+type memberHarnessConfigKept struct {
+	// nil before a first answer
+	read *MemberHarnessConfigRead
+	// the reads that outlasted their wait and still go on
+	lateCount int
+	// this sidecar's writes of the file: a read begun before one is not kept over it
+	writeCount int
+}
+
+// One read of a file under way for ReadKept.
+type memberHarnessConfigReading struct {
+	// closed once read and err are set
+	done chan struct{}
+	read *MemberHarnessConfigRead
+	err  error
+	// under the store's stateLock: the read has ended, and its caller stopped waiting for it first
+	ended bool
+	late  bool
 }
 
 // A store on args.
@@ -272,7 +309,8 @@ func NewMemberHarnessConfig(args *MemberHarnessConfigArgs) (*MemberHarnessConfig
 	if settings == nil {
 		settings = DefaultModelsKeySettings()
 	}
-	return &MemberHarnessConfig{args: args, settings: settings, alarmedPushIds: map[Id]bool{}}, nil
+	return &MemberHarnessConfig{args: args, settings: settings, alarmedPushIds: map[Id]bool{},
+		keptFiles: map[memberHarnessConfigFile]*memberHarnessConfigKept{}}, nil
 }
 
 // Where this sidecar reads: the authority, this sidecar and its member, and the vault's id and calls; a read of the
@@ -313,6 +351,20 @@ func (self *MemberHarnessConfig) place() (*memberHarnessConfigPlace, *MemberHarn
 	return &memberHarnessConfigPlace{authority: authority, sidecarId: sidecarId, memberId: memberId, vaultId: vaultId, vault: vault}, nil, nil
 }
 
+// Whether the network's verified config is a newer one than the place was taken at. False with no config to judge by.
+func (self *MemberHarnessConfig) movedOn(place *memberHarnessConfigPlace) bool {
+	before, ok := place.authority.(*memberHarnessConfigStateAuthority)
+	if !ok {
+		return false
+	}
+	authority, err := self.args.Authority()
+	if err != nil {
+		return false
+	}
+	now, ok := authority.(*memberHarnessConfigStateAuthority)
+	return ok && now.state != before.state
+}
+
 // The file as this sidecar reads it now: see the file header. An error reads nothing: no state, no evs client, or a
 // read of the vault that failed.
 func (self *MemberHarnessConfig) Read(ctx context.Context) (*MemberHarnessConfigRead, error) {
@@ -321,6 +373,136 @@ func (self *MemberHarnessConfig) Read(ctx context.Context) (*MemberHarnessConfig
 		return defaults, err
 	}
 	return self.readAt(ctx, place)
+}
+
+// The file for a run to go on with: as Read reads it, and as the vault last gave it to this store where the store that
+// holds the vault cannot be reached, or has not answered within ConfigReadWaitTimeout. A read past its wait goes on, and
+// until it ends each call answers at once, so a slow store costs a run one wait and never one a call. The file kept
+// answers only while its writer is still one the store takes from. With none kept, this is Read.
+func (self *MemberHarnessConfig) ReadKept(ctx context.Context) (*MemberHarnessConfigRead, error) {
+	place, defaults, err := self.place()
+	if err != nil || defaults != nil {
+		return defaults, err
+	}
+	return self.readKeptFileAt(ctx, place, MemberHarnessConfigPath)
+}
+
+// ReadKept of one file in the place's vault.
+func (self *MemberHarnessConfig) readKeptFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
+	file := memberHarnessConfigFile{memberId: place.memberId, vaultId: place.vaultId, path: path}
+	kept, late, writeCount := self.keptFile(place, file)
+	if late {
+		return kept, nil
+	}
+	if kept == nil {
+		read, err := self.readFileAt(ctx, place, path)
+		if err == nil {
+			self.keepFile(file, read, writeCount)
+		}
+		return read, err
+	}
+
+	readCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	withCaller := context.AfterFunc(ctx, cancel)
+	stopLifetime := func() bool { return true }
+	if self.args.Lifetime != nil {
+		stopLifetime = context.AfterFunc(self.args.Lifetime, cancel)
+	}
+	call := &memberHarnessConfigReading{done: make(chan struct{}), err: ErrHarnessConfigUnavailable}
+	go connect.HandleError(func() {
+		defer cancel()
+		defer stopLifetime()
+		defer self.endReading(file, call)
+		call.read, call.err = self.readFileAt(readCtx, place, path)
+		if call.err == nil {
+			self.keepFile(file, call.read, writeCount)
+		}
+	})
+	wait := time.NewTimer(self.settings.ConfigReadWaitTimeout)
+	defer wait.Stop()
+	select {
+	case <-call.done:
+		if call.err != nil && harnessStoreAway(call.err) {
+			return kept, nil
+		}
+		return call.read, call.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-wait.C:
+	}
+	if self.args.Lifetime == nil {
+		cancel()
+		return kept, nil
+	}
+	// the read goes on for the calls after this one
+	withCaller()
+	self.leaveReading(file, call)
+	return kept, nil
+}
+
+// The file last given for the place, nil for none or one whose writer the store no longer takes from; whether a read of
+// it that outlasted its wait still goes on, false with none kept; and this sidecar's writes of it so far.
+func (self *MemberHarnessConfig) keptFile(place *memberHarnessConfigPlace, file memberHarnessConfigFile) (*MemberHarnessConfigRead, bool, int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kept := self.keptFiles[file]
+	if kept == nil {
+		return nil, false, 0
+	}
+	if kept.read == nil || kept.read.Version != 0 && !place.authority.ConfigWriter(kept.read.WriterSidecarId, place.memberId) {
+		return nil, false, kept.writeCount
+	}
+	return kept.read, 0 < kept.lateCount, kept.writeCount
+}
+
+// Keeps read as the file last given, unless this sidecar wrote the file after the read began at writeCount.
+func (self *MemberHarnessConfig) keepFile(file memberHarnessConfigFile, read *MemberHarnessConfigRead, writeCount int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kept := self.keptOf(file)
+	if kept.writeCount == writeCount {
+		kept.read = read
+	}
+}
+
+// Keeps what this sidecar wrote as the file last given.
+func (self *MemberHarnessConfig) keepWritten(file memberHarnessConfigFile, written *MemberHarnessConfigRead) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kept := self.keptOf(file)
+	kept.writeCount += 1
+	kept.read = written
+}
+
+// Counts a read its caller no longer waits for, unless it has ended.
+func (self *MemberHarnessConfig) leaveReading(file memberHarnessConfigFile, call *memberHarnessConfigReading) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !call.ended {
+		call.late = true
+		self.keptOf(file).lateCount += 1
+	}
+}
+
+// Ends a read, for its caller and in the count.
+func (self *MemberHarnessConfig) endReading(file memberHarnessConfigFile, call *memberHarnessConfigReading) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	call.ended = true
+	if call.late {
+		self.keptOf(file).lateCount -= 1
+	}
+	close(call.done)
+}
+
+// The file's entry, added where there is none. The caller holds stateLock.
+func (self *MemberHarnessConfig) keptOf(file memberHarnessConfigFile) *memberHarnessConfigKept {
+	kept := self.keptFiles[file]
+	if kept == nil {
+		kept = &memberHarnessConfigKept{}
+		self.keptFiles[file] = kept
+	}
+	return kept
 }
 
 // The file in the place's vault: the newest version a writer the store takes from wrote, each one above it passed over
@@ -529,6 +711,7 @@ func (self *MemberHarnessConfig) updateFileAt(ctx context.Context, place *member
 		if result != nil && 0 < len(result.PathVersions) {
 			written.Version, written.base = result.PathVersions[0], result.PathVersions[0]
 		}
+		self.keepWritten(memberHarnessConfigFile{memberId: place.memberId, vaultId: place.vaultId, path: path}, written)
 		return written, nil
 	}
 	return nil, fmt.Errorf("%w: %d tries", ErrHarnessConfigConflict, max(self.settings.ConfigWriteAttemptCount, 1))

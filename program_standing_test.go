@@ -196,7 +196,9 @@ type testStandingGate struct {
 	lose       bool
 	approvalId sidecar.Id
 	presented  [][]byte
-	effectKey  []byte
+	// the action each approval was given for, by its id
+	decided   map[sidecar.Id][]byte
+	effectKey []byte
 }
 
 // The gate's answer to one presentation of action, the person's own act, with no run or agent.
@@ -208,6 +210,10 @@ func (self *testStandingGate) authorize(ctx context.Context, action *sidecar.Sid
 	if !self.approved {
 		return &sidecar.ApprovalPendingError{ApprovalId: self.approvalId}
 	}
+	if self.decided == nil {
+		self.decided = map[sidecar.Id][]byte{}
+	}
+	self.decided[self.approvalId] = bytes.Clone(action.Canonical)
 	actionId := sidecar.ApprovalActionId(self.approvalId, action.Canonical)
 	effectKey := sidecar.ApprovalEffectKey(self.approvalId, actionId)
 	self.effectKey = effectKey[:]
@@ -462,6 +468,27 @@ func testStandingManifest(t *testing.T, program *sidecar.Program) sidecar.Progra
 		t.Fatal(err)
 	}
 	return sidecar.ProgramSha256(digest)
+}
+
+// The review names the fallback the person set on an agent, with the disclosure these runs acknowledge for it, and one
+// this device cannot label is no review.
+func TestStandingReviewNamesFallback(t *testing.T) {
+	world := newTestStandingWorld(t)
+	world.edit(func(program *sidecar.Program) { program.Agents[0].Spec.Fallback = "none-model" })
+	name := world.program.Agents[0].Spec.Name
+	for _, agent := range world.review(world.request()).Approval.Agents {
+		want := sidecar.ProgramStandingFallback{}
+		if agent.Name == name {
+			want = sidecar.ProgramStandingFallback{Model: "none-model", Label: "none", DisclosureId: "inference:example", DisclosureVersion: 3}
+		}
+		if agent.Fallback != want {
+			t.Fatalf("agent %s is reviewed with the fallback %+v", agent.Name, agent.Fallback)
+		}
+	}
+	world.edit(func(program *sidecar.Program) { program.Agents[0].Spec.Fallback = "unknown-model" })
+	if _, err := world.standing.Review(t.Context(), world.request()); !errors.Is(err, sidecar.ErrProgramStandingInvalid) {
+		t.Fatalf("a fallback with no label was reviewed: %v", err)
+	}
 }
 
 // Kind 29 holds its kind, its version and its device action alone (QD-1675), and the body holds the whole scope: the

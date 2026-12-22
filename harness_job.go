@@ -58,6 +58,8 @@ type harnessJob struct {
 	revision     uint64
 	lastStatus   string
 	consumed     bool
+	// the completion reached the agent's queue, or could not (harness_agent_rest.go)
+	told bool
 }
 
 // The model-visible output, without the tool's private event details.
@@ -403,6 +405,7 @@ func (self *harnessJob) finish(result *harnessCallResult) {
 
 // The tool and the response both permit the completion to reach the model.
 func (self *harnessJob) deliverCompletion() {
+	defer self.tell()
 	// A delivered completion is a message. A cut early job takes the
 	// other path and journals its own sibling before dropping its links.
 	self.result.files.discard()
@@ -452,7 +455,7 @@ func (self *harnessAgent) runJobCall(ctx context.Context, call *HarnessPiToolCal
 	// The inline result already has a persisted read on this exact job.
 	// A published view or independently constructed result has no witness.
 	if result.untrusted && result.taintJob != job {
-		if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+		if err := self.run.taintReading(ctx, result.text); err != nil {
 			return &harnessCallResult{toolCall: call, isError: true, keep: true, text: "The job's untrusted output could not be marked."}
 		}
 	}

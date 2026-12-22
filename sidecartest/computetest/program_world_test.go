@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -83,12 +84,18 @@ func TestReadPiSessionHoldsTheFormat(t *testing.T) {
 		session.Entries[0].Text != "Count the rows." || session.Entries[1].Role != "assistant" || session.Entries[1].Text != "Two rows." {
 		t.Fatalf("%+v, %v", session, err)
 	}
+	const custom = `{"type":"custom_message","id":"c","parentId":null,"timestamp":"2027-01-02T03:04:06.000Z","customType":"note","content":"Count them.","display":true}`
+	if session, err := ReadPiSession([]byte(header + "\n" + custom + "\n")); err != nil || len(session.Entries) != 1 ||
+		session.Entries[0].CustomType != "note" || session.Entries[0].Text != "Count them." || session.Entries[0].Role != "" {
+		t.Fatalf("a custom message: %+v, %v", session, err)
+	}
 	for name, text := range map[string]string{
 		"a missing parent": header + "\n" + second + "\n",
 		"a repeated id":    header + "\n" + first + "\n" + first + "\n",
 		"another version":  `{"type":"session","version":2,"id":"run","timestamp":"2027-01-02T03:04:05Z"}` + "\n" + first + "\n",
 		"a torn line":      header + "\n" + first[:40],
 		"no header":        first + "\n",
+		"no custom type":   header + "\n" + strings.Replace(custom, `"customType":"note",`, "", 1) + "\n",
 	} {
 		if _, err := ReadPiSession([]byte(text)); !errors.Is(err, ErrProgramWorld) {
 			t.Errorf("%s read as a session: %v", name, err)

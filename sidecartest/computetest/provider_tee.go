@@ -14,12 +14,19 @@
 //	POST <api>/e2e/invoke                              one sealed call (provider_tee_invoke.go)
 //	any  <plain>/...                                   the provider's route outside the TEE, which a TEE call must never
 //	                                                   reach: every request is recorded with its body (PlainRequests)
+//	GET  <gamma>/gamma/services.json                   of a provider on a subnet: the hotkey its subnet pays, and gamma
+//	                                                   under btauth/1 as a way to pay
+//	GET  <gamma>/gamma/balance                         the signing hotkey's balance, the provider's own
+//	                                                   (FakeInferenceProvider.SetBalance), in micro-USD
+//
+// A call signed by btauth/1 is paid from its hotkey's balance: 402 with ErrFakeTeeBalance once nothing is left, and each
+// call billed takes its charge. The provider cannot read a sealed call's size, so the last one may overdraw the balance.
 //
 // An instance is one host's machine: its id, its E2E key, its CPU's platform (two instances naming one platform are one
 // chip behind two hosts), its GPUs, its image, a claimed region, how many calls it takes at once and how long its first
 // token waits on the test's clock. SetFaults gives an instance any of FakeTeeEvidence's CPU and GPU faults and the
-// wrapper's (FakeInstanceFault), from the next evidence read until they are set again; FaultCount says how often each
-// was served, so a test knows its fault acted.
+// wrapper's (FakeInstanceFault), from the next evidence read until they are set again; FaultCount, and GpuFaultCount for
+// a GPU's, say how often an answer carried each, so a test knows its fault acted. A fault another one hides is not counted.
 //
 // Nonces expire on the clock (NonceLifetime) and each opens one call: a spent, late, foreign or unknown one is refused.
 //
@@ -68,6 +75,12 @@ var (
 	ErrFakeTeeEnvelope = errors.New("computetest: the sealed request does not open")
 	// A streamed call: no build seals one, so the fake has none to answer.
 	ErrFakeTeeStream = errors.New("computetest: the TEE provider answers buffered calls alone")
+	// A signed call whose hotkey has nothing left to pay with.
+	ErrFakeTeeBalance = errors.New("computetest: the hotkey's balance at the TEE provider has run out")
+	// A request signed by a hotkey the provider stopped (FakeInferenceProvider.StopHotkey).
+	ErrFakeTeeHotkeyStopped = errors.New("computetest: the TEE provider stopped this hotkey")
+	// The provider's gamma service failing (SetGammaFailing).
+	ErrFakeTeeGammaFailing = errors.New("computetest: the TEE provider's gamma service is failing")
 	// An instance at its capacity.
 	ErrFakeTeeCapacity = errors.New("computetest: the instance is at capacity")
 	// An evidence read past the provider's rate.
@@ -117,6 +130,15 @@ var FakeInstanceFaults = []FakeInstanceFault{
 	FakeInstanceFaultUnlisted,
 	FakeInstanceFaultGpuMissing,
 }
+
+// The faults that leave an instance's entry out of the answer, the first of them alone acting where several are given.
+var fakeInstanceFaultsAbsent = []FakeInstanceFault{FakeInstanceFaultUnlisted, FakeInstanceFaultFailed, FakeInstanceFaultExcluded}
+
+// The gamma routes of a provider on a subnet, as Chutes documents them.
+const (
+	fakeGammaServicesPath = "/gamma/services.json"
+	fakeGammaBalancePath  = "/gamma/balance"
+)
 
 // The faults of one instance's evidence.
 type FakeTeeInstanceFaults struct {
@@ -202,6 +224,9 @@ type FakeTeeServeArgs struct {
 	// The hosts; empty takes the provider's own host, and llm.<slug>.example.
 	ApiHost   string
 	PlainHost string
+	// Where its gamma service answers; empty takes the API host. The broker's adapter reads a host of its own there,
+	// whatever routes the policy pins.
+	GammaHost string
 	// The key the broker calls with; empty takes one from the seed.
 	ApiKey string
 	// The image its instances run unless they name one; empty takes "<slug> vm".
@@ -217,8 +242,10 @@ type FakeTeeServeArgs struct {
 type FakeTeeEvidenceRead struct {
 	ModelId string
 	Nonce   string
-	// The instances whose evidence it answered.
+	// The instances whose evidence it answered, and the SHA-256 of the body each signed, by which a device names the
+	// evidence it verified.
 	InstanceIds []string
+	BodySha256s map[string][sha256.Size]byte
 	Err         error
 }
 
@@ -227,6 +254,15 @@ type FakeTeeListRead struct {
 	ModelId     string
 	InstanceIds []string
 	Err         error
+}
+
+// One read of the gamma service.
+type FakeTeeGammaRead struct {
+	Path string
+	// The hotkey that signed, and the balance it was answered; both empty for the public document.
+	Hotkey          string
+	BalanceMicroUsd int64
+	Err             error
 }
 
 // One request on the route outside the TEE.
@@ -245,6 +281,7 @@ type FakeTeeService struct {
 	slug      string
 	apiHost   string
 	plainHost string
+	gammaHost string
 	apiKey    string
 	image     string
 	gpuModel  string
@@ -268,10 +305,15 @@ type FakeTeeService struct {
 	readTimes     []time.Time
 	lists         []*FakeTeeListRead
 	plain         []*FakeTeePlainRequest
-	faultCounts   map[string]int
-	listFailing   bool
-	lastFrame     []byte
-	records       *FakeUsageRecords
+	gammaReads    []*FakeTeeGammaRead
+	// closed and replaced at each gamma read
+	gammaRead      chan struct{}
+	faultCounts    map[string]int
+	gpuFaultCounts map[FakeGpuFault]int
+	listFailing    bool
+	gammaFailing   bool
+	lastFrame      []byte
+	records        *FakeUsageRecords
 }
 
 // A one-use nonce as given.
@@ -355,6 +397,7 @@ func (self *FakeInferenceProvider) ServeTee(args *FakeTeeServeArgs) (*FakeTeeSer
 		slug:        slug,
 		apiHost:     strings.ToLower(or(args.ApiHost, self.host)),
 		plainHost:   strings.ToLower(or(args.PlainHost, "llm."+slug+".example")),
+		gammaHost:   strings.ToLower(or(args.GammaHost, or(args.ApiHost, self.host))),
 		apiKey:      or(args.ApiKey, "test-key-"+hex.EncodeToString(fakeBytes(seed, "api key", 16))),
 		image:       or(args.Image, slug+" vm"),
 		gpuModel:    or(args.GpuModel, "b200"),
@@ -363,8 +406,11 @@ func (self *FakeInferenceProvider) ServeTee(args *FakeTeeServeArgs) (*FakeTeeSer
 		clock:       self.clock,
 		start:       self.clock.Now(),
 		nonces:      map[string]*fakeTeeNonce{},
+		gammaRead:   make(chan struct{}),
 		faultCounts: map[string]int{},
 		records:     NewFakeUsageRecords(),
+
+		gpuFaultCounts: map[FakeGpuFault]int{},
 	}
 	for _, root := range []struct {
 		target **fakeTeeKeyed
@@ -387,6 +433,9 @@ func (self *FakeInferenceProvider) ServeTee(args *FakeTeeServeArgs) (*FakeTeeSer
 	}
 	self.https.handle(service.apiHost, http.HandlerFunc(service.serveApi))
 	self.https.handle(service.plainHost, http.HandlerFunc(service.servePlain))
+	if service.gammaHost != service.apiHost {
+		self.https.handle(service.gammaHost, http.HandlerFunc(service.serveGamma))
+	}
 	return service, nil
 }
 
@@ -516,6 +565,11 @@ func (self *FakeTeeService) PlainHost() string {
 	return self.plainHost
 }
 
+// The host of its gamma service.
+func (self *FakeTeeService) GammaHost() string {
+	return self.gammaHost
+}
+
 // The key the broker calls with.
 func (self *FakeTeeService) ApiKey() string {
 	return self.apiKey
@@ -575,12 +629,26 @@ func (self *FakeTeeService) SetListFailing(failing bool) {
 	self.listFailing = failing
 }
 
-// How often an evidence answer carried fault (a FakeInstanceFault, FakeTeeFault or FakeGpuFault by its word), or an
-// answer was tampered with (a FakeTeeTamper).
+// Makes the gamma service's two reads answer 503, or answer again. A signed call is still paid from the balance.
+func (self *FakeTeeService) SetGammaFailing(failing bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.gammaFailing = failing
+}
+
+// How often an evidence answer carried fault (a FakeInstanceFault or FakeTeeFault by its word), or an answer was
+// tampered with (a FakeTeeTamper).
 func (self *FakeTeeService) FaultCount(fault string) int {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return self.faultCounts[fault]
+}
+
+// How often an evidence answer carried a GPU with fault, whose words a CPU's faults share.
+func (self *FakeTeeService) GpuFaultCount(fault FakeGpuFault) int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.gpuFaultCounts[fault]
 }
 
 // Every evidence read, instance list read and request outside the TEE, each oldest first.
@@ -594,6 +662,20 @@ func (self *FakeTeeService) ListReads() []*FakeTeeListRead {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.lists)
+}
+
+// Every read of the gamma service, oldest first, and a channel that closes at the next: a test subscribes, then reads
+// GammaReads, then waits on it.
+func (self *FakeTeeService) GammaReads() []*FakeTeeGammaRead {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.Clone(self.gammaReads)
+}
+
+func (self *FakeTeeService) GammaRead() <-chan struct{} {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.gammaRead
 }
 
 func (self *FakeTeeService) PlainRequests() []*FakeTeePlainRequest {
@@ -695,13 +777,21 @@ func (self *FakeTeeInstance) SetFaults(faults *FakeTeeInstanceFaults) error {
 		if !slices.Contains(FakeInstanceFaults, fault) {
 			return fmt.Errorf("%w: no instance fault %q", ErrFakeProviderInvalid, fault)
 		}
+		if fault == FakeInstanceFaultGpuMissing && len(self.gpus) == 0 {
+			return fmt.Errorf("%w: instance %s has no GPU to miss", ErrFakeProviderInvalid, self.id)
+		}
 	}
-	if err := fakeTeeCheckFaults(faults.Cpu, FakeTeeFaults...); err != nil {
+	if err := fakeTeeCheckFaults(faults.Cpu, FakeTeeFaultsOf(sidecar.ComputePolicyCpuTdx)...); err != nil {
 		return err
 	}
-	for name := range faults.Gpu {
+	for name, gpuFaults := range faults.Gpu {
 		if !slices.Contains(self.gpus, name) {
 			return fmt.Errorf("%w: instance %s has no GPU %q", ErrFakeProviderInvalid, self.id, name)
+		}
+		for _, fault := range gpuFaults {
+			if !slices.Contains(FakeGpuFaults, fault) {
+				return fmt.Errorf("%w: no GPU fault %q", ErrFakeProviderInvalid, fault)
+			}
 		}
 	}
 	self.service.stateLock.Lock()
@@ -800,8 +890,9 @@ type fakeTeeEntryArgs struct {
 	faults    *FakeTeeInstanceFaults
 }
 
-// The entry of args for nonceHex.
-func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fakeTeeEntryJson, error) {
+// The entry of args for nonceHex, and its signed body's SHA-256.
+func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fakeTeeEntryJson, [sha256.Size]byte, error) {
+	none := [sha256.Size]byte{}
 	instance := args.instance
 	has := func(fault FakeInstanceFault) bool { return slices.Contains(args.faults.Wrapper, fault) }
 	if has(FakeInstanceFaultReplay) {
@@ -811,7 +902,7 @@ func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fak
 	if has(FakeInstanceFaultKey) {
 		other, err := self.instanceKey(instance.id+" unbound", 0)
 		if err != nil {
-			return nil, err
+			return nil, none, err
 		}
 		publicKey = other.EncapsulationKey().Bytes()
 	}
@@ -828,14 +919,18 @@ func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fak
 	copy(reportData[:], gpuNonce)
 	copy(reportData[sha256.Size:], spki[:])
 	quoteArgs := &FakeTdxQuoteArgs{Platform: instance.platform, Measurements: self.tee.TdxImage(fakeTeeShape(args.image, len(instance.gpus))), ReportData: reportData}
-	quote, err := self.tee.TdxQuote(quoteArgs)
-	if err == nil && 0 < len(args.faults.Cpu) {
-		// after a true one, which a replayed quote needs
-		quoteArgs.Faults = args.faults.Cpu
-		quote, err = self.tee.TdxQuote(quoteArgs)
+	if slices.Contains(args.faults.Cpu, FakeTeeFaultReplayedNonce) {
+		// the quote the machine answers again, made for an earlier nonce
+		earlier := *quoteArgs
+		copy(earlier.ReportData[:], FakeChutesGpuNonce(hex.EncodeToString(fakeBytes(self.seed, "earlier than "+nonceHex, 32)), publicKey))
+		if _, err := self.tee.TdxQuote(&earlier); err != nil {
+			return nil, none, err
+		}
 	}
+	quoteArgs.Faults = args.faults.Cpu
+	quote, err := self.tee.TdxQuote(quoteArgs)
 	if err != nil {
-		return nil, err
+		return nil, none, err
 	}
 	body := &fakeTeeBodyJson{
 		Nonce:    nonceHex,
@@ -847,7 +942,7 @@ func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fak
 	if 0 < len(instance.gpus) && !has(FakeInstanceFaultGpuMissing) {
 		gpus, err := self.tee.GpuEvidence(&FakeGpuEvidenceArgs{Gpus: instance.gpus, Nonce: gpuNonce, Faults: args.faults.Gpu})
 		if err != nil {
-			return nil, err
+			return nil, none, err
 		}
 		for _, item := range gpus.Items {
 			body.Evidence.NvtrustEvidence = append(body.Evidence.NvtrustEvidence, &fakeTeeGpuEntry{Evidence: item.Evidence, Certificate: item.Certificate})
@@ -855,12 +950,12 @@ func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fak
 	}
 	encoded, err := json.Marshal(body)
 	if err != nil {
-		return nil, err
+		return nil, none, err
 	}
 	digest := sha256.Sum256(encoded)
 	signature, err := rsa.SignPKCS1v15(nil, instance.rsaKey, crypto.SHA256, digest[:])
 	if err != nil {
-		return nil, err
+		return nil, none, err
 	}
 	if has(FakeInstanceFaultSignature) {
 		signature[len(signature)-1] ^= 0x01
@@ -876,47 +971,53 @@ func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fak
 		Certificate:  string(fakeTeePem(certificate, root)),
 		Signature:    base64.StdEncoding.EncodeToString(signature),
 		AttestedBody: base64.StdEncoding.EncodeToString(encoded),
-	}, nil
+	}, digest, nil
 }
 
 // The evidence answer for the model of modelId over nonceHex, as the endpoint gives it, its faults counted.
 func (self *FakeTeeService) EvidenceDocument(modelId string, nonceHex string) ([]byte, error) {
-	document, _, err := self.evidence(modelId, nonceHex)
-	return document, err
+	return self.evidence(&FakeTeeEvidenceRead{ModelId: modelId, Nonce: nonceHex})
 }
 
-func (self *FakeTeeService) evidence(modelId string, nonceHex string) ([]byte, []string, error) {
+// The same for read, which it completes with what the answer carried.
+func (self *FakeTeeService) evidence(read *FakeTeeEvidenceRead) ([]byte, error) {
+	modelId, nonceHex := read.ModelId, read.Nonce
 	nonce, err := hex.DecodeString(nonceHex)
 	if err != nil || len(nonce) != 32 || nonceHex != strings.ToLower(nonceHex) {
-		return nil, nil, fmt.Errorf("%w: evidence answers a nonce of 32 bytes in lower-case hex", ErrFakeProviderInvalid)
+		return nil, fmt.Errorf("%w: evidence answers a nonce of 32 bytes in lower-case hex", ErrFakeProviderInvalid)
 	}
 	self.stateLock.Lock()
 	if self.modelWithLock(modelId) == nil {
 		self.stateLock.Unlock()
-		return nil, nil, fmt.Errorf("%w: model %q", ErrFakeTeeUnserved, modelId)
+		return nil, fmt.Errorf("%w: model %q", ErrFakeTeeUnserved, modelId)
 	}
 	entries := []*fakeTeeEntryArgs{}
 	failed, excluded, answered := []string{}, []string{}, []string{}
+	// what the answer carries, counted once it is made
+	carried, gpuCarried := []string{}, []FakeGpuFault{}
 	for _, instance := range self.servedWithLock(modelId) {
-		for _, fault := range instance.faults.Wrapper {
-			self.faultCounts[string(fault)] += 1
+		if index := slices.IndexFunc(fakeInstanceFaultsAbsent, func(fault FakeInstanceFault) bool {
+			return slices.Contains(instance.faults.Wrapper, fault)
+		}); 0 <= index {
+			fault := fakeInstanceFaultsAbsent[index]
+			carried = append(carried, string(fault))
+			switch fault {
+			case FakeInstanceFaultFailed:
+				failed = append(failed, instance.id)
+			case FakeInstanceFaultExcluded:
+				excluded = append(excluded, instance.id)
+			}
+			continue
 		}
-		switch {
-		case slices.Contains(instance.faults.Wrapper, FakeInstanceFaultUnlisted):
-			continue
-		case slices.Contains(instance.faults.Wrapper, FakeInstanceFaultFailed):
-			failed = append(failed, instance.id)
-			continue
-		case slices.Contains(instance.faults.Wrapper, FakeInstanceFaultExcluded):
-			excluded = append(excluded, instance.id)
-			continue
+		for _, fault := range instance.faults.Wrapper {
+			carried = append(carried, string(fault))
 		}
 		for _, fault := range instance.faults.Cpu {
-			self.faultCounts[string(fault)] += 1
+			carried = append(carried, string(fault))
 		}
-		for _, faults := range instance.faults.Gpu {
-			for _, fault := range faults {
-				self.faultCounts[string(fault)] += 1
+		if !slices.Contains(instance.faults.Wrapper, FakeInstanceFaultGpuMissing) {
+			for _, faults := range instance.faults.Gpu {
+				gpuCarried = append(gpuCarried, faults...)
 			}
 		}
 		entries = append(entries, &fakeTeeEntryArgs{
@@ -926,15 +1027,29 @@ func (self *FakeTeeService) evidence(modelId string, nonceHex string) ([]byte, [
 	}
 	self.stateLock.Unlock()
 	evidence := []*fakeTeeEntryJson{}
+	bodySha256s := map[string][sha256.Size]byte{}
 	for _, args := range entries {
-		entry, err := self.entry(args, nonceHex)
+		entry, bodySha256, err := self.entry(args, nonceHex)
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		evidence = append(evidence, entry)
+		bodySha256s[entry.InstanceId] = bodySha256
 	}
 	document, err := json.Marshal(map[string]any{"evidence": evidence, "failed_instance_ids": failed, "excluded_instance_ids": excluded})
-	return document, answered, err
+	if err != nil {
+		return nil, err
+	}
+	read.InstanceIds, read.BodySha256s = answered, bodySha256s
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, fault := range carried {
+		self.faultCounts[fault] += 1
+	}
+	for _, fault := range gpuCarried {
+		self.gpuFaultCounts[fault] += 1
+	}
+	return document, nil
 }
 
 // Records and answers a refusal.
@@ -947,16 +1062,30 @@ func (self *FakeTeeService) refuse(writer http.ResponseWriter, request *http.Req
 	fakeTeeWriteJson(writer, status, map[string]string{"error": err.Error()})
 }
 
-// Whether request may use a paid route: the API key, or btauth/1 of a sender the provider trusts.
-func (self *FakeTeeService) authorized(request *http.Request, body []byte) error {
+// The hotkey that signed request, by btauth/1 of a sender the provider trusts and has not stopped, or the refusal's
+// status and why.
+func (self *FakeTeeService) signer(request *http.Request, body []byte) (string, int, error) {
+	signer, _, err := self.provider.verifyBtauth(request, body)
+	if err != nil {
+		return "", http.StatusUnauthorized, err
+	}
+	self.provider.stateLock.Lock()
+	defer self.provider.stateLock.Unlock()
+	if self.provider.stopped[signer.Hotkey()] {
+		return "", http.StatusForbidden, ErrFakeTeeHotkeyStopped
+	}
+	return signer.Hotkey(), 0, nil
+}
+
+// Whether request may use a paid route: the API key, which names no hotkey, or a signature, whose hotkey it gives.
+func (self *FakeTeeService) authorized(request *http.Request, body []byte) (string, int, error) {
 	if request.Header.Get(fakeBtauthHeaderSignature) != "" {
-		_, _, err := self.provider.verifyBtauth(request, body)
-		return err
+		return self.signer(request, body)
 	}
 	if request.Header.Get("Authorization") != "Bearer "+self.apiKey {
-		return ErrFakeTeeUnauthorized
+		return "", http.StatusUnauthorized, ErrFakeTeeUnauthorized
 	}
-	return nil
+	return "", 0, nil
 }
 
 // The API host's routes.
@@ -969,6 +1098,8 @@ func (self *FakeTeeService) serveApi(writer http.ResponseWriter, request *http.R
 		self.serveInstances(writer, request, segments[2])
 	case request.Method == http.MethodPost && request.URL.Path == fakeTeeInvokePath:
 		self.serveInvoke(writer, request)
+	case strings.HasPrefix(request.URL.Path, "/gamma/") && self.gammaHost == self.apiHost:
+		self.serveGamma(writer, request)
 	default:
 		self.refuse(writer, request, http.StatusNotFound, fmt.Errorf("%w: %s %s", ErrFakeTeeUnserved, request.Method, request.URL.Path))
 	}
@@ -990,7 +1121,7 @@ func (self *FakeTeeService) serveEvidence(writer http.ResponseWriter, request *h
 		read.Err = ErrFakeTeeRate
 	} else {
 		status = http.StatusBadRequest
-		document, read.InstanceIds, read.Err = self.evidence(modelId, read.Nonce)
+		document, read.Err = self.evidence(read)
 		if errors.Is(read.Err, ErrFakeTeeUnserved) {
 			status = http.StatusNotFound
 		}
@@ -1006,6 +1137,42 @@ func (self *FakeTeeService) serveEvidence(writer http.ResponseWriter, request *h
 	writer.Write(document)
 }
 
+// The gamma service's two reads. A provider on no subnet has none.
+func (self *FakeTeeService) serveGamma(writer http.ResponseWriter, request *http.Request) {
+	read := &FakeTeeGammaRead{Path: request.URL.Path}
+	self.stateLock.Lock()
+	failing := self.gammaFailing
+	self.stateLock.Unlock()
+	status := http.StatusOK
+	var answer any
+	switch {
+	case self.provider.netuid == 0 || request.Method != http.MethodGet || read.Path != fakeGammaServicesPath && read.Path != fakeGammaBalancePath:
+		status, read.Err = http.StatusNotFound, fmt.Errorf("%w: %s %s", ErrFakeTeeUnserved, request.Method, read.Path)
+	case failing:
+		status, read.Err = http.StatusServiceUnavailable, ErrFakeTeeGammaFailing
+	case read.Path == fakeGammaServicesPath:
+		answer = map[string]any{
+			"publishers": []map[string]any{{"netuid": self.provider.netuid, "hotkey": self.provider.receiverHotkey}},
+			"payments":   []map[string]any{{"type": "gamma", "signature": fakeBtauthProtocol, "balance": "https://" + self.gammaHost + fakeGammaBalancePath}},
+		}
+	default:
+		if read.Hotkey, status, read.Err = self.signer(request, nil); read.Err == nil {
+			read.BalanceMicroUsd = self.provider.Balance(read.Hotkey)
+			status, answer = http.StatusOK, map[string]any{"hotkey": read.Hotkey, "balance_micro": read.BalanceMicroUsd}
+		}
+	}
+	self.stateLock.Lock()
+	self.gammaReads = append(self.gammaReads, read)
+	close(self.gammaRead)
+	self.gammaRead = make(chan struct{})
+	self.stateLock.Unlock()
+	if read.Err != nil {
+		self.refuse(writer, request, status, read.Err)
+		return
+	}
+	fakeTeeWriteJson(writer, status, answer)
+}
+
 func (self *FakeTeeService) serveInstances(writer http.ResponseWriter, request *http.Request, modelId string) {
 	read := &FakeTeeListRead{ModelId: modelId}
 	finish := func(status int, err error) {
@@ -1017,8 +1184,8 @@ func (self *FakeTeeService) serveInstances(writer http.ResponseWriter, request *
 			self.refuse(writer, request, status, err)
 		}
 	}
-	if err := self.authorized(request, nil); err != nil {
-		finish(http.StatusUnauthorized, err)
+	if _, status, err := self.authorized(request, nil); err != nil {
+		finish(status, err)
 		return
 	}
 	type instanceJson struct {

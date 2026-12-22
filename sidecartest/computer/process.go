@@ -106,6 +106,9 @@ func (self *Computer) Start(command *Command) (*Process, error) {
 				return nil, err
 			}
 			files = append(files, file)
+			if err := reserve(file, self.settings.OutputByteCount); err != nil {
+				return nil, fmt.Errorf("computer: this machine has no room for what %s says: %w", program, err)
+			}
 		}
 	}
 	started := make(chan error, 1)

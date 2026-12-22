@@ -168,6 +168,59 @@ func TestEnclaveDaemonAgentsRole(t *testing.T) {
 	}
 }
 
+// A guest that enrolls before a device has delivered its first wraps waits for them, at the settings and at the cards,
+// and ends with the missing key's own reason where none comes before the joining bound.
+func TestEnclaveDaemonWaitsForItsFirstWraps(t *testing.T) {
+	args := testEnclaveDaemonArgs(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	reads, takeovers := 0, 0
+	readSettings := args.Agents.ReadSettings
+	args.Agents.ReadSettings = func(ctx context.Context) (*EnclaveDaemonSponsorSettings, error) {
+		reads++
+		if reads < 3 {
+			return nil, fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
+		}
+		return readSettings(ctx)
+	}
+	args.Agents.TakeOverCards = func(context.Context) error {
+		takeovers++
+		if takeovers < 2 {
+			return fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
+		}
+		return nil
+	}
+	served := false
+	args.Support = testEnclaveDaemonSupport(func(code SupportLogCode, _ ...SupportLogField) {
+		if code == SupportLogCodeEnclaveDaemonServing {
+			served = true
+			cancel()
+		}
+	})
+	daemon, err := NewEnclaveDaemon(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(ctx); err != nil || !served || reads != 3 || takeovers != 2 {
+		t.Fatalf("a guest ahead of its wraps: served %t, %d settings reads, %d takeovers, %v", served, reads, takeovers, err)
+	}
+
+	late := testEnclaveDaemonArgs(t)
+	joining, end := context.WithCancel(t.Context())
+	defer end()
+	late.Agents.ReadSettings = func(context.Context) (*EnclaveDaemonSponsorSettings, error) {
+		end()
+		return nil, fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
+	}
+	late.Clock = testEnclaveDaemonClock{held: DefaultEnclaveDaemonSettings().ReadinessPollInterval}
+	if daemon, err = NewEnclaveDaemon(late); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(joining); !errors.Is(err, context.Canceled) || !errors.Is(err, ErrGkmUnavailable) {
+		t.Fatalf("a guest whose wraps never came: %v", err)
+	}
+}
+
 // TestEnclaveDaemonSelfRevokesOnStopping distinguishes a failed liveness read from an authenticated stop.
 func TestEnclaveDaemonSelfRevokesOnStopping(t *testing.T) {
 	testEnclaveDaemonStop(t, nil)

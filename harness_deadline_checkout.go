@@ -26,6 +26,10 @@ type harnessDeadlineCheckout struct {
 	directory string
 }
 
+// Marks the few git commands that save a state or remove its copy. The run's limit does not end them and they never queue
+// for the host, since the deadline is when the open item is put aside (§35.9). A command's own timeout bounds each.
+type harnessCheckoutSaveKey struct{}
+
 var harnessCheckoutTemporary = regexp.MustCompile(`^/tmp/ur-later-[0-9a-f]{32}$`)
 
 var errHarnessCheckout = errors.New("the enclave checkout could not be verified")
@@ -199,12 +203,7 @@ func (self *harnessAgent) enterFolder(folder string) {
 	if self.workspace == nil {
 		return
 	}
-	files, ok := self.workspace.container.(harnessFolderFiles)
-	if !ok {
-		return
-	}
-	files.follow(folder)
-	if err := self.workspace.rescanNames("."); err != nil {
+	if err := self.workspace.followFolder(folder); err != nil {
 		self.harness.log.Warningf("[harness]could not list the files of the agent's folder")
 	}
 }
@@ -222,7 +221,8 @@ func (self *harnessAgent) closeCheckout(ctx context.Context) {
 	}
 	self.enterFolder(harnessAttemptSource)
 	c.directory = ""
-	if _, err := self.checkoutCommand(context.WithoutCancel(ctx), "rm -rf -- "+dir); err != nil {
+	ctx = context.WithValue(context.WithoutCancel(ctx), harnessCheckoutSaveKey{}, true)
+	if _, err := self.checkoutCommand(ctx, "rm -rf -- "+dir); err != nil {
 		self.harness.log.Warningf("[harness]could not remove later checkout")
 	}
 }
@@ -274,6 +274,7 @@ func (self *harnessAgent) commitCheckout(ctx context.Context, branch string) (st
 	if !harnessCheckoutBranch.MatchString(branch) || c.parent == "" {
 		return "", errHarnessCheckout
 	}
+	ctx = context.WithValue(ctx, harnessCheckoutSaveKey{}, true)
 	tree := c.verified
 	if tree == "" {
 		if !strings.Contains(branch, "/tried/") {

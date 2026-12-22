@@ -40,7 +40,6 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -68,8 +67,6 @@ const (
 	inferOpenAiDone       = "[DONE]"
 	// the error word a provider answers a request past the model's window with
 	inferOpenAiContextLengthExceeded = "context_length_exceeded"
-	// the id a tool call takes where the provider names none: call_<its index>
-	inferOpenAiToolCallIdPrefix = "call_"
 )
 
 // tool_choice's words the API takes as they are; any other is a tool's name.
@@ -664,7 +661,7 @@ func (self *inferOpenAiStreamRead) toolCallDelta(delta *inferOpenAiToolCallDelta
 		}
 		call = &inferOpenAiStreamedCall{index: delta.Index, id: delta.Id}
 		if call.id == "" {
-			call.id = inferOpenAiToolCallIdPrefix + strconv.Itoa(delta.Index)
+			call.id = inferFreshToolCallId()
 		}
 		self.calls[delta.Index] = call
 		self.callOrder = append(self.callOrder, delta.Index)

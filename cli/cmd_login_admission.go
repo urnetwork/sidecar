@@ -1,5 +1,5 @@
 // What ur login says once its device is enrolled (DESIGN §5.6's genesis row; DESIGN-COMPUTE §38.12): the network it
-// signed in to, and, for a device that another of the member's devices or a Team's admin has yet to admit, that it
+// signed in to, by the label a person writes in `.ur`, and, for a device that another of the member's devices or a Team's admin has yet to admit, that it
 // waits, with the safety number its admitter compares (§2.8's EX5). A `ur login` device carries no invite's or auth
 // key's anchor, so the number both screens show is all that stands between it and a substituted key.
 //
@@ -26,17 +26,23 @@ type urLoginAdmissionSettings struct {
 	// How long a sign-in waits to learn whether its device is admitted: 20 s, a first read of the log by a device
 	// that was enrolled a moment ago, within the control call's own bound (urSettings.CallTimeout).
 	ReadTimeout time.Duration
-	// How often the follower is read again until then: 100 ms.
+	// How long the sign-in then waits for the network's label, which the daemon reads from api at
+	// its first generation: 3 s, one small read's time, the two within the control call's bound. A sign-in names its
+	// network by id after it.
+	NameTimeout time.Duration
+	// How often the follower, or the label, is read again until then: 100 ms.
 	ReadInterval time.Duration
 }
 
 func defaultUrLoginAdmissionSettings() *urLoginAdmissionSettings {
-	return &urLoginAdmissionSettings{ReadTimeout: 20 * time.Second, ReadInterval: 100 * time.Millisecond}
+	return &urLoginAdmissionSettings{ReadTimeout: 20 * time.Second, NameTimeout: 3 * time.Second, ReadInterval: 100 * time.Millisecond}
 }
 
 // Where the device of the daemon's newest enrollment stands.
 type urLoginAdmissionReply struct {
 	NetworkId sidecar.Id `json:"network_id"`
+	// The network's label, else its alias. Empty while the daemon read neither.
+	Name string `json:"name,omitempty"`
 	// The log is verified here and admits the device.
 	Admitted bool `json:"admitted,omitempty"`
 	// The log was read and does not admit the device: SafetyNumber is what its admitter compares, 60 digits.
@@ -47,6 +53,10 @@ type urLoginAdmissionReply struct {
 // What login.admission acts on: a daemon target that knows its newest enrollment.
 type urLoginAdmissionTarget interface {
 	newestEnrollment() (*sidecar.Sidecar, sidecar.Id, bool)
+	// The name a person knows a hosted network by, empty while its label table holds none.
+	networkName(networkId sidecar.Id) string
+	// Whether the daemon names networks at all.
+	namesNetworks() bool
 }
 
 func init() {
@@ -79,7 +89,12 @@ func urLoginAdmissionMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			if !ok {
 				return nil, errors.New("this daemon enrolled no device yet")
 			}
-			return awaitUrLoginAdmission(ctx, running, networkId, defaultUrLoginAdmissionSettings()), nil
+			settings := defaultUrLoginAdmissionSettings()
+			reply := awaitUrLoginAdmission(ctx, running, networkId, settings)
+			if enrolled.namesNetworks() {
+				reply.Name = awaitUrLoginNetworkName(ctx, func() string { return enrolled.networkName(networkId) }, settings)
+			}
+			return reply, nil
 		},
 	}}
 }
@@ -113,6 +128,22 @@ func awaitUrLoginAdmission(ctx context.Context, running *sidecar.Sidecar, networ
 	}
 }
 
+// Reads the network's name until it has one or the bound passes.
+func awaitUrLoginNetworkName(ctx context.Context, read func() string, settings *urLoginAdmissionSettings) string {
+	ctx, cancel := context.WithTimeout(ctx, settings.NameTimeout)
+	defer cancel()
+	for {
+		if name := read(); name != "" {
+			return name
+		}
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-time.After(settings.ReadInterval):
+		}
+	}
+}
+
 // Prints the network the login signed in to, and answers what is left to say at its end. A daemon that does not answer
 // says nothing: the enrollment itself stands.
 func printUrLoginNetwork(ctx context.Context, cli *urCli) *urLoginAdmissionReply {
@@ -120,7 +151,7 @@ func printUrLoginNetwork(ctx context.Context, cli *urCli) *urLoginAdmissionReply
 	if err := cli.callDaemon(ctx, urMethodLoginAdmission, nil, false, reply); err != nil {
 		return nil
 	}
-	cli.printf("Signed in to network %s\n", urSignedInName(cli, reply.NetworkId))
+	cli.printf("Signed in to network %s\n", urSignedInName(cli, reply.NetworkId, reply.Name))
 	return reply
 }
 
@@ -136,11 +167,15 @@ func printUrLoginWait(cli *urCli, reply *urLoginAdmissionReply) {
 	}
 }
 
-// A network and this computer, as ur login and ur setup name where a person is signed in.
-func urSignedInName(cli *urCli, networkId sidecar.Id) string {
+// A network, by its name where the daemon has one, and this computer, as ur login and ur setup name where a person is
+// signed in.
+func urSignedInName(cli *urCli, networkId sidecar.Id, name string) string {
 	host, err := os.Hostname()
 	if err != nil {
 		host = cli.instance
 	}
-	return networkId.String() + " on " + sidecar.HarnessSanitizeLine(host)
+	if name == "" {
+		name = networkId.String()
+	}
+	return sidecar.HarnessSanitizeLine(name) + " on " + sidecar.HarnessSanitizeLine(host)
 }

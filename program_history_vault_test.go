@@ -24,7 +24,7 @@ func TestProgramHistorySignedShare(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sheet, receipts := sidecar.ProgramHistoryShareForTest(t, world.store, world.shares, agent, run, nodeId, func(program *sidecar.Program) {
+	sheet, receipts := sidecar.ProgramHistoryShareForTest(t, world.store, world.shares, run, nodeId, func(program *sidecar.Program) {
 		if program.Id != id {
 			t.Fatal("unexpected fixture identity")
 		}

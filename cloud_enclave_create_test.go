@@ -367,6 +367,10 @@ func TestCloudEnclaveCreateRefusedEvidenceDeletesTheVmAlone(t *testing.T) {
 	if rpcErr == nil || !strings.Contains(rpcErr.Message, CloudCodeEvidence) {
 		t.Fatalf("evidence for another nonce: %+v", rpcErr)
 	}
+	// the person reads which check refused it
+	if want := "refused by the check " + AttestTeeCheckBinding + ":"; !strings.Contains(rpcErr.Message, want) {
+		t.Fatalf("the refusal %q does not name its check, %q", rpcErr.Message, want)
+	}
 	if world.adapter.count("delete_vm") != 1 || world.adapter.count("delete") != 0 || len(world.adapter.stacks) != 1 {
 		t.Fatalf("the refusal deleted %d VMs and %d stacks", world.adapter.count("delete_vm"), world.adapter.count("delete"))
 	}

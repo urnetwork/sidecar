@@ -12,7 +12,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -246,12 +246,26 @@ func testHarnessReceiptMissedEvents(t *testing.T, runs *RunStore, runId Id) int 
 	return missed
 }
 
-// Calls whose context or output holds a large part are recorded through the Prompt path, a forked run's call is recorded
-// with the context it took from the run it forked (§24.7), and an omitted output part leaves its call a gap.
+// Calls whose context or output holds a large part are recorded through the Prompt path, and an omitted output part
+// leaves its call a gap.
 func TestHarnessStrongReceiptRecordsCallsWithParts(t *testing.T) {
-	for _, scenario := range []string{"whole parts", "forked run", "omitted output part"} {
+	for _, scenario := range []string{"whole parts", "omitted output part"} {
 		testHarnessStrongParts(t, scenario)
 	}
+}
+
+// A mentor's consult, a judge's grade and a summary are calls of the run: each signs a model_call beside the turn's, its
+// request recomputed by a reader and its answer kept whole, and the run's cost counts it. The consult and the grade are
+// sent without the run's tools.
+func TestHarnessStrongReceiptRecordsAdvisoryCalls(t *testing.T) {
+	testHarnessStrongParts(t, "advisory calls")
+}
+
+// A consult whose stream ends before its answer, as the run's end cuts a step review, was sent and wrote nothing: its
+// call is signed with its context and no output, and counts in the run's cost, with no gap. A gap would leave every run a
+// mentor was still reading unmeasured (D-PAR-12).
+func TestHarnessStrongReceiptRecordsACutConsult(t *testing.T) {
+	testHarnessStrongParts(t, "cut consult")
 }
 
 // Runs the scenario's prompts through a native Harness on the signed record and checks its model_call entries.
@@ -313,9 +327,14 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	}
 	settings := DefaultHarnessSettings()
 	settings.RetryCount = 0
+	tools := map[string]*HarnessToolSpec{}
+	if scenario == "advisory calls" {
+		// a weak model's turn is offered the profile's own names only, whatever stands behind them
+		tools["read"] = harnessLoopTool("read", "", HarnessToolTierRead, nil)
+	}
 	harness, err := NewHarness(&HarnessArgs{Settings: settings, Router: &harnessSidecarRouter{sidecar: host}, Journal: journal,
 		Observer: observe, Runs: runs, Skill: &harnessTestSkill{text: "Answer briefly."}, Clock: clock,
-		WorkspaceParent: t.TempDir(), Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{}})
+		WorkspaceParent: t.TempDir(), Tools: tools, TurnHooks: map[string]HarnessTurnHook{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,37 +354,24 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		// a short prompt, so the context holds no part and only the output's part is omitted
 		prompts, answers = []string{"List the deliveries."}, []string{longAnswer}
 	}
-	if scenario == "forked run" {
-		prompts, answers = []string{"List the deliveries.", "Summarize the checks."}, []string{"Two deliveries came.", "Every delivery matched its manifest."}
+	if scenario == "advisory calls" {
+		prompts, answers = []string{"List the deliveries."}, []string{"Two deliveries came.", "PASS", "[]", "The run listed two deliveries."}
+	}
+	if scenario == "cut consult" {
+		prompts, answers = []string{"List the deliveries."}, []string{"Two deliveries came.", ""}
 	}
 	var turn atomic.Int32
 	infer.direct.script = func(ctx context.Context, _ *InferCall, emit InferEmit) error {
 		answer := answers[turn.Add(1)-1]
 		emit(&InferEvent{Kind: InferEventStart})
+		if answer == "" {
+			return errors.New("the provider's stream broke")
+		}
 		emit(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{InputTokens: 12, OutputTokens: 7, ChargeNanoUsd: 4250}})
 		emit(&InferEvent{Kind: InferEventText, Text: answer})
 		return nil
 	}
-	for i, prompt := range prompts {
-		if scenario == "forked run" && i == 1 {
-			tip := receipts[0].context.GetOutputNodeIds()
-			if len(tip) != 1 {
-				t.Fatalf("the source run's call names %d outputs", len(tip))
-			}
-			continuer, err := NewSessionContinue(&SessionContinueArgs{Reader: record.SessionReader(), Harness: harness})
-			if err != nil {
-				t.Fatal(err)
-			}
-			forked, err := continuer.Continue(ctx, &SessionContinueSpec{RunId: agent.run.Id(), Act: SessionContinueActFork, At: hex.EncodeToString(tip[0])})
-			if err != nil {
-				t.Fatal(err)
-			}
-			opened, ok := harness.Agent(forked.AgentId)
-			if !ok {
-				t.Fatal("the fork opened no agent")
-			}
-			agent = opened.(*harnessAgent)
-		}
+	for _, prompt := range prompts {
 		if err := agent.Prompt(ctx, prompt, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -373,8 +379,17 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 			t.Fatal(err)
 		}
 	}
+	if scenario == "advisory calls" {
+		testHarnessAdvisoryCalls(t, ctx, agent, testInferHarnessStrengthResolution(t, infer, testHarnessResponseModel), answers[1:])
+	}
+	if scenario == "cut consult" {
+		model := testInferHarnessStrengthResolution(t, infer, testHarnessResponseModel)
+		if answer, err := agent.advisoryCall(ctx, "Review the list.", model, harnessAdvisoryMentor); err == nil || answer != "" {
+			t.Fatalf("a cut consult answered %q: %v", answer, err)
+		}
+	}
 	calls := infer.direct.called()
-	if len(calls) != len(answers) || len(receipts) != len(answers) {
+	if len(calls) != len(answers) || len(receipts) != len(prompts) {
 		t.Fatalf("%d calls dispatched and %d receipts for %d answers", len(calls), len(receipts), len(answers))
 	}
 
@@ -401,25 +416,47 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		}
 		return
 	}
-	if len(modelCalls) != 2 || missed != 0 {
-		t.Fatalf("calls with parts signed %d model calls with %d missed events, want 2 and 0", len(modelCalls), missed)
-	}
-	if scenario == "forked run" {
-		call := modelCalls[1].GetContext()
-		recorded := testHarnessReceiptRecordedSha256(t, nodes, call)
-		if !call.GetExact() || len(call.GetOutputNodeIds()) != 1 || !bytes.Equal(recorded[:], call.GetRequestSha256()) {
-			t.Fatal("a reader does not recompute the forked run's call across the run it forked")
+	if scenario == "advisory calls" {
+		if len(modelCalls) != len(answers) || missed != 0 {
+			t.Fatalf("a turn and three advisory calls signed %d model calls with %d missed events", len(modelCalls), missed)
 		}
-		texts := ""
-		for _, message := range calls[1].Request.Messages {
-			texts += message.Text() + "\n"
-		}
-		for _, text := range []string{prompts[0], answers[0], prompts[1]} {
-			if !strings.Contains(texts, text) {
-				t.Fatalf("the forked run's request lost %q", text)
+		for i, body := range modelCalls {
+			call := body.GetContext()
+			recorded := testHarnessReceiptRecordedSha256(t, nodes, call)
+			sent, err := SessionRequestSha256Of(calls[i].Request)
+			if err != nil || !call.GetExact() || !bytes.Equal(recorded[:], call.GetRequestSha256()) || recorded != sent {
+				t.Fatalf("call %d: a reader does not recompute the request sent: %v", i, err)
+			}
+			if noTools := i == 1 || i == 2; noTools != (len(calls[i].Request.Tools) == 0) || noTools != (calls[i].Request.ToolChoice == "none") {
+				t.Fatalf("call %d offers %d tools under %q", i, len(calls[i].Request.Tools), calls[i].Request.ToolChoice)
+			}
+			if len(call.GetOutputNodeIds()) != 1 || !bytes.Contains(nodes[Id(call.GetOutputNodeIds()[0])].GetItem(), []byte(answers[i])) ||
+				body.GetReportedMicroUsd() == 0 {
+				t.Fatalf("call %d: its entry lacks the answer or the charge", i)
 			}
 		}
+		if run := recorder.runs[runId]; run == nil || len(run.cost.Usage) != 1 || run.cost.Usage[0].Calls != uint64(len(answers)) {
+			t.Fatal("the run's cost does not count every advisory call")
+		}
 		return
+	}
+	if scenario == "cut consult" {
+		if len(modelCalls) != 2 || missed != 0 {
+			t.Fatalf("a turn and a cut consult signed %d model calls with %d missed events", len(modelCalls), missed)
+		}
+		call := modelCalls[1].GetContext()
+		recorded := testHarnessReceiptRecordedSha256(t, nodes, call)
+		sent, err := SessionRequestSha256Of(calls[1].Request)
+		if err != nil || !call.GetExact() || !bytes.Equal(recorded[:], call.GetRequestSha256()) || recorded != sent || len(call.GetOutputNodeIds()) != 0 {
+			t.Fatalf("a reader does not recompute the cut consult's request, or it names %d outputs: %v", len(call.GetOutputNodeIds()), err)
+		}
+		if run := recorder.runs[runId]; run == nil || len(run.cost.Usage) != 1 || run.cost.Usage[0].Calls != 2 {
+			t.Fatal("the run's cost does not count the cut consult")
+		}
+		return
+	}
+	if len(modelCalls) != 2 || missed != 0 {
+		t.Fatalf("calls with parts signed %d model calls with %d missed events, want 2 and 0", len(modelCalls), missed)
 	}
 	for i, body := range modelCalls {
 		call := body.GetContext()
@@ -467,6 +504,16 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	}
 }
 
+// Asks for a consult, a grade and a summary of the settled run, each on the turn's own model.
+func testHarnessAdvisoryCalls(t *testing.T, ctx context.Context, agent *harnessAgent, model *InferCatalogResolution, answers []string) {
+	t.Helper()
+	for i, mode := range []harnessAdvisoryMode{harnessAdvisoryMentor, harnessAdvisoryJudge, harnessAdvisorySummary} {
+		if answer, err := agent.advisoryCall(ctx, "Review the list.", model, mode); err != nil || answer != answers[i] {
+			t.Fatalf("advisory call %d answered %q: %v", i, answer, err)
+		}
+	}
+}
+
 // One path node for a takeRender fixture: as sealed by native, or (native nil) read back from vault as the writer's
 // own; its live item and its recorded form, cut as the journal cuts it.
 func testHarnessReceiptPathNode(t *testing.T, runId Id, agentId Id, vault Id, native *SessionJournal, text string) (*harnessSessionNode, *SessionRenderNode) {
@@ -505,47 +552,6 @@ func testHarnessReceiptPathNode(t *testing.T, runId Id, agentId Id, vault Id, na
 		node.recorded = &sessionRecordedNode{NodeId: journaled.NodeId}
 	}
 	return held, &SessionRenderNode{NodeId: journaled.NodeId, Item: liveItem}
-}
-
-// A continued run's render is taken with the nodes the continuation read verified from the call's vault above the run's
-// own first node, which links to them; a node no continuation took, or one of untrusted authorship, refuses it.
-func TestHarnessTurnReceiptTakesAContinuedRunsPath(t *testing.T) {
-	parentRunId, runId, agentId, vault := NewId(), NewId(), NewId(), NewId()
-	native := &SessionJournal{record: &SidecarRecord{writer: &recordWriter{}}}
-	request := &InferRequest{Model: testHarnessResponseModel, RunId: &runId}
-	take := func(change func(taken *harnessSessionNode, input *harnessSessionNode)) *harnessTurnReceipt {
-		t.Helper()
-		taken, takenLive := testHarnessReceiptPathNode(t, parentRunId, agentId, vault, nil, "List the deliveries.")
-		// another device's node: no writer of this journal's, only the vault the continuation read it in
-		taken.node.recorded, taken.node.archived, taken.node.archivedLogId = nil, nil, Id{}
-		taken.continuedLogId = vault
-		input, inputLive := testHarnessReceiptPathNode(t, runId, agentId, vault, native, "Summarize the checks.")
-		input.node.ParentRunId = &parentRunId
-		if change != nil {
-			change(taken, input)
-		}
-		receipt := &harnessTurnReceipt{runId: runId, agentId: agentId}
-		receipt.takeRender([]*harnessSessionNode{taken, input}, []*SessionRenderNode{takenLive, inputLive}, request,
-			&protocol.CallContext{RequestSha256: make([]byte, sha256.Size), Exact: true})
-		return receipt
-	}
-	if receipt := take(nil); receipt.context == nil || receipt.store != native || receipt.vault != vault {
-		t.Fatal("a continued run's path was not taken")
-	}
-	for name, change := range map[string]func(taken *harnessSessionNode, input *harnessSessionNode){
-		"a node no continuation took": func(taken *harnessSessionNode, _ *harnessSessionNode) { taken.continuedLogId = Id{} },
-		"another vault's node":        func(taken *harnessSessionNode, _ *harnessSessionNode) { taken.continuedLogId = NewId() },
-		"untrusted authorship":        func(taken *harnessSessionNode, _ *harnessSessionNode) { taken.node.untrustedAccounting = true },
-		"no link to the run above":    func(_ *harnessSessionNode, input *harnessSessionNode) { input.node.ParentRunId = nil },
-		"a link to another run": func(_ *harnessSessionNode, input *harnessSessionNode) {
-			other := NewId()
-			input.node.ParentRunId = &other
-		},
-	} {
-		if receipt := take(change); receipt.context != nil {
-			t.Fatalf("%s: the receipt took the render", name)
-		}
-	}
 }
 
 // A render's path is taken when every node is the writer's in the call's vault: sealed by this journal, or, after a

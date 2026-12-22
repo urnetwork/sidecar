@@ -272,7 +272,14 @@ func TestFakeStripePaygoFailsRetriesAndGivesUp(t *testing.T) {
 		if _, err := account.Retry(invoice.Id); !errors.Is(err, ErrFakeStoreState) {
 			t.Fatalf("a closed invoice retried: %v", err)
 		}
+		if err := account.Uncollectible(invoice.Id); !errors.Is(err, ErrFakeStoreState) {
+			t.Fatalf("a closed invoice given up: %v", err)
+		}
+		if err := account.Void(invoice.Id); !errors.Is(err, ErrFakeStoreState) {
+			t.Fatalf("a closed invoice voided: %v", err)
+		}
 	}
+	connect.AssertEqual(t, []string{account.Invoices()[0].Status, account.Invoices()[1].Status, account.Invoices()[2].Status}, []string{"paid", "uncollectible", "void"})
 	if _, err := account.Retry("in_unknown"); !errors.Is(err, ErrFakeStoreUnknown) {
 		t.Fatalf("an unknown invoice: %v", err)
 	}

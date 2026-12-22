@@ -461,7 +461,7 @@ func (self *SidecarEgress) openWindow(ctx context.Context, openLink func(windowC
 		cancel()
 		return nil, sidecarEgressRefusal(SidecarEgressCodeUnavailable, err, "the window's stack did not start")
 	}
-	held := connect.NewIpMux(windowCtx, tun, link.Source(), link.ProvideMode(), self.settings.EgressSendTimeout, nil, nil, nil, connectLogger(self.log))
+	held := connect.NewIpMux(windowCtx, tun, link.Source(), link.ProvideMode(), self.settings.EgressSendTimeout, nil, nil, nil, sidecarEgressWindowLog(self.log))
 	held.SetUpstream(link.SendPacket)
 	mux.Store(held)
 	window := &sidecarEgressWindow{ctx: windowCtx, cancel: cancel, link: link, tun: tun, mux: held}
@@ -527,6 +527,21 @@ func (self *SidecarEgress) waitExit(ctx context.Context, window *sidecarEgressWi
 	}
 }
 
+// The log of an egress whose windows' connect parts write to it. Their verbose lines name each host looked up and each
+// address dialed, and a device's log names neither at any level (the file header), so those levels stay off.
+type sidecarEgressWindowLogger struct {
+	Logger
+}
+
+func (self sidecarEgressWindowLogger) V(level int32) Verbose {
+	return NewNoopLogger().V(level)
+}
+
+// What a window's stack, mux and link log to.
+func sidecarEgressWindowLog(log Logger) connect.Logger {
+	return connectLogger(sidecarEgressWindowLogger{Logger: loggerOrDefault(log)})
+}
+
 // A window's stack settings: the caller's or connect's, with the resolver's local paths, bootstrap names and regional
 // servers off, so its DoH asks only the remote servers, through the window.
 func (self *SidecarEgress) windowTunSettings() *connect.TunSettings {
@@ -548,7 +563,7 @@ func (self *SidecarEgress) windowTunSettings() *connect.TunSettings {
 	dohSettings.DohResultCallback = nil
 	dohSettings.DnsResolverSettings = self.windowResolverSettings()
 	settings.DohSettings = dohSettings
-	settings.Log = connectLogger(self.log)
+	settings.Log = sidecarEgressWindowLog(self.log)
 	return &settings
 }
 

@@ -63,6 +63,8 @@ var (
 	// A raise the client cannot file: no subject, both an agent and a grant, an unknown period, or an amount not
 	// above the current one.
 	ErrComputeBudgetRaiseInvalid = errors.New("budget raise refused")
+	// An approved raise the broker refused, or whose answer never came: the budget is as it was as far as is known.
+	ErrComputeBudgetRaiseNotDone = errors.New("the approved budget raise did not complete")
 	// The running identity or bearer of an app spend read is no longer current.
 	errComputeSpendScope = errors.New("compute spend scope changed")
 	// A personal balance and its open reserves must belong to one enrollment.
@@ -86,6 +88,21 @@ type computeClientHost interface {
 	Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error
 	// Seals a version-5 action's detail (approval_compute_detail.go).
 	SealActionDetail5(ctx context.Context, clear *protocol.CanonicalAction, detail *protocol.CanonicalActionDetail5) (*StoredCanonicalAction, error)
+}
+
+// A host whose approval gate says which raises it filed.
+type computeBudgetRaiseFiler interface {
+	// The budget raises this run and agent filed for approval, newest first.
+	filedBudgetRaises(runId *Id, agentId *Id) []*StoredCanonicalAction
+}
+
+// See computeBudgetRaiseFiler: none with no approval gate installed.
+func (self *Sidecar) filedBudgetRaises(runId *Id, agentId *Id) []*StoredCanonicalAction {
+	gate, err := self.ApprovalGate()
+	if err != nil {
+		return nil
+	}
+	return gate.Inbox().filedActions(SidecarActionComputeBudgetRaise, runId, agentId)
 }
 
 // The Sidecar's api client.
@@ -904,11 +921,16 @@ func registerComputeBudgetRaiseEffect(effect func(client *ComputeClient, action 
 // Files kind 21 (§16.3) for args through §5.4's gate: a version-5 compute_budget_raise action, its BudgetFields in
 // field 43 and its sealed detail naming a gateway grant where args does, which a person approves on an
 // approval-capable device, never an agent's own (§27.4: the classifier never decides kind 21). Answers
-// approval_pending with the approval's id while the person decides, and done once the approved raise reached the
-// broker; a retry after the decision spends it. Refused before anything is filed while BAL-M12-16's effect is not in
-// this build (ErrComputeBudgetRaiseUnavailable).
+// approval_pending with the approval's id while the person decides, and done once the broker stored the approved
+// raise; a retry after the decision spends it. An approved raise the broker refused or never answered is
+// ErrComputeBudgetRaiseNotDone. Refused before anything is filed while BAL-M12-16's effect is not in this build
+// (ErrComputeBudgetRaiseUnavailable).
 func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetRaiseArgs) (*ComputeBudgetRaiseResult, error) {
-	stored, effect, err := self.BudgetRaiseAction(ctx, args)
+	filed := []*StoredCanonicalAction{}
+	if filer, ok := self.host.(computeBudgetRaiseFiler); ok && args != nil {
+		filed = filer.filedBudgetRaises(args.RunId, args.RunAgentId)
+	}
+	stored, effect, err := self.budgetRaiseActionAgain(ctx, args, filed...)
 	if err != nil {
 		return nil, err
 	}
@@ -926,6 +948,13 @@ func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetR
 	}
 	if err != nil {
 		return nil, err
+	}
+	// the gate's nil says the approval was spent; what the raise came to is its outcome
+	if outcome := action.Outcome; outcome != nil && outcome.State != ApprovalOutcomeDone {
+		if outcome.Err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrComputeBudgetRaiseNotDone, outcome.Err)
+		}
+		return nil, fmt.Errorf("%w: its use is %s", ErrComputeBudgetRaiseNotDone, outcome.State)
 	}
 	return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseDone}, nil
 }
@@ -981,37 +1010,45 @@ func (self *ComputeClient) BudgetRaiseAction(ctx context.Context, args *ComputeB
 	return stored, effect, nil
 }
 
-// BudgetRaiseAction for a raise made again after kept, the action its approval was asked for, nil for none. A raise
-// that asks for the same answers kept itself: the new one's detail is sealed under another nonce, so the decision on
-// kept would not count for it, and the person would be asked again each time. A host that cannot open kept's detail
-// answers the new one.
-func (self *ComputeClient) budgetRaiseActionAgain(ctx context.Context, args *ComputeBudgetRaiseArgs, kept *StoredCanonicalAction) (*StoredCanonicalAction, SidecarEffect, error) {
+// BudgetRaiseAction for a raise that may be made again after one of kept, the actions approvals were asked for, nil
+// ones passed over. A raise that asks for the same answers the first such one itself: the new one's detail is sealed
+// under another nonce, so the decision on the kept one would not count for it, and the person would be asked again each
+// time. A host that cannot open a kept one's detail answers the new one.
+func (self *ComputeClient) budgetRaiseActionAgain(ctx context.Context, args *ComputeBudgetRaiseArgs, kept ...*StoredCanonicalAction) (*StoredCanonicalAction, SidecarEffect, error) {
 	stored, effect, err := self.BudgetRaiseAction(ctx, args)
-	if err != nil || kept == nil {
-		return stored, effect, err
+	if err != nil {
+		return nil, nil, err
 	}
 	opener, ok := self.host.(CanonicalActionDetail5Opener)
 	if !ok {
 		return stored, effect, nil
 	}
-	same := proto.Clone(stored.Action).(*protocol.CanonicalAction)
-	same.SealedDetail = kept.Action.GetSealedDetail()
-	if !proto.Equal(kept.Action, same) {
+	index := slices.IndexFunc(kept, func(kept *StoredCanonicalAction) bool {
+		return kept != nil && computeSameBudgetRaise(opener, stored, kept)
+	})
+	if index < 0 {
 		return stored, effect, nil
 	}
-	keptDetail, err := opener.OpenActionDetail5(kept)
-	if err != nil {
-		return stored, effect, nil
-	}
-	detail, err := opener.OpenActionDetail5(stored)
-	if err != nil || !proto.Equal(keptDetail, detail) {
-		return stored, effect, nil
-	}
-	keptEffect := computeBudgetRaiseEffectSource(self, kept)
+	keptEffect := computeBudgetRaiseEffectSource(self, kept[index])
 	if keptEffect == nil {
 		return nil, nil, ErrComputeBudgetRaiseUnavailable
 	}
-	return kept, keptEffect, nil
+	return kept[index], keptEffect, nil
+}
+
+// Whether two raises ask for the same, their details as opener opens them.
+func computeSameBudgetRaise(opener CanonicalActionDetail5Opener, one, other *StoredCanonicalAction) bool {
+	same := proto.Clone(one.Action).(*protocol.CanonicalAction)
+	same.SealedDetail = other.Action.GetSealedDetail()
+	if !proto.Equal(other.Action, same) {
+		return false
+	}
+	oneDetail, err := opener.OpenActionDetail5(one)
+	if err != nil {
+		return false
+	}
+	otherDetail, err := opener.OpenActionDetail5(other)
+	return err == nil && proto.Equal(oneDetail, otherDetail)
 }
 
 // A hold the broker refused for the balance (insufficient_quota's balance, 402 COMPUTE_BALANCE): asks a read of the

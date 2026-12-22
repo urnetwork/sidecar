@@ -995,6 +995,10 @@ func (self *FakeCalendarServer) front(protocol FakeCalendarProtocol, serve func(
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			request.Status = status
+			if exchange.stopWrite != nil {
+				// what the stop let through, or 0 for an answer it dropped
+				exchange.stopWrite.Status = status
+			}
 		}()
 		if r.ContentLength > self.settings.RequestBodyMaxByteCount {
 			http.Error(writer, "computetest: a body past the fake's cap", http.StatusRequestEntityTooLarge)

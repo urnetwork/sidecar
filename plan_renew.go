@@ -67,6 +67,9 @@ const (
 	PlanCodeUnreachable PlanRefusalCode = "plan_unreachable"
 )
 
+// The expiry that marks an access token its company refused, long past.
+const planAccessStaleMs = 1
+
 // Wrapped by every PlanRefusal.
 var ErrPlanRefused = errors.New("plan refused")
 
@@ -643,9 +646,13 @@ func (self *PlanRenewer) PlanUnauthorized(ctx context.Context, access *PlanAcces
 			}
 			connection.State, connection.Reason = ConnectionStateRejected, ConnectionReasonUnauthorized
 			connection.Plan.LimitedUntilMs = 0
+		} else if connection.Plan.AccessExpiresMs == planAccessStaleMs {
+			// another device refused at the same time said so already: each write of it again would only take a write from
+			// the renewal and from the devices waiting for it
+			return nil, nil
 		} else {
 			// stale for every device: the next call renews once
-			connection.Plan.AccessExpiresMs = 1
+			connection.Plan.AccessExpiresMs = planAccessStaleMs
 		}
 		written = true
 		return connection, nil

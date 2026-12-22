@@ -112,25 +112,29 @@ func sshDeviceKeyMatches(state *ConfigState, key ssh.PublicKey, expected Id, at 
 func (self *sshDeviceGrant) verify() error {
 	if self == nil || self.local == nil || !self.local.active() || self.source.Kind != AclSubjectSidecar ||
 		(self.source.Id != self.local.device && self.target != self.local.device) {
-		return ErrSshDeviceKeyRefused
+		return fmt.Errorf("%w: this device's own enrollment", ErrSshDeviceKeyRefused)
 	}
 	registry := self.local.registry
 	state, at := registry.current()
-	if state == nil || state.NetworkId() != self.local.network ||
-		!sshDeviceKeyMatches(state, self.sourceKey, self.source.Id, at) ||
-		!sshDeviceKeyMatches(state, self.targetKey, self.target, at) {
-		return ErrSshDeviceKeyRefused
+	if state == nil || state.NetworkId() != self.local.network {
+		return fmt.Errorf("%w: no newest configuration to check it under", ErrSshDeviceKeyRefused)
+	}
+	if !sshDeviceKeyMatches(state, self.sourceKey, self.source.Id, at) || !sshDeviceKeyMatches(state, self.targetKey, self.target, at) {
+		return fmt.Errorf("%w: a device's key is not registered at %d", ErrSshDeviceKeyRefused, state.Pin().GetVersion())
 	}
 	acl, err := state.Acl()
 	if err != nil {
-		return ErrHarnessRpcRefused
+		return fmt.Errorf("%w: %w", ErrHarnessRpcRefused, err)
 	}
 	if !self.authorized(acl, time.UnixMilli(at)) {
-		return ErrHarnessRpcRefused
+		return fmt.Errorf("%w: no rule allows it at %d", ErrHarnessRpcRefused, state.Pin().GetVersion())
 	}
 	key := state.IdentityKey(self.source.Id)
-	if len(key) == 0 || self.identity != nil && !bytes.Equal(key, self.identity) || sshKeyConfigState(registry.client) != state {
-		return ErrSshDeviceKeyRefused
+	if len(key) == 0 || self.identity != nil && !bytes.Equal(key, self.identity) {
+		return fmt.Errorf("%w: the caller's identity changed at %d", ErrSshDeviceKeyRefused, state.Pin().GetVersion())
+	}
+	if sshKeyConfigState(registry.client) != state {
+		return fmt.Errorf("%w: the configuration moved past %d", ErrSshDeviceKeyRefused, state.Pin().GetVersion())
 	}
 	if self.identity == nil {
 		self.identity = bytes.Clone(key)
@@ -154,8 +158,9 @@ func (self *sshDeviceGrant) verifyFollowed(ctx context.Context) error {
 		if err == nil || ctx.Err() != nil {
 			return err
 		}
-		after := sshKeyConfigState(client)
-		if after != nil && after == before || after == nil && !sshFollowConfig(ctx, client, self.local.settings) {
+		// A change that arrived since the check is as good as one waited for.
+		followed := sshFollowConfig(ctx, client, self.local.settings)
+		if after := sshKeyConfigState(client); !followed && (after == nil || after == before) {
 			return err
 		}
 	}

@@ -416,13 +416,16 @@ func inferCacheMessagesBlocks(messages []json.RawMessage) ([][]byte, error) {
 }
 
 // object's bytes as sent without its top-level member name, the rest byte for byte; anything not an object, or that
-// does not read, as it is. Only a prefix's sum reads the result, so a comma left before the next member does no harm.
+// does not read, as it is. The bytes before the first member kept are dropped, so an object reads alike whether the
+// member stood first, elsewhere or nowhere: the build's own writer puts a marker first in its block, and the tail's
+// marker is on another block the next call.
 func inferCacheWithoutMember(object []byte, name string) []byte {
 	decoder := json.NewDecoder(bytes.NewReader(object))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
 		return object
 	}
 	out := slices.Clone(object[:decoder.InputOffset()])
+	kept := false
 	for decoder.More() {
 		start := decoder.InputOffset()
 		key, err := decoder.Token()
@@ -433,9 +436,14 @@ func inferCacheWithoutMember(object []byte, name string) []byte {
 		if err := decoder.Decode(&value); err != nil {
 			return object
 		}
-		if key != name {
-			out = append(out, object[start:decoder.InputOffset()]...)
+		if key == name {
+			continue
 		}
+		member := object[start:decoder.InputOffset()]
+		if !kept {
+			member, kept = bytes.TrimLeft(member, ", \t\r\n"), true
+		}
+		out = append(out, member...)
 	}
 	return append(out, object[decoder.InputOffset():]...)
 }

@@ -5,6 +5,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -224,21 +225,41 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 	if active && event.Kind == HookEventPermissionRequest && event.Harness == "claude" && event.ToolServer != urMcpServerName {
 		// Send only this actual request, never permission suggestions,
 		// credentials from the environment or a second operation.
-		var request struct {
-			Tool  string          `json:"tool_name"`
-			Input json.RawMessage `json:"tool_input"`
-		}
-		if json.Unmarshal(payload, &request) != nil || request.Tool == "" || len(request.Input) == 0 {
+		tool, input := hookPermissionPrompt(payload)
+		if tool == "" || input == "" {
 			return nil
 		}
-		answer, err := host.PermissionFor(ctx, relay, route.Session, route.Path, route.Active, request.Tool, request.Tool+"\n"+string(request.Input), true)
+		answer, err := host.PermissionFor(ctx, relay, route.Session, route.Path, route.Active, tool, tool+"\n"+input, true)
 		if err != nil || answer != "allow" && answer != "deny" {
 			return nil
 		}
 		reply.Kind, reply.Decision = "permission", answer
 		return reply
 	}
-	if route.Path != "hook" && !(active && route.Path != "app-server" && event.Kind == HookEventStop) {
+	if active && route.Path != "app-server" && event.Kind == HookEventPermissionRequest && event.ToolServer != urMcpServerName {
+		// This harness takes no answer from ur, so the prompt waits at the
+		// session and the asking device is told where.
+		tool, input := hookPermissionPrompt(payload)
+		if tool != "" {
+			ctx, cancel := self.toldAfterHook(ctx)
+			defer cancel()
+			host.PermissionFor(ctx, relay, route.Session, route.Path, route.Active, tool, tool+"\n"+input, false)
+		}
+		return nil
+	}
+	if active && event.StopError != "" {
+		// The turn ended on an error of the plan the session runs on. The
+		// harness reads no answer here, so nothing is handed to it.
+		event.attached.run.runLock.Lock()
+		result := event.attached.run.threadAssistant
+		event.attached.run.runLock.Unlock()
+		reason, limit := hookTurnFailure(event.StopError)
+		ctx, cancel := self.toldAfterHook(ctx)
+		defer cancel()
+		host.Complete(ctx, relay, route.Session, route.Path, route.Active, result, reason, limit)
+		return nil
+	}
+	if event.StopError != "" || route.Path != "hook" && !(active && route.Path != "app-server" && event.Kind == HookEventStop) {
 		return nil
 	}
 	switch event.Kind {
@@ -297,6 +318,71 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 		return reply
 	}
 	return nil
+}
+
+// Whether this event ends a session's own turn, when a waiting task may start
+// the next one. A subagent's end and a turn that failed take none.
+func HookTakesTask(event *HookEvent) bool {
+	return event != nil && event.Kind == HookEventStop && event.HarnessEvent != "SubagentStop" && event.StopError == ""
+}
+
+// What the asking device is told of an event the harness takes no answer to
+// goes on after `ur hook` has left, within a bound of its own.
+func (self *McpServer) toldAfterHook(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), self.settings.Ingest.HookPathTimeout)
+}
+
+// A tool call ended in a session: the task that waited at its prompt goes on.
+func (self *McpServer) resumedAtHook(ctx context.Context, hello *sidecar.DaemonHello, network sidecar.Id, event *HookEvent) {
+	if event.Kind != HookEventPostToolUse || event.Unknown || event.Drifted || event.SessionId == "" {
+		return
+	}
+	host, relay, err := self.taskPeer(hello, network)
+	if err != nil {
+		return
+	}
+	ctx, cancel := self.toldAfterHook(ctx)
+	defer cancel()
+	host.Resumed(ctx, relay, event.SessionId)
+}
+
+// How a run ends whose turn failed with the harness's own error word, and the
+// limit it reports where the plan's own limit ended it.
+func hookTurnFailure(word string) (reason string, limit string) {
+	switch word {
+	case "rate_limit", "billing_error":
+		return "limit", word
+	}
+	return "failed", ""
+}
+
+// The tool and its input as a permission event names them, Copilot CLI's
+// spelling beside the others'. The person reads the input to decide, so its
+// characters stand as the command has them, and not as JSON for a page escapes
+// them.
+func hookPermissionPrompt(payload []byte) (tool string, input string) {
+	var request struct {
+		Tool      string          `json:"tool_name"`
+		Input     json.RawMessage `json:"tool_input"`
+		ToolName  string          `json:"toolName"`
+		ToolInput json.RawMessage `json:"toolArgs"`
+	}
+	if json.Unmarshal(payload, &request) != nil {
+		return "", ""
+	}
+	if request.Tool == "" {
+		request.Tool, request.Input = request.ToolName, request.ToolInput
+	}
+	var shown bytes.Buffer
+	encoder := json.NewEncoder(&shown)
+	encoder.SetEscapeHTML(false)
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(request.Input))
+	decoder.UseNumber()
+	if len(request.Input) == 0 || decoder.Decode(&value) != nil || encoder.Encode(value) != nil {
+		return request.Tool, ""
+	}
+	return request.Tool, strings.TrimSuffix(shown.String(), "\n")
 }
 
 // Produce only the documented shape for this harness and matching event.

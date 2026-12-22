@@ -224,8 +224,7 @@ func readUrShareLink(cli *urCli) (*sidecar.ShareLink, error) {
 			return nil, fmt.Errorf("stdin is a terminal, and a link typed there is read only from /dev/tty with echo off, which did not open (%w): pipe the link in instead", err)
 		}
 		defer tty.Close()
-		fmt.Fprint(tty, "share link (not echoed): ")
-		line, err = tty.readSecretLine()
+		line, err = tty.readSecretLine("share link (not echoed): ")
 		fmt.Fprint(tty, "\n")
 		if err != nil {
 			return nil, fmt.Errorf("no link was read from the terminal: %w", err)

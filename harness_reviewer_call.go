@@ -95,7 +95,13 @@ func (self harnessReviewInput) request(model *InferCatalogResolution, settings *
 			return nil, ErrHarnessReviewUnavailable
 		}
 	}
-	available := model.Entry.ContextWindow - model.Entry.MaxOutput
+	answer := model.Entry.MaxOutput
+	if model.Entry.ContextWindow <= answer {
+		// A company that lists no output limit leaves the whole window to share. The answer is one verdict, so keep
+		// room for the longest one instead of leaving no room for the delivery.
+		answer = min(int64(settings.DeliveryReview.ReviewVerdictByteCount/settings.TokenEstimateByteCount), model.Entry.ContextWindow/2)
+	}
+	available := model.Entry.ContextWindow - answer
 	if available <= 0 || available > math.MaxInt64/int64(settings.TokenEstimateByteCount) {
 		return nil, ErrHarnessReviewUnavailable
 	}
@@ -253,7 +259,11 @@ func (self *harnessDeliveryReviewer) check(ctx context.Context, input harnessRev
 		}
 		err = self.dispatch(send, request, self.model, response.receive)
 		if response.usage != nil {
-			charge.record(response.usage.ChargeNanoUsd)
+			cost := response.usage.ChargeNanoUsd
+			if response.usage.ChargeUnknown() {
+				cost = self.budget.worst
+			}
+			charge.record(cost)
 			self.agent.countUsage(response.usage, false)
 		} else if response.started || err == nil && !harnessRunBudgetUnsent(response.failure) {
 			charge.record(self.budget.worst)

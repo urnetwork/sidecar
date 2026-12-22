@@ -273,6 +273,20 @@ func TestPreambleOkIssuesTheValuesAndReachesTheMx(t *testing.T) {
 	}
 }
 
+// A custom domain that delegates ur._domainkey signs under <sel>.ur, and the session holds the message to that name
+// (Z5).
+func TestPreambleTakesADelegatedDomainsSelector(t *testing.T) {
+	w := newEdgeWorld(t, nil)
+	preamble := w.preamble()
+	preamble.DkimSelector = testSelector + ".ur"
+	outcome := w.expect(preamble, protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK)
+	outcome.Abandon(w.ctx)
+	sessions := w.verifier.Sessions()
+	if len(sessions) != 1 || sessions[0].Preamble().DkimSelector != testSelector+".ur" {
+		t.Fatalf("%d sessions, not one under %s.ur", len(sessions), testSelector)
+	}
+}
+
 func TestPreambleBoundsDeniedBeforeAnything(t *testing.T) {
 	w := newEdgeWorld(t, nil)
 	w.host.Redis.ResetOpCounts()
@@ -288,6 +302,7 @@ func TestPreambleBoundsDeniedBeforeAnything(t *testing.T) {
 		{name: "a Message-ID in brackets", change: func(preamble *protocol.SmtpPreamble) { preamble.MessageId = "<a@n1.root.example>" }},
 		{name: "a From with a space", change: func(preamble *protocol.SmtpPreamble) { preamble.HeaderFromDomain = "n1 .root.example" }},
 		{name: "a selector not of the form", change: func(preamble *protocol.SmtpPreamble) { preamble.DkimSelector = "selector1" }},
+		{name: "a selector under another label than ur", change: func(preamble *protocol.SmtpPreamble) { preamble.DkimSelector = testSelector + ".s1" }},
 		{name: "no message bytes", change: func(preamble *protocol.SmtpPreamble) { preamble.MessageByteCount = 0 }},
 		{name: "a short retry-of", change: func(preamble *protocol.SmtpPreamble) { preamble.RetryOfSendId = []byte{1, 2, 3} }},
 		{name: "an unknown flag", change: func(preamble *protocol.SmtpPreamble) { preamble.Flags = 8 }},
@@ -441,9 +456,13 @@ func TestPreambleRereadsThePlanBeforeRefusingTheDay(t *testing.T) {
 
 	now := w.clock.Now()
 	untilTomorrow := now.Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now)
+	w.host.Redis.ResetOpCounts()
 	refused := w.expect(w.preamble(), protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA)
 	if wait := time.Duration(refused.Result.GetRetryAfterMs()) * time.Millisecond; wait != untilTomorrow {
 		t.Fatalf("the refusal waits %s, want %s", wait, untilTomorrow)
+	}
+	if rereads, reserves := w.gate.OpCounts()["Reread"], w.host.Redis.OpCounts()["script:smtp_quota_reserve"]; rereads != 1 || reserves != 1 {
+		t.Fatalf("a refusal on the same plan reread it %d times and reserved %d times, want once each", rereads, reserves)
 	}
 
 	bought, _ := w.gate.Facts(w.networkId)

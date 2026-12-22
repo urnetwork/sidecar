@@ -591,6 +591,9 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if 0 < run.NeedsYou {
 			line += fmt.Sprintf("  needs you (%d)", run.NeedsYou) + urProgramWaitText(run.Oldest)
 		}
+		if run.Check != nil {
+			line += "  " + run.Check.Text()
+		}
 		cli.printf("  %s\n", sidecar.HarnessSanitizeLine(line))
 	}
 	if page.Schedule != nil {

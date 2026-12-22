@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -65,6 +66,59 @@ func init() {
 // What the evs methods act on: the only hosted network's evs client.
 type urEvsTarget interface {
 	evsClient() (*sidecar.EvsClient, error)
+}
+
+// How long ur mount add's first call, and git in a mounted directory, wait for the network's log to stand on this
+// device: 20 s, as ur login waits (urLoginAdmissionSettings), since a device's first log lands some seconds after its
+// sign-in, and a push may itself have started the daemon (§5.9), which reads its log again first.
+type urMountSettings struct {
+	StandTimeout time.Duration
+}
+
+func defaultUrMountSettings() *urMountSettings {
+	return &urMountSettings{StandTimeout: 20 * time.Second}
+}
+
+// A target whose network's log a mount call waits for.
+type urStandingTarget interface {
+	awaitStanding(ctx context.Context, timeout time.Duration)
+}
+
+// Waits until the only hosted network's follower stands or refuses, timeout at most. What it waits for, or why it will
+// not stand, is evsClient's to say.
+func (self *urDaemonNetwork) awaitStanding(ctx context.Context, timeout time.Duration) {
+	if running, err := self.onlySidecar(); err == nil {
+		awaitUrStanding(ctx, running, timeout)
+	}
+}
+
+func awaitUrStanding(ctx context.Context, running *sidecar.Sidecar, timeout time.Duration) {
+	if follower := running.ConfigFollower(); follower != nil {
+		waitCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		_, _ = follower.WaitStanding(waitCtx)
+	}
+}
+
+// A target whose confirmed commands file statements: the poster of the person's yes, for the only hosted network.
+type urStatementTarget interface {
+	confirmedStatements() (sidecar.EvsFileStatementFunction, error)
+}
+
+func (self *urDaemonNetwork) confirmedStatements() (sidecar.EvsFileStatementFunction, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return nil, err
+	}
+	return running.ConfirmedStatements(self.presenceCheck(running)), nil
+}
+
+// The poster of a confirmed command over target, nil where the target has none, which leaves the client's own.
+func urConfirmedStatements(target any) (sidecar.EvsFileStatementFunction, error) {
+	if statements, ok := target.(urStatementTarget); ok {
+		return statements.confirmedStatements()
+	}
+	return nil, nil
 }
 
 // The only hosted network's evs client, which the daemon's composition builds (urDaemonEvsClient).
@@ -179,6 +233,9 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
 				}
+				if standing, ok := target.(urStandingTarget); ok {
+					standing.awaitStanding(ctx, defaultUrMountSettings().StandTimeout)
+				}
 				client, err := evs.evsClient()
 				if err != nil {
 					return nil, err
@@ -206,8 +263,13 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				statements, err := urConfirmedStatements(target)
+				if err != nil {
+					return nil, err
+				}
 				repo, err := client.CreateRepo(ctx, &sidecar.EvsCreateRepoArgs{
 					Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: name, Private: params.Private, Confirmed: call.Confirmed,
+					FileStatement: statements,
 				})
 				if err != nil {
 					if repo != nil {

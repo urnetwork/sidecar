@@ -79,6 +79,12 @@ func (self harnessSessionHandoff) encode(limit int) ([]byte, error) {
 	}
 }
 
+// Whether this is a program's or a scheduled task's run, or a child's in one. The program an ordinary prompt is filed as
+// describes a run that already began, and makes it none.
+func (self *harnessAgent) programRun() bool {
+	return self.spec.Program != nil && !self.filedProgram
+}
+
 // A stable snapshot taken before any journal or workspace writes.
 func (self *harnessAgent) handoffStatus(rotation *harnessRotation, compacted bool) (*harnessSessionHandoff, int) {
 	work := &self.run.work
@@ -86,7 +92,7 @@ func (self *harnessAgent) handoffStatus(rotation *harnessRotation, compacted boo
 	work.stateLock.Lock()
 	defer work.stateLock.Unlock()
 	goal := work.current
-	if goal == nil || !goal.openEnded && (self.spec.Program == nil || self.promptProgram != nil) {
+	if goal == nil || !goal.openEnded && !self.programRun() {
 		return nil, 0
 	}
 	if !compacted && rotation.revision == work.revision {

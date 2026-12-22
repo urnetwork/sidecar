@@ -19,3 +19,11 @@ func TestFs145(t *testing.T) {
 func TestFs145CloudEnclavesAdmittedOnlyOnVerifiedEvidence(t *testing.T) {
 	fsCloudRun(t, "FS-145", Fs145Evidence)
 }
+
+// The SEV-SNP states an enclave's device refuses, each naming its check, with the device's daemon restarted among them
+// and without (INTEGRATION.md TEE-10).
+func TestFs145SnpFloorsRefusedByTheirChecks(t *testing.T) {
+	for _, restartAt := range []int{-1, 3} {
+		fsCloudRun(t, "TEE-10", func(net *Net) *Schedule { return Fs145SnpFloors(net, restartAt) })
+	}
+}
