@@ -13,8 +13,12 @@
 // Every address, hash and id is synthetic and drawn from the seed. An address is a well-formed bech32 one, since server
 // refuses any other, of a program no key is known for. Nothing sleeps, and no clock is read but the test's.
 //
+// Every request it took is kept, and a test's faults act on it, by crypto_rail_rpc.go: the node's under the daemon "node"
+// and its method, Coinbase's under "coinbase" and "account" or "address". One without a signed token is refused first and
+// is not kept.
+//
 // Not built: a payment of many outputs, a fee, and another coin's Coinbase account. A request it does not serve is
-// answered as the source answers one it does not know, and kept: Unserved reads them.
+// answered as the source answers one it does not know, and kept: Unserved and Unscripted read them.
 //
 // Safe for concurrent use.
 
@@ -37,6 +41,12 @@ import (
 
 // The node's code for a transaction or a block it does not have.
 const fakeBitcoinErrorNotFound = -5
+
+// The two sources, as the rail's requests and faults name them. Identifiers.
+const (
+	fakeBitcoinDaemonNode     = "node"
+	fakeBitcoinDaemonCoinbase = "coinbase"
+)
 
 // The bech32 alphabet and version 0's checksum constant (BIP 173).
 const (
@@ -75,6 +85,7 @@ type fakeBitcoinBlock struct {
 
 // The coin side of the Bitcoin rail (see the file header). Safe for concurrent use.
 type FakeBitcoinRail struct {
+	*FakeCryptoRailRequests
 	settings *FakeBitcoinRailSettings
 	clock    sidecar.Clock
 	server   *httptest.Server
@@ -86,8 +97,6 @@ type FakeBitcoinRail struct {
 	payments  []*fakeBitcoinPayment
 	payCount  int
 	forkCount int
-	calls     map[string]int
-	unserved  []string
 }
 
 // A rail on one loopback server, its times read from clock; Close ends it.
@@ -95,7 +104,7 @@ func NewFakeBitcoinRail(settings *FakeBitcoinRailSettings, clock sidecar.Clock) 
 	if settings == nil {
 		settings = DefaultFakeBitcoinRailSettings()
 	}
-	rail := &FakeBitcoinRail{settings: settings, clock: clock, calls: map[string]int{}}
+	rail := &FakeBitcoinRail{FakeCryptoRailRequests: newFakeCryptoRailRequests(clock), settings: settings, clock: clock}
 	for range settings.StartHeight {
 		rail.appendBlockWithLock()
 	}
@@ -104,7 +113,7 @@ func NewFakeBitcoinRail(settings *FakeBitcoinRailSettings, clock sidecar.Clock) 
 	mux.HandleFunc("POST /v2/accounts/{account}/addresses", rail.serveAddress)
 	mux.HandleFunc("POST /{$}", rail.serveRpc)
 	mux.HandleFunc("/", func(writer http.ResponseWriter, request *http.Request) {
-		rail.keepUnserved(request.Method + " " + request.URL.Path)
+		rail.keepUnserved(request)
 		writer.WriteHeader(http.StatusNotFound)
 	})
 	rail.server = newFakeStoreServer(mux)
@@ -130,16 +139,14 @@ func (self *FakeBitcoinRail) Height() uint64 {
 
 // How many times the node was asked method, or Coinbase for an "address".
 func (self *FakeBitcoinRail) Calls(method string) int {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.calls[method]
+	return self.FakeCryptoRailRequests.Calls(fakeBitcoinDaemonNode, method) + self.FakeCryptoRailRequests.Calls(fakeBitcoinDaemonCoinbase, method)
 }
 
 // Every request it does not serve: a test asks for none at its end.
 func (self *FakeBitcoinRail) Unserved() []string {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return slices.Clone(self.unserved)
+	self.requestLock.Lock()
+	defer self.requestLock.Unlock()
+	return slices.Clone(self.unscripted)
 }
 
 // Pays sats to address, one Coinbase made, into the mempool: the payment's synthetic txid.
@@ -280,31 +287,61 @@ func fakeBech32Polymod(values []byte) uint32 {
 	return checksum
 }
 
-func (self *FakeBitcoinRail) keepUnserved(request string) {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	self.unserved = append(self.unserved, request)
+// Coinbase has no error code of its own for what it does not know, so a request is kept as the node's unknown method is.
+func (self *FakeBitcoinRail) keepUnserved(request *http.Request) {
+	self.record(fakeBitcoinDaemonCoinbase, request.Method+" "+request.URL.Path, "", fakeCryptoRailErrorNoMethod, "")
 }
 
-// Coinbase answers {"data": ...}, or 401 to a request that carries no signed token.
-func (self *FakeBitcoinRail) answerCoinbase(writer http.ResponseWriter, request *http.Request, data any) {
+// Whether the request carries a signed token; one that does not is answered 401.
+func (self *FakeBitcoinRail) signed(writer http.ResponseWriter, request *http.Request) bool {
+	if token, ok := strings.CutPrefix(request.Header.Get("Authorization"), "Bearer "); ok && strings.Count(token, ".") == 2 {
+		return true
+	}
 	writer.Header().Set("Content-Type", "application/json")
-	if token, ok := strings.CutPrefix(request.Header.Get("Authorization"), "Bearer "); !ok || strings.Count(token, ".") != 2 {
-		writer.WriteHeader(http.StatusUnauthorized)
-		json.NewEncoder(writer).Encode(map[string]any{"errors": []map[string]string{{"id": "unauthorized", "message": "the request is not signed"}}})
+	writer.WriteHeader(http.StatusUnauthorized)
+	json.NewEncoder(writer).Encode(map[string]any{"errors": []map[string]string{{"id": "unauthorized", "message": "the request is not signed"}}})
+	return false
+}
+
+// Does and answers one request of daemon's method, unless an armed fault stops it: answer's own code is kept with the
+// request, and write sends what it answered.
+func (self *FakeBitcoinRail) answer(writer http.ResponseWriter, daemon string, method string, params string, answer func() (any, int), write func(result any, code int)) {
+	fault := self.act(daemon, method)
+	if fault == FakeCryptoRailFaultDown {
+		self.record(daemon, method, params, 0, fault)
+		writer.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
-	json.NewEncoder(writer).Encode(map[string]any{"data": data})
+	result, code := answer()
+	self.record(daemon, method, params, code, fault)
+	if fault == FakeCryptoRailFaultAnswerLost {
+		// the server drops the connection
+		panic(http.ErrAbortHandler)
+	}
+	writer.Header().Set("Content-Type", "application/json")
+	write(result, code)
+}
+
+// Coinbase answers {"data": ...}.
+func (self *FakeBitcoinRail) answerCoinbase(writer http.ResponseWriter, method string, params string, data func() any) {
+	self.answer(writer, fakeBitcoinDaemonCoinbase, method, params, func() (any, int) { return data(), 0 }, func(result any, code int) {
+		json.NewEncoder(writer).Encode(map[string]any{"data": result})
+	})
 }
 
 // The account's one wallet, by the currency it is asked for.
 func (self *FakeBitcoinRail) serveAccount(writer http.ResponseWriter, request *http.Request) {
+	if !self.signed(writer, request) {
+		return
+	}
 	if request.PathValue("account") != "BTC" {
-		self.keepUnserved(request.Method + " " + request.URL.Path)
+		self.keepUnserved(request)
 		writer.WriteHeader(http.StatusNotFound)
 		return
 	}
-	self.answerCoinbase(writer, request, map[string]any{"id": self.accountId(), "type": "wallet", "currency": map[string]string{"code": "BTC"}})
+	self.answerCoinbase(writer, "account", request.PathValue("account"), func() any {
+		return map[string]any{"id": self.accountId(), "type": "wallet", "currency": map[string]string{"code": "BTC"}}
+	})
 }
 
 func (self *FakeBitcoinRail) accountId() string {
@@ -312,6 +349,9 @@ func (self *FakeBitcoinRail) accountId() string {
 }
 
 func (self *FakeBitcoinRail) serveAddress(writer http.ResponseWriter, request *http.Request) {
+	if !self.signed(writer, request) {
+		return
+	}
 	var asked struct {
 		Name    string `json:"name"`
 		Network string `json:"network"`
@@ -319,19 +359,17 @@ func (self *FakeBitcoinRail) serveAddress(writer http.ResponseWriter, request *h
 	body, err := io.ReadAll(io.LimitReader(request.Body, self.settings.RequestMaxByteCount+1))
 	if err != nil || self.settings.RequestMaxByteCount < int64(len(body)) || json.Unmarshal(body, &asked) != nil ||
 		request.PathValue("account") != self.accountId() || asked.Name == "" || asked.Network != "bitcoin" {
-		self.keepUnserved(request.Method + " " + request.URL.Path)
+		self.keepUnserved(request)
 		writer.WriteHeader(http.StatusBadRequest)
 		return
 	}
-	address := func() string {
+	self.answerCoinbase(writer, "address", string(body), func() any {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.calls["address"] += 1
 		address := self.syntheticAddress(fmt.Sprintf("deposit/%d", len(self.addresses)+1))
 		self.addresses = append(self.addresses, address)
-		return address
-	}()
-	self.answerCoinbase(writer, request, map[string]any{"id": self.digest(address)[:24], "address": address, "name": asked.Name, "network": asked.Network})
+		return map[string]any{"id": self.digest(address)[:24], "address": address, "name": asked.Name, "network": asked.Network}
+	})
 }
 
 func (self *FakeBitcoinRail) serveRpc(writer http.ResponseWriter, request *http.Request) {
@@ -343,21 +381,22 @@ func (self *FakeBitcoinRail) serveRpc(writer http.ResponseWriter, request *http.
 	}
 	params := []json.RawMessage{}
 	json.Unmarshal(call.Params, &params)
-	result, code := self.answerRpc(call.Method, params)
-	envelope := map[string]any{"jsonrpc": "2.0", "id": call.Id}
-	if code == 0 {
-		envelope["result"] = result
-	} else {
-		envelope["error"] = map[string]any{"code": code, "message": "synthetic refusal of " + call.Method}
-	}
-	writer.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(writer).Encode(envelope)
+	self.answer(writer, fakeBitcoinDaemonNode, call.Method, string(call.Params), func() (any, int) {
+		return self.answerRpc(call.Method, params)
+	}, func(result any, code int) {
+		envelope := map[string]any{"jsonrpc": "2.0", "id": call.Id}
+		if code == 0 {
+			envelope["result"] = result
+		} else {
+			envelope["error"] = map[string]any{"code": code, "message": "synthetic refusal of " + call.Method}
+		}
+		json.NewEncoder(writer).Encode(envelope)
+	})
 }
 
 func (self *FakeBitcoinRail) answerRpc(method string, params []json.RawMessage) (any, int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.calls[method] += 1
 	tip := uint64(len(self.blocks))
 	switch method {
 	case "getblockchaininfo":
@@ -407,7 +446,6 @@ func (self *FakeBitcoinRail) answerRpc(method string, params []json.RawMessage) 
 		}
 		return transaction, 0
 	}
-	self.unserved = append(self.unserved, method)
 	return nil, fakeCryptoRailErrorNoMethod
 }
 

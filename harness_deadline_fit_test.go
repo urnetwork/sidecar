@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -109,6 +110,20 @@ func TestHarnessDeadlineAgreedQuestions(t *testing.T) {
 	items, err := world.harness.LaterItems(agent.id, agent.run.Id())
 	if err != nil || len(items) != 1 || !strings.Contains(items[0], "offer") {
 		t.Fatalf("offers %v, %v", items, err)
+	}
+	// Her card ranks the offer after the plan's own later items, once however
+	// often it was asked.
+	agent.run.work.stateLock.Lock()
+	agent.run.work.current = &agentWorkGoal{goal: "login", intent: &agentWorkIntent{FirstPass: []string{"login"},
+		Later: []agentWorkLaterItem{{Text: "docs", Why: "after login", Kind: agentWorkIntentDo}}}}
+	agent.run.work.stateLock.Unlock()
+	card, err := world.harness.RunCard(t.Context(), agent.id, agent.run.Id())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []HarnessCardLater{{Text: "docs", Why: "after login", Kind: agentWorkIntentDo},
+		{Text: "fix the flaky cache test", Why: "Outside the agreed first pass", Kind: agentWorkIntentOffer}}; !slices.Equal(card.Later, want) {
+		t.Fatalf("the card's later items %+v", card.Later)
 	}
 	// The taught paragraph names the rule itself: "go on" alone read as advice to
 	// skip a question the person should have had.

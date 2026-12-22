@@ -77,7 +77,7 @@ func urSetupSignedIn(ctx context.Context, cli *urCli) string {
 	}
 	for _, network := range reply.Networks {
 		if network.NetworkId != (sidecar.Id{}) && network.SidecarId != nil {
-			return urSignedInName(cli, network.NetworkId)
+			return urSignedInName(cli, network.NetworkId, network.Name)
 		}
 	}
 	return ""

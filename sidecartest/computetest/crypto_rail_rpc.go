@@ -1,5 +1,5 @@
-// What the coin rails share: every JSON-RPC request their daemons took, those no script answers, and the faults a test
-// arms on them, each counted where it acted.
+// What the coin rails share: every request their daemons took, those no script answers, and the faults a test arms on
+// them, each counted where it acted.
 //
 //	FakeCryptoRailFaultDown        503, and nothing done
 //	FakeCryptoRailFaultAnswerLost  the request is done and its connection dropped with no answer: an address then
@@ -38,7 +38,7 @@ const (
 type FakeCryptoRailCall struct {
 	// The rail's clock's, zero with no clock.
 	Time time.Time
-	// wallet, daemon or node, as the rail names them, and the JSON-RPC method.
+	// wallet, daemon, node or coinbase, as the rail names them, and the JSON-RPC method.
 	Daemon string
 	Method string
 	Params string

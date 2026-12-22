@@ -119,7 +119,10 @@ func checkPageWorkerServices(t *testing.T, tags string) {
 		if output, err := build.CombinedOutput(); err != nil {
 			t.Fatalf("building %s on %s: %v\n%s", pkg, tags, err, output)
 		}
-		output, err := runInWorkerHarness(t, path, "-test.v", "-test.run=^Test("+strings.Join(cases, "|")+")$")
+		// Node 24's optimizer runs out of memory and aborts the process on the page build's largest function, the
+		// package's init of about 1 MB, whatever the cases did. They read what the program does and not how fast, so
+		// the baseline compiler alone runs them.
+		output, err := runInHarness(t, workerHarness, path, []string{"--liftoff-only"}, nil, "-test.v", "-test.run=^Test("+strings.Join(cases, "|")+")$")
 		if err != nil {
 			t.Fatalf("Worker %s on %s: %v\n%s", pkg, tags, err, output)
 		}
