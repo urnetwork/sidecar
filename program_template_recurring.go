@@ -20,19 +20,17 @@ func (self *templateRunResult) markFixed(checks []ProgramTemplateCheck, base, ca
 	}
 	index := 0
 	for i, check := range checks {
-		rule := templateCheckName(check)
-		if paused[rule] {
-			continue
-		}
 		if candidate[i] == nil || base[i] == nil {
 			return errTemplateReport
 		}
+		before, _ := base[i].withoutPaused(check, paused)
+		after, _ := candidate[i].withoutPaused(check, paused)
 		remaining := map[string]int{}
-		for _, finding := range candidate[i].findings {
+		for _, finding := range after.findings {
 			remaining[finding]++
 		}
-		for _, finding := range base[i].findings {
-			if index >= len(self.observations) || self.observations[index].Rule != rule {
+		for _, finding := range before.findings {
+			if index >= len(self.observations) || self.observations[index].Rule != templateFindingCheck(check, finding) {
 				return errTemplateReport
 			}
 			if remaining[finding] == 0 {
@@ -279,6 +277,9 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 	}
 	review := result.privateReview()
 	review.Revisions = revisions
+	for _, finding := range review.Findings {
+		review.Revisions[finding.Rule] = templateRuleRevision(program.Template, revisions, finding.Rule)
+	}
 	review.ObservedEntryId = observed
 	return work.Retain(ctx, scope, review)
 }
