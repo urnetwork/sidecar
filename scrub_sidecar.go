@@ -271,6 +271,7 @@ func (self *Sidecar) RedactValue(ctx context.Context, value []byte) (*RedactionD
 		decided.FileRepositories = preview.FileRepositories
 		decided.Caveats = preview.Caveats
 		decided.NeverLeft = preview.NeverLeft
+		decided.Exports = preview.Exports
 	}
 	return decided, nil
 }

@@ -283,3 +283,44 @@ func TestScrubDetachedMarker(t *testing.T) {
 	redactor = nil
 	refused()
 }
+
+// A packet names the entries it carries, so it is a possible copy only of a
+// value one of them holds (SCRUB-15). Its recipient is shown less the value.
+func TestScrubHistoryPackets(t *testing.T) {
+	value := []byte("violet")
+	row := func(kind RecordKind, at int64, body proto.Message) *RecordReadEntry {
+		t.Helper()
+		data, err := proto.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &RecordReadEntry{EntryId: NewId(), State: RecordEntryLive, Header: &StoredRecordHeader{Header: &protocol.RecordHeader{TimeMillis: at, Kind: uint32(kind)}}, Body: data}
+	}
+	packet := func(act uint32, at int64, recipient string, entries ...*RecordReadEntry) *RecordReadEntry {
+		body := &protocol.DisclosureBody{Act: act, Recipient: recipient}
+		for _, entry := range entries {
+			body.EntryIds = append(body.EntryIds, entry.EntryId.Bytes())
+		}
+		return row(RecordKindDisclosure, at, body)
+	}
+	held := row(RecordKindBlob, 1, &protocol.BlobBody{Content: value})
+	other := row(RecordKindBlob, 2, &protocol.BlobBody{Content: []byte("green")})
+	sent, opened := packet(RecordDisclosureActPacket, 3, "Ben", other, held), packet(RecordDisclosureActOpening, 4, "the violet desk", held)
+	entries := []*RecordReadEntry{held, other, sent, opened, packet(RecordDisclosureActPacket, 5, "Kai", other)}
+	preview := &RedactionPreview{}
+	if err := preview.scanHistory(t.Context(), value, DefaultScrubSettings(), func(_ context.Context, from, limit int) ([]*RecordReadEntry, int, error) {
+		return entries[from:min(len(entries), from+limit)], len(entries), nil
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Exports) != 2 {
+		t.Fatalf("named %d packets, want the two that hold the value", len(preview.Exports))
+	}
+	first, second := preview.Exports[0], preview.Exports[1]
+	if first.DisclosureId != sent.EntryId || first.Act != RecordDisclosureActPacket || first.Recipient != "Ben" || first.AtMs != 3 || first.Format != 0 {
+		t.Errorf("the packet is named %+v", first)
+	}
+	if second.DisclosureId != opened.EntryId || second.Act != RecordDisclosureActOpening || strings.Contains(second.Recipient, string(value)) || !strings.Contains(second.Recipient, "[REDACTED:") {
+		t.Errorf("the opening is named %+v", second)
+	}
+}

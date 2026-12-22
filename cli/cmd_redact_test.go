@@ -34,6 +34,8 @@ func TestUrRedactTerminalAndConsole(t *testing.T) {
 	calls := make(chan string, 12)
 	early := sidecar.RedactionCaveat{Sent: sidecar.RedactionSentTo{Kind: "model", Label: "none", Provider: "early", Model: "m"}, Notice: "It keeps logs."}
 	late := sidecar.RedactionCaveat{Sent: sidecar.RedactionSentTo{Kind: "model", Label: "none", Provider: "late", Model: "m"}, Notice: "It keeps logs."}
+	exported := sidecar.RedactionExport{DisclosureId: sidecar.NewId(), Act: sidecar.RecordDisclosureActExport, AtMs: 1764806400000}
+	packet := sidecar.RedactionExport{DisclosureId: sidecar.NewId(), Act: sidecar.RecordDisclosureActOpening, AtMs: 1764810000000, Recipient: "Ben\nand Kai"}
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
 		for _, name := range []string{sidecar.RedactionsDaemonMethodPreview, sidecar.RedactionsDaemonMethodRedact} {
 			confirm := name == sidecar.RedactionsDaemonMethodRedact
@@ -45,9 +47,10 @@ func TestUrRedactTerminalAndConsole(t *testing.T) {
 				calls <- name
 				if confirm {
 					return &sidecar.RedactionDecided{HistoryRewritePending: true, FileRepositories: []string{"ur://acme/ops"},
-						Caveats: []sidecar.RedactionCaveat{early, late}}, nil
+						Caveats: []sidecar.RedactionCaveat{early, late}, Exports: []sidecar.RedactionExport{exported, packet}}, nil
 				}
-				return &sidecar.RedactionPreview{Length: len(value), FileRepositories: []string{"ur://acme/ops"}, Caveats: []sidecar.RedactionCaveat{early}}, nil
+				return &sidecar.RedactionPreview{Length: len(value), FileRepositories: []string{"ur://acme/ops"}, Caveats: []sidecar.RedactionCaveat{early},
+					Exports: []sidecar.RedactionExport{exported}}, nil
 			}})
 			if err != nil {
 				t.Fatal(err)
@@ -78,6 +81,10 @@ func TestUrRedactTerminalAndConsole(t *testing.T) {
 		}
 		if strings.Count(stdout.String(), urRedactionCaveat(early)) != 1 || strings.Count(stdout.String(), urRedactionCaveat(late)) != 1 {
 			t.Fatalf("a place the value went is missing or repeated: %s", stdout)
+		}
+		if strings.Count(stdout.String(), "The export recorded on 2025-12-04T00:00:00Z ("+exported.DisclosureId.String()+") may still contain this text.") != 1 ||
+			strings.Count(stdout.String(), packet.DisclosureId.String()) != 1 || !strings.Contains(stdout.String(), "The disclosure packet for Ben") {
+			t.Fatalf("an earlier copy is missing or repeated: %s", stdout)
 		}
 		if strings.Contains(stdout.String()+stderr.String()+tty.written.String(), value) {
 			t.Fatal("the command echoed the value")

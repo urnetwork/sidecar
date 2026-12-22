@@ -218,6 +218,8 @@ type RedactionDecided struct {
 	Caveats []RedactionCaveat `json:"caveats,omitempty"`
 	// As RedactionPreview's.
 	NeverLeft bool `json:"never_left,omitempty"`
+	// The exports and packets that may still hold it, from the record alone (§37.9).
+	Exports []RedactionExport `json:"exports,omitempty"`
 }
 
 // What `redact` would do with a string, before the person confirms (§37.12): nothing of the string itself.
@@ -235,7 +237,7 @@ type RedactionPreview struct {
 	RunCount      int  `json:"run_count,omitempty"`
 	// A sample of matching places, never the matched text.
 	Places []RedactionPlace `json:"places,omitempty"`
-	// Prior disclosures whose export filters include a matching entry.
+	// Prior disclosures whose export filters include a matching entry, or whose packet names one.
 	Exports []RedactionExport `json:"exports,omitempty"`
 	Caveats []RedactionCaveat `json:"caveats,omitempty"`
 	// Every local body was checked, the string stands in some, and none of them says that it left the person's devices

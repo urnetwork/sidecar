@@ -121,8 +121,10 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	for _, place := range preview.Places {
 		cli.printf("  %s  %s  %s\n", place.EntryId, place.Kind, time.UnixMilli(place.AtMs).UTC().Format(time.RFC3339))
 	}
+	left := map[sidecar.Id]bool{}
 	for _, export := range preview.Exports {
-		cli.printf("The export recorded on %s (%s) may still contain this text.\n", time.UnixMilli(export.AtMs).UTC().Format(time.RFC3339), export.DisclosureId)
+		left[export.DisclosureId] = true
+		cli.printf("%s\n", urRedactionExport(export))
 	}
 	for _, repo := range preview.FileRepositories {
 		cli.printf("Also in a file's name in %s. The name will stay the same.\n", repo)
@@ -177,10 +179,27 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 			cli.printf("%s\n", line)
 		}
 	}
+	for _, export := range decided.Exports {
+		if !left[export.DisclosureId] {
+			cli.printf("%s\n", urRedactionExport(export))
+		}
+	}
 	if decided.HistoryRewritePending {
 		cli.printf("Earlier history has not been rewritten.\n")
 	}
 	return nil
+}
+
+// One earlier copy as its disclosure entry names it. The record holds no file's name.
+func urRedactionExport(export sidecar.RedactionExport) string {
+	what := "export"
+	if export.Act == sidecar.RecordDisclosureActPacket || export.Act == sidecar.RecordDisclosureActOpening {
+		what = "disclosure packet"
+		if export.Recipient != "" {
+			what += " for " + sidecar.HarnessSanitizeLine(export.Recipient)
+		}
+	}
+	return fmt.Sprintf("The %s recorded on %s (%s) may still contain this text.", what, time.UnixMilli(export.AtMs).UTC().Format(time.RFC3339), export.DisclosureId)
 }
 
 // Lists the list, or answers for entries or a question after asking on the terminal.
