@@ -375,6 +375,10 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 		}
 		return err
 	}
+	// What the device offers is not its caller's, whose process may have gone:
+	// a session that ended is withdrawn by then too, and no other with it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), vault.agents.settings.Attached.WatchTimeout)
+	defer cancel()
 	sessions := []*attachedSession{}
 	var refused error
 	for key, row := range self.sessions {
@@ -384,8 +388,7 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 			cause = self.eligible(ctx, vault, row.relay)
 		}
 		if ctx.Err() != nil {
-			// The caller left, as a session's own relay does while its end is
-			// written. That says nothing of this session: the retry asks again.
+			// Out of time, which says nothing of the session: the retry asks again.
 			break
 		}
 		if !held {

@@ -107,8 +107,8 @@ func TestAttachedOfferLifecycle(t *testing.T) {
 }
 
 // A session ends as its process does, and the relay it came by goes while the end waits for another session's
-// registration to be written. Its context is over by then, which withdraws that session alone: the device's other one
-// stays offered, and the retry writes what the caller had no time for.
+// registration to be written, so its context is over by then. That withdraws that session, at once, and the device's
+// other one stays offered. So it does where a write runs out of time, which the retry then makes good.
 func TestAttachedSessionEndKeepsOtherSessions(t *testing.T) {
 	env := newTestAgentThreadEnv(t)
 	writer, reader := testAttachedVault(t, env.laptop), testAttachedVault(t, env.phone)
@@ -121,7 +121,7 @@ func TestAttachedSessionEndKeepsOtherSessions(t *testing.T) {
 		},
 		eligible: func(ctx context.Context, v *attachedVault, r *AttachedHarnessRelay) error { return ctx.Err() },
 	}
-	offered := func() []string {
+	check := func(stage string, want ...string) {
 		t.Helper()
 		offers, err := reader.offers(t.Context())
 		if err != nil {
@@ -132,35 +132,43 @@ func TestAttachedSessionEndKeepsOtherSessions(t *testing.T) {
 			names = append(names, offer.session.Session)
 		}
 		slices.Sort(names)
-		return names
-	}
-	observe := func(ctx context.Context, name string, pid int, end bool) error {
-		process := ProcessIdentity{Pid: pid, StartMillis: 5}
-		relay := &AttachedHarnessRelay{NetworkId: networkId, Binary: "claude", Agent: "base", Client: "claude-code", Version: "2.1.334", Process: process}
-		if row := host.sessions[name]; row != nil {
-			relay = row.relay
+		if !slices.Equal(names, want) {
+			t.Fatalf("%s: offered %v, want %v", stage, names, want)
 		}
-		return host.Observe(ctx, relay, &AttachedHarnessHook{NetworkId: networkId, Binary: relay.Binary, Session: name, Version: relay.Version, Process: process,
+	}
+	relays := map[string]*AttachedHarnessRelay{}
+	observe := func(ctx context.Context, name string, end bool) error {
+		if relays[name] == nil {
+			relays[name] = &AttachedHarnessRelay{NetworkId: networkId, Binary: "claude", Agent: "base", Client: "claude-code", Version: "2.1.334",
+				Process: ProcessIdentity{Pid: 13 + len(relays), StartMillis: 5}}
+		}
+		relay := relays[name]
+		return host.Observe(ctx, relay, &AttachedHarnessHook{NetworkId: networkId, Binary: relay.Binary, Session: name, Version: relay.Version, Process: relay.Process,
 			Project: "project", Model: "opus", Effort: "max", Permission: "ask", Paths: []string{"hook"}, Start: !end, End: end, Idle: true})
 	}
-	for i, name := range []string{"kept", "left"} {
-		if err := observe(t.Context(), name, 13+i, false); err != nil {
+	for _, name := range []string{"kept", "late", "left"} {
+		if err := observe(t.Context(), name, false); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if names := offered(); !slices.Equal(names, []string{"kept", "left"}) {
-		t.Fatalf("offered %v", names)
-	}
+	check("all open", "kept", "late", "left")
 	over, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := observe(over, "left", 14, true); !errors.Is(err, context.Canceled) {
-		t.Fatalf("an end whose caller left: %v", err)
+	if err := observe(over, "left", true); err != nil {
+		t.Fatal(err)
 	}
-	if host.sessions["kept"] == nil || host.sessions["left"] != nil {
-		t.Fatalf("the end of one session left the device %d", len(host.sessions))
+	check("one ended as its relay went", "kept", "late")
+
+	settings := &writer.agents.settings.Attached
+	timeout := settings.WatchTimeout
+	settings.WatchTimeout = 0
+	if err := observe(t.Context(), "late", true); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("an end with no time to write: %v", err)
 	}
+	if host.sessions["kept"] == nil || host.sessions["late"] != nil {
+		t.Fatalf("a write out of time left the device %d sessions", len(host.sessions))
+	}
+	settings.WatchTimeout = timeout
 	clock.Advance(writer.agents.settings.WatchRetryWait)
-	if names := offered(); !slices.Equal(names, []string{"kept"}) {
-		t.Fatalf("after the retry offered %v", names)
-	}
+	check("after the retry", "kept")
 }
