@@ -128,7 +128,7 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 	source.syncer, source.policy = syncer, policy
 	local := running.searchOf().local
 	engine, err := NewSearchEngine(&SearchEngineArgs{Settings: settings, Cache: cache, Sync: syncer, Policy: policy, Format: format, Scope: source, Gkm: memberSearchKeys{running: running},
-		Scan: source.scan, Members: source.memberSidecars, Join: source, Local: local.layer, Uncovered: source.uncovered, Newer: source.newer,
+		Scan: source.scan, Members: source.memberSidecars, Join: source, Display: source.display, Local: local.layer, Uncovered: source.uncovered, Newer: source.newer,
 		Dropped: local.drop, Events: running.searchEvents(), Clock: running.clock, Log: running.log})
 	if err != nil {
 		syncer.Close()

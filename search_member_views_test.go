@@ -183,6 +183,46 @@ func TestMemberSearchRecordScanKeepsTheRunsAnErasureDoesNotName(t *testing.T) {
 	check("after the erasure", keptName)
 }
 
+// NOTICE-13: a mail hit shows the start of the message where the device's own list has read its entry, from that entry
+// and with no read of the store, and nothing where the list has not or where another member's mail client is bound.
+func TestMemberSearchDisplaysTheMailItsListHasRead(t *testing.T) {
+	month, messageId, mailboxId := MailYearMonth(202611), testMailId(1), NewId()
+	mailbox := newMailTestStore()
+	entry := testMailSearchEntry(1, testMailDayMillis(month, 1), 0, "We meet at the harbour wall.")
+	testMailAppend(t, mailbox, entry)
+	view := NewMailView(&MailViewArgs{MailboxId: mailboxId, Mailbox: mailbox, Settings: DefaultMailStoreSettings()})
+	evs, running := &EvsClient{}, &Sidecar{}
+	source := &memberSearchSource{host: &memberSearchHost{running: running}, evs: evs}
+	if source.display(mailboxId, NewId()) != nil {
+		t.Fatal("a device with no mail displays some")
+	}
+	running.mail.Store(&MailClient{views: map[Id]*MailView{mailboxId: view}, binding: &MailBinding{Evs: evs, Engine: &AclEngine{}}})
+	shown := func(want string) {
+		t.Helper()
+		display := source.display(mailboxId, NewId())
+		if display == nil {
+			t.Fatal("the member's mail displays nothing")
+		}
+		reads := mailbox.readCount
+		found, held, err := display.SearchDisplay(t.Context(), &SearchTextRequest{RepoId: mailboxId, Kind: IndexDocMail, Name: []byte(MailMessagePath(month, messageId))})
+		if err != nil || held != (want != "") || held && found.Snippet != want {
+			t.Fatalf("the hit shows %+v, %t, %v, want %q", found, held, err, want)
+		}
+		if mailbox.readCount != reads {
+			t.Fatal("a hit read the store")
+		}
+	}
+	shown("")
+	if _, err := view.Entry(t.Context(), month, messageId); err != nil {
+		t.Fatal(err)
+	}
+	shown(entry.Snippet)
+	other := &memberSearchSource{host: source.host, evs: &EvsClient{}}
+	if other.display(mailboxId, NewId()) != nil {
+		t.Fatal("mail bound to another EVS client is displayed")
+	}
+}
+
 // A scan whose context ends while a sync holds the log gives up with that context's error. It never answers that there
 // is nothing to scan.
 func TestMemberSearchRecordScanGivesUpWithItsContext(t *testing.T) {
