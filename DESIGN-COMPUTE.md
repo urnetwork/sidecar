@@ -14992,6 +14992,44 @@ synced    copies the vendor already holds, Copilot CLI's sessions synced to GitH
           (37.10)
 ```
 
+**Built, for Claude Code and Codex, on the desktops and servers a harness runs on (SCRUB-8).** The narrowest reading is taken where the rows above leave one open:
+
+```text
+homes     a harness's home is known from the transcript path its own hooks name, the session's id in the file's
+          name, and from nothing else: no default folder is opened, so a harness never attached is never read.
+          In a home only the listed stores are read, never its credentials, settings or plugins' code
+versions  the majors this release pins (§7.12): Claude Code 2.x and Codex 0.x. Every version a
+          file names must be one; a file that names none goes by its home's newest transcript. Any other is
+          named, counted and left as it is
+matched   the values redacted this time, in every form 37.5 decodes. No rule runs over a harness's file
+kept      what the harness itself reads: ids, types, paths, branches, numbers and its own objects' keys, and text
+          a provider sealed (a thinking block's signature, Codex's encrypted reasoning). A value there is counted
+          and said. Text beside a seal is masked and the seal stays, so that session may not resume, which the
+          offer says first
+offer     each store by its harness, kind and path, the value masked, with its count; one question each, or one
+          for a harness's files past 12, each named above it. The answer is for those files and those values
+          once: a store found again is asked about again. `ur redactions stores <entry>` looks again later, on
+          whichever device holds the store
+rewrite   line by line, or by JSON value, each byte that isn't masked kept; the result is read back and must
+          still parse, then replaces the file by a rename, with its mode and time. No copy of the old text stays;
+          a backup the person or the harness made elsewhere may still hold it, and the result says so
+open      a session's files wait for its end hook and its process's end; a home's shared files for every session
+          of it known to be open; and any file while another program has it open, or, for a session ur never
+          met, until it was left alone for 10 minutes. What was accepted outlives a restart, waits on the list
+          (`ur redactions`, T39) and is tried by itself
+refused   a database (Codex's state, a plugin's), a file linked from another place, one too large, one whose
+          format does not read back, an unknown version: named with its reason, never changed. A link is not
+          followed and a packed file not opened, and the result then says that more may hold it. A harness with
+          no layout here, or whose home no hook named, is named as not searched
+capture   the ingest reads a transcript by offset, so a rewrite raises its revision first, and the ingest finds
+          its place again by line
+synced    a Copilot CLI session "may have been synced", since that is its default and its setting isn't seen
+          here; a Claude Code session is named synced once its transcript shows Remote Control on, and
+          `/feedback` "may have been sent" once its command ran. Nothing is offered for these copies
+```
+
+Only the person reaches it: `ur redact`, `ur redactions` and the apps' Redact, never an agent tool or an MCP tool. Every bound is a setting (`ScrubSettings.Stores`).
+
 ### 37.14 Human-only input: the stand-in
 
 CO-76 asks for "a special standin" in a tool call "that gets filled by user input" (R-HUMAN-1; D-HUMAN-1):
