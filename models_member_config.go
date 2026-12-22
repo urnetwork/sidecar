@@ -24,7 +24,8 @@
 //	            another landed before reads the file again and applies the change again, up to ConfigWriteAttemptCount
 //	            times
 //
-// The store reads the vault at each call. Between calls it keeps which versions it alarmed on, and each file as the
+// The store reads the vault at each call, but for a person's look, which the device answers from what it last read while
+// the vault has not moved (evs_look.go). Between calls it keeps which versions it alarmed on, and each file as the
 // vault last gave it, for ReadKept alone: what a run reads for each prompt and model call, which goes on from that file
 // while the store is away or slow (R-HARN-13, D-PAR-10). Every other read, and every write, is the vault's answer or an
 // error. A key is a path of names, models or compute then disclosures, so `compute.disclosures` is the member disclosures of the member
@@ -537,7 +538,8 @@ func (self *MemberHarnessConfig) readAt(ctx context.Context, place *memberHarnes
 // separate memory file. Neither path is supplied by a tool or a caller.
 func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
 	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId}
-	history, err := place.vault.History(ctx, &EvsReadArgs{Path: path})
+	vault := evsLooked(ctx, place.vault)
+	history, err := vault.History(ctx, &EvsReadArgs{Path: path})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return read, nil
 	}
@@ -566,7 +568,7 @@ func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHa
 			return read, nil
 		}
 		buffer := &harnessConfigBuffer{maxByteCount: self.settings.ConfigMaxByteCount}
-		if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
+		if _, err := vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
 			if errors.Is(err, errHarnessConfigOversize) {
 				return readUnreadable(read, fmt.Sprintf("version %d is past %d bytes", version.Version, self.settings.ConfigMaxByteCount)), nil
 			}

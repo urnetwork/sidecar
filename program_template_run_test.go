@@ -258,3 +258,32 @@ func TestProgramTemplateRepairSuite(t *testing.T) {
 		}
 	}
 }
+
+// A template whose own check is the suite has nothing to fix in a test the base
+// skips: it pays for no attempt where that is all there is, and counts it
+// neither fixed nor left beside a finding. A test the work skips is still one.
+func TestProgramTemplateOwnSuiteSkips(t *testing.T) {
+	for _, row := range []struct {
+		mode            string
+		alone           bool
+		attempts, fixed int
+	}{
+		{mode: "skipped base", alone: true},
+		{mode: "skipped base", attempts: 1, fixed: 1},
+		{mode: "newly skipped", attempts: 3},
+	} {
+		run, work := testTemplateRepair(row.mode)
+		if row.alone {
+			run.checks = run.checks[1:]
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		result, err := run.run(ctx)
+		cancel()
+		if len(work.requests) != row.attempts || (err == nil) != (row.attempts < 3) || result == nil || result.fixed != row.fixed || result.left != 0 || len(result.observations) != min(row.attempts, 1) {
+			t.Errorf("%s, alone %v: %d attempts, %+v: %v", row.mode, row.alone, len(work.requests), result, err)
+		}
+		if row.attempts == 3 && !strings.HasPrefix(err.Error(), "Check failed: suite 1\n") {
+			t.Errorf("%s: the run ends with %v", row.mode, err)
+		}
+	}
+}

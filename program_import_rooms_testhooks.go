@@ -187,6 +187,7 @@ func (self *ProgramImportPublicForTest) session(ctx context.Context, read func(c
 	return read(ctx, session, settings)
 }
 
+// One public address's bytes, up to limit, over a session of its own.
 func (self *ProgramImportPublicForTest) read(ctx context.Context, target *url.URL, limit int64) (data []byte, err error) {
 	err = self.session(ctx, func(ctx context.Context, session *SidecarEgressSession, settings *FetchSettings) error {
 		data, err = readProgramImportPublic(ctx, session, target, limit, int64(settings.FetchHeaderMaxByteCount))
@@ -243,6 +244,7 @@ type programImportRoomsSource struct {
 var _ programImportProvisionSource = (*programImportRoomsSource)(nil)
 var _ EnclaveStartAuthority = (*programImportRoomsSource)(nil)
 
+// See EnclaveStartAuthority: the wrapped source's own answer, and a refusal where it gives none.
 func (self *programImportRoomsSource) AuthorizeEnclaveStart(ctx context.Context, target EnclaveLifecycleTarget, review EnclaveLaunchReview, mode uint32, key [32]byte) error {
 	authority, ok := self.EnclaveProvisionSource.(EnclaveStartAuthority)
 	if !ok {
@@ -251,6 +253,7 @@ func (self *programImportRoomsSource) AuthorizeEnclaveStart(ctx context.Context,
 	return authority.AuthorizeEnclaveStart(ctx, target, review, mode, key)
 }
 
+// See programImportProvisionSource.
 func (self *programImportRoomsSource) importImage() *programImportImage {
 	image := self.rooms.ImportImage()
 	if image == nil {
@@ -263,6 +266,7 @@ func (self *programImportRoomsSource) importImage() *programImportImage {
 	return answer
 }
 
+// See programImportProvisionSource.
 func (self *programImportRoomsSource) importReserve(ctx context.Context, claim programImportClaim) (programImportLease, error) {
 	lease, err := self.rooms.ReserveImport(ctx, ProgramImportClaimForTest{
 		NetworkId: claim.networkId, MemberId: claim.memberId, DeviceId: claim.deviceId, EnclaveId: claim.enclaveId,
@@ -275,10 +279,12 @@ func (self *programImportRoomsSource) importReserve(ctx context.Context, claim p
 	return &programImportRoomsLease{lease: lease}, nil
 }
 
+// See programImportProvisionSource.
 func (self *programImportRoomsSource) importArchive(ctx context.Context, target EnclaveLifecycleTarget, entry Id, snapshot ProgramSha256, limit int64) ([]byte, error) {
 	return self.rooms.ImportArchive(ctx, target, entry, snapshot, limit)
 }
 
+// See programImportLiveProvider.
 func (self *programImportRoomsSource) bindImportPayments(ctx context.Context, binding programImportBinding, payments programImportPayments) error {
 	return self.rooms.BindImportPayments(ctx, binding, ProgramImportPaymentsForTest{
 		Check: payments.check,
@@ -292,6 +298,7 @@ func (self *programImportRoomsSource) bindImportPayments(ctx context.Context, bi
 	})
 }
 
+// See programImportLiveProvider.
 func (self *programImportRoomsSource) importObservation(ctx context.Context, target EnclaveLifecycleTarget, period string) (*programImportObservation, error) {
 	seen, err := self.rooms.ObserveImport(ctx, target, period)
 	if err != nil || seen == nil {
@@ -305,22 +312,27 @@ func (self *programImportRoomsSource) importObservation(ctx context.Context, tar
 	}, nil
 }
 
+// See programImportLiveProvider.
 func (self *programImportRoomsSource) importGuest(ctx context.Context, target EnclaveLifecycleTarget, entry Id) (ProgramImportEnclave, error) {
 	return self.rooms.ImportGuest(ctx, target, entry)
 }
 
+// See programImportLiveProvider.
 func (self *programImportRoomsSource) importRestore(ctx context.Context, target EnclaveLifecycleTarget, snapshot ProgramSha256) (ProgramSha256, error) {
 	return self.rooms.RestoreImport(ctx, target, snapshot)
 }
 
+// See programImportLiveProvider.
 func (self *programImportRoomsSource) importErase(ctx context.Context, target EnclaveLifecycleTarget, snapshot ProgramSha256) error {
 	return self.rooms.EraseImport(ctx, target, snapshot)
 }
 
+// See programImportRuntimeProvider.
 func (self *programImportRoomsSource) bindImportRuntime(ctx context.Context, binding programImportBinding, settings *ProgramSettings) error {
 	return self.rooms.BindImportRuntime(ctx, binding, settings)
 }
 
+// See programImportRuntimeProvider.
 func (self *programImportRoomsSource) importRepository(ctx context.Context, binding programImportBinding, repoId Id) (programImportRepository, error) {
 	repository, err := self.rooms.ImportRepository(ctx, binding, repoId)
 	if err != nil || repository == nil {
@@ -334,10 +346,12 @@ type programImportRoomsLease struct {
 	lease ProgramImportLeaseForTest
 }
 
+// See programImportLease.
 func (self *programImportRoomsLease) setupGuest(ctx context.Context, target EnclaveLifecycleTarget) (ProgramImportEnclave, error) {
 	return self.lease.SetupGuest(ctx, target)
 }
 
+// See programImportLease.
 func (self *programImportRoomsLease) rollback(ctx context.Context) error {
 	return self.lease.Rollback(ctx)
 }
@@ -347,22 +361,27 @@ type programImportRoomsRepository struct {
 	repository ProgramImportRepositoryForTest
 }
 
+// See programImportRepository.
 func (self *programImportRoomsRepository) protection(ctx context.Context, ref string) (*programImportProtection, error) {
 	return self.repository.Protection(ctx, ref)
 }
 
+// See programImportRepository.
 func (self *programImportRoomsRepository) branch(ctx context.Context, run ProgramImportExecution, ref string, tip EvsGitOid) (*programImportBranch, Id, []string, error) {
 	return self.repository.Branch(ctx, run, ref, tip)
 }
 
+// See programImportRepository.
 func (self *programImportRoomsRepository) stage(ctx context.Context, oldTip EvsGitOid, proposal programPullProposal, commits [][]byte) error {
 	return self.repository.Stage(ctx, oldTip, proposal, commits)
 }
 
+// See programImportRepository.
 func (self *programImportRoomsRepository) read(ctx context.Context, proposal programPullProposal) (*programPullView, error) {
 	return self.repository.Read(ctx, proposal)
 }
 
+// See programImportRepository.
 func (self *programImportRoomsRepository) push(ctx context.Context, proposal programPullProposal, permit programPullPermit) error {
 	return self.repository.Push(ctx, proposal, permit)
 }

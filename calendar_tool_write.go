@@ -498,6 +498,37 @@ func calendarSeriesOtherOverrides(series *CalendarEvent, recurrenceId time.Time)
 	})
 }
 
+// A client whose provider keeps one occurrence of a series as an event of its own, at a revision of its own (Google's
+// instances), where CalDAV keeps it in its series, as an override or an EXDATE.
+type calendarOccurrenceClient interface {
+	// series around its instance at recurrenceId as it stands now, under that instance's reference and revision: the
+	// instance its one override, or among its exceptions where it was removed.
+	occurrence(ctx context.Context, series *CalendarEvent, recurrenceId time.Time) (*CalendarEvent, error)
+}
+
+// series as a write of its instance at recurrenceId finds it: as client's provider keeps the instance, else as read.
+func calendarOccurrenceRead(ctx context.Context, client CalendarClient, series *CalendarEvent, recurrenceId time.Time) (*CalendarEvent, error) {
+	if keeper, ok := client.(calendarOccurrenceClient); ok {
+		return keeper.occurrence(ctx, series, recurrenceId)
+	}
+	return series, nil
+}
+
+// Writes one occurrence at the revision its read answered: instance itself, as a change leaves it or a removal finds
+// it, where the provider keeps it alone, else series, which holds the override or the EXDATE.
+func calendarOccurrenceWrite(ctx context.Context, client CalendarClient, operation uint32, series *CalendarEvent, instance *CalendarEvent, expected string) (*CalendarWritten, error) {
+	if _, ok := client.(calendarOccurrenceClient); !ok {
+		return client.Update(ctx, series, expected, nil)
+	}
+	if operation == approvalComputeEventOperationRemove {
+		if err := client.Delete(ctx, instance, expected, nil); err != nil {
+			return nil, err
+		}
+		return &CalendarWritten{Uid: instance.Uid}, nil
+	}
+	return client.Update(ctx, instance, expected, nil)
+}
+
 // A change or removal read and planned: the event read, its revision kept, the occurrence or the series it names, the
 // event as the write leaves it.
 func (self *CalendarTools) planChange(ctx context.Context, client CalendarClient, item *calendarWriteItem, zone *time.Location, tainted bool) {
@@ -511,17 +542,29 @@ func (self *CalendarTools) planChange(ctx context.Context, client CalendarClient
 		item.fail(CalendarCodeScopeRequired)
 		return
 	}
-	item.expected = read.Revision
-	item.before = read
-	written := *read
-	written.Overrides = slices.Clone(read.Overrides)
+	var standing *CalendarEvent
 	if item.change.Occurrence != "" {
-		standing, ok := self.occurrenceOf(read, item.change.Occurrence, zone)
+		named, ok := self.occurrenceOf(read, item.change.Occurrence, zone)
 		if !ok {
 			item.fail(CalendarCodeNotFound)
 			return
 		}
-		item.occurrence = standing.RecurrenceId
+		item.occurrence = named.RecurrenceId
+		if read, err = calendarOccurrenceRead(ctx, client, read, item.occurrence); err != nil {
+			item.fail(calendarErrorOf(err).Code)
+			return
+		}
+		if slices.ContainsFunc(read.ExceptionDates, func(excluded time.Time) bool { return excluded.Equal(item.occurrence) }) {
+			item.fail(CalendarCodeNotFound)
+			return
+		}
+		standing = calendarSeriesInstance(read, item.occurrence, named.End)
+	}
+	item.expected = read.Revision
+	item.before = read
+	written := *read
+	written.Overrides = slices.Clone(read.Overrides)
+	if standing != nil {
 		written.Overrides = calendarSeriesOtherOverrides(read, item.occurrence)
 		if item.operation == approvalComputeEventOperationRemove {
 			// an EXDATE in its series, and no override in its place
@@ -787,7 +830,13 @@ func (self *CalendarTools) writeNow(ctx context.Context, client CalendarClient, 
 		}
 		item.answer.State = CalendarStateAdded
 	case approvalComputeEventOperationChange:
-		if _, err := client.Update(ctx, item.event, item.expected, nil); err != nil {
+		var err error
+		if !item.occurrence.IsZero() {
+			_, err = calendarOccurrenceWrite(ctx, client, item.operation, item.event, item.instance, item.expected)
+		} else {
+			_, err = client.Update(ctx, item.event, item.expected, nil)
+		}
+		if err != nil {
 			item.fail(calendarErrorOf(err).Code)
 			return
 		}
@@ -795,8 +844,7 @@ func (self *CalendarTools) writeNow(ctx context.Context, client CalendarClient, 
 	case approvalComputeEventOperationRemove:
 		var err error
 		if !item.occurrence.IsZero() {
-			// an occurrence's removal is an EXDATE written into its series
-			_, err = client.Update(ctx, item.event, item.expected, nil)
+			_, err = calendarOccurrenceWrite(ctx, client, item.operation, item.event, item.instance, item.expected)
 		} else {
 			err = client.Delete(ctx, item.event, item.expected, nil)
 		}

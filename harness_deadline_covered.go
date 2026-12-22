@@ -3,7 +3,8 @@
 // The evidence that a refactor is low-risk (DESIGN-COMPUTE §35.7). A later item
 // may change the first pass's own code only where the checks exercise it, so
 // the Harness runs them once more on the code before and after, recording the
-// lines they run. A line they never reach makes the change an offer. Go's and
+// lines they run. A line they never reach makes the change an offer, and so does
+// a declaration outside any function: loading it is no use of it. Go's and
 // Python's own tools report lines. Under any other test command there is no
 // evidence, and the change is offered.
 package sidecar
@@ -12,7 +13,9 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"go/ast"
 	"go/parser"
+	"go/scanner"
 	"go/token"
 	"regexp"
 	"slices"
@@ -27,7 +30,12 @@ var (
 	harnessPythonTest = regexp.MustCompile(`^(?:python3? -m )?(unittest|pytest)((?: [A-Za-z0-9_./=-]+)*)$`)
 )
 
-// Each prints the module it names files under, then what each line did.
+// Go's prints the module it names files under, then its profile. Python's prints what each line of the named files did, 1
+// where the tests ran it. Its trace counts what runs as a module loads, so a line outside any function is left out, and
+// a function's head counts as run where its body did. Lines that do nothing by themselves are listed as run: blank ones,
+// comments, closing brackets, and a keyword alone whose block is counted on its own lines. Text inside a string is none
+// of these, whatever it looks like. The script is read apart from the repository, whose modules could stand in for
+// Python's own.
 const (
 	harnessGoLines = `lines=$(mktemp -d)
 trap 'rm -rf -- "$lines"' EXIT
@@ -37,41 +45,99 @@ sed 1d "$lines/profile"`
 	harnessPythonLines = `lines=$(mktemp -d)
 trap 'rm -rf -- "$lines"' EXIT
 python3 -m trace --count --missing --coverdir "$lines" --ignore-dir "$(python3 -c 'import sys; print(sys.base_prefix)')" --module %s%s >/dev/null
-cd "$lines"
-for name in *.cover; do
-    echo "file $name"
-    awk '/^ *[0-9]+: /{print NR, 1} /^>>>>>> /{print NR, 0}' "$name"
-done`
+python3 -I - "$lines" %s <<'END'
+import ast, io, pathlib, sys, tokenize
+
+quiet = {tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.ENDMARKER}
+for name in sys.argv[2:]:
+    listing = pathlib.Path(sys.argv[1], name[:-3].replace("/", ".") + ".cover")
+    if not name.endswith(".py") or not listing.is_file():
+        continue
+    # each line of the listing opens with its count, a mark that it never ran, or seven spaces
+    ran = {}
+    with listing.open(errors="replace") as file:
+        for number, line in enumerate(file, 1):
+            if line[:7].strip():
+                ran[number] = line[:7] != ">>>>>> "
+    with tokenize.open(name) as file:
+        text = file.read()
+    words = {}
+    for token in tokenize.generate_tokens(io.StringIO(text).readline):
+        if token.type in quiet or token.type == tokenize.OP and token.string in ")]},:":
+            continue
+        for number in range(token.start[0], token.end[0] + 1):
+            words.setdefault(number, []).append(token.string)
+    # an outer function comes before those inside it, whose own heads then answer for them
+    held = {}
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            first = node.body[0].lineno
+            body = {number: ran[number] for number in range(first, node.end_lineno + 1) if number in ran}
+            for number in range(node.lineno, node.end_lineno + 1):
+                held.pop(number, None)
+            if node.lineno < first:
+                held.update(body)
+                held.update((number, any(body.values())) for number in range(node.lineno, first))
+        elif isinstance(node, (ast.Import, ast.ImportFrom)) and node.lineno in ran:
+            held.update((number, ran[node.lineno]) for number in range(node.lineno, node.end_lineno + 1))
+    for number in range(1, text.count("\n") + 2):
+        if number not in words or words[number] in (["else"], ["finally"], ["try"]):
+            held[number] = True
+    print("file", name)
+    for number, state in held.items():
+        print(number, int(state))
+END`
 )
 
 // Whether the checks run each line of code in a file, by path and then line. A
-// line that holds no statement of its own is absent, and so is a declaration
-// outside any function, whose effect the runner can't tell.
+// line they give no evidence of is absent, such as a declaration outside any
+// function, whose effect the runner can't tell.
 type harnessLinesRun map[string]map[int]bool
 
-// Lines that do nothing by themselves, with their indent trimmed: blank, a comment, a closing bracket, or a Python
-// keyword whose block is counted on its own lines. Go reads instructions from some comments, and those are not idle.
-var (
-	harnessGoIdle     = regexp.MustCompile(`^(?://(?:[ \t]+[^+#\s].*)?|[)\]}]+[,;]?)?$`)
-	harnessPythonIdle = regexp.MustCompile(`^(?:#.*|[)\]}]+[,:]?|(?:else|finally|try):(?:\s*#.*)?)?$`)
-)
+// A comment for a reader. Go and its tools take instructions from the others.
+var harnessGoRemark = regexp.MustCompile(`(?s)^(?://(?:[ \t]+[^+\s].*)?|/\*.*)$`)
 
-// The lines of a Go file's imports, which the build itself checks. One made for its side effects does more than name a
-// package, and C's holds code.
-func harnessGoImportLines(source string) map[int]bool {
-	lines := map[int]bool{}
+// The lines of a Go file that do nothing by themselves: blank, a comment, closing brackets, or an import, which the build
+// itself checks. An import made for its side effects does more than name a package, and beside C's a comment is code.
+func harnessGoIdleLines(source string) (map[int]bool, error) {
 	files := token.NewFileSet()
-	file, err := parser.ParseFile(files, "", source, parser.ImportsOnly)
+	parsed, err := parser.ParseFile(files, "", source, parser.ImportsOnly)
 	if err != nil {
-		return lines
+		return nil, err
 	}
-	for _, declaration := range file.Decls {
-		lines[files.Position(declaration.Pos()).Line] = true
+	c := slices.ContainsFunc(parsed.Imports, func(spec *ast.ImportSpec) bool { return spec.Path.Value == `"C"` })
+	idle := map[int]bool{}
+	for line := range strings.Count(source, "\n") + 1 {
+		idle[line+1] = true
 	}
-	for _, spec := range file.Imports {
-		lines[files.Position(spec.Pos()).Line] = spec.Path.Value != `"C"` && (spec.Name == nil || spec.Name.Name != "_")
+	file := files.AddFile("", -1, len(source))
+	var words scanner.Scanner
+	words.Init(file, []byte(source), nil, scanner.ScanComments)
+	for {
+		at, kind, text := words.Scan()
+		switch kind {
+		case token.EOF:
+			for _, declaration := range parsed.Decls {
+				if group, ok := declaration.(*ast.GenDecl); ok && group.Lparen.IsValid() {
+					idle[files.PositionFor(group.Pos(), false).Line] = true
+				}
+			}
+			for _, spec := range parsed.Imports {
+				idle[files.PositionFor(spec.Pos(), false).Line] = spec.Path.Value != `"C"` && (spec.Name == nil || spec.Name.Name != "_")
+			}
+			return idle, nil
+		case token.RPAREN, token.RBRACK, token.RBRACE, token.COMMA, token.SEMICOLON:
+			continue
+		case token.COMMENT:
+			if !c && harnessGoRemark.MatchString(text) {
+				continue
+			}
+		}
+		first := files.PositionFor(at, false).Line
+		for line := first; line <= first+strings.Count(text, "\n"); line++ {
+			delete(idle, line)
+		}
 	}
-	return lines
 }
 
 // Read Go's cover profile: a block's last column on a line still counts that line.
@@ -100,14 +166,14 @@ func harnessGoLinesRun(output string) harnessLinesRun {
 	return run
 }
 
-// Read the listing of Python's trace, which names a module's file by its dotted name.
+// Read what Python's lines did, under the name of their file.
 func harnessPythonLinesRun(output string) harnessLinesRun {
 	run := harnessLinesRun{}
 	name := ""
 	for line := range strings.Lines(output) {
 		line = strings.TrimSpace(line)
 		if held, ok := strings.CutPrefix(line, "file "); ok {
-			name = strings.ReplaceAll(strings.TrimSuffix(held, ".cover"), ".", "/") + ".py"
+			name = held
 			run[name] = map[int]bool{}
 			continue
 		}
@@ -119,18 +185,19 @@ func harnessPythonLinesRun(output string) harnessLinesRun {
 	return run
 }
 
-// Run the configured test on a plain copy of the tree and read which lines it ran.
-func (self *harnessAgent) checkoutLinesRun(ctx context.Context, tree string) (harnessLinesRun, error) {
+// Run the configured test on a plain copy of the tree and read which lines of the named files it ran.
+func (self *harnessAgent) checkoutLinesRun(ctx context.Context, tree string, names []string) (harnessLinesRun, error) {
 	test := self.spec.Test
 	if test == "" {
 		test = self.repositoryTest
 	}
 	var command string
-	var read func(string) harnessLinesRun
-	if match := harnessGoTest.FindStringSubmatch(test); match != nil {
-		command, read = fmt.Sprintf(harnessGoLines, match[1]), harnessGoLinesRun
+	read := harnessPythonLinesRun
+	goTest := harnessGoTest.FindStringSubmatch(test)
+	if goTest != nil {
+		command, read = fmt.Sprintf(harnessGoLines, goTest[1]), harnessGoLinesRun
 	} else if match := harnessPythonTest.FindStringSubmatch(test); match != nil {
-		command, read = fmt.Sprintf(harnessPythonLines, match[1], match[2]), harnessPythonLinesRun
+		command = fmt.Sprintf(harnessPythonLines, match[1], match[2], strings.Join(names, " "))
 	} else {
 		return nil, errHarnessCheckout
 	}
@@ -157,7 +224,29 @@ g checkout-index -a -f --prefix=`+directory+`/`); err != nil {
 	if output.TimedOut || output.StdoutTruncated || output.ExitCode == nil || *output.ExitCode != 0 {
 		return nil, errHarnessCheckout
 	}
-	return read(output.Stdout), nil
+	run := read(output.Stdout)
+	if goTest == nil {
+		return run, nil
+	}
+	for _, name := range names {
+		if run[name] == nil {
+			continue
+		}
+		source, err := self.checkoutCommand(ctx, "g cat-file blob '"+tree+":"+name+"'")
+		if err != nil {
+			return nil, err
+		}
+		idle, err := harnessGoIdleLines(source)
+		if err != nil {
+			return nil, err
+		}
+		for line := range idle {
+			if _, code := run[name][line]; !code {
+				run[name][line] = idle[line]
+			}
+		}
+	}
+	return run, nil
 }
 
 // Point the commands at a copy the Harness made, for one check.
@@ -189,7 +278,7 @@ func (self *harnessAgent) checkoutCovered(ctx context.Context) bool {
 	if err != nil {
 		return false
 	}
-	changed := 0
+	names := []string{}
 	for line := range strings.Lines(output) {
 		place, name, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "\t")
 		fields := strings.Fields(strings.TrimPrefix(place, ":"))
@@ -197,68 +286,35 @@ func (self *harnessAgent) checkoutCovered(ctx context.Context) bool {
 			!harnessCheckoutPath.MatchString(name) || harnessProtectedTest(name) || !slices.Contains(self.delivery.laterStep.Makes, name) {
 			return false
 		}
-		changed++
+		names = append(names, name)
 	}
 	hunks, err := self.checkoutHunks(ctx, c.parent, c.verified)
-	if err != nil || changed == 0 || len(hunks) == 0 {
+	if err != nil || len(hunks) == 0 {
 		return false
 	}
-	before, err := self.checkoutLinesRun(ctx, c.parent)
+	before, err := self.checkoutLinesRun(ctx, c.parent, names)
 	if err != nil {
 		return false
 	}
-	after, err := self.checkoutLinesRun(ctx, c.verified)
+	after, err := self.checkoutLinesRun(ctx, c.verified, names)
 	if err != nil {
 		return false
+	}
+	// a line with no answer is no evidence
+	reached := func(run harnessLinesRun, path string, start, count int) bool {
+		for number := start; number < start+count; number++ {
+			if !run[path][number] {
+				return false
+			}
+		}
+		return len(run[path]) != 0
 	}
 	files := map[string]bool{}
 	for _, hunk := range hunks {
 		files[hunk.path] = true
-		if !self.hunkReached(ctx, before, c.parent, hunk, "-", hunk.oldStart) || !self.hunkReached(ctx, after, c.verified, hunk, "+", hunk.newStart) {
+		if !reached(before, hunk.path, hunk.oldStart, hunk.oldCount) || !reached(after, hunk.path, hunk.newStart, hunk.newCount) {
 			return false
 		}
 	}
-	return len(files) == changed
-}
-
-// Whether the checks run each line of one side of a hunk, which starts at number in tree. A line the runner does not
-// report is no evidence, so only one that does nothing by itself passes.
-func (self *harnessAgent) hunkReached(ctx context.Context, run harnessLinesRun, tree string, hunk harnessHunk, side string, number int) bool {
-	lines := run[hunk.path]
-	if len(lines) == 0 {
-		return false
-	}
-	idle, unknown := harnessPythonIdle, map[int]bool{}
-	if strings.HasSuffix(hunk.path, ".go") {
-		idle = harnessGoIdle
-	}
-	for _, line := range hunk.lines {
-		text, ok := strings.CutPrefix(line, side)
-		if !ok {
-			continue
-		}
-		if ran, code := lines[number]; code && !ran {
-			return false
-		} else if !code && !idle.MatchString(strings.TrimSpace(text)) {
-			unknown[number] = true
-		}
-		number++
-	}
-	if len(unknown) == 0 {
-		return true
-	}
-	if !strings.HasSuffix(hunk.path, ".go") {
-		return false
-	}
-	source, err := self.checkoutCommand(ctx, "g cat-file blob '"+tree+":"+hunk.path+"'")
-	if err != nil {
-		return false
-	}
-	imports := harnessGoImportLines(source)
-	for at := range unknown {
-		if !imports[at] {
-			return false
-		}
-	}
-	return true
+	return len(files) == len(names)
 }

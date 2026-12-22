@@ -28,6 +28,7 @@ type testDnsTree struct {
 	resolver *FakeValidatingResolver
 }
 
+// Starts the tree's servers and its resolver, on a clock the test moves.
 func newTestDnsTree(t *testing.T) *testDnsTree {
 	t.Helper()
 	check := func(err error) {
@@ -92,6 +93,7 @@ func (self *testDnsTree) ask(t *testing.T, transport string, name string, rrtype
 	return reply
 }
 
+// Whether the resolver answered that a signature chain is broken, which a server out of reach is not.
 func testBogus(reply *dns.Msg) bool {
 	if reply.Rcode != dns.RcodeServerFailure || reply.IsEdns0() == nil {
 		return false

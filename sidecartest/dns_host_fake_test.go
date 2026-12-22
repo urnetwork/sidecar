@@ -65,6 +65,7 @@ func testConnectHost(t *testing.T, adjust func(settings *FakeDnsHostSettings)) (
 	return host, clock, key
 }
 
+// An apply request's variables for the test's template and domain.
 func testConnectValues(groups string) url.Values {
 	return url.Values{"domain": {"shop.example"}, "groupId": {groups}, "net": {"label"}, "acme": {"token"}, "tok": {"reports"}}
 }
@@ -87,6 +88,7 @@ func testDnsAsk(t *testing.T, host *FakeDnsHost, transport string, address strin
 	return reply
 }
 
+// Every record of the answer section as text, signatures included, sorted.
 func testAnswerTexts(reply *dns.Msg) []string {
 	texts := []string{}
 	for _, rr := range reply.Answer {

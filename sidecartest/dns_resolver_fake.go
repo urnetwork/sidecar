@@ -42,6 +42,8 @@ var _ sidecar.DnsWatchDnssecForwarder = (*FakeValidatingResolver)(nil)
 // No server of the zone gave a usable answer.
 var ErrFakeResolverUnreachable = errors.New("sidecartest: no name server gave the resolver an answer")
 
+// Whom the resolver asks, what it trusts and how long it keeps an answer. Start from
+// DefaultFakeValidatingResolverSettings.
 type FakeValidatingResolverSettings struct {
 	// its label at the servers it asks, and in its own log
 	Name string
@@ -95,6 +97,7 @@ type FakeResolverServer struct {
 	Authority FakeDnsAuthority
 }
 
+// What an answer is kept under.
 type fakeResolverQuestion struct {
 	name   string
 	rrtype uint16
@@ -176,6 +179,7 @@ func NewFakeValidatingResolver(settings *FakeValidatingResolverSettings) (*FakeV
 	return self, nil
 }
 
+// Stops its loopback listener. Calls in the process still work.
 func (self *FakeValidatingResolver) Close() {
 	self.listener.close()
 }
@@ -192,6 +196,7 @@ func (self *FakeValidatingResolver) Adjust(adjust func(settings *FakeValidatingR
 	adjust(&self.settings)
 }
 
+// A copy, so that one question is answered under one set of settings while Adjust changes them.
 func (self *FakeValidatingResolver) currentSettings() FakeValidatingResolverSettings {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -313,6 +318,7 @@ type FakeResolverForwarder struct {
 
 var _ sidecar.DnsWatchDnssecForwarder = (*FakeResolverForwarder)(nil)
 
+// The resolver as a device's DNS forwarder, its questions logged as from's.
 func (self *FakeValidatingResolver) Forwarder(from string) *FakeResolverForwarder {
 	return &FakeResolverForwarder{resolver: self, from: from}
 }
@@ -327,6 +333,8 @@ func (self *FakeResolverForwarder) Forward(ctx context.Context, qType dnsmessage
 	return self.resolver.forward(ctx, self.from, uint16(qType), domain, false)
 }
 
+// One question in the forwarder's packed form. With dnssec it asks for the signatures and leaves validation to the
+// asker. Any failure but NXDOMAIN is no answer.
 func (self *FakeValidatingResolver) forward(ctx context.Context, from string, rrtype uint16, domain string, dnssec bool) ([]byte, bool) {
 	query := new(dns.Msg)
 	query.SetQuestion(dns.Fqdn(domain), rrtype)
@@ -460,6 +468,7 @@ func (self *fakeResolverEntry) rrset() []dns.RR {
 	return slices.DeleteFunc(slices.Clone(self.records), func(rr dns.RR) bool { return rr.Header().Rrtype == dns.TypeRRSIG })
 }
 
+// What is left of an entry's TTL, or the short one an answer served past it carries (RFC 8767).
 func (self *FakeValidatingResolver) remainingTtl(entry *fakeResolverEntry, settings FakeValidatingResolverSettings) uint32 {
 	remaining := entry.storeTime.Add(entry.ttl).Sub(self.clock.Now())
 	if remaining <= 0 {
@@ -529,6 +538,7 @@ func (self *FakeValidatingResolver) nearestServers(question fakeResolverQuestion
 	return ".", nil
 }
 
+// A name server reached at one address over the network.
 func (self *FakeValidatingResolver) serverAt(name string, address netip.Addr) FakeResolverServer {
 	return FakeResolverServer{Name: name, Address: address, Authority: FakeDnsAuthorityFunc(func(ctx context.Context, from string, query *dns.Msg) (*dns.Msg, error) {
 		return self.network.Exchange(ctx, from, address, query)
@@ -660,6 +670,7 @@ func (self *FakeValidatingResolver) referral(ctx context.Context, reply *dns.Msg
 	return cut
 }
 
+// The earlier of two times.
 func minTime(a time.Time, b time.Time) time.Time {
 	if b.Before(a) {
 		return b
