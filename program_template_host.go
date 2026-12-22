@@ -136,7 +136,7 @@ func (self *programTemplateHost) session(ctx context.Context) (*programTemplateS
 	if !ok || p == nil || p.device != self.device || p.store == nil || p.store != launch.store {
 		return nil, ErrProgramTemplateUnavailable
 	}
-	provider, ok := p.EnclaveProvisionSource.(ProgramTemplateProvider)
+	provider, ok := enclaveProvisionSourceAs[ProgramTemplateProvider](p.EnclaveProvisionSource)
 	if !ok {
 		return nil, ErrProgramTemplateUnavailable
 	}

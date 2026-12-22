@@ -69,7 +69,9 @@ func (self *importRoomTestExits) PublicArchive(ctx context.Context, repository, 
 func (self *importRoomTestExits) PublicResource(ctx context.Context, address string, limit int64) ([]byte, error) {
 	return []byte("resource " + address), nil
 }
-func (self *importRoomTestExits) AddressCheck() *EgressAddressCheck { return self.check }
+func (self *importRoomTestExits) AddressCheck(context.Context) (*EgressAddressCheck, error) {
+	return self.check, nil
+}
 func (self *importRoomTestExits) DialPublic(ctx context.Context, host string, addresses []netip.Addr) (net.Conn, error) {
 	return self.dial(ctx, host, addresses)
 }
@@ -280,7 +282,7 @@ func (self *importRoomsTestWorld) start(incarnation uint64) {
 			}
 			return container(), &EnclaveDaemonService{Done: make(chan struct{}), Close: func() {}}, nil
 		},
-		Driver: self.driver, Writes: self.writes, Egress: func() string { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
+		Driver: self.driver, Writes: self.writes, Egress: func() EnclaveEgressMode { return "auto" }, Holds: func() map[Id]uint64 { return map[Id]uint64{} },
 		ReadVault: func(ctx context.Context, vaultId Id, path string, out io.Writer) error {
 			return self.vault.read(ctx, vaultId, path, 0, out)
 		},
@@ -624,7 +626,7 @@ func TestProgramImportRoomsStrangers(t *testing.T) {
 func TestProgramImportRoomsRuntime(t *testing.T) {
 	world := newImportRoomsTestWorld(t)
 	world.get()
-	member := &Sidecar{settings: &SidecarSettings{Program: &ProgramSettings{importHolder: world.writes}}}
+	member := &Sidecar{settings: &SidecarSettings{Program: &ProgramSettings{importReserved: world.writes.current}}}
 	if scope := member.ProgramImportWrites(); scope == nil || scope.host != nil {
 		t.Fatal("a room with no owner's link does not refuse", scope)
 	}
@@ -732,6 +734,53 @@ func TestProgramImportWritesHolder(t *testing.T) {
 	holder.Release()
 	if member.ProgramImportWrites() != nil {
 		t.Fatal("an ordinary room is held to an import's scope")
+	}
+}
+
+// A source that launches enclaves and says which image an import's starts from.
+type importRoomsTestSource struct {
+	EnclaveProvisionSource
+	image *ProgramImportRoomsImage
+}
+
+func (self *importRoomsTestSource) ImportRoomsImage() *ProgramImportRoomsImage { return self.image }
+func (self *importRoomsTestSource) InspectEnclave(context.Context, Id, uint64) (*EnclaveInspection, error) {
+	return nil, ErrEnclaveNoProvider
+}
+
+// A device hosts imports only where the source of its enclaves says which image one would start from, and the source's
+// other abilities stay to be found behind the rooms.
+func TestProgramImportRoomsAround(t *testing.T) {
+	device := &Sidecar{}
+	plain := &struct{ EnclaveProvisionSource }{}
+	if source, err := programImportRoomsAround(device, plain); err != nil || source != EnclaveProvisionSource(plain) {
+		t.Fatal("a source with no image hosts imports", err)
+	}
+	launching := &importRoomsTestSource{}
+	source, err := programImportRoomsAround(device, launching)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rooms, ok := source.(programImportProvisionSource)
+	if !ok || rooms.importImage() != nil {
+		t.Fatal("an unknown image is offered")
+	}
+	launching.image = &ProgramImportRoomsImage{Root: ProgramSha256{1}}
+	if rooms.importImage() != nil {
+		t.Fatal("an image whose skills nobody says is offered")
+	}
+	launching.image.Skills = []string{"draw"}
+	if image := rooms.importImage(); image == nil || image.root != (ProgramSha256{1}) || !slices.Equal(image.skills, []string{"draw"}) {
+		t.Fatal(image)
+	}
+	if again, err := programImportRoomsAround(device, source); err != nil || again != source {
+		t.Fatal("the rooms were put around themselves", err)
+	}
+	if inspector, ok := enclaveProvisionSourceAs[EnclaveInspector](source); !ok || inspector != EnclaveInspector(launching) {
+		t.Fatal("the launching source's own abilities are hidden")
+	}
+	if _, ok := enclaveProvisionSourceAs[EnclaveStartAuthority](source); ok {
+		t.Fatal("an ability no source has was found")
 	}
 }
 

@@ -117,8 +117,8 @@ func (self *Sidecar) ProgramImportWrites() *ProgramImportWrites {
 	if self == nil || self.settings == nil || self.settings.Program == nil {
 		return nil
 	}
-	if holder := self.settings.Program.importHolder; holder != nil {
-		return holder.current()
+	if reserved := self.settings.Program.importReserved; reserved != nil {
+		return reserved()
 	}
 	if self.settings.Program.importWrites == nil {
 		return nil
@@ -143,11 +143,12 @@ type ProgramImportWritesHolder struct {
 
 // Reserves the scope of a daemon's settings, before its Sidecar is made from them.
 func (self *ProgramSettings) ReserveProgramImport(clock Clock) (*ProgramImportWritesHolder, error) {
-	if self == nil || self.importWrites != nil || self.importHolder != nil || clock == nil {
+	if self == nil || self.importWrites != nil || self.importReserved != nil || clock == nil {
 		return nil, ErrProgramImportUnavailable
 	}
-	self.importHolder = &ProgramImportWritesHolder{clock: clock}
-	return self.importHolder, nil
+	holder := &ProgramImportWritesHolder{clock: clock}
+	self.importReserved = holder.current
+	return holder, nil
 }
 
 // The room is an ordinary agents' enclave's, whose calls no import's scope holds. Once, and never after a bind.

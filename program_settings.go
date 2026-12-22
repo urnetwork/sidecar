@@ -38,20 +38,22 @@ type ProgramSettings struct {
 	TemplateResultListMaxCount int
 	// How long a run fuzzes one target, and all of them together (§41.17). Where more targets share the whole than fit,
 	// each gets its part of it, and never less than the least. Zero for the first two fuzzes nothing.
-	TemplateFuzzTargetTimeout    time.Duration
-	TemplateFuzzRunTimeout       time.Duration
+	TemplateFuzzTargetTimeout    time.Duration `settings:"zero"`
+	TemplateFuzzRunTimeout       time.Duration `settings:"zero"`
 	TemplateFuzzTargetMinTimeout time.Duration
 	// Places a run with nothing to fix asks properties for. Zero asks for none.
-	TemplateProposalMaxCount int
+	TemplateProposalMaxCount int `settings:"zero"`
 	// How far back a commit that removed a flag still speaks for a deletion (§41.18).
 	TemplateSignalMaxAge time.Duration
 	// Commits one read of a repository's history follows, the bytes of one object it takes, and the bytes of one
 	// commit's changed files. Zero reads no history.
-	TemplateHistoryCommitMaxCount     int
+	TemplateHistoryCommitMaxCount     int `settings:"zero"`
 	TemplateHistoryObjectMaxByteCount int
 	TemplateHistoryCommitMaxByteCount int
 	// Set only on a dedicated, verified import runtime.
 	importWrites func() *ProgramImportWrites
+	// Reserved by an enclave's daemon before it knows whether its room is an import's (ReserveProgramImport).
+	importReserved func() *ProgramImportWrites
 	// The clock schedules fall due on. Nil is the Sidecar's own, always outside a test.
 	scheduleClock Clock
 	// Name characters. Zero allows no name.
