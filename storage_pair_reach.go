@@ -9,6 +9,9 @@
 //	            any port: a rule limited to ports lists none, the closed direction
 //	Sockets     for each blinded name this device listens on that the policy lets the asker dial, the name and its
 //	            token path, both paths through a K_sock rotation
+//	Signed      the address, i and routes above signed for the asker, a Signed PairedReach bound to the pairing
+//	            (pairing_statement.go): the asker hands it to its VPN component, which the answering stream proves
+//	            nothing to. The sockets are in no signed part, so none is ever handed on
 //
 // Never K_sock, a key, the config or the policy: the answer's type has no field that could carry one, and the reach
 // test checks its JSON's fields alone. Listed services' entries and badges come by the live LISTENERS ask, never here.
@@ -21,6 +24,10 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -38,6 +45,7 @@ type PairReach struct {
 	Derivation int                `json:"derivation"`
 	Routes     []string           `json:"routes"`
 	Sockets    []*PairReachSocket `json:"sockets"`
+	Signed     []byte             `json:"signed"`
 }
 
 // No derived address: not Community, or no identity.
@@ -105,6 +113,11 @@ func (self *Sidecar) pairReach(ctx context.Context, askerId Id) (*PairReach, err
 	if err != nil {
 		return nil, err
 	}
+	// the asker is one this island's standing paired admission names, and the answer is signed for it alone
+	parties, err := self.pairedParties(askerId)
+	if err != nil {
+		return nil, err
+	}
 	reach := &PairReach{Address: address, Derivation: i, Routes: []string{}, Sockets: []*PairReachSocket{}}
 	if pairReachPolicyFor != nil {
 		routes, sockets := pairReachPolicyFor(self, askerId)
@@ -115,5 +128,65 @@ func (self *Sidecar) pairReach(ctx context.Context, askerId Id) (*PairReach, err
 			}
 		}
 	}
+	pairing, err := sidecarPairingDigest(parties.networkId, parties.signerKeySha256, parties.peerKeySha256)
+	if err != nil {
+		return nil, err
+	}
+	reach.Signed, err = self.signPairedStatement(pairedReachPurpose, bridge.SignedType_SIGNED_PAIRED_REACH, &bridge.PairedReach{
+		NetworkId:     parties.networkId.Bytes(),
+		PairingSha256: pairing[:],
+		SidecarId:     parties.signerId.Bytes(),
+		PeerSidecarId: parties.peerId.Bytes(),
+		Address:       reach.Address,
+		Derivation:    uint32(reach.Derivation),
+		Routes:        slices.Clone(reach.Routes),
+		IssuedMs:      self.clock.Now().UnixMilli(),
+	})
+	if err != nil {
+		return nil, err
+	}
 	return reach, nil
+}
+
+// This device and peerId as the parties of what this device states: its own identity, and the peer's key by the hash
+// this island's standing paired admission holds.
+func (self *Sidecar) pairedParties(peerId Id) (*pairedStatementParties, error) {
+	identity := self.currentIdentity()
+	admission := self.islandPairingAdmission(peerId)
+	if identity == nil || !admission.standing {
+		return nil, ErrIslandPairingUnknown
+	}
+	return &pairedStatementParties{
+		networkId:       identity.NetworkId,
+		signerId:        identity.SidecarId,
+		signerKeySha256: bridge.SigningKeyHash(identity.IdentityPublicKey),
+		peerId:          peerId,
+		peerKeySha256:   admission.identityKeySha256,
+	}, nil
+}
+
+// statement signed by this device's identity key, as a marshalled Signed that carries the key.
+func (self *Sidecar) signPairedStatement(purpose string, signedType bridge.SignedType, statement pairedStatement) ([]byte, error) {
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(statement)
+	if err != nil {
+		return nil, err
+	}
+	signed, err := self.Sign(purpose, signedType, body, nil)
+	if err != nil {
+		return nil, err
+	}
+	return proto.MarshalOptions{Deterministic: true}.Marshal(signed)
+}
+
+// The signed part of a paired device's answer, checked against the pairing and held to the answer beside it, so what
+// this device reads of it and what its VPN component reads are one answer.
+func checkPairReachSigned(parties *pairedStatementParties, reach *PairReach) error {
+	signed, err := parties.reach(reach.Signed)
+	if err != nil {
+		return err
+	}
+	if signed.GetAddress() != reach.Address || int(signed.GetDerivation()) != reach.Derivation || !slices.Equal(signed.GetRoutes(), reach.Routes) {
+		return fmt.Errorf("%w: it states another answer", ErrPairedStatementRefused)
+	}
+	return nil
 }

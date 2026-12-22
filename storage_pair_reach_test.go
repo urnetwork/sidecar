@@ -248,8 +248,10 @@ func pairReachTestFieldNames(fields map[string]json.RawMessage) []string {
 // fields are address, derivation, routes and sockets alone, a socket's name and token_paths alone: no K_sock, key,
 // config or policy has a field to ride in. A hosted network's device has no derived address to answer.
 func TestStoragePairReachAnswerHoldsItsFieldsAlone(t *testing.T) {
-	sidecar, _, _ := newActTestSidecar(t)
-	asker := NewId()
+	sidecar, authority, _ := newActTestSidecar(t)
+	askerDevice := testConfigDevice{sidecarId: NewId(), key: testConfigDeviceKey("pair reach asker")}
+	asker := askerDevice.sidecarId
+	askerKeySha256 := bridge.SigningKeyHash(askerDevice.publicKey())
 	if _, err := sidecar.pairReach(t.Context(), asker); !errors.Is(err, ErrPairReachNoAddress) {
 		t.Fatalf("a hosted device's reach: %v", err)
 	}
@@ -269,6 +271,13 @@ func TestStoragePairReachAnswerHoldsItsFieldsAlone(t *testing.T) {
 			{Name: "app/unlisted"},
 		}
 	}
+	// a device this island admits by no pairing is answered nothing, and the policy is not asked for it
+	if reach, err := sidecar.pairReach(t.Context(), asker); !errors.Is(err, ErrIslandPairingUnknown) || reach != nil || len(asked) != 0 {
+		t.Fatalf("an unpaired asker's reach: %+v, %v, asked %v", reach, err, asked)
+	}
+	authority.sidecars[asker] = &AclSidecar{MemberId: NewId(), Row: &bridge.SidecarRow{
+		SidecarId: asker.Bytes(), Capabilities: configCapabilityPaired, IdentityKeySha256: askerKeySha256[:],
+	}}
 	reach, err := sidecar.pairReach(t.Context(), asker)
 	if err != nil {
 		t.Fatal(err)
@@ -301,8 +310,28 @@ func TestStoragePairReachAnswerHoldsItsFieldsAlone(t *testing.T) {
 		t.Fatalf("the routes and sockets: %v %v", reach.Routes, pairReachTestNames(reach.Sockets))
 	}
 	fields := pairReachTestFields(t, reach)
-	if names := pairReachTestFieldNames(fields); !slices.Equal(names, []string{"address", "derivation", "routes", "sockets"}) {
+	if names := pairReachTestFieldNames(fields); !slices.Equal(names, []string{"address", "derivation", "routes", "signed", "sockets"}) {
 		t.Fatalf("the answer's fields: %v", names)
+	}
+	// the signed part states the same reach for this asker alone, and neither a socket nor a token path
+	parties := &pairedStatementParties{
+		networkId: identity.NetworkId, signerId: identity.SidecarId, signerKeySha256: bridge.SigningKeyHash(identity.IdentityPublicKey),
+		peerId: asker, peerKeySha256: askerKeySha256,
+	}
+	if err := checkPairReachSigned(parties, reach); err != nil {
+		t.Fatalf("the signed reach does not check for its asker: %v", err)
+	}
+	if bytes.Contains(reach.Signed, []byte("app/db1")) || bytes.Contains(reach.Signed, tokenPath) {
+		t.Fatal("the signed reach names a socket")
+	}
+	elsewhere := *reach
+	elsewhere.Address = "10.64.0.9"
+	if err := checkPairReachSigned(parties, &elsewhere); !errors.Is(err, ErrPairedStatementRefused) {
+		t.Fatalf("an address beside another signed one: %v", err)
+	}
+	parties.peerId = NewId()
+	if err := checkPairReachSigned(parties, reach); !errors.Is(err, ErrPairedStatementRefused) {
+		t.Fatalf("the reach signed for another asker: %v", err)
 	}
 	sockets := []json.RawMessage{}
 	if err := json.Unmarshal(fields["sockets"], &sockets); err != nil || len(sockets) != 1 {
@@ -358,7 +387,9 @@ func TestStoragePairReachUsesTheClaimedDerivation(t *testing.T) {
 	})
 	t.Cleanup(func() { world.sidecar.configFollower.Store((*SidecarConfigFollower)(nil)) })
 
-	reach, err := world.sidecar.pairReach(t.Context(), testConfigId("pair reach asker"))
+	asker := world.net.admitPaired("pair reach asker")
+	t.Cleanup(world.sidecar.InstallAuthority(client.Authority()))
+	reach, err := world.sidecar.pairReach(t.Context(), asker.sidecarId)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -373,9 +404,9 @@ func TestStoragePairReachTypesHoldNoOtherField(t *testing.T) {
 	// every field set, so none hides behind omitempty
 	fields := pairReachTestFields(t, &PairReach{
 		Address: "100.65.1.1", Derivation: 1, Routes: []string{"192.0.2.0/24"},
-		Sockets: []*PairReachSocket{{Name: "app/db1", TokenPaths: [][]byte{{1}}}},
+		Sockets: []*PairReachSocket{{Name: "app/db1", TokenPaths: [][]byte{{1}}}}, Signed: []byte{1},
 	})
-	if len(fields) != 4 {
+	if len(fields) != 5 {
 		t.Fatalf("PairReach has %d fields", len(fields))
 	}
 	if socket := pairReachTestFields(t, &PairReachSocket{Name: "app/db1", TokenPaths: [][]byte{{1}}}); len(socket) != 2 {
