@@ -91,6 +91,11 @@ func templateReadMutants(reader string, data []byte) ([]templateMutant, error) {
 		if mutants, err = templateCargoMutants(data); err != nil {
 			return nil, err
 		}
+	case "cosmic-ray":
+		var err error
+		if mutants, err = templateCosmicMutants(data); err != nil {
+			return nil, err
+		}
 	default:
 		return nil, errTemplateReport
 	}

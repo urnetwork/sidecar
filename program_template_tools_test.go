@@ -101,7 +101,7 @@ func TestProgramTemplateReleaseReaders(t *testing.T) {
 			if whole[check.Language] = whole[check.Language] || check.Whole; check.Whole && !check.Holds {
 				t.Errorf("%s: %s runs the suite without holding", row.Id, templateCheckName(check))
 			}
-			if templateToolExits[check.Reader] != nil || templateLintExits[check.Reader] != nil {
+			if templateToolExits[check.Reader] != nil || templateLintExits[check.Reader] != nil || check.step() {
 				// each has rows of its own
 				continue
 			}

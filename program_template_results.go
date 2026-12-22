@@ -270,6 +270,9 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 
 // Missing evidence is a broken check even if the process exited successfully.
 func templateRunnerReport(reader string, data []byte, exit int) (*templateMachineReport, error) {
+	if reader == templateApiReader {
+		return templateReadApi(data, exit)
+	}
 	for _, read := range []func(string, []byte, int) ([]string, bool, error){templateLintFindings, templateToolFindings} {
 		if findings, known, err := read(reader, data, exit); known {
 			if err != nil {

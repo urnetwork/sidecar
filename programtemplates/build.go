@@ -54,9 +54,15 @@ func checkLicences(id string, template map[string]any) {
 			panic(fmt.Sprintf("%s: %s has no recorded licence", id, row["tool"]))
 		}
 		words := []string{row["tool"].(string)}
-		for _, word := range row["command"].([]any) {
-			tool, _, _ := strings.Cut(filepath.Base(word.(string)), "@")
-			words = append(words, tool)
+		commands := []any{row["command"]}
+		if setup, ok := row["setup"].([]any); ok {
+			commands = append(commands, setup...)
+		}
+		for _, command := range commands {
+			for _, word := range command.([]any) {
+				tool, _, _ := strings.Cut(filepath.Base(word.(string)), "@")
+				words = append(words, tool)
+			}
 		}
 		for _, tool := range refused {
 			if slices.ContainsFunc(words, func(word string) bool { return strings.EqualFold(word, tool.Tool) }) {
