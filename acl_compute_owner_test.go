@@ -214,51 +214,51 @@ func TestAnonymousEuNeedsTheOwnersOwnBlock(t *testing.T) {
 	policy := func(document string) []*evsTestChange {
 		return []*evsTestChange{{path: ConfigHeadPolicyPath, content: []byte(document)}}
 	}
-	expect := func(name string, admitted bool) {
+	// admitted, or refused in words that tell an Owner whether the value is off or on without one's approval
+	const admitted, isOff, unapproved = "", "anonymous_eu has no verified exception", "anonymous_eu is on, but not by a current device of the network's Owner"
+	expect := func(name string, want string) {
 		t.Helper()
-		if reason := refusal(); (reason == "") != admitted || (reason != "" && !strings.Contains(reason, "anonymous_eu")) {
-			t.Errorf("%s: refused %q, want admitted %t", name, reason, admitted)
+		if reason := refusal(); (reason == "") != (want == admitted) || !strings.HasPrefix(reason, want) {
+			t.Errorf("%s: refused %q, want %q", name, reason, want)
 		}
 	}
 	on, off := `{"compute":{"anonymous_eu":true}}`, `{"compute":{"anonymous_eu":false}}`
 	stopped := `{"compute":{"anonymous_eu":true,"direct_stopped":["anthropic"]}}`
 	var head *ConfigHead
 	for _, step := range []struct {
-		name     string
-		signer   *evsTestSigner
-		changes  []*evsTestChange
-		admitted bool
+		name    string
+		signer  *evsTestSigner
+		changes []*evsTestChange
+		want    string
 	}{
-		{name: "an Admin turns it on", signer: adminDevice, changes: compute(on)},
-		{name: "the Owner stops a provider over the Admin's value", signer: owner, changes: compute(stopped)},
-		{name: "the Owner turns it off", signer: owner, changes: compute(off)},
-		{name: "the Owner turns it on", signer: owner, changes: compute(on), admitted: true},
-		{name: "an Admin stops a provider over the Owner's value", signer: adminDevice, changes: compute(stopped), admitted: true},
-		{name: "off again", signer: adminDevice, changes: compute(off)},
-		{name: "a stranger turns it on", signer: stranger, changes: compute(on)},
-		{name: "the Owner moves the stranger's value into a document", signer: owner, changes: testAnonymousEuDocument(on)},
-		{name: "off in the document", signer: owner, changes: policy(off)},
-		{name: "the Owner's other device turns it on", signer: phone, changes: policy(on), admitted: true},
+		{name: "an Admin turns it on", signer: adminDevice, changes: compute(on), want: unapproved},
+		{name: "the Owner stops a provider over the Admin's value", signer: owner, changes: compute(stopped), want: unapproved},
+		{name: "the Owner turns it off", signer: owner, changes: compute(off), want: isOff},
+		{name: "the Owner turns it on", signer: owner, changes: compute(on), want: admitted},
+		{name: "an Admin stops a provider over the Owner's value", signer: adminDevice, changes: compute(stopped), want: admitted},
+		{name: "off again", signer: adminDevice, changes: compute(off), want: isOff},
+		{name: "a stranger turns it on", signer: stranger, changes: compute(on), want: unapproved},
+		{name: "the Owner moves the stranger's value into a document", signer: owner, changes: testAnonymousEuDocument(on), want: unapproved},
+		{name: "off in the document", signer: owner, changes: policy(off), want: isOff},
+		{name: "the Owner's other device turns it on", signer: phone, changes: policy(on), want: admitted},
 	} {
 		head = push(step.signer, step.changes...)
 		install(head)
-		expect(step.name, step.admitted)
+		expect(step.name, step.want)
 	}
 	unpushed, err := head.WithFile(ConfigHeadPolicyPath, []byte(stopped))
 	if err != nil {
 		t.Fatal(err)
 	}
 	install(unpushed)
-	expect("a document nobody pushed", false)
+	expect("a document nobody pushed", unapproved)
 	install(head)
-	expect("the pushed document again", true)
+	expect("the pushed document again", admitted)
 
 	// the device that turned it on is revoked: its approval goes with it, before any new head
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(second, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
 	if !acl.installWithLock(client.State()) {
 		t.Fatal("the revocation did not install")
 	}
-	if reason := refusal(); !strings.Contains(reason, "anonymous_eu") {
-		t.Errorf("a revoked Owner device's block still admits: %q", reason)
-	}
+	expect("a revoked device of the Owner's", unapproved)
 }
