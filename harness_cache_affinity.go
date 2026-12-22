@@ -20,7 +20,7 @@
 //	          output cap or reasoning on a turn, and its tools change only at a planned break. A change of effort on
 //	          the same model is a setting change, not a model change: a planned break labeled setting_change
 //	          (harness_strength_dispatch.go). Messages and Responses take it in-band through the journaled model change
-//	          and provider form (D-CACHE-27). No route of this build speaks them yet
+//	          and provider form (D-CACHE-27). A person's plan speaks Responses; no registered seller speaks either yet
 //	model     a change of model for price is taken only where it pays (HarnessModelSwitchCost.PaysOver, D-CACHE-29): the
 //	          input price gap over the run's remaining input, each model's input blended at the run's hit rate as
 //	          §6.6.1's E blends it, must pass the new model's write of the context. A person's switch shows its cache

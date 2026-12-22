@@ -43,6 +43,9 @@ type testMemberConfigVault struct {
 	beforeWrite func()
 	writeCount  int
 	historyErr  error
+	// the versions History gave and the contents ReadHead was asked for, each a round or more of evs
+	versionReads atomic.Int64
+	contentReads atomic.Int64
 }
 
 // The newest version's number, 0 for none.
@@ -79,12 +82,18 @@ func (self *testMemberConfigVault) History(ctx context.Context, args *EvsReadArg
 		history.Versions = append(history.Versions, &EvsHistoryVersion{
 			Version: version.version, PushId: version.pushId, SignerSidecarId: version.signer, Removed: version.removed,
 		})
+		self.versionReads.Add(1)
+		if args.VersionCount == len(history.Versions) {
+			history.Whole = i == 0
+			break
+		}
 	}
 	return history, nil
 }
 
 // One version's content.
 func (self *testMemberConfigVault) ReadHead(ctx context.Context, args *EvsReadArgs, out io.Writer) (*EvsFileInfo, error) {
+	self.contentReads.Add(1)
 	for _, version := range self.versions {
 		if version.version == args.Version && !version.removed {
 			if _, err := out.Write(version.data); err != nil {
@@ -648,6 +657,44 @@ func (self *testMemberConfigSlowVault) History(ctx context.Context, args *EvsRea
 		return self.testMemberConfigVault.History(ctx, args)
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+// DUE-18. An agent's start reads the file a dozen times. A read asks which version is newest and no more, however many
+// there are and unless it is a new one, and still judges that version's writer each time.
+func TestHarnessConfigReadsOnlyWhatMoved(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	text := func(name string) []byte { return []byte(`{"version":1,"models":{"default":"` + name + `"}}`) }
+	for i := range 40 {
+		world.vault.put(world.laptop, text(fmt.Sprintf("model-%d", i+1)))
+	}
+	check := func(what string, version uint64, model string, passedOver []uint64, versionReads, contentReads int64) {
+		t.Helper()
+		world.vault.versionReads.Store(0)
+		world.vault.contentReads.Store(0)
+		read, err := world.store.Read(t.Context())
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		value, _ := read.Key("models", "default")
+		if read.Version != version || string(value) != `"`+model+`"` || !slices.Equal(read.PassedOver, passedOver) {
+			t.Fatalf("%s: version %d, model %s, passed over %v", what, read.Version, value, read.PassedOver)
+		}
+		if versions, contents := world.vault.versionReads.Load(), world.vault.contentReads.Load(); versions != versionReads || contents != contentReads {
+			t.Fatalf("%s: %d versions and %d contents read, want %d and %d", what, versions, contents, versionReads, contentReads)
+		}
+	}
+	check("the first read", 40, "model-40", nil, 1, 1)
+	check("the same file again", 40, "model-40", nil, 1, 0)
+	world.vault.put(world.phone, text("newer"))
+	check("a new version", 41, "newer", nil, 1, 1)
+	world.vault.put(world.enclave, text("forged"))
+	check("a version of an enclave's above it", 41, "newer", []uint64{42}, 1+42, 0)
+	world.authority.consented[world.phone] = false
+	check("its writer revoked", 40, "model-40", []uint64{42, 41}, 1+42, 1)
+	world.vault.put(world.laptop, nil)
+	if read, err := world.store.Read(t.Context()); err != nil || read.Source != MemberHarnessConfigSourceMissing || read.Version != 43 {
+		t.Fatalf("a removed file: %+v, %v", read, err)
 	}
 }
 

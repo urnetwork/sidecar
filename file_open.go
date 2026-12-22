@@ -226,6 +226,7 @@ type fileEditors struct {
 	nativeFolder FileFolderEventSource
 	watchFolder  func(string, func(string)) (func(), error)
 	hosts        map[string]*fileSessionHost
+	hostDevices  map[string]Id
 	// The host of each agent the person attached to elsewhere, kept past its link.
 	hostAgents     map[Id]string
 	draftClaims    fileDraftClaims

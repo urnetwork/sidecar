@@ -63,6 +63,10 @@ func (self *Sidecar) AttachFileSession(host string, caller FileSessionCaller) (f
 		registry.hosts = map[string]*fileSessionHost{}
 	}
 	registry.hosts[host] = entry
+	if registry.hostDevices == nil {
+		registry.hostDevices = map[string]Id{}
+	}
+	registry.hostDevices[host] = identity.SidecarId
 	wake := registry.recoveryWake
 	registry.stateLock.Unlock()
 	if wake != nil {
@@ -130,6 +134,42 @@ func fileAwayCard(host, name string) (*FileCardResult, error) {
 		return nil, errHarnessDesignNotAllowed
 	}
 	return &FileCardResult{Cards: []*FileCard{{Name: path.Base(name), Path: name, Location: host, ReadOnly: fileHostAway(host).Error()}}}, nil
+}
+
+// The hosts this device reached a session on since it started, by the names
+// their person gave them. Their files are found over that session alone, so a
+// find of the person's own says it did not search them, away or not.
+func (self *Sidecar) fileHosts() []string {
+	identity := self.Identity()
+	if identity == nil {
+		return nil
+	}
+	registry := self.editors()
+	registry.stateLock.Lock()
+	targets := []string{}
+	for host, device := range registry.hostDevices {
+		if device == identity.SidecarId {
+			targets = append(targets, host)
+		}
+	}
+	registry.stateLock.Unlock()
+	names := agentsHostNames(self)
+	hosts := []string{}
+	for _, target := range targets {
+		host := strings.TrimPrefix(target, "enclave:")
+		if id, isDevice := strings.CutPrefix(target, "device:"); isDevice {
+			host = id
+			// a device is attached by its id, and its person knows it by the name they gave it
+			if deviceId, err := ParseId(id); err == nil && names != nil {
+				if name := names(deviceId); name != "" {
+					host = name
+				}
+			}
+		}
+		hosts = append(hosts, host)
+	}
+	slices.Sort(hosts)
+	return hosts
 }
 
 // An old handle cannot move to another session with the same name.
