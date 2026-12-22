@@ -487,6 +487,8 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	if self.amplifier.start == nil {
 		self.startAmplifier()
 	}
+	// after the reviews are joined, which can still raise it
+	defer self.endMentorAsk()
 	reviews := newHarnessStepReviews(ctx, self.harness.settings.MentorConsultCount)
 	defer func() { reviews.close() }()
 	defer self.closePlanCard()

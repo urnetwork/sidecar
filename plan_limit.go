@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -158,12 +159,18 @@ func (self *harnessAgent) planLimitChoice(ctx context.Context, failure *InferErr
 	return false, stop
 }
 
-// Select among priced, available models alone. A stale or invented answer
-// cannot pick a model the person never saw on this price list.
+// Moves the run to a paid model the person picks.
 func (self *harnessAgent) pickPaidPlanAlternative(ctx context.Context) bool {
+	name, err := self.askPaidModel(ctx, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Paid model for this run"}, nil)
+	return err == nil && name != "" && self.setModel(name, HarnessModelChangedByFailureChoice) == nil
+}
+
+// Asks request's question over the priced, available models offered takes, every one where it is nil: the name picked, or
+// empty. A stale or invented answer cannot pick a model the person never saw on this price list.
+func (self *harnessAgent) askPaidModel(ctx context.Context, request *HarnessUiRequest, offered func(string, *InferCatalogEntry) bool) (string, error) {
 	catalog, err := self.harness.router.Catalog(ctx)
 	if err != nil {
-		return false
+		return "", err
 	}
 	choices := map[string]string{}
 	options := []string{}
@@ -176,6 +183,9 @@ func (self *harnessAgent) pickPaidPlanAlternative(ctx context.Context) bool {
 			continue
 		}
 		name := entry.Name(entry.DefaultEffort)
+		if offered != nil && !offered(name, entry) {
+			continue
+		}
 		label := fmt.Sprintf("%s · %s input, %s cached, %s output per million tokens", name,
 			harnessMeterMoney(uint64(price.InputNanoUsdPerMillion)),
 			harnessMeterMoney(uint64(price.CachedInputNanoUsdPerMillion)),
@@ -184,13 +194,13 @@ func (self *harnessAgent) pickPaidPlanAlternative(ctx context.Context) bool {
 		options = append(options, label)
 	}
 	if len(options) == 0 {
-		return false
+		return "", errors.New("no paid model is available")
 	}
 	slices.Sort(options)
-	response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Paid model for this run", Options: options})
+	request.Options = options
+	response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, request)
 	if err != nil || response.Cancelled || response.Value == nil {
-		return false
+		return "", err
 	}
-	name, ok := choices[*response.Value]
-	return ok && self.setModel(name, HarnessModelChangedByFailureChoice) == nil
+	return choices[*response.Value], nil
 }

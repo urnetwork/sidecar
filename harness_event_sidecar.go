@@ -406,3 +406,9 @@ func (self *HarnessEvent) UiRequest() *HarnessUiRequest {
 func NewHarnessPlanLimitEvent(limit *PlanLimit) *HarnessEvent {
 	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "wait", limit.Wait, "options", []string{PlanLimitWait, PlanLimitLocal, PlanLimitPaid})
 }
+
+// The same for a limit that stopped only the run's mentor: the worker goes on. Once the person picked a model in the
+// mentor's place the event comes again, with it as standIn.
+func newHarnessMentorLimitEvent(limit *PlanLimit) *HarnessEvent {
+	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "wait", limit.Wait, "options", planLimitMentorOptions(), "mentor", true)
+}
