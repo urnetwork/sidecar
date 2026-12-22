@@ -47,7 +47,6 @@ type harnessDelivery struct {
 	replaced    bool
 	protected   map[string][sha256.Size]byte
 	checkpoint  string
-	laterIndex  int
 	laterActive int
 	laterStep   AgentWorkStep
 	results     []HarnessPassResult
@@ -452,16 +451,15 @@ func (self *harnessAgent) nextLater(ctx context.Context) (*harnessQueued, error)
 	if reading.FirstReady.IsZero() || reading.Phase != "later" || d.laterActive != 0 || d.checkpoint == "" {
 		return nil, nil
 	}
-	self.deadline.lock.Lock()
-	scope := self.deadline.scope
-	self.deadline.lock.Unlock()
 	plan, _ := self.run.work.deadlinePlan()
-	if scope == nil || plan == nil {
+	if plan == nil {
 		return nil, nil
 	}
-	for d.laterIndex < len(scope.Later) {
-		item := scope.Later[d.laterIndex]
-		d.laterIndex++
+	for {
+		item, index := self.takeLater()
+		if index == 0 {
+			return nil, nil
+		}
 		if item.Kind != agentWorkIntentDo {
 			continue
 		}
@@ -475,7 +473,7 @@ func (self *harnessAgent) nextLater(ctx context.Context) (*harnessQueued, error)
 			if err := self.openLaterWorkspace(ctx); err != nil {
 				return nil, err
 			}
-			d.laterActive, d.laterStep = d.laterIndex, step
+			d.laterActive, d.laterStep = index, step
 			if d.checkout != nil && harnessPruneItem().MatchString(strings.TrimSpace(step.Title)) {
 				err := self.settleLater(ctx, self.pruneFirstPass(ctx), true)
 				self.closeCheckout(ctx)
@@ -493,7 +491,6 @@ func (self *harnessAgent) nextLater(ctx context.Context) (*harnessQueued, error)
 			return &harnessQueued{origin: HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted()), text: text}, nil
 		}
 	}
-	return nil, nil
 }
 
 // A later item is a clean local candidate. No grant, external action or

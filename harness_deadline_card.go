@@ -184,6 +184,7 @@ func (self *harnessAgent) restorePass(node *HarnessJournalNode) error {
 		if open || r.Notice || r.Index <= prior[len(prior)-1].Index || r.Stage == "kept" && r.Checks != "passed" {
 			return ErrHarnessReopenUnread
 		}
+		self.deadline.laterTaken = r.Index
 	default:
 		return ErrHarnessReopenUnread
 	}
