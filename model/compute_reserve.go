@@ -21,8 +21,10 @@
 //	ComputeEnclaveReservePendingInTx    what the enclave's unbooked intervals in its period will still draw
 //	ComputeEnclaveReservesOfNetworkInTx the network's months, open and those still owed a draw, for a chargeback's cut
 //	ComputeEnclaveReservesDue           one renewal page, including unfunded months after credit arrives
+//	ComputeEnclaveReserveLatestInTx     the enclave's newest month, open or ended, locked: what a tier's month follows
 //	ComputeEnclaveReserveFactsInTx      the enclave's newest incarnation as ENC's compute_enclave holds it: its role,
 //	                                    sponsor, shape, price and state, what a month is priced and checked by
+//	ComputeIndexerEnclavesInTx          the same of each of a network's indexer enclaves, newest first
 //
 // And both (ComputeReservedInTx): what a network's open reserves have yet to pay for, which the projection and the
 // balance the states read leave out of settled (§9.7's "available = settled - unsettled charges - open holds - what open
@@ -628,4 +630,50 @@ func ComputeEnclaveReserveFactsInTx(env operator.Env, ctx context.Context, tx op
 		return nil, err
 	}
 	return facts, rows.Err()
+}
+
+// The enclave's month that starts last in tx, open or ended, locked FOR UPDATE; nil where it never had one. The caller
+// already holds the network fence.
+func ComputeEnclaveReserveLatestInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, enclaveId operator.Id) (*ComputeReserve, error) {
+	reserves, err := computeReserveQuery(ctx, tx, `
+		SELECT `+computeReserveColumns+` FROM compute_reserve
+		WHERE network_id = $1 AND enclave_id = $2 AND kind = $3
+		ORDER BY period_start DESC
+		LIMIT 1
+		FOR UPDATE
+	`, networkId, enclaveId, int16(ComputeReserveKindEnclaveMonth))
+	if err != nil || len(reserves) == 0 {
+		return nil, err
+	}
+	return reserves[0], nil
+}
+
+// The newest incarnation of each of networkId's indexer enclaves in tx, the newest enclave first: removed and stopped
+// ones too, which the caller tells by their facts.
+func ComputeIndexerEnclavesInTx(ctx context.Context, tx operator.DbQuerier, networkId operator.Id) ([]*ComputeEnclaveReserveFacts, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT enclave_id, incarnation, role, sponsor_sidecar_id, shape, price_per_hour_nano_usd, state, removed
+		FROM (
+			SELECT DISTINCT ON (enclave_id) enclave_id, incarnation, role, sponsor_sidecar_id, shape,
+				price_per_hour_nano_usd, state, removed_time IS NOT NULL AS removed, create_time
+			FROM compute_enclave
+			WHERE network_id = $1 AND role = $2
+			ORDER BY enclave_id, incarnation DESC
+		) newest
+		ORDER BY create_time DESC, enclave_id
+	`, networkId, ComputeEnclaveRoleIndexer)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	enclaves := []*ComputeEnclaveReserveFacts{}
+	for rows.Next() {
+		facts := &ComputeEnclaveReserveFacts{}
+		if err := rows.Scan(&facts.EnclaveId, &facts.Incarnation, &facts.Role, &facts.SponsorSidecarId, &facts.Shape,
+			&facts.PricePerHourNanoUsd, &facts.State, &facts.Removed); err != nil {
+			return nil, err
+		}
+		enclaves = append(enclaves, facts)
+	}
+	return enclaves, rows.Err()
 }
