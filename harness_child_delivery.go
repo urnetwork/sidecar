@@ -35,7 +35,7 @@ func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := self.admit(ctx, item.origin); err != nil {
+	if err := self.admit(ctx, item.origin, item.text, nil); err != nil {
 		return err
 	}
 	self.stateLock.Lock()

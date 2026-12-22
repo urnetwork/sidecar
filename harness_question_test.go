@@ -207,7 +207,7 @@ func TestHarnessAskPersonTaintedSelectionDoesNotBecomePersonText(t *testing.T) {
 	if !agent.Run().Tainted() || !strings.Contains(text, `"choices":[1]`) || strings.Contains(text, "Markdown") || strings.Contains(text, `"other"`) {
 		t.Fatalf("tainted choice turned into person text: %s", text)
 	}
-	if words := inputs.RunInputs(agent.Run().Id()).PersonWords; len(words) != 0 {
+	if words := inputs.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(words, []string{"Prepare the report."}) {
 		t.Fatalf("a selection became person words: %q", words)
 	}
 }
@@ -571,8 +571,10 @@ func TestHarnessAskPersonWordsCatchUpWhenSafetyBecomesAvailable(t *testing.T) {
 			available.Store(true)
 		}
 	}
-	if got := inputs.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(got, words) {
-		t.Fatalf("person-word catch-up got %q, want %q", got, words)
+	// the prompts sent since the source came are the person's words too, each before its question's answer
+	want := []string{"Prepare the report.", words[0], words[1], "Prepare the report.", words[2]}
+	if got := inputs.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(got, want) {
+		t.Fatalf("person-word catch-up got %q, want %q", got, want)
 	}
 }
 
@@ -610,7 +612,7 @@ func TestHarnessAskPersonWordsSkipUnverifiedPreviousPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	log.until(t, HarnessEventAgentSettled)
-	if got := inputs.RunInputs(agent.run.Id()).PersonWords; !slices.Equal(got, []string{words}) {
+	if got := inputs.RunInputs(agent.run.Id()).PersonWords; !slices.Equal(got, []string{"An older unqualified prompt.", "Now prepare the report.", words}) {
 		t.Fatalf("qualified words after an unverifiable historical prompt: %q", got)
 	}
 }

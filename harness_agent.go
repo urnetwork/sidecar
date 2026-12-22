@@ -1064,7 +1064,7 @@ func (self *harnessAgent) startPrompt(ctx context.Context, origin *HarnessOrigin
 	if err != nil {
 		return nil, err
 	}
-	if err := self.admit(ctx, origin); err != nil {
+	if err := self.admit(ctx, origin, text, images); err != nil {
 		self.endRun()
 		return nil, err
 	}
@@ -1085,8 +1085,9 @@ func (self *harnessAgent) startPrompt(ctx context.Context, origin *HarnessOrigin
 	return start, nil
 }
 
-// Taints the run, write-ahead, for text from an origin that is not trusted, before the text can reach the model.
-func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin) error {
+// Taints the run, write-ahead, for text from an origin that is not trusted, before the text can reach the model. Images
+// are nothing the safety classifier reads, so a run given one asks the person from then on.
+func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) error {
 	if origin != nil && origin.Kind == HarnessOriginSchedule && (origin.schedule == nil || self.run == nil || self.run.schedule != origin.schedule) {
 		return ErrProgramScheduleRefused
 	}
@@ -1096,7 +1097,11 @@ func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin) erro
 	if origin.Trusted() {
 		return nil
 	}
-	if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+	taint := func() error { return self.run.taintReading(ctx, text) }
+	if 0 < len(images) {
+		taint = func() error { return self.run.Taint(ctx, RunTaintUntrustedData) }
+	}
+	if err := taint(); err != nil {
 		return fmt.Errorf("the run's taint did not persist, so the text is refused: %w", err)
 	}
 	return nil
@@ -1197,7 +1202,7 @@ func (self *harnessAgent) SteerAs(ctx context.Context, origin *HarnessOrigin, te
 	if !self.lease.admitsWork() {
 		return ErrSessionClaimUnavailable
 	}
-	if err := self.admit(ctx, origin); err != nil {
+	if err := self.admit(ctx, origin, text, nil); err != nil {
 		return err
 	}
 	func() {
@@ -1216,7 +1221,7 @@ func (self *harnessAgent) FollowUpAs(ctx context.Context, origin *HarnessOrigin,
 	if !self.lease.admitsWork() {
 		return ErrSessionClaimUnavailable
 	}
-	if err := self.admit(ctx, origin); err != nil {
+	if err := self.admit(ctx, origin, text, nil); err != nil {
 		return err
 	}
 	func() {

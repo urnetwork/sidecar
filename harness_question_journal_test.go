@@ -101,7 +101,7 @@ func TestHarnessAskPersonDurableWinnerAcrossReopen(t *testing.T) {
 	if len(world.router.made()) != 1 || followingWrites.Load() != 0 {
 		t.Fatal("the interrupted turn continued")
 	}
-	if words := liveSafety.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(words, []string{winner}) {
+	if words := liveSafety.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(words, []string{"Prepare the report.", winner}) {
 		t.Fatalf("live person words: %q", words)
 	}
 	world.journal.stateLock.Lock()
@@ -153,7 +153,7 @@ func TestHarnessAskPersonDurableWinnerAcrossReopen(t *testing.T) {
 	if text := testHarnessAskToolText(t, requests[1], "ask"); !strings.Contains(text, `"other":"`+winner+`"`) {
 		t.Fatalf("continued with the wrong answer: %s", text)
 	}
-	if words := restoredSafety.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(words, []string{winner}) {
+	if words := restoredSafety.RunInputs(agent.Run().Id()).PersonWords; !slices.Equal(words, []string{"Prepare the report.", winner}) {
 		t.Fatalf("restored person words: %q", words)
 	}
 	durable, err := newHarnessQuestionJournal(newOpenRuns, DefaultHarnessSettings()).load(agent.Run().Id(), agent.(*harnessAgent).questionPrompt)
