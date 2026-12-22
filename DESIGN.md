@@ -15103,6 +15103,30 @@ bar       the engine reports a migration pending, with its bytes, whenever the d
           `ur storage status` prints the same state (§18 and DESIGN-UI.md own the bar and the screens)
 ```
 
+**Who may move, and the island a device left** (D-EVS-77, D-TEAM-36; the narrowest readings of the rows above):
+
+```text
+source    once a device joins the network's store, no client uses the island it held, which closes. While a migration
+          names that island as its source, this device's Sidecar opens it again, in process and for its own calls
+          alone: no pairing, no remote mail, no driver's route and no evs/store registration. A finished migration
+          still opens it, since its freeing goes on after the move. It closes at Lock, and before the same
+          directory opens as the store in use
+keys      the migration's clients of a source this device holds start from the generations and pins of the device's
+          own keychain, one way, never its MLS state, and only for the same group; nothing the person cannot already
+          read becomes readable
+fence     a merge reads its source's ladder with the source's GKM writes stopped, so no generation is added between
+          the read and the cut. A store another device holds cannot be stopped so, and a merge from it is refused
+create    before it places a repo, a merge files the repo's RepoCreate in the destination's log under the same id, by
+          the mover's own device, an owner-bound repo only for that device's own member. A creation the log refuses,
+          or a repo of that id with another kind or owner, is a clash of its own, answered by a retry or a skip, and
+          the repo stays whole in its source
+grants    then the driver files again the RepoGrants, and the shares, of subjects the destination admits. Nothing
+          else of the source's log is carried: no repo admin, policy, tag or versioning rule, each of which an Owner
+          sets in the destination, and never a grant for a subject the destination does not admit
+jobs      an app and the daemon run moves through one job layer: one move at a time a device, admitted while the
+          Sidecar is open and joined by its close, so a kill or a lock leaves the record to resume
+```
+
 **Upgrade, downgrade and the hosted deletion** (D-EVS-80):
 
 ```text
