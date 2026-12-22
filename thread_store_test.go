@@ -218,6 +218,7 @@ func TestThreadBodyValuesKeepTheirNumbers(t *testing.T) {
 		{name: "evidence dropped", value: uint32(sidecar.ThreadEvidenceDropped), want: 10},
 		{name: "evidence finished", value: uint32(sidecar.ThreadEvidenceFinished), want: 11},
 		{name: "evidence cleared", value: uint32(sidecar.ThreadEvidenceCleared), want: 12},
+		{name: "evidence not open", value: uint32(sidecar.ThreadEvidenceNotOpen), want: 13},
 		{name: "waits on person", value: uint32(sidecar.ThreadWaitsOnPerson), want: 1},
 		{name: "waits on reviewer", value: uint32(sidecar.ThreadWaitsOnReviewer), want: 2},
 		{name: "waits on ci", value: uint32(sidecar.ThreadWaitsOnCi), want: 3}, {name: "waits on upstream", value: uint32(sidecar.ThreadWaitsOnUpstream), want: 4},

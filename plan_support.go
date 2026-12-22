@@ -41,6 +41,8 @@ type sidecarPlans struct {
 	google atomic.Pointer[googlePlanRegistration]
 	// Active only for the full, enrolled ur.io Worker.
 	page atomic.Pointer[PlanPageHost]
+	// A native device that a test has stand in for that Worker: its calls leave as a page's do.
+	standsForPage atomic.Bool
 	// Per-network, short-lived second account decisions. Only a random
 	// request id and a one-shot response channel live here, never a token.
 	decisionLock sync.Mutex

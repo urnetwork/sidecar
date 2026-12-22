@@ -353,6 +353,43 @@ func TestMailComponentStartsTheReceiverOnlyWhereGranted(t *testing.T) {
 	}
 }
 
+// A receiver has the network's block sets before its first listen, so a device that starts again refuses a blocked
+// sender from its first session on.
+func TestMailComponentLoadsTheBlocksBeforeItListens(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	receivers := newMailReceiverTestWorld(t, nil)
+	loads := 0
+	world.client.componentSeams = &mailComponentSeams{
+		mayReceive: func() bool { return true },
+		factory: func(args *mailReceiverFactoryArgs) (*MailReceiver, func(), error) {
+			return receivers.newReceiver(nil), func() {}, nil
+		},
+		loadBlocks: func(ctx context.Context) {
+			loads += 1
+			if _, bounded := ctx.Deadline(); !bounded {
+				t.Error("a store that does not answer holds the receiver up for good")
+			}
+			if published := receivers.publisher.publishes(); len(published) != 0 {
+				t.Errorf("the receiver published its key %d times before it had the block sets", len(published))
+			}
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	run := &mailComponentRun{ctx: ctx, cancel: cancel}
+	world.enable()
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.client.passReceive(run, binding)
+	receivers.publisher.awaitCount(1)
+	world.client.passReceive(run, binding)
+	if loads != 1 {
+		t.Errorf("one receiver's start read the block sets %d times", loads)
+	}
+}
+
 // The read surface builds on the page Worker's leg, and the component and the receiver do not.
 func TestMailReadSurfaceBuildsOnTheHttpLeg(t *testing.T) {
 	buildContext := sidecarHttpBuildContext()

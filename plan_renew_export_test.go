@@ -121,3 +121,22 @@ func (self *ConnectWorldForTest) WatchCount(repoId Id) int {
 func (self *PlanDeviceForTest) SetModelChoiceForTest(choice ModelEgress) {
 	self.Renewal.choice = func(context.Context, string) (ModelEgress, error) { return choice, nil }
 }
+
+// Has the device's plan leave as the person chose, from a page or from a native device, with dialer as its last hop. The
+// device keeps its login and its renewal.
+func (self *PlanDeviceForTest) LeaveForTest(choice ModelEgress, page bool, dialer ServiceEgressDialer) {
+	self.SetModelChoiceForTest(choice)
+	self.Renewal.page = func() bool { return page }
+	egress := &ModelEgressDialer{settings: DefaultPlanSettings(), clock: self.Device.world.world.clock,
+		route: func(context.Context, *modelEgressRequest) (ServiceEgressDialer, string, error) {
+			return dialer, "", nil
+		}}
+	self.Renewal.http = func(ctx context.Context, planId string, choice ModelEgress) (*http.Client, error) {
+		return newModelPlanClient(ctx, self.Plans, egress, planId, choice, page)
+	}
+}
+
+// The client a call that leaves by egress takes.
+func (self *PlanDeviceForTest) ClientForTest(ctx context.Context, planId string, egress ModelEgress) (*http.Client, error) {
+	return self.Renewal.http(ctx, planId, egress)
+}
