@@ -425,6 +425,8 @@ type ThreadSettings struct {
 	ProseParagraphCharCount int
 	// The longest the end check takes at a run's end before it files what it read and lets the run end: 2 minutes.
 	EndCheckTimeout time.Duration
+	// How long after a closed run's work could not be saved its workspace is tried again: 1 minute. None tries once.
+	WorkspaceRetry time.Duration
 	// How long the reads of the threads a run waits on, at its end or before the answer to the person's next message,
 	// wait together for the vault before they go by the threads this device holds (D-PAR-10): 2 s.
 	RunSyncTimeout time.Duration
@@ -468,6 +470,7 @@ func DefaultThreadSettings() *ThreadSettings {
 		},
 		ProseParagraphCharCount: 4096,
 		EndCheckTimeout:         2 * time.Minute,
+		WorkspaceRetry:          time.Minute,
 		RunSyncTimeout:          2 * time.Second,
 		FinishParallel:          4,
 		ArchiveByteCount:        128 * 1024 * 1024,

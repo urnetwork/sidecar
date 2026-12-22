@@ -86,6 +86,12 @@ type harnessThreads struct {
 	openings      sync.WaitGroup
 	// those a start no longer waits for
 	lateOpeningCount int
+
+	// the closed runs whose work has yet to reach EVS (thread_workspace.go), tried again until the Harness ends; made at
+	// the first
+	keptCtx    context.Context
+	keptCancel context.CancelFunc
+	kept       sync.WaitGroup
 }
 
 // A workspace-relative name's host path, by the workspace's path rules; on a leg whose workspace has no host path, the
@@ -138,11 +144,15 @@ func (self *harnessThreads) close() {
 	}
 	monitor, unlisten := self.monitor, self.unlisten
 	self.unlisten = nil
-	openingCancel := self.openingCancel
+	openingCancel, keptCancel := self.openingCancel, self.keptCancel
 	self.stateLock.Unlock()
 	if openingCancel != nil {
 		openingCancel()
 		self.openings.Wait()
+	}
+	if keptCancel != nil {
+		keptCancel()
+		self.kept.Wait()
 	}
 	if monitor != nil {
 		monitor.cancel()
