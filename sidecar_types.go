@@ -148,6 +148,8 @@ type Sidecar struct {
 	coreSecrets SidecarSecrets
 	// Ids, generation and public keys, never a private key. Nil until the keychain holds an identity.
 	identity *SidecarIdentity
+	// this device's own client once api removed it on its signed sign-out (identity_remove_api.go)
+	removedClientId *Id
 	// The network this sidecar is enrolled in: the host store's, or the one Enroll recorded. Nil before.
 	networkId *Id
 	// The client generation running, which only the run loop starts and ends. Nil when none runs.
