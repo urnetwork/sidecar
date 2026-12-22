@@ -231,8 +231,12 @@ func (self *harnessAgent) helpWhileWaiting() func() {
 	if self.parent != nil {
 		owner = self.parent
 	}
-	help, patience := owner.idleHelp.Load(), self.harness.settings.Deadline.IdleWait
-	if help == nil || patience <= 0 || self.laterWork(self.deadlineSnapshot(self.harness.clock.Now())) {
+	help := owner.idleHelp.Load()
+	if help == nil {
+		return func() {}
+	}
+	patience := self.harness.settings.Deadline.IdleWait
+	if patience <= 0 || self.laterWork(self.deadlineSnapshot(self.harness.clock.Now())) {
 		return func() {}
 	}
 	waiting, stop := context.WithCancel(help.ctx)
@@ -492,6 +496,7 @@ func (self *harnessAgent) keepIdleAttempt(ctx context.Context, attempts *harness
 		HarnessUntrustedText("attempt", harnessEvidence(self.harness.settings, diff.Stdout)), true
 }
 
+// Why an attempt that passed isn't kept.
 var errHarnessIdleChange = fmt.Errorf("%w: the attempt changed the tests it is decided by, or nothing", errHarnessCheckout)
 
 // The tree of an attempt's files. An attempt that changed or removed a test, or a file that tells the tests how to run,
