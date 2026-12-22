@@ -153,7 +153,8 @@ type McpEnclaveStore interface {
 	Update(ctx context.Context, networkId sidecar.Id, change func(row *McpEnclaveRow) error) (*McpEnclaveRow, error)
 	// Removes the network's row if it still names enclaveId, so another MCP enclave may be created; the count stays.
 	Remove(ctx context.Context, networkId sidecar.Id, enclaveId sidecar.Id) error
-	// Rows of networks with a person, not idle-stopped, with no session since before, oldest first, at most limit.
+	// Rows of networks with a person, not idle-stopped, whose incarnation runs with no session since before, oldest
+	// first, at most limit. A row whose enclave stopped or failed is none, so it never stands before one that runs.
 	Idle(ctx context.Context, before time.Time, limit int) ([]*McpEnclaveRow, error)
 	// Every MCP enclave ever created.
 	CreatedCount(ctx context.Context) (int64, error)

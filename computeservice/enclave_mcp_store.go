@@ -194,8 +194,13 @@ func (self *mcpEnclavePostgresStore) Idle(ctx context.Context, before time.Time,
 	err = db.Db(ctx, func(conn operator.DbConn) error {
 		var err error
 		rows, err = mcpEnclaveRowsQuery(ctx, conn, `SELECT `+mcpEnclaveColumns+` FROM compute_mcp_enclave
-			WHERE NOT agent_only AND NOT idle_stopped AND last_session_time < $1
-			ORDER BY last_session_time LIMIT $2`, before, limit)
+			WHERE NOT agent_only AND NOT idle_stopped AND last_session_time < $1 AND EXISTS (
+				SELECT 1 FROM compute_enclave
+				WHERE compute_enclave.enclave_id = compute_mcp_enclave.enclave_id
+					AND compute_enclave.incarnation = compute_mcp_enclave.incarnation
+					AND compute_enclave.network_id = compute_mcp_enclave.network_id AND compute_enclave.state = $3
+			)
+			ORDER BY last_session_time LIMIT $2`, before, limit, int16(enclaveRunning))
 		return err
 	}, operator.DbReadOnly, operator.DbRetryNone)
 	return rows, err

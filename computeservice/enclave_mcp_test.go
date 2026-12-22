@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +19,8 @@ type testMcpEnclaveStore struct {
 	stateLock    sync.Mutex
 	rows         map[sidecar.Id]*McpEnclaveRow
 	createdCount int64
+	// whether an incarnation runs, which Postgres reads in compute_enclave
+	running func(ref EnclaveIncarnation) bool
 }
 
 func newTestMcpEnclaveStore() *testMcpEnclaveStore {
@@ -79,12 +82,14 @@ func (self *testMcpEnclaveStore) Idle(ctx context.Context, before time.Time, lim
 	defer self.stateLock.Unlock()
 	out := []*McpEnclaveRow{}
 	for _, row := range self.rows {
-		if !row.AgentOnly && !row.IdleStopped && row.LastSessionTime.Before(before) && len(out) < limit {
+		ref := EnclaveIncarnation{NetworkId: row.NetworkId, EnclaveId: row.EnclaveId, Incarnation: row.Incarnation}
+		if !row.AgentOnly && !row.IdleStopped && row.LastSessionTime.Before(before) && self.running(ref) {
 			copy := *row
 			out = append(out, &copy)
 		}
 	}
-	return out, nil
+	slices.SortFunc(out, func(a, b *McpEnclaveRow) int { return a.LastSessionTime.Compare(b.LastSessionTime) })
+	return out[:min(limit, len(out))], nil
 }
 
 func (self *testMcpEnclaveStore) CreatedCount(ctx context.Context) (int64, error) {
@@ -152,6 +157,10 @@ func newTestMcpEnclaveScene(t *testing.T) *testMcpEnclaveScene {
 	scene := &testMcpEnclaveScene{
 		t: t, orchestrator: orchestrator, store: store, provider: provider, clock: clock, request: request,
 		mcpStore: newTestMcpEnclaveStore(), accounts: newTestMcpEnclaveAccounts(), metrics: sidecartest.NewFakeMetrics(nil),
+	}
+	scene.mcpStore.running = func(ref EnclaveIncarnation) bool {
+		record := store.records[ref]
+		return record != nil && record.State == enclaveRunning
 	}
 	broker, err := NewMcpEnclaveBroker(&McpEnclaveBrokerArgs{
 		Launcher: orchestrator, Store: scene.mcpStore, Plans: scene.accounts, Networks: scene.accounts,
@@ -228,6 +237,20 @@ func (self *testMcpEnclaveScene) successorLaunch() (EnclaveIncarnation, *Enclave
 	self.t.Helper()
 	ref := EnclaveIncarnation{NetworkId: self.request.NetworkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
 	return ref, self.launch(ref)
+}
+
+// A person's MCP enclave running in a network of its own.
+func (self *testMcpEnclaveScene) personEnclave() EnclaveIncarnation {
+	self.t.Helper()
+	ref := EnclaveIncarnation{NetworkId: sidecar.NewId(), EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
+	self.accounts.ready(ref.NetworkId, false)
+	if _, err := self.broker.Create(self.t.Context(), &McpEnclaveCreateArgs{
+		NetworkId: ref.NetworkId, Provider: ComputeProviderIdCathedral, Launch: self.launch(ref), EnclaveSidecarId: sidecar.NewId(),
+	}); err != nil {
+		self.t.Fatal(err)
+	}
+	self.run(ref)
+	return ref
 }
 
 // AGENT-4 (DESIGN-MCP.md §51.8; R-AG-5, D-AG-9): with no live Team plan the create answers team_required and nothing
@@ -479,5 +502,25 @@ func TestMcpEnclavesEverCreatedCountOnce(t *testing.T) {
 	}
 	if violations := scene.metrics.Violations(); len(violations) != 0 {
 		t.Fatalf("metrics violations %v", violations)
+	}
+}
+
+// The idle sweep passes enclaves that stopped long ago, however many there are: it once read its whole page of them
+// and never reached the one behind that runs, and is charged.
+func TestMcpEnclaveIdleSweepPassesStoppedEnclaves(t *testing.T) {
+	scene := newTestMcpEnclaveScene(t)
+	scene.broker.settings.IdleSweepMaxCount = 1
+	ended := scene.personEnclave()
+	if _, err := scene.broker.Stop(t.Context(), ended.NetworkId); err != nil {
+		t.Fatal(err)
+	}
+	scene.clock.Advance(time.Hour)
+	idle := scene.personEnclave()
+	scene.clock.Advance(scene.broker.settings.IdleStopAfter + time.Minute)
+	if stopped, err := scene.broker.IdleSweep(t.Context()); err != nil || stopped != 1 {
+		t.Fatalf("stopped %d behind a stopped enclave: %v", stopped, err)
+	}
+	if record, _ := scene.orchestrator.Read(t.Context(), idle); record.State != enclaveStopped {
+		t.Fatalf("the idle enclave is %s", record.State)
 	}
 }
