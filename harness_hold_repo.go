@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 )
 
