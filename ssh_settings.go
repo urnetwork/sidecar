@@ -31,6 +31,8 @@ type SshSettings struct {
 	CheckPeriod time.Duration
 	// The limit on waiting for a session's evidence answer.
 	EvidenceTimeout time.Duration
+	// How long a key or grant check waits for a configuration this device was told of and hasn't followed yet.
+	ConfigWaitTimeout time.Duration
 	// The agent socket's path relative to the user's home directory.
 	AgentSocketPath string
 }
@@ -51,6 +53,7 @@ func DefaultSshSettings() *SshSettings {
 		ExecTimeout:                30 * time.Second,
 		CheckPeriod:                12 * time.Hour,
 		EvidenceTimeout:            30 * time.Second,
+		ConfigWaitTimeout:          10 * time.Second,
 		AgentSocketPath:            ".local/state/ur/ssh-agent.sock",
 	}
 }
