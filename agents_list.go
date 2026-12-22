@@ -89,6 +89,8 @@ type AgentListEntry struct {
 	SummaryAge int64             `json:"summary_age_seconds,omitempty"`
 	// agent or harness: who wrote the summary's words (§20.6).
 	SummarySource string `json:"summary_source,omitempty"`
+	// A newer summary is held for the person's release, which only the model's text says.
+	summaryHeld bool
 	// Whether every text of the agent is a writer's IC-12 trusts.
 	Trusted bool `json:"trusted"`
 	// A model's view of an untrusted writer's agent.
@@ -105,6 +107,8 @@ type AgentList struct {
 	UntrustedWithheld int `json:"untrusted_withheld"`
 	// The answer holds an untrusted writer's text: the caller's run was tainted first.
 	Untrusted bool `json:"untrusted"`
+	// How many of those no include returns, since their texts are held for the person's release.
+	heldCount int
 	// The island the answer covers alone, nil off an island.
 	Island *AgentsIsland `json:"island,omitempty"`
 	// The answer's time, which ages are counted to.
@@ -168,6 +172,9 @@ func agentListEntryOf(read *AgentRead, now time.Time) *AgentListEntry {
 			entry.Run = agentCardIdText(status.Status.RunId)
 		}
 	}
+	if summary := read.Summary; summary != nil {
+		entry.summaryHeld = summary.Held
+	}
 	if summary := read.Summary; summary != nil && summary.Summary != nil {
 		entry.Summary, entry.SummarySource = summary.Summary.Text, string(summary.Summary.Source)
 		entry.SummaryAge = agentListSeconds(now.Sub(summary.Time))
@@ -211,6 +218,9 @@ func (self *AgentsClient) List(ctx context.Context, args *AgentListArgs) (*Agent
 		if agent.Stub != nil {
 			list.Agents = append(list.Agents, &AgentListEntry{Name: string(agent.Card.Name), Stub: agentListStubOf(agent.Stub)})
 			list.UntrustedWithheld += 1
+			if agent.Held {
+				list.heldCount += 1
+			}
 			continue
 		}
 		list.Agents = append(list.Agents, agentListEntryOf(agent, now))
@@ -249,8 +259,11 @@ func (self *AgentList) ModelText(fence func(sender string, text string) string) 
 	if 0 < self.More {
 		builder.WriteString(fmt.Sprintf("\n%d more agents written by untrusted writers are not listed: call agent_list with cursor %s.\n", self.More, self.Cursor))
 	}
-	if 0 < self.UntrustedWithheld {
-		builder.WriteString(fmt.Sprintf("\n%d agents' text is withheld as stubs, since untrusted writers wrote it; untrusted: include returns it and taints your run.\n", self.UntrustedWithheld))
+	if withheld := self.UntrustedWithheld - self.heldCount; 0 < withheld {
+		builder.WriteString(fmt.Sprintf("\n%d agents' text is withheld as stubs, since untrusted writers wrote it; untrusted: include returns it and taints your run.\n", withheld))
+	}
+	if 0 < self.heldCount {
+		builder.WriteString(fmt.Sprintf("\n%d agents' text is held: it reaches this enclave only once your person releases it.\n", self.heldCount))
 	}
 	if self.Island != nil {
 		builder.WriteString("\n" + self.Island.Note() + "\n")
@@ -302,6 +315,9 @@ func agentListEntryText(agent *AgentListEntry) string {
 		for _, line := range strings.Split(agent.Summary, "\n") {
 			lines = append(lines, "    "+line)
 		}
+	}
+	if agent.summaryHeld {
+		lines = append(lines, "  a newer summary is held until your person releases it")
 	}
 	return strings.Join(lines, "\n")
 }
