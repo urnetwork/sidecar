@@ -1,0 +1,160 @@
+// The two checks of a case's stores, logs and pushes (INTEGRATION.md 10.3's checks 1 and 2): the canary scan over the
+// world's PrivacyCapture, and the schema guard over what its stores hold.
+
+package sidecartest
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+)
+
+type CasePrivacySettings struct {
+	// The classes that must have held something when the scan ran. A class the case never reached proves nothing.
+	Classes []PrivacyClass
+	// The canary kinds no device can show, each with why. Every other must be in something a device Showed: a canary
+	// that never reached a device was planted and not used.
+	UnshownKindReasons map[string]string
+}
+
+func DefaultCasePrivacySettings() *CasePrivacySettings {
+	return &CasePrivacySettings{
+		Classes:            []PrivacyClass{PrivacyClassHandler, PrivacyClassObject, PrivacyClassRedis, PrivacyClassPostgres, PrivacyClassLog},
+		UnshownKindReasons: map[string]string{},
+	}
+}
+
+// Plants text, which the case chose itself, as a canary of kind: a name or a note a person would write. It is looked for
+// as CanaryText's own are, except that a text under 16 bytes is looked for raw alone, and some device must show it.
+func (self *CaseClose) Plant(capture *PrivacyCapture, kind string, text string) {
+	capture.Forbid(kind, []byte(text))
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.kindPlants[kind] = append(self.kindPlants[kind], text)
+	}()
+	self.log.Add("privacy", "plant", fmt.Sprintf("%s, %d bytes", kind, len(text)), nil)
+}
+
+// Turns the privacy check on over capture: while the world stands, every item of every class in every form the scan
+// knows. settings nil takes the defaults.
+func (self *CaseClose) ScanPrivacy(name string, capture *PrivacyCapture, settings *CasePrivacySettings) {
+	self.reporter.Helper()
+	if settings == nil {
+		settings = DefaultCasePrivacySettings()
+	}
+	self.Probe(CaseCheckPrivacy, name, func(ctx context.Context) (*CaseReading, error) {
+		reading := NewCaseReading()
+		kindBodies := capture.canaryKindBodies()
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			for kind, texts := range self.kindPlants {
+				for _, text := range texts {
+					kindBodies[kind] = append(kindBodies[kind], []byte(text))
+				}
+			}
+		}()
+		reading.Looked("canaries planted", len(kindBodies))
+		for _, kind := range slices.Sorted(maps.Keys(kindBodies)) {
+			if reason, unshown := settings.UnshownKindReasons[kind]; unshown {
+				reading.Note("no device shows the "+kind, reason)
+				continue
+			}
+			for _, body := range kindBodies[kind] {
+				if !self.screens.showedText(string(body)) {
+					reading.Findf("no device showed the canary %s, so the case never used it", kind)
+				}
+			}
+		}
+		report := capture.ScanReport()
+		for _, class := range settings.Classes {
+			reading.Looked(string(class), report.ClassItemCounts[class])
+		}
+		for class, count := range report.ClassItemCounts {
+			if !slices.Contains(settings.Classes, class) {
+				reading.Note(string(class), fmt.Sprint(count))
+			}
+		}
+		for _, finding := range report.Findings {
+			reading.Findf("%s", finding)
+		}
+		return reading, nil
+	})
+}
+
+// Scans what read gives once everything has closed for capture's canaries and keys: the lines a service wrote as it
+// stopped, a native process's output, a file it left for its next start.
+func (self *CaseClose) ScanPrivacyAfter(name string, capture *PrivacyCapture, read func(ctx context.Context) ([]*PrivacyItem, error)) {
+	self.reporter.Helper()
+	self.ProbeAfter(CaseCheckPrivacy, name, func(ctx context.Context) (*CaseReading, error) {
+		items, err := read(ctx)
+		if err != nil {
+			return nil, err
+		}
+		reading := NewCaseReading()
+		reading.Looked("items", len(items))
+		for _, finding := range capture.ScanItems(items).Findings {
+			// a secret the capture refused is the world scan's finding
+			if finding.NeedleKind != privacyNeedleRefused {
+				reading.Findf("%s", finding)
+			}
+		}
+		return reading, nil
+	})
+}
+
+// Turns the metadata check on over the stores read gives while the world stands: every object and Redis key belongs to
+// a family metadata_list.yml has a row for. communities are the networks among them that keep no hosted store, whose
+// ids no content row may carry. The guard's other half, every field of every message and route the wire carries, reads
+// the source and runs in Sidecar's rules (TestSchemaGuard).
+func (self *CaseClose) GuardStores(name string, read func(ctx context.Context) (*SchemaGuardStores, []*SchemaGuardCommunityNetwork, error)) {
+	self.reporter.Helper()
+	self.Probe(CaseCheckMetadata, name, func(ctx context.Context) (*CaseReading, error) {
+		guard, err := LoadSchemaGuard()
+		if err != nil {
+			return nil, fmt.Errorf("the schema guard does not load: %w", err)
+		}
+		inspect := InspectContext(ctx)
+		stores, communities, err := read(inspect)
+		if err != nil {
+			return nil, err
+		}
+		if stores == nil {
+			return nil, errors.New("no store to read")
+		}
+		reading := NewCaseReading()
+		objectCount := 0
+		if stores.Blobs != nil {
+			clusters, err := schemaGuardClusters(stores.Blobs)
+			if err != nil {
+				return nil, err
+			}
+			for _, cluster := range clusters {
+				if err := schemaGuardListKeys(inspect, cluster, "", guard.settings.ListPageCount, func(key string) { objectCount += 1 }); err != nil {
+					return nil, fmt.Errorf("cluster %s does not list: %w", cluster.ClusterId(), err)
+				}
+			}
+			reading.Looked("objects", objectCount)
+		}
+		reading.Looked("Redis keys", len(stores.RedisKeys))
+		findings, err := guard.CheckStores(inspect, stores)
+		if err != nil {
+			return nil, err
+		}
+		if 0 < len(communities) {
+			reading.Note("Community networks", fmt.Sprint(len(communities)))
+			communityFindings, err := guard.CheckCommunityStores(inspect, stores, communities)
+			if err != nil {
+				return nil, err
+			}
+			findings = append(findings, communityFindings...)
+		}
+		for _, finding := range findings {
+			reading.Findf("%s", finding)
+		}
+		return reading, nil
+	})
+}
