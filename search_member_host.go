@@ -250,6 +250,16 @@ func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memb
 		rights := acl.EvsAccess(subject, id, AclTokenAudienceEvs, now).Rights
 		repo := &SearchScopeRepo{RepoId: id, Kind: row.Kind, GroupInbox: AclRepoIsInbox(row), Readable: rights.Has(AclEvsRead), DepositOnly: !rights.Has(AclEvsRead) && rights.Has(AclEvsDeposit)}
 		repo.acceptRow = func(row *indexRow) bool { return memberSearchIndexRow(repo, row) }
+		if !repo.Readable && memberSearchConsentPending(acl, self.record.writer.sidecarId, row) {
+			// listed so that the person learns why it is missing, and nothing of it is read
+			repo.ConsentPending = true
+			repo.valid = func() bool {
+				current := self.state()
+				return current != nil && bytes.Equal(current.Pin().Chain, state.Pin().Chain)
+			}
+			repos = append(repos, repo)
+			continue
+		}
 		if !repo.Readable && !repo.DepositOnly {
 			continue
 		}
@@ -327,6 +337,18 @@ func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memb
 	}
 	self.followLock.Unlock()
 	return repos, nil
+}
+
+// Whether repo is bound to the member this device was admitted for, who has not consented to the device yet: another
+// member's admin admitted it, and none of the member's own devices has confirmed it (owner decision 126).
+func memberSearchConsentPending(acl *AclState, sidecarId Id, repo *protocol.AclRepo) bool {
+	ownerId, err := IdFromBytes(repo.GetOwnerMemberId())
+	if err != nil || !aclRepoKindOwnerBound(repo.GetKind()) {
+		return false
+	}
+	sidecar := acl.sidecarState(sidecarId)
+	return sidecar != nil && sidecar.memberId == ownerId && !sidecar.tagged && !sidecar.ephemeral && !sidecar.revoked &&
+		!sidecar.hasConsent
 }
 
 // Checks row shape against this verified repo's document class before ranking or opening its text.
