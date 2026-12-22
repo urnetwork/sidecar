@@ -44,33 +44,6 @@ func urBridgeAutoApprover(running *sidecar.Sidecar) sidecar.ApprovalAutoEvidence
 	return approver
 }
 
-// What the harness's own prompt may approve on the network (§16.6's harness_ok; MCP-M3-10): the calls store kept a
-// prompt for, judged on the states the network's gate asks. Nil where the daemon keeps no prompts, so its gate asks a
-// person about every request.
-func urHarnessEvidence(store *mcp.HarnessEvidenceStore, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient) (sidecar.ApprovalHarnessEvidence, error) {
-	if store == nil {
-		return nil, nil
-	}
-	record, err := running.Record()
-	if err != nil {
-		return nil, err
-	}
-	return mcp.NewHarnessEvidence(&mcp.HarnessEvidenceArgs{
-		Store: store, NetworkId: client.NetworkId(), Signer: running, Runs: running, Record: record.Writer(),
-		States: func() (sidecar.HarnessStates, error) {
-			states, err := follower.ApprovalStates(client)
-			if err != nil {
-				return nil, err
-			}
-			harness, ok := states.(sidecar.HarnessStates)
-			if !ok {
-				return nil, sidecar.ErrApprovalNoState
-			}
-			return harness, nil
-		},
-	}), nil
-}
-
 // Both control and MCP reach this network's own signer and verified log. The effect lookups retire with the wire.
 func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient, harness *mcp.HarnessEvidenceStore) (*urBridgeNetwork, error) {
 	identity := running.Identity()

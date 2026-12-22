@@ -181,7 +181,7 @@ type urBridgeBuildArgs struct {
 	// The shared bridge backends for device attachment, never a separate listener.
 	DaemonBridges func() *sidecar.DaemonBridges
 	// The prompts the daemon's hooks reported, which each network's gate may take for the person's yes
-	// (bridge_filing_config.go's urHarnessEvidence). Nil on a daemon that takes no hooks.
+	// (urHarnessEvidence). Nil on a daemon that takes no hooks.
 	Harness *mcp.HarnessEvidenceStore
 }
 
@@ -294,4 +294,31 @@ func (self *urBridgeBuildArgs) daemonListeners() []string {
 		addresses = append(addresses, listener.Addresses...)
 	}
 	return addresses
+}
+
+// What the harness's own prompt may approve on the network (§16.6's harness_ok; MCP-M3-10): the calls store kept a
+// prompt for, judged on the states the network's gate asks. Nil where the daemon keeps no prompts, so its gate asks a
+// person about every request.
+func urHarnessEvidence(store *mcp.HarnessEvidenceStore, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient) (sidecar.ApprovalHarnessEvidence, error) {
+	if store == nil {
+		return nil, nil
+	}
+	record, err := running.Record()
+	if err != nil {
+		return nil, err
+	}
+	return mcp.NewHarnessEvidence(&mcp.HarnessEvidenceArgs{
+		Store: store, NetworkId: client.NetworkId(), Signer: running, Runs: running, Record: record.Writer(),
+		States: func() (sidecar.HarnessStates, error) {
+			states, err := follower.ApprovalStates(client)
+			if err != nil {
+				return nil, err
+			}
+			harness, ok := states.(sidecar.HarnessStates)
+			if !ok {
+				return nil, sidecar.ErrApprovalNoState
+			}
+			return harness, nil
+		},
+	}), nil
 }
