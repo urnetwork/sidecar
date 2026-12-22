@@ -83,7 +83,8 @@ type MailApi interface {
 
 // What a MailClient works on. A nil field leaves what it serves refused.
 type MailBinding struct {
-	// Present only when the device may read the owner's contacts. Addresses never leave this device.
+	// Present only when the device may read the owner's contacts. Addresses never leave this device. An app hands its own
+	// over with SetContactAddresses, which Block Wizard reads beside these.
 	ContactAddresses func(context.Context) ([]string, error)
 	// The network's EvsClient.
 	Evs *EvsClient
@@ -298,6 +299,8 @@ type MailClient struct {
 
 	stateLock sync.Mutex
 	binding   *MailBinding
+	// the addresses in the person's contacts, as an app handed them over last (mail_block_client.go)
+	contactAddresses []string
 	// A review belongs to one device and binding. A new request consumes
 	// the previous offer before any report is read.
 	guidedSequence uint64
