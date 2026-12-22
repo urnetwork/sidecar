@@ -325,7 +325,7 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 		return
 	}
 	run := &harnessOpenRun{AgentId: agent.id, Task: agent.spec.Task, PlanFirst: agent.spec.PlanFirst, SingleAttempt: agent.spec.SingleAttempt, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
-		Mentor: agent.pairedMentor(), CardMentor: agent.cardMentor, MentorLabelAcknowledged: agent.spec.MentorLabelAcknowledged, Fallback: agent.spec.Fallback, Test: agent.spec.Test,
+		Mentor: agent.pairedMentor(), CardMentor: agent.cardMentor, MentorLabelAcknowledged: agent.mentorLabelAcknowledged(), Fallback: agent.spec.Fallback, Test: agent.spec.Test,
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
 		PromptProgram: agent.promptProgram != nil, FiledProgram: agent.filedProgram}
@@ -360,7 +360,7 @@ func (self *Harness) openRunMentorUpdate(agent *harnessAgent) {
 	if !ok {
 		return
 	}
-	if err := store.mentorUpdate(agent.run.Id(), agent.pairedMentor(), agent.spec.MentorLabelAcknowledged); err != nil {
+	if err := store.mentorUpdate(agent.run.Id(), agent.pairedMentor(), agent.mentorLabelAcknowledged()); err != nil {
 		self.log.Warningf("[harness]an open run's mentor was not updated: %v", err)
 	}
 }

@@ -547,6 +547,14 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		}
 		receipt.journal.recorder.closeTurnReceipt(receipt, answered)
 	}
+	if mentor {
+		limited := failure
+		if limited != nil || errors.As(err, &limited) {
+			if limited.Code == InferErrorPlanLimit {
+				self.mentorLimited(limited, mode == harnessAdvisoryDelivery)
+			}
+		}
+	}
 	if err != nil {
 		return "", err
 	}
