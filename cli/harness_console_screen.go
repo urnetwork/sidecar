@@ -14,9 +14,7 @@ import (
 
 // One attended view, its active run and the terminal's current input focus.
 type urHarnessLiveScreen struct {
-	fileCommand string
-	// The prompt's own lines under an /open, which the person comes back to.
-	fileDraft      string
+	fileCommand    string
 	settings       urHarnessConsoleSettings
 	view           *urHarnessView
 	input          urHarnessConsoleInputView
@@ -37,6 +35,8 @@ type urHarnessLiveScreen struct {
 	// The providers' questions as last read, and whether the person is looking at what Stop using would move.
 	overruns        *sidecar.ComputeOverrunsView
 	overrunStopping bool
+	// The prompt's own lines under an /open, which the person comes back to.
+	fileDraft string
 }
 
 // A row must match the live request or agent as well as the action. Its displayed text is never a command.

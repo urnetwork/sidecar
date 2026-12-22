@@ -58,6 +58,9 @@ type HarnessAgentSpec struct {
 	// The type is chosen by the person or the program, never inferred from a prompt.
 	Task   string
 	picked bool
+	// The folder a person's session was started in, as threadSessionFolder resolves it: its open threads are the
+	// agent's context (§36.14). It names no place the agent may write, and only the person's own command sets it.
+	Folder string
 	// A single advisory upon opening an allowed row below the recommendation threshold.
 	pickWarning string
 	// Restricts a prompt to reads until the person accepts the plan.
@@ -211,10 +214,14 @@ type harnessAgent struct {
 	reviewBase atomic.Pointer[harnessReviewBase]
 	// the end check's state for the prompt in progress (harness_thread_check.go), touched only on the run's goroutine
 	threadCheck harnessThreadCheck
-	toolSet     *harnessToolSet
-	subscribers *harnessSubscribers
-	workEvents  harnessWorkEvents
-	maxTurns    int
+	// what its children's end checks left for its own, and whether that check is still to come (harness_thread_children.go),
+	// both under stateLock and both a root's alone
+	childThreads     []*harnessChildThreads
+	childThreadsOpen bool
+	toolSet          *harnessToolSet
+	subscribers      *harnessSubscribers
+	workEvents       harnessWorkEvents
+	maxTurns         int
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc

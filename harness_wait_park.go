@@ -804,13 +804,13 @@ func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCa
 // Drops entry from the parked calls.
 func (self *harnessParkedCalls) forget(entry *harnessParkedCall) {
 	self.stateLock.Lock()
-	threadId := entry.threadId
+	threadId, view := entry.threadId, entry.view
 	delete(self.agents[entry.agent.id], entry.view.Id)
 	if len(self.agents[entry.agent.id]) == 0 {
 		delete(self.agents, entry.agent.id)
 	}
 	self.stateLock.Unlock()
-	self.closeThread(threadId)
+	self.closeThread(threadId, &view)
 }
 
 // Emits a parked-call event, logging one that does not emit.

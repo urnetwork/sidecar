@@ -412,6 +412,9 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 				self.Metadata["logs/HEAD"], err = threadReadSmall(view.gitDir, "logs/HEAD", settings.Scan.Git.ReflogByteCount)
 			case "HEAD", "ORIG_HEAD", "gitdir", "commondir":
 				self.Metadata[entry.Name()], err = threadReadSmall(view.gitDir, entry.Name(), settings.Scan.GitDirFileByteCount)
+			case "COMMIT_EDITMSG", "FETCH_HEAD":
+				// what git leaves beside the worktree once a person commits or fetches in it
+				self.Metadata[entry.Name()], err = threadReadSmall(view.gitDir, entry.Name(), settings.Scan.Git.ReflogByteCount)
 			default:
 				return fmt.Errorf("%w: unexpected registration data", ErrThreadNeedsOwner)
 			}
@@ -515,7 +518,7 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 				}
 				copy(stat.Digest[:], hash.Sum(nil))
 				if t.What == ThreadWhatWorktree {
-					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: "Ignored, will be deleted without an archive"})
+					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: threadDropIgnoredState})
 				}
 			} else {
 				remaining -= info.Size()
