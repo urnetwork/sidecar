@@ -208,10 +208,10 @@ func TestAttachedHookTurnFailure(t *testing.T) {
 // input in either spelling, and nothing where it names no tool.
 func TestAttachedHookPermissionPrompt(t *testing.T) {
 	for _, payload := range []string{
-		`{"tool_name":"shell","tool_input":{"command":"make"}}`,
-		`{"toolName":"shell","toolArgs":{"command":"make"}}`,
+		`{"toolName":"shell","toolArgs":{"command":"make \u003e log \u0026"}}`,
+		`{"tool_name":"shell","tool_input":{"command":"make > log &"}}`,
 	} {
-		if tool, input := hookPermissionPrompt([]byte(payload)); tool != "shell" || input != `{"command":"make"}` {
+		if tool, input := hookPermissionPrompt([]byte(payload)); tool != "shell" || input != `{"command":"make > log &"}` {
 			t.Fatalf("%s names %q with %q", payload, tool, input)
 		}
 	}

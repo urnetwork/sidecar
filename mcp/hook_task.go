@@ -5,6 +5,7 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -224,14 +225,11 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 	if active && event.Kind == HookEventPermissionRequest && event.Harness == "claude" && event.ToolServer != urMcpServerName {
 		// Send only this actual request, never permission suggestions,
 		// credentials from the environment or a second operation.
-		var request struct {
-			Tool  string          `json:"tool_name"`
-			Input json.RawMessage `json:"tool_input"`
-		}
-		if json.Unmarshal(payload, &request) != nil || request.Tool == "" || len(request.Input) == 0 {
+		tool, input := hookPermissionPrompt(payload)
+		if tool == "" || input == "" {
 			return nil
 		}
-		answer, err := host.PermissionFor(ctx, relay, route.Session, route.Path, route.Active, request.Tool, request.Tool+"\n"+string(request.Input), true)
+		answer, err := host.PermissionFor(ctx, relay, route.Session, route.Path, route.Active, tool, tool+"\n"+input, true)
 		if err != nil || answer != "allow" && answer != "deny" {
 			return nil
 		}
@@ -353,7 +351,9 @@ func hookTurnFailure(word string) (reason string, limit string) {
 }
 
 // The tool and its input as a permission event names them, Copilot CLI's
-// spelling beside the others'.
+// spelling beside the others'. The person reads the input to decide, so its
+// characters stand as the command has them, and not as JSON for a page escapes
+// them.
 func hookPermissionPrompt(payload []byte) (tool string, input string) {
 	var request struct {
 		Tool      string          `json:"tool_name"`
@@ -367,7 +367,16 @@ func hookPermissionPrompt(payload []byte) (tool string, input string) {
 	if request.Tool == "" {
 		request.Tool, request.Input = request.ToolName, request.ToolInput
 	}
-	return request.Tool, string(request.Input)
+	var shown bytes.Buffer
+	encoder := json.NewEncoder(&shown)
+	encoder.SetEscapeHTML(false)
+	var value any
+	decoder := json.NewDecoder(bytes.NewReader(request.Input))
+	decoder.UseNumber()
+	if len(request.Input) == 0 || decoder.Decode(&value) != nil || encoder.Encode(value) != nil {
+		return request.Tool, ""
+	}
+	return request.Tool, strings.TrimSuffix(shown.String(), "\n")
 }
 
 // Produce only the documented shape for this harness and matching event.
