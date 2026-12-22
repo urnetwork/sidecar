@@ -30,6 +30,8 @@ type AttachedHarnessSettings struct {
 	ProgressMaxCount int
 	// Positive relay deadline, shorter than the 75 second hook timeout.
 	PromptRelayTimeout time.Duration
+	// How long after a request its device, not having answered, is said to be away.
+	AwayAfter time.Duration
 	// Positive bound on one session watch, including long polls.
 	WatchTimeout time.Duration
 }
@@ -39,7 +41,7 @@ func DefaultAttachedHarnessSettings() *AttachedHarnessSettings {
 	return &AttachedHarnessSettings{
 		OfferRefresh: 30 * time.Minute, OfferStale: 75 * time.Minute, OfferExpiry: 24 * time.Hour,
 		OfferMaxByteCount: 1 << 20, QueueMaxCount: 8, WorkingInterval: 5 * time.Minute, ProgressMaxCount: 20,
-		PromptRelayTimeout: 70 * time.Second, WatchTimeout: time.Minute,
+		PromptRelayTimeout: 70 * time.Second, AwayAfter: time.Minute, WatchTimeout: time.Minute,
 	}
 }
 

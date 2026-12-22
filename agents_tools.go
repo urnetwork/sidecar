@@ -628,6 +628,10 @@ func (self *AgentsTools) Find(ctx context.Context, caller *AgentsToolCaller, arg
 	if err != nil {
 		return nil, err
 	}
+	if found.Confirm && len(found.Matches) != 0 {
+		// several could be meant, or one that a writer nobody trusts describes: a message to it waits for the person
+		noteHeldWaitOf(ctx, &HarnessWait{Row: "K-64", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your pick of an agent"})
+	}
 	return &AgentsToolAnswer{Text: found.ModelText(fence), Data: found, Untrusted: found.Untrusted}, nil
 }
 

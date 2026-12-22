@@ -248,6 +248,9 @@ type AgentWatchArgs struct {
 	Taken AgentTakenRecord
 	// Told when an agent's delivery stops queuing past a wake limit, for its status line. Nil for none.
 	Limited func(agent AgentName, refusal AgentWakeRefusal)
+	// Told after each pass which of an agent's messages wait, as waits of Appendix K: for its turn's end (K-61), for its
+	// run to open again (K-62), or for a turn its person drives (K-63). Nil for none.
+	Held func(agent AgentName, waits []*HarnessWaitRecord)
 	// The limits' counts, shared with what else wakes the host's agents; nil makes one.
 	Limiter *AgentWakeLimiter
 	// Called after each pass with its error, nil for one that read everything: a test's. Nil for none.
@@ -270,6 +273,46 @@ type AgentInboxWatch struct {
 	stopTeamChanges func()
 	stateLock       sync.Mutex
 	subscriptions   map[Id]*EvsSubscription
+
+	// The messages the pass under way found waiting, and those the pass before it did: the pass's goroutine's alone.
+	held     map[agentInboxReceiptKey]*HarnessWaitRecord
+	heldLast map[agentInboxReceiptKey]*HarnessWaitRecord
+}
+
+// Keeps key's message as waiting, since the first pass that found it so.
+func (self *AgentInboxWatch) hold(key agentInboxReceiptKey, wait *HarnessWait) {
+	if self.args.Held == nil {
+		return
+	}
+	started := self.clock.Now()
+	if last := self.heldLast[key]; last != nil && last.Row == wait.Row {
+		started = last.Started
+	}
+	held, err := HoldWait(wait, started)
+	if err != nil {
+		return
+	}
+	self.held[key] = held
+}
+
+// Tells of each watched agent's waiting messages, oldest first.
+func (self *AgentInboxWatch) tellHeld(targets []*agentWatchTarget) {
+	if self.args.Held == nil {
+		return
+	}
+	for _, target := range targets {
+		if target.person {
+			continue
+		}
+		waits := []*HarnessWaitRecord{}
+		for key, held := range self.held {
+			if key.agent == target.name {
+				waits = append(waits, held)
+			}
+		}
+		slices.SortFunc(waits, func(a *HarnessWaitRecord, b *HarnessWaitRecord) int { return a.Started.Compare(b.Started) })
+		self.args.Held(target.name, waits)
+	}
 }
 
 // What a repo is leased through: EvsRepo.Subscribe. A repo access without it is read at each pass alone.
@@ -539,6 +582,8 @@ func (self *AgentInboxWatch) pass() error {
 		}
 		self.limiter.EndPersonTurns(names)
 	}()
+	self.heldLast, self.held = self.held, map[agentInboxReceiptKey]*HarnessWaitRecord{}
+	defer self.tellHeld(targets)
 	var firstErr error
 	for _, repoId := range repoIds {
 		repo := self.client.args.Repo(repoId)
@@ -567,6 +612,11 @@ func (self *AgentInboxWatch) pass() error {
 		}
 	}
 	return firstErr
+}
+
+// A message queued for agent's next turn, which its turn under way ends.
+func agentBusyWait(agent AgentName) *HarnessWait {
+	return &HarnessWait{Row: "K-61", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsCall, On: string(agent) + "'s next turn"}
 }
 
 // Hands a thread's untaken messages to the recipients they are for, in (seq, id) order.
@@ -598,6 +648,7 @@ func (self *AgentInboxWatch) deliverThread(ctx context.Context, place *agentsPla
 				if err := receipt.settle(); err != nil {
 					return err
 				}
+				self.hold(key, agentBusyWait(target.name))
 				continue
 			}
 			taken, err := self.taken.Taken(target.name, thread.Thread, message.Message.Id)
@@ -616,12 +667,14 @@ func (self *AgentInboxWatch) deliverThread(ctx context.Context, place *agentsPla
 			}
 			if !self.args.Delivery.RunOpen(target.name) {
 				// waits in the inbox for the run to reopen (Untaken)
+				self.hold(key, &HarnessWait{Row: "K-62", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: string(target.name) + "'s run to open again"})
 				continue
 			}
 			// from outside the member it wakes only an answer to the agent's own thread, and otherwise waits for a turn
 			// its person drives (agents_wake.go's outside row)
 			outside, answers := AgentWakeOutside(place.memberId, target.card, thread, i)
 			if outside && !answers && !self.limiter.PersonTurn(target.name) {
+				self.hold(key, &HarnessWait{Row: "K-63", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "a turn " + string(target.name) + "'s person drives"})
 				continue
 			}
 			wake := !outside || answers
@@ -643,6 +696,7 @@ func (self *AgentInboxWatch) deliverThread(ctx context.Context, place *agentsPla
 			}
 			if receipt.isKept() {
 				// the run takes it as it journals it
+				self.hold(key, agentBusyWait(target.name))
 				continue
 			}
 			err = self.taken.Take(target.name, thread.Thread, message.Message.Id)
