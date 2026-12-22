@@ -64,7 +64,8 @@ type CloudSettings struct {
 	InviteMinLifetime time.Duration
 	// How many invites past the first one create may mint for a stack: one replacement, else CLOUD_ENROLL.
 	InviteReplacementCount int
-	// The longest one of create's steps may run before it fails and the stack record keeps the step before it.
+	// The longest one of create's steps may run before it fails and the stack record keeps the step before it, beside
+	// what the boot and evidence steps themselves wait for (stepTimeout).
 	StepTimeout time.Duration
 	// How many times one step's call to the cloud is tried before the step fails.
 	StepTryCount int
