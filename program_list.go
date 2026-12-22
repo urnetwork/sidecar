@@ -392,6 +392,8 @@ type ProgramPage struct {
 	// failed and blocked items; nil where the agents' cards were not read, or no plan is readable.
 	Status *ProgramStatus     `json:"status,omitempty"`
 	Work   *AgentWorkSnapshot `json:"work,omitempty"`
+	// The devices its status counts as offline, for the page to name.
+	Unreachable []ProgramListPlace `json:"unreachable,omitempty"`
 }
 
 // An agent Stop could not reach from this device.

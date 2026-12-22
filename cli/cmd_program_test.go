@@ -304,7 +304,7 @@ func TestUrProgramSubcommandTable(t *testing.T) {
 
 // A fake program list for ur program's status views: one program whose run on this device reports a plan with an item
 // list, and a page of that list's items.
-func testUrProgramStatusList(t *testing.T, now time.Time) (*sidecar.ProgramList, *sidecar.Program, sidecar.Id) {
+func testUrProgramStatusList(t *testing.T, now time.Time, elsewhere ...*sidecar.ProgramListAgent) (*sidecar.ProgramList, *sidecar.Program, sidecar.Id) {
 	t.Helper()
 	self := sidecar.NewId()
 	program := &sidecar.Program{Id: sidecar.NewId(), Kind: sidecar.ProgramKindPrompt, Name: "Repo\u202e migration", Entry: "migrator",
@@ -324,6 +324,9 @@ func testUrProgramStatusList(t *testing.T, now time.Time) (*sidecar.ProgramList,
 		"items":[{"id":"r1","name":"billing-api","state":"done"},{"id":"r2","name":"search-ui","state":"failed","note":"tests time out"}],
 		"cursor":"next-page"}`), page); err != nil {
 		t.Fatal(err)
+	}
+	for _, agent := range elsewhere {
+		agent.Program = program.Id
 	}
 	fraction := 0.75
 	progress := sidecar.AgentWorkProgress{Kind: sidecar.AgentWorkProgressSteps, Goal: work.Goal, Done: 1, Open: 1, Total: 2,
@@ -348,7 +351,7 @@ func testUrProgramStatusList(t *testing.T, now time.Time) (*sidecar.ProgramList,
 		Definitions: func(ctx context.Context) ([]*sidecar.ProgramVersion, error) {
 			return []*sidecar.ProgramVersion{{Program: program, EntryId: sidecar.NewId()}}, nil
 		},
-		Agents:      func(ctx context.Context) ([]*sidecar.ProgramListAgent, error) { return nil, nil },
+		Agents:      func(ctx context.Context) ([]*sidecar.ProgramListAgent, error) { return elsewhere, nil },
 		LocalAgents: func() ([]*sidecar.ProgramLocalAgent, error) { return []*sidecar.ProgramLocalAgent{local}, nil },
 		Threads: func(ctx context.Context) ([]*sidecar.ThreadVersion, error) {
 			thread := &sidecar.Thread{Id: sidecar.NewId(), State: sidecar.ThreadStateOpen, Kind: sidecar.ThreadKindProblem, Title: "Compiler missing", Why: "Cannot build", Where: sidecar.ThreadWhere{Message: program.Id.String()}}
@@ -448,6 +451,36 @@ func TestUrProgramShowsStatusAndItems(t *testing.T) {
 	if code := cli.main(t.Context(), []string{"ur", "program", "show", program.Id.String(), "--items=absent"}); code == urExitOk ||
 		stdout.Len() != 0 || !strings.Contains(stderr.String(), "no such step") {
 		t.Fatalf("an unknown step: exit %d, stdout %q, stderr %q", code, stdout.String(), stderr.String())
+	}
+}
+
+// A program that works on while one of its devices is away keeps its dot, says how many devices are away, and show names
+// each one.
+func TestUrProgramShowNamesUnreachableDevices(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	list, program, _ := testUrProgramStatusList(t, now, &sidecar.ProgramListAgent{Name: "tester", AgentId: sidecar.NewId(),
+		SidecarId: sidecar.NewId(), Host: "build1", Model: "example-model", Parent: "migrator", Started: now.Add(-time.Hour),
+		State: sidecar.AgentStateWorking, StatusTime: now.Add(-20 * time.Minute), RunId: sidecar.NewId()})
+	directory := shortTestDirectory(t)
+	started := startTestUrDaemon(t, directory, func(daemon *sidecar.Daemon) {
+		for _, method := range sidecar.NewDaemonProgramMethods(&sidecar.DaemonProgramArgs{
+			List: func(ctx context.Context, call *sidecar.DaemonCall, network string) (*sidecar.ProgramList, error) {
+				return list, nil
+			},
+		}) {
+			if err := daemon.RegisterMethod(method); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	cli.cwd = func() (string, error) { return directory, nil }
+	if code := cli.main(t.Context(), []string{"ur", "program", "show", program.Id.String()}); code != urExitOk {
+		t.Fatalf("show exit %d, stderr %q", code, stderr.String())
+	}
+	text := stdout.String()
+	if !strings.Contains(text, "Status: ● Working") || !strings.Contains(text, "  1 device offline") || !strings.Contains(text, "\nCan't reach: build1\n") {
+		t.Fatalf("show with build1 away:\n%s", text)
 	}
 }
 

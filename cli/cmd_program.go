@@ -391,7 +391,11 @@ func urProgramStatusText(status *sidecar.ProgramStatus) string {
 		parts = append(parts, fmt.Sprintf("%d runs running", status.RunsRunning))
 	}
 	if 0 < status.DevicesOffline && status.Busy != sidecar.AgentStateOffline {
-		parts = append(parts, fmt.Sprintf("%d devices offline", status.DevicesOffline))
+		noun := "devices"
+		if status.DevicesOffline == 1 {
+			noun = "device"
+		}
+		parts = append(parts, fmt.Sprintf("%d %s offline", status.DevicesOffline, noun))
 	}
 	if 0 < status.NeedsYou {
 		parts = append(parts, fmt.Sprintf("needs you (%d)", status.NeedsYou))
@@ -537,6 +541,13 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			line += "  " + activity
 		}
 		cli.printf("Status: %s\n", sidecar.HarnessSanitizeLine(line))
+	}
+	if 0 < len(page.Unreachable) {
+		names := []string{}
+		for _, place := range page.Unreachable {
+			names = append(names, urProgramPlaceText(place))
+		}
+		cli.printf("Can't reach: %s\n", sidecar.HarnessSanitizeLine(strings.Join(names, ", ")))
 	}
 	if page.Work != nil {
 		for _, line := range urProgramChecklist(page.Work) {
