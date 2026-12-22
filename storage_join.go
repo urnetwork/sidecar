@@ -240,8 +240,11 @@ type storageJoin struct {
 	listIdentities      storageJoinListCache
 	networkListener     *StorageListener
 	stopNetworkListener func() bool
-	transition          *storageJoinTransition
-	rebinding           atomic.Bool
+	// the last wait before another try to listen, 0 while it listens, and why the last try failed, "" for none
+	listenRetry  time.Duration
+	listenReason string
+	transition   *storageJoinTransition
+	rebinding    atomic.Bool
 
 	stateLock sync.Mutex
 	started   bool
@@ -664,6 +667,9 @@ func (self *Sidecar) storageJoinSettings() (*SidecarStorageSettings, *SidecarSto
 		if 0 < settings.Device.ListenersListInterval {
 			device.ListenersListInterval = settings.Device.ListenersListInterval
 		}
+		if 0 < settings.Device.ListenRetryInterval {
+			device.ListenRetryInterval = settings.Device.ListenRetryInterval
+		}
 		if 0 < settings.Device.JoinReadPageCount {
 			device.JoinReadPageCount = settings.Device.JoinReadPageCount
 		}
@@ -759,11 +765,16 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	self.storageJoinRestore()
 	self.storageJoinObserve()
 	self.storageJoinKeep()
-	if !self.storageJoinListen(ctx, settings, device.JoinReadTimeout) {
+	if err := self.storageJoinListen(ctx, settings, device.JoinReadTimeout); err != nil {
 		// An open network service waiting for its listener has left discovery.
 		join.listIdentities.close()
-		return join.nextRetry(settings, interval)
+		if reason := err.Error(); reason != join.listenReason && ctx.Err() == nil {
+			join.listenReason = reason
+			self.log.Infof("[storage]the network's store does not listen for its devices yet: %s", reason)
+		}
+		return join.nextListenRetry(settings, device)
 	}
+	join.listenRetry, join.listenReason = 0, ""
 	if !self.storageJoinHoldsIsland() {
 		join.listIdentities.close()
 		if askLimits {
@@ -791,21 +802,31 @@ func (self *Sidecar) storageJoinPass(ctx context.Context) time.Duration {
 	return wait
 }
 
+// The wait before the next try to listen (ListenRetryInterval). Under passLock.
+func (self *storageJoin) nextListenRetry(settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings) time.Duration {
+	most := settings.HolderRetryInterval
+	if most <= 0 {
+		most = DefaultSidecarStorageSettings().HolderRetryInterval
+	}
+	self.listenRetry = min(max(2*self.listenRetry, device.ListenRetryInterval), most)
+	return self.listenRetry
+}
+
 // Advertises the open network store under the Genesis its sequencer verified. Closed stores and islands
-// use no network listener. A network store that is still becoming ready is checked again at the retry interval.
-func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarStorageSettings, timeout time.Duration) bool {
+// use no network listener. A network store that is still becoming ready answers why, and is tried again soon.
+func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarStorageSettings, timeout time.Duration) error {
 	join := self.storageJoin()
 	component := self.storageComponent()
 	if component == nil {
 		join.closeNetworkListener()
-		return true
+		return nil
 	}
 	component.stateLock.Lock()
 	service, network := component.service, component.network
 	component.stateLock.Unlock()
 	if service == nil || !network || service.ctx.Err() != nil {
 		join.closeNetworkListener()
-		return true
+		return nil
 	}
 
 	listenCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -818,41 +839,50 @@ func (self *Sidecar) storageJoinListen(ctx context.Context, settings *SidecarSto
 	genesis := storageJoinListenGenesis(state, identity, now)
 	if err != nil || genesis == nil || !service.evs.Ready() || !service.gkm.Ready() {
 		join.closeNetworkListener()
-		return false
+		switch {
+		case err != nil:
+			return fmt.Errorf("its log does not read: %w", err)
+		case genesis == nil:
+			return errors.New("its log does not name this device as the store's")
+		}
+		return errors.New("its engines are not ready")
 	}
 	gate, err := service.classifier.snapshot()
 	if err != nil || !state.OnChain(gate.Pin) || !bytes.Equal(genesis, storageJoinListenGenesis(gate.Config, identity, now)) {
 		join.closeNetworkListener()
-		return false
+		if err != nil {
+			return fmt.Errorf("its gate holds no state: %w", err)
+		}
+		return errors.New("its gate does not hold the log's newest state")
 	}
 	if listener := join.networkListener; listener != nil && listener.service == service {
 		select {
 		case <-listener.served:
 		default:
 			listener.StoreChanged()
-			return true
+			return nil
 		}
 	}
 	join.closeNetworkListener()
 	socket := self.socketComponent()
 	if socket == nil {
-		return false
+		return &SocketCodeError{Err: ErrSocketUnavailable}
 	}
 	generation, _, _ := socket.current()
 	if generation == nil || generation.identity == nil || generation.identity.NetworkId != service.networkId ||
 		generation.identity.SidecarId != identity.SidecarId ||
 		!bytes.Equal(generation.identity.IdentityPublicKey, identity.IdentityPublicKey) {
-		return false
+		return errors.New("this device is not connected")
 	}
 	listener, err := NewStorageListener(listenCtx, &StorageListenerArgs{
 		Sidecar: self, Service: service, Mark: SocketStoreAppModeNetwork, StoreGenesis: genesis, Settings: settings,
 	})
 	if err != nil {
-		return false
+		return err
 	}
 	join.networkListener = listener
 	join.stopNetworkListener = context.AfterFunc(service.ctx, func() { _ = listener.Close() })
-	return true
+	return nil
 }
 
 // Stops and closes the current network listener, if any.
