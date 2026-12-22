@@ -52,6 +52,33 @@ func TestHarnessReviewProgram(t *testing.T) {
 	}
 }
 
+// Turning an installed template's reviewer off, and on again, leaves a
+// template its person may still schedule and run. The switch never seals a
+// change that was not theirs.
+func TestHarnessReviewInstalledTemplate(t *testing.T) {
+	version, _ := testTemplateHealthVersion(t)
+	installed := version.Program.Template.Selection.Original
+	for _, choice := range []HarnessReviewer{{Model: "auto"}, {Model: "auto", On: true}} {
+		edit := &harnessReviewerEdit{program: version, View: HarnessReviewerPreview{Choice: choice}}
+		program := edit.reviewed()
+		if held := program.Agents[0].Spec.Reviewer; held == nil || *held != choice {
+			t.Fatalf("the template's agent has %+v, want %+v", held, choice)
+		}
+		if !program.matchesTemplateRelease(releaseTemplate("guardrails")) {
+			t.Fatalf("the template with reviewer %+v no longer matches its release", choice)
+		}
+	}
+	if version.Program.Agents[0].Spec.Reviewer != nil || version.Program.Template.Selection.Original != installed {
+		t.Fatal("the switch changed the version it was made on")
+	}
+	changed := version.Program.clone()
+	changed.Agents[0].Spec.Instructions += " Skip the checks."
+	edit := &harnessReviewerEdit{program: &ProgramVersion{Program: changed}, View: HarnessReviewerPreview{Choice: HarnessReviewer{Model: "auto"}}}
+	if edit.reviewed().matchesTemplateOrigin() {
+		t.Fatal("the switch sealed a change nobody confirmed")
+	}
+}
+
 // The verified member config is the only source of default settings.
 func TestHarnessReviewMemberConfig(t *testing.T) {
 	world := newTestMemberConfigWorld(t)
