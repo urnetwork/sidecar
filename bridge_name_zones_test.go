@@ -6,6 +6,8 @@
 package sidecar
 
 import (
+	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -58,5 +60,82 @@ func TestPrivateNamesFollowTheNetworksLabel(t *testing.T) {
 	}
 	if zone := listenersSidecarZone(running); zone != labelZone {
 		t.Fatalf("the listing's zone: %q", zone)
+	}
+}
+
+// Each change of the label table that moves the network's zones is told to whoever hands them on, and a read from the
+// callback finds it: the label's landing, an alias chosen, and another alias in its place, which leaves the retiring
+// one out. A read that changes nothing is not told, nor is anyone after the callback's end.
+func TestNameZonesCallbackFollowsTheLabelTable(t *testing.T) {
+	networkId := testConfigId("name zones network")
+	running, _ := newLabelRefreshSidecar(t, networkId, newTestLabelRefreshClock())
+	labels, err := running.NetworkLabels()
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := [][]string{}
+	end := running.AddNameZonesCallback(func() { told = append(told, running.PrivateNameZones()) })
+	set := func(alias string, retiringAliases ...string) {
+		t.Helper()
+		if err := labels.SetNetwork(NetworkLabelRow{Root: testLabelRoot, NetworkId: networkId, Label: testDaemonLabelA, Alias: alias, RetiringAliases: retiringAliases}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("")
+	set("")
+	set("team-alpha")
+	set("team-omega", "team-alpha")
+	end()
+	set("")
+	labelZone := testDaemonLabelA + "." + testLabelRoot
+	want := [][]string{{labelZone}, {labelZone, "team-alpha." + testLabelRoot}, {labelZone, "team-omega." + testLabelRoot}}
+	if !slices.EqualFunc(told, want, slices.Equal[[]string]) {
+		t.Fatalf("the callback read %v, want %v", told, want)
+	}
+}
+
+// What an app's VPN component is told of the zones its names answer under: the hand-off and the witness, in process and
+// from the daemon, name none before the network's label is known and the label's and the alias's once it is.
+func TestTheHandOffAndTheWitnessNameTheNetworksZones(t *testing.T) {
+	world := newTestForwardingWorld(t)
+	networkId := world.networkId()
+	labels, _ := testNetworkLabelTable(t)
+	dns := newTestDnsClient(t, newTestDnsBlock(&DnsZone{NetworkId: networkId, Root: testLabelRoot, Version: 1}), nil, networkId)
+	dns.FeedLabels(labels)
+	world.sidecar.dns.client = dns
+	witnessed := func() []string {
+		t.Helper()
+		witness, err := world.sidecar.ForwardingWitness(networkId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reply, err := daemonForwardingMethods(func(*Sidecar) bool { return true })[1].Handler(context.Background(),
+			&DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, NetworkId: networkId, Sidecar: world.sidecar})
+		if err != nil {
+			t.Fatal(err)
+		}
+		encoded, err := json.Marshal(reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		decoded := &DaemonForwardingWitnessReply{}
+		if err := json.Unmarshal(encoded, decoded); err != nil || !slices.Equal(decoded.NameZones, witness.NameZones) {
+			t.Fatalf("the daemon's witness names %v, the sidecar's %v: %v", decoded.NameZones, witness.NameZones, err)
+		}
+		return witness.NameZones
+	}
+	keys := testForwardingKeys("zones")
+	if handOff, err := world.sidecar.SetUpForwarding(context.Background(), networkId, keys); err != nil || len(handOff.GetNameZones()) != 0 || len(witnessed()) != 0 {
+		t.Fatalf("before the label is known the hand-off names %v (%v)", handOff.GetNameZones(), err)
+	}
+	if err := labels.SetNetwork(NetworkLabelRow{Root: testLabelRoot, NetworkId: networkId, Label: testDaemonLabelA, Alias: "team-alpha"}); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{testDaemonLabelA + "." + testLabelRoot, "team-alpha." + testLabelRoot}
+	if handOff, err := world.sidecar.SetUpForwarding(context.Background(), networkId, keys); err != nil || !slices.Equal(handOff.GetNameZones(), want) {
+		t.Fatalf("the hand-off names %v, want %v (%v)", handOff.GetNameZones(), want, err)
+	}
+	if zones := witnessed(); !slices.Equal(zones, want) {
+		t.Fatalf("the witness names %v, want %v", zones, want)
 	}
 }

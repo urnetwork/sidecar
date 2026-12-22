@@ -511,6 +511,9 @@ type sidecarDns struct {
 	stateLock sync.Mutex
 	client    sidecarDnsClient
 	watch     sidecarZoneWatch
+
+	// told when the network's name zones may read differently (dns_label_zone_row.go's AddNameZonesCallback)
+	nameZonesCallbacks CallbackList[func()]
 }
 
 // What the Sidecar holds a DnsClient as.

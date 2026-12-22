@@ -633,6 +633,8 @@ func (self *Sidecar) NetworkLabels() (*NetworkLabelTable, error) {
 	if err != nil {
 		return nil, err
 	}
+	// a label that lands, or an alias a zone changed, reaches whatever names answer under it (§12.9)
+	labels.AddChangeCallback(self.nameZonesChanged)
 	client.FeedLabels(labels)
 	return labels, nil
 }
