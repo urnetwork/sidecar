@@ -395,7 +395,7 @@ func (self *MemberTeamScope) standing() *ConfigState {
 	state, before := self.client.State(), self.state.Sidecar(identity.SidecarId)
 	if state == nil || state.NetworkId() != identity.NetworkId || state.Member(before.MemberId) == nil ||
 		!bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) ||
-		!memberTeamAdmitted(state, identity.SidecarId, before.MemberId) {
+		!memberTeamAdmitted(state, identity.SidecarId, before.MemberId) || state.Suspended(identity.SidecarId) {
 		return nil
 	}
 	return state
