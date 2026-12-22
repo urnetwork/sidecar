@@ -21,10 +21,10 @@ import (
 // No host, resolver or relay has the name asked for.
 var ErrFakeDnsInternetUnknown = errors.New("sidecartest: the fake internet has none of that name")
 
-// One of URnetwork's name servers: the address its glue gives, and the real server behind it.
+// One of URnetwork's name servers: the addresses its glue gives, and the real server behind it.
 type FakeDnsInternetServer struct {
 	Name      string
-	Address   netip.Addr
+	Addresses []netip.Addr
 	Authority FakeDnsAuthority
 }
 
@@ -158,13 +158,15 @@ func (self *FakeDnsInternet) start() error {
 	servers := []FakeDnsHostServer{}
 	for _, server := range settings.RootServers {
 		relay, err := NewFakeDnsRelay(&FakeDnsRelaySettings{
-			Name: server.Name, Address: server.Address, Network: self.network, Clock: settings.Clock, Authority: server.Authority,
+			Name: server.Name, Addresses: server.Addresses, Network: self.network, Clock: settings.Clock, Authority: server.Authority,
 		})
 		if err != nil {
 			return err
 		}
 		self.relays[server.Name] = relay
-		servers = append(servers, FakeDnsHostServer{Name: server.Name + "." + dns.CanonicalName(settings.Root), Address: server.Address})
+		for _, address := range server.Addresses {
+			servers = append(servers, FakeDnsHostServer{Name: server.Name + "." + dns.CanonicalName(settings.Root), Address: address})
+		}
 	}
 	return self.registry.DelegateTo(settings.Root, servers, settings.RootSigners)
 }
