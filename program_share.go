@@ -225,8 +225,9 @@ type ProgramSharesArgs struct {
 	Policy func() (protocol.ProgramsShareMode, error)
 	// Whether this sidecar is tagged and so acts for no person; nil reads untagged.
 	Tagged func() bool
-	// Called once after each share made and each revocation written here; nil calls nothing.
-	Changed func()
+	// Called once after each share made here, never after a revocation, whose link must first answer 404 from the
+	// listener that serves it (§29.11); nil calls nothing.
+	Made func()
 	// Nil reads real time.
 	Clock Clock
 	// Nil takes each one's defaults.
@@ -260,7 +261,7 @@ type ProgramShares struct {
 	reviewed  func(context.Context, *ProgramShareArgs) (*ProgramShareSource, error)
 	policy    func() (protocol.ProgramsShareMode, error)
 	tagged    func() bool
-	changed   func()
+	made      func()
 	clock     Clock
 	settings  ProgramShareSettings
 	program   ProgramSettings
@@ -284,7 +285,7 @@ func NewProgramShares(args *ProgramSharesArgs) (*ProgramShares, error) {
 		source:    args.Source,
 		policy:    args.Policy,
 		tagged:    args.Tagged,
-		changed:   args.Changed,
+		made:      args.Made,
 		clock:     args.Clock,
 		settings:  *DefaultProgramShareSettings(),
 		program:   *DefaultProgramSettings(),
@@ -295,8 +296,8 @@ func NewProgramShares(args *ProgramSharesArgs) (*ProgramShares, error) {
 	if shares.tagged == nil {
 		shares.tagged = func() bool { return false }
 	}
-	if shares.changed == nil {
-		shares.changed = func() {}
+	if shares.made == nil {
+		shares.made = func() {}
 	}
 	shares.clock = clockOrReal(shares.clock)
 	if args.Settings != nil {
@@ -337,7 +338,7 @@ func newSidecarProgramShares(sidecar *Sidecar) (*ProgramShares, error) {
 		Source:    sidecar.programShareSource,
 		Policy:    sidecar.ProgramsShare,
 		Tagged:    func() bool { return listenersSidecarTagged(sidecar) },
-		Changed:   sidecar.refreshProgramShares,
+		Made:      sidecar.refreshProgramShares,
 	}
 	if settings := sidecar.settings; settings != nil {
 		args.Program = settings.Program
@@ -353,8 +354,8 @@ func newSidecarProgramShares(sidecar *Sidecar) (*ProgramShares, error) {
 	return shares, nil
 }
 
-// Tells this device's share server, where it runs one, that a share was made or revoked, so its host registers or
-// withdraws now and not at the next interval (§29.11). A phone and ur.io's page run none.
+// Tells this device's share server, where it runs one, that a share was made, so its host registers now and not at the
+// next interval (§29.11). A phone and ur.io's page run none.
 func (self *Sidecar) refreshProgramShares() {
 	leg, ok := self.leg.(*sidecarConnectLeg)
 	if !ok {
@@ -938,7 +939,7 @@ func (self *ProgramShares) writeShare(ctx context.Context, approvalId Id, canoni
 			_ = record.Land(landCtx, refs)
 			cancel()
 		}
-		self.changed()
+		self.made()
 	}
 	return refs[len(refs)-1].EntryId.Bytes(), nil
 }
@@ -1189,13 +1190,10 @@ func (self *ProgramShares) revoke(ctx context.Context, matches func(body *protoc
 	if err != nil {
 		return nil, err
 	}
-	if len(refs) != 0 {
-		if 0 < self.settings.LandTimeout {
-			landCtx, cancel := context.WithTimeout(ctx, self.settings.LandTimeout)
-			_ = record.Land(landCtx, refs)
-			cancel()
-		}
-		self.changed()
+	if 0 < self.settings.LandTimeout && len(refs) != 0 {
+		landCtx, cancel := context.WithTimeout(ctx, self.settings.LandTimeout)
+		_ = record.Land(landCtx, refs)
+		cancel()
 	}
 	return result, nil
 }

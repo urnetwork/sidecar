@@ -91,8 +91,8 @@ type testShareWorld struct {
 	created time.Time
 	body    *sidecar.RecordBodySettings
 	shares  *sidecar.ProgramShares
-	// how often the shares said that they changed
-	changedCount int
+	// how often the shares said that one was made
+	madeCount int
 }
 
 // A world whose program has two agents and an edge, observed as a Prompt's first version, under anyone.
@@ -136,9 +136,9 @@ func (self *testShareWorld) open() {
 		Policy: func() (protocol.ProgramsShareMode, error) {
 			return self.policy, self.policyErr
 		},
-		Changed: func() { self.changedCount += 1 },
-		Clock:   self.records.clock,
-		Body:    self.body,
+		Made:  func() { self.madeCount += 1 },
+		Clock: self.records.clock,
+		Body:  self.body,
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -731,14 +731,14 @@ func TestShareRevokeOneAndAll(t *testing.T) {
 	}
 }
 
-// Each share made and each revocation written tells the device's share server once, so the link opens and closes without
-// waiting for its interval; a retry that writes nothing and a share revoked already tell it nothing.
-func TestShareTellsTheServerOfEachChange(t *testing.T) {
+// Each share made tells the device's share server once, so the link opens without waiting for its interval. A retry that
+// writes nothing tells it nothing, and neither does a revocation, whose link answers 404 from the listener first.
+func TestShareTellsTheServerOfEachShareMade(t *testing.T) {
 	world := newTestShareWorld(t)
 	told := func(step string, count int) {
 		t.Helper()
-		if world.changedCount != count {
-			t.Fatalf("%s: told %d times, not %d", step, world.changedCount, count)
+		if world.madeCount != count {
+			t.Fatalf("%s: told %d times, not %d", step, world.madeCount, count)
 		}
 	}
 	sheet := world.review()
@@ -759,16 +759,12 @@ func TestShareTellsTheServerOfEachChange(t *testing.T) {
 	if _, err := world.shares.Unshare(t.Context(), first.ShareId, true); err != nil {
 		t.Fatal(err)
 	}
-	told("one revoked", 3)
-	if _, err := world.shares.Unshare(t.Context(), first.ShareId, true); err != nil {
-		t.Fatal(err)
-	}
-	told("one revoked again", 3)
+	told("one revoked", 2)
 	all, err := world.shares.UnshareAll(t.Context(), world.program.Id, true)
 	if err != nil || !slices.Equal(all.Revoked, []string{second.ShareId}) {
 		t.Fatalf("all: %+v, %v", all, err)
 	}
-	told("the rest revoked", 4)
+	told("the rest revoked", 2)
 }
 
 // The program a share's versions name.

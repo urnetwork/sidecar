@@ -620,8 +620,8 @@ func TestProgramShareServeRevoked404AtNextRequest(t *testing.T) {
 	}
 }
 
-// A share made or revoked on this device asks its share server for a pass at once, where the device runs one: a device
-// with other components alone, or with none, is told nothing.
+// A share made on this device asks its share server for a pass at once, where the device runs one: a device that runs
+// other components alone asks for none.
 func TestProgramShareServeRefreshedByTheDevicesOwnShares(t *testing.T) {
 	world := newTestProgramShareWorld(t)
 	asked := func() bool {
@@ -643,7 +643,7 @@ func TestProgramShareServeRefreshedByTheDevicesOwnShares(t *testing.T) {
 		t.Fatal("no pass was asked for")
 	}
 	if asked() {
-		t.Error("two changes before one pass asked for two")
+		t.Error("two shares before one pass asked for two")
 	}
 }
 
