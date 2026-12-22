@@ -97,7 +97,13 @@ func (self *fakeMcpRecord) Coverage(ctx context.Context, args *sidecar.RecordCov
 func (self *fakeMcpRecord) Approvals(ctx context.Context, args *sidecar.RecordApprovalArgs) (*sidecar.RecordApprovalPage, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return &sidecar.RecordApprovalPage{Rows: self.approvals}, nil
+	page := &sidecar.RecordApprovalPage{}
+	for _, row := range self.approvals {
+		if args.ApprovalId == nil || row.ApprovalId == *args.ApprovalId {
+			page.Rows = append(page.Rows, row)
+		}
+	}
+	return page, nil
 }
 
 func (self *fakeMcpRecord) Append(ctx context.Context, args *sidecar.RecordAppendArgs) (*sidecar.RecordAppendResult, error) {
@@ -489,6 +495,28 @@ func TestRecordQueryPageCutBeforeTheLimit(t *testing.T) {
 	envelope := testRecordToolData(t, env.callTool(conn, "2025-06-18", "record_query", map[string]any{}), out)
 	if envelope.Truncated || len(out.Rows) != 2 || out.NextCursor != "cursor-1" {
 		t.Fatalf("truncated %v, %d rows, next %q", envelope.Truncated, len(out.Rows), out.NextCursor)
+	}
+}
+
+// An agent asks after its request by the id its tool answered, which every outward tool writes with an id's dashes, and
+// by the id approval_status's own row has.
+func TestApprovalStatusTakesTheIdAnOutwardToolAnswered(t *testing.T) {
+	env := newTestRecordToolEnv(t)
+	waitingId := sidecar.NewId()
+	env.record.approvals = []*sidecar.RecordApprovalRow{
+		{ApprovalId: sidecar.NewId(), State: sidecar.ApprovalStatusSpent, Uses: 1, Ledger: true},
+		{ApprovalId: waitingId, State: sidecar.ApprovalStatusPending, Uses: 1, Ledger: true},
+	}
+	conn := env.conn("2025-06-18")
+	for _, asked := range []string{waitingId.String(), mcpRecordHex(waitingId.Bytes())} {
+		out := &mcpApprovalStatusOut{}
+		testRecordToolData(t, env.callTool(conn, "2025-06-18", "approval_status", map[string]any{"approval": asked}), out)
+		if len(out.Rows) != 1 || out.Rows[0].ApprovalId != mcpRecordHex(waitingId.Bytes()) || out.Rows[0].State != "pending" {
+			t.Errorf("approval_status of %s answers %+v", asked, out.Rows)
+		}
+	}
+	for _, bad := range []string{strings.ToUpper(waitingId.String()), waitingId.String()[:35], "the first one"} {
+		wantMcpError(t, env.callTool(conn, "2025-06-18", "approval_status", map[string]any{"approval": bad}), McpCodeInvalidArguments, "32 lowercase hex")
 	}
 }
 
