@@ -1444,6 +1444,8 @@ type storageJoinVerified struct {
 	genesis       *bridge.Genesis
 	genesisSha256 [sha256.Size]byte
 	state         *ConfigState
+	// the verifier that read it, the caller's own from here on
+	log *ConfigLog
 }
 
 // The dial of holder's evs/store a join reads through: a test's (setStorageRemoteDial), or the socket's.
@@ -1464,10 +1466,6 @@ func (self *Sidecar) storageJoinDial(holder *StorageHolder) StorageHolderDial {
 // Reads the log entry names on its pre-admission route, under the entry's store_genesis, and verifies it
 // (storageJoinVerify).
 func (self *Sidecar) storageJoinRead(ctx context.Context, networkId Id, entry *SocketListenerInfo, settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings) (*storageJoinVerified, error) {
-	holder := &StorageHolder{SidecarId: entry.SidecarId, Mark: SocketStoreAppModeNetwork, StoreGenesis: slices.Clone(entry.StoreGenesis)}
-	if err := holder.check(); err != nil {
-		return nil, storageJoinRefused("the listing names no store")
-	}
 	store, storeNetworkId, err := self.storageStateStore()
 	if err != nil {
 		return nil, err
@@ -1475,22 +1473,34 @@ func (self *Sidecar) storageJoinRead(ctx context.Context, networkId Id, entry *S
 	if storeNetworkId != networkId {
 		return nil, ErrSidecarAnchorMismatch
 	}
-	transport, err := NewStorageTransport(&StorageTransportArgs{Dial: self.storageJoinDial(holder), Settings: settings})
+	client, closeClient, err := self.storageJoinLogClient(entry, settings, device)
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		if closer, ok := transport.(interface{ CloseIdleConnections() }); ok {
-			closer.CloseIdleConnections()
-		}
-	}()
-	clientSettings := DefaultStorageLogClientSettings()
-	clientSettings.Clock = self.clock
-	clientSettings.ReplyMaxByteCount = device.JoinReadPageByteCount
-	client := NewStorageLogClient(StorageServiceUrl, transport, clientSettings)
+	defer closeClient()
 	return storageJoinVerify(ctx, self.storageJoinLogSettings(), networkId, entry, store, func(ctx context.Context, after uint64) (*ConfigProjectionBlobPage, error) {
 		return client.readConfigProjectionBlobs(ctx, after, store)
 	}, device)
+}
+
+// The log routes of the store entry names, dialed under its store_genesis, and what ends their connections.
+func (self *Sidecar) storageJoinLogClient(entry *SocketListenerInfo, settings *SidecarStorageSettings, device *SidecarStorageDeviceSettings) (*StorageLogClient, func(), error) {
+	holder := &StorageHolder{SidecarId: entry.SidecarId, Mark: SocketStoreAppModeNetwork, StoreGenesis: slices.Clone(entry.StoreGenesis)}
+	if err := holder.check(); err != nil {
+		return nil, nil, storageJoinRefused("the listing names no store")
+	}
+	transport, err := NewStorageTransport(&StorageTransportArgs{Dial: self.storageJoinDial(holder), Settings: settings})
+	if err != nil {
+		return nil, nil, err
+	}
+	clientSettings := DefaultStorageLogClientSettings()
+	clientSettings.Clock = self.clock
+	clientSettings.ReplyMaxByteCount = device.JoinReadPageByteCount
+	return NewStorageLogClient(StorageServiceUrl, transport, clientSettings), func() {
+		if closer, ok := transport.(interface{ CloseIdleConnections() }); ok {
+			closer.CloseIdleConnections()
+		}
+	}, nil
 }
 
 // The settings a listed store's log is verified under: this device's follower's, which its own log's reader runs, else
