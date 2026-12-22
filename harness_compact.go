@@ -349,11 +349,11 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	if trial != nil && marks&HarnessMarkPrivate != 0 {
 		return "", ErrHarnessApprovalRefused
 	}
-	journal := func(entry *HarnessPiEntry) error {
+	journal := func(ctx context.Context, entry *HarnessPiEntry) error {
 		return self.harness.journal.Journal(ctx, &HarnessJournalNode{RunId: self.run.Id(), AgentId: self.id, Entry: entry,
 			Tainted: trial != nil || self.run.Tainted(), Marks: marks})
 	}
-	if err := journal(request); err != nil {
+	if err := journal(ctx, request); err != nil {
 		return "", fmt.Errorf("the compaction's context did not journal: %w", err)
 	}
 	inputNodeId := request.Id()
@@ -364,10 +364,18 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		budget = &InferBudgetRef{Kind: InferBudgetHarness, Id: self.spec.Budget.Id}
 	}
 	// the params the agent's own call renders with (harness_turn.go's prepareTurnCall), so the fork's bytes are its
-	rendered, err := self.harness.journal.Render(ctx, &HarnessRenderArgs{RunId: self.run.Id(), InputNodeId: inputNodeId,
-		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget})
+	rendered, receipt, err := self.renderReceipted(ctx, &HarnessRenderArgs{RunId: self.run.Id(), InputNodeId: inputNodeId,
+		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget, NoTools: mode != harnessAdvisorySummary}, true)
 	if err != nil {
 		return "", err
+	}
+	if trial != nil {
+		// a trial keeps its own receipt, and may offer tools of its own
+		receipt = nil
+	}
+	var observed *inferDispatchedCall
+	if receipt != nil {
+		observed = &receipt.dispatched
 	}
 	rendered.Model = model
 	rendered.Budget = budget
@@ -429,6 +437,17 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		switch event.Kind {
 		case InferEventStart:
 			started = true
+			if receipt != nil {
+				receipt.startedAt = self.harness.clock.Now()
+			}
+		case InferEventAttestation:
+			if receipt != nil {
+				receipt.attestation = event.Attest
+			}
+		case InferEventEnd:
+			if receipt != nil {
+				receipt.ended = true
+			}
 		case InferEventToolCallStart, InferEventToolCallArgs, InferEventToolCallEnd:
 			if trial != nil {
 				started = true
@@ -445,7 +464,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		case InferEventError:
 			failure = event.Error
 		}
-	}, nil)
+	}, observed)
 	if err != nil {
 		hold.release()
 	} else {
@@ -477,12 +496,26 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		ent := NewHarnessPiUsageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
 			usageKind, "", model, harnessPiUsageOf(usage))
 		ent.object.set(harnessResponseUsageMember, usage)
-		if journalErr := journal(ent); journalErr != nil {
+		if journalErr := journal(ctx, ent); journalErr != nil {
 			if trial != nil {
 				return "", journalErr
 			}
 			self.harness.log.Warningf("[harness]a compaction's usage did not journal: %v", journalErr)
 		}
+	}
+	if receipt != nil && (started || usage != nil) {
+		// the answer is kept whole beside the path, and the call is signed with it as any call of the run is (§6.8)
+		receipt.usage = usage
+		answered := err == nil && failure == nil && text.Len() != 0
+		if answered {
+			answer := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
+				harnessCompactionCustomType, text.String(), false)
+			if journalErr := journal(context.WithValue(ctx, harnessTurnAppendKey{}, receipt), answer); journalErr != nil {
+				answered = false
+				self.harness.log.Warningf("[harness]a consult's answer did not journal: %v", journalErr)
+			}
+		}
+		receipt.journal.recorder.closeTurnReceipt(receipt, answered)
 	}
 	if err != nil {
 		return "", err
@@ -495,7 +528,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 			return "", err
 		}
 		receipt := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(), "ur-program-refine", trial.receipt, false)
-		if err := journal(receipt); err != nil {
+		if err := journal(ctx, receipt); err != nil {
 			return "", err
 		}
 		return text.String(), nil
