@@ -158,9 +158,12 @@ func (self *HarnessAgentRepo) ReadHead(ctx context.Context, args *EvsReadArgs, o
 		return nil, err
 	}
 	current, stillHeld, err := self.selection(ctx, view, args)
-	if err != nil || stillHeld != held || selected.Version != current.Version || selected.SignerSidecarId != current.SignerSidecarId ||
+	if err != nil {
+		return nil, self.refused(fmt.Errorf("the path was not listed again after the read: %w", err))
+	}
+	if stillHeld != held || selected.Version != current.Version || selected.SignerSidecarId != current.SignerSidecarId ||
 		selected.PushId != current.PushId || ctx.Err() != nil {
-		return nil, ErrHarnessHoldUnavailable
+		return nil, self.refused(errors.New("the path changed during the read"))
 	}
 	if n, err := out.Write(data); err != nil {
 		return nil, err
