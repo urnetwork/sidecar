@@ -1603,21 +1603,48 @@ func TestConnectionServicesFencesNarrowedACL(t *testing.T) {
 	fixture.requireJSON(testConnectionAlphaJSON)
 }
 
-// A running legacy transport can still serve List. Browse requires the registered replica's verified snapshot.
-func TestConnectionServicesRequiresStandingReplica(t *testing.T) {
+// A running legacy transport can still serve List. Browse requires a verified snapshot, the registered replica's or a
+// follower's, and a closed replica is no way around to the follower.
+func TestConnectionServicesRequiresAStandingFollower(t *testing.T) {
 	core, replica, _ := newTestConnectionStatusReplica(t, testConnectionStatusReplicaArgs{running: true})
 	core.memberReplica = nil
+	core.configFollower.Store((*SidecarConfigFollower)(nil))
 	statuses, err := core.ConnectionStatuses(t.Context())
 	if err != nil || statuses == nil || len(statuses) != 0 {
 		t.Fatalf("the local legacy List gave %v, %v", statuses, err)
 	}
 	services, err := core.ConnectionServices(t.Context())
 	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+	if errors.Is(err, errConnectionReadMoved) {
+		t.Fatal("a device that follows nothing was told to read again")
+	}
 
+	core.configFollower.Store(replica.follower)
 	core.memberReplica = replica
 	replica.cancel()
 	services, err = core.ConnectionServices(t.Context())
 	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+}
+
+// ur daemon opens no member replica: the follower of its network answers Browse in the replica's place, under the same
+// checks of the installed admission and the confirmed policy (DESIGN-COMPUTE §15.1's ur connect <service>).
+func TestConnectionServicesReadsADaemonsFollower(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(1, testConnectionServiceDefinitions())
+	fixture.core.memberReplica = nil
+	fixture.requireJSON(testConnectionServiceJSON)
+
+	entry := fixture.extend(`{"services":["alpha"],"generic":false}`)
+	services, err := fixture.readAfterProjection(t.Context(), func() {
+		fixture.apply(fixture.member, entry)
+		fixture.apply(fixture.admission, entry)
+		fixture.compileACL()
+	})
+	requireTestConnectionServiceRefusal(t, services, err, errConnectionReadMoved)
+	fixture.requireJSON(testConnectionAlphaJSON)
+
+	fixture.core.InstallAuthority(nil)
+	fixture.requireRefusal(ErrConnectionRefused)
 }
 
 // A person's read is made again where the catalogue moved under it, and answers what stands then.

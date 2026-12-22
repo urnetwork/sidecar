@@ -35,6 +35,10 @@ func (self *SidecarRecord) PrepareDirectWrites(ctx context.Context) error {
 	if vault, err := recordVaultRoute(auth, writer.sidecarId); err == nil && !vault.deposit {
 		logIds = append(logIds, vault.logId)
 	}
+	if _, vault, ok := recordProgramRunnerVault(auth, writer.sidecarId); ok {
+		// the claim of its first due time is signed here, and must not wait for a stream nothing else reads
+		logIds = append(logIds, vault)
+	}
 	if logs := auth.Logs(); logs != nil {
 		for _, id := range []*Id{logs.TeamRecordId, logs.DirectoryId} {
 			if id != nil {

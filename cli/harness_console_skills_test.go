@@ -248,3 +248,12 @@ func TestUrImportSkillsConsole(t *testing.T) {
 		t.Fatal("agent reached gallery")
 	}
 }
+
+// The list and the preview name one price: a machine at $0.024 an hour never reads as $0.02.
+func TestSkillPriceKeepsEveryDigit(t *testing.T) {
+	for nanoUsd, want := range map[uint64]string{24_000_000: "$0.024/hour", 120_000_000: "$0.12/hour", 0: "no enclave provider on this device"} {
+		if text := urSkillPrice(sidecar.ProgramImportCard{PricePerHour: nanoUsd}); text != want {
+			t.Fatalf("%d nano-USD an hour: %q, want %q", nanoUsd, text, want)
+		}
+	}
+}

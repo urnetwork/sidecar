@@ -63,13 +63,19 @@ type testProgramRunWorld struct {
 // A world running program, under settings (the defaults where nil).
 func newTestProgramRunWorld(t *testing.T, program *Program, settings *ProgramSettings) *testProgramRunWorld {
 	t.Helper()
+	return newTestProgramRunWorldWithTools(t, program, settings, nil)
+}
+
+// The same world, whose agents hold tools.
+func newTestProgramRunWorldWithTools(t *testing.T, program *Program, settings *ProgramSettings, tools map[string]*HarnessToolSpec) *testProgramRunWorld {
+	t.Helper()
 	scripted := newHarnessScriptedRouter(t)
 	router := &testProgramRunRouter{harnessScriptedRouter: scripted}
 	approvals := newHarnessTestApprovals()
 	gate := &harnessTestGate{approvals: approvals, approvalId: NewId(), presented: make(chan struct{}, 64)}
 	world := &testProgramRunWorld{router: router, gate: gate, approvals: approvals, events: make(chan *HarnessEvent, 4096),
 		program: program, ceilings: &ProgramRunCeilings{DayNanoUsd: 5_000_000_000, MonthNanoUsd: 50_000_000_000}}
-	world.harnessTestWorld = newHarnessTestWorld(t, scripted, nil, &HarnessArgs{Router: router, Gate: gate, Approvals: approvals,
+	world.harnessTestWorld = newHarnessTestWorld(t, scripted, tools, &HarnessArgs{Router: router, Gate: gate, Approvals: approvals,
 		Observer: func(agentId Id, event *HarnessEvent) {
 			select {
 			case world.events <- event:

@@ -392,13 +392,17 @@ type connectionServiceConfig struct {
 // can arrive before either follow starts. None of these locks encloses a file read or an authority callback.
 func (self connectionStatusScope) connectionServiceACL() (*aclEngineInstall, error) {
 	replicaState, installedState := self.configState, self.installedState
-	if self.owner.replica == nil || self.config == nil || self.installedConfig == nil ||
+	if self.follower == nil {
+		// nothing on this device reads the network's log, so no later read finds a policy either
+		return nil, ErrConnectionRefused
+	}
+	if self.config == nil || self.installedConfig == nil ||
 		replicaState == nil || installedState == nil || replicaState.Base() == nil || installedState.Base() == nil ||
 		replicaState.NetworkId() != self.owner.identity.NetworkId || installedState.NetworkId() != replicaState.NetworkId() ||
 		replicaState.n == 0 || installedState.n != replicaState.n || installedState.chain != replicaState.chain {
 		return nil, errConnectionReadMoved
 	}
-	engine, config := self.owner.replica.follower.StandingPolicy()
+	engine, config := self.follower.StandingPolicy()
 	if config != self.config {
 		return nil, errConnectionReadMoved
 	}
@@ -466,6 +470,7 @@ func (self connectionStatusScope) connectionServiceACL() (*aclEngineInstall, err
 // The member, platform and live instance owning a metadata read.
 type connectionStatusScope struct {
 	owner            connectionStatusOwner
+	follower         *SidecarConfigFollower
 	config           *ConfigClient
 	configState      *ConfigState
 	installedConfig  *ConfigClient
@@ -480,7 +485,7 @@ type connectionStatusScope struct {
 // A successful scan and a storage refusal both belong to their original scope.
 func (self connectionStatusScope) matches(other connectionStatusScope) bool {
 	return self.memberId == other.memberId && self.platform == other.platform &&
-		self.instanceChanged == other.instanceChanged && self.config == other.config &&
+		self.instanceChanged == other.instanceChanged && self.follower == other.follower && self.config == other.config &&
 		self.authorityChanges == other.authorityChanges && self.owner.matches(other.owner)
 }
 
@@ -491,10 +496,11 @@ func (self *Sidecar) connectionStatusScope(store *ConnectionStore) (connectionSt
 	if err != nil {
 		return connectionStatusScope{}, err
 	}
+	follower := self.connectionStatusFollower(owner)
 	var installedConfig *ConfigClient
 	var installedState *ConfigState
 	var authorityChanges uint64
-	if owner.replica != nil {
+	if follower != nil {
 		// The follower installs a ConfigAuthority. Its admission state may differ from the replica's
 		// standing config, so keep both snapshots current through the read check.
 		authority, changes := func() (*ConfigAuthority, uint64) {
@@ -549,13 +555,17 @@ func (self *Sidecar) connectionStatusScope(store *ConnectionStore) (connectionSt
 	var config *ConfigClient
 	var state *ConfigState
 	var followerChanged <-chan struct{}
-	if owner.replica != nil {
-		followerState, changed := owner.replica.follower.state.Get()
+	if follower != nil {
+		followerState, changed := follower.state.Get()
 		if followerState != SidecarConfigFollowerStanding {
 			return connectionStatusScope{}, ErrConnectionRefused
 		}
 		followerChanged = changed
-		config = owner.replica.Config()
+		if owner.replica != nil {
+			config = owner.replica.Config()
+		} else {
+			config = follower.Client()
+		}
 		if config == nil {
 			return connectionStatusScope{}, ErrConnectionRefused
 		}
@@ -593,6 +603,7 @@ func (self *Sidecar) connectionStatusScope(store *ConnectionStore) (connectionSt
 	default:
 		return connectionStatusScope{
 			owner:            owner,
+			follower:         follower,
 			config:           config,
 			configState:      state,
 			installedConfig:  installedConfig,
