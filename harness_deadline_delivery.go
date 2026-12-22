@@ -64,9 +64,9 @@ type harnessDelivery struct {
 
 // One verdict and the work it read, whose files it holds by digest.
 type harnessGradedPass struct {
-	verdict harnessOutcome
-	work    *harnessRubricWork
-	digest  [sha256.Size]byte
+	grade  *harnessGrade
+	work   *harnessRubricWork
+	digest [sha256.Size]byte
 }
 
 // Private session branches contain output bytes. Unrelated files, authority
@@ -671,25 +671,25 @@ func (self *harnessAgent) firstPassWork() [sha256.Size]byte {
 func (self *harnessAgent) gradePass(ctx context.Context, report, evidence string, checks harnessOutcome, work *harnessRubricWork) string {
 	guard := &self.amplifier
 	guard.checks = checks
-	verdict := self.judge(ctx, report, evidence)
+	grade := self.grade(ctx, report, evidence, checks)
 	if ctx.Err() != nil {
 		return ""
 	}
-	guard.checks = verdict
-	self.delivery.graded = &harnessGradedPass{verdict: verdict, work: work, digest: self.firstPassWork()}
+	guard.checks = self.withGrade(checks, grade)
+	self.delivery.graded = &harnessGradedPass{grade: grade, work: work, digest: self.firstPassWork()}
 	if self.reviewMissed() {
 		return harnessReviewMissing
 	}
-	return verdict.detail
+	return guard.checks.detail
 }
 
-// The verdict the mentor already gave on the work as it stands, nil where the work changed since or none was given.
-func (self *harnessAgent) gradedPass() *harnessOutcome {
+// The grade the mentor already gave on the work as it stands, nil where the work changed since or none was given.
+func (self *harnessAgent) gradedPass() *harnessGrade {
 	graded := self.delivery.graded
 	if graded == nil || graded.digest != self.firstPassWork() {
 		return nil
 	}
-	return &graded.verdict
+	return graded.grade
 }
 
 // The mentor's consult on a delivery that is no longer the one it read, empty where the cap has none left (§35.7).
