@@ -1822,9 +1822,9 @@ NVIDIA GPU (SPDM evidence, Hopper and Blackwell)
 
 **Production refusal (QD-1792, QD-1794).** A production refusal identifies the registry line and the policy field’s end byte, or the corpus line, without emitting the matching text. In the policy pipeline, `ComputePolicyBuildSettings.TeeTransportSignable` defaults to false. While off, Build and CheckSignable refuse any provider line carrying `transport` and identify the provider. Enable signing deliberately only when the oldest release in use understands the descriptor.
 
-**Community builds (QD-1882).** The reviewer who pins a private model sets `community_build` on its signed TEE model row. Ship readers before publishing that field. The broker and api read the newest verified policy to decide which models may appear on the price list (§48.12) and which to mark as community builds. Never infer the label from a name.
-
 **Probe results (built 2026-12-22, MODEL-10).** A model's row, a TEE seller's or a direct provider's, may carry `probe`, the Harness probe's newest result there (§31.4): the day it ran, the serving the provider stated then, and the checks the model failed, none for a pass. A row that holds a failed probe beside anything the bench measured does not verify. The builder drops a row's measurements when its probe fails, and when the provider's stated quantization changes, which asks for a new probe and a new measurement. A failure leaves a row only for a pass of that day or later, whatever pin the row moves to; no change takes it off by leaving the probe out. While `HarnessProbeSignable` is off, its default, the builder refuses a policy that carries the field and names the model and provider. Turn it on only when the oldest release in use reads the field.
+
+**Community builds (QD-1882).** The reviewer who pins a private model sets `community_build` on its signed TEE model row. Ship readers before publishing that field. The broker and api read the newest verified policy to decide which models may appear on the price list (§48.12) and which to mark as community builds. Never infer the label from a name.
 
 **Chain stop (QD-1738, QD-1739, QD-1774).** §14.10’s durable platform and operator stops apply before admission and signing. Both watchers trigger them. Two distinct operators clear the same stop.
 
