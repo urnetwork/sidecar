@@ -299,6 +299,21 @@ func TestFakePrefixCacheResponsesInstructionsAndUsage(t *testing.T) {
 		usage.InputTokenCount != usage.ReadTokenCount+usage.WriteTokenCount+usage.FreshTokenCount() {
 		t.Fatalf("instructions billed uncached: %+v", usage)
 	}
+	// where they are billed as other input, they lead it in the prefix: the same ones are read, others move all after them
+	settings.InstructionsUncached = false
+	older, err := NewFakePrefixCache(settings, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, instructions := range []string{"one", "one", "another set of instructions"} {
+		read, err := older.Observe(key, body(instructions))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if read.UncachedInstructionTokenCount != 0 || (0 < read.ReadTokenCount) != (i == 1) {
+			t.Fatalf("call %d with instructions in its prefix: %+v", i+1, read)
+		}
+	}
 	encoded, err := FakePrefixCacheUsageJson(FakePrefixCacheResponses, usage, 7, 3)
 	if err != nil {
 		t.Fatal(err)

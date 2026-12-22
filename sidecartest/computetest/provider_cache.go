@@ -92,7 +92,8 @@ type FakePrefixCacheSettings struct {
 	EntryMaxCount int
 	// Whether a request's routing key (prompt_cache_key) splits a scope's entries, where the provider keys by it.
 	RoutingKeyScoped bool
-	// Whether Responses' instructions are billed as uncached input outside the prefix, as on GPT-6.2 and later.
+	// Whether Responses' instructions are billed as uncached input outside the prefix, as on GPT-6.2 and later; else they
+	// lead the input in it.
 	InstructionsUncached bool
 }
 
@@ -243,7 +244,7 @@ func (self *FakePrefixCache) scopeKey(key FakePrefixCacheKey, routingKey string)
 // Reads body as the cache's form, then reads from the cache and writes to it at the clock's now, as the file header
 // says. The request and its usage are kept for Records.
 func (self *FakePrefixCache) Observe(key FakePrefixCacheKey, body []byte) (*FakePrefixCacheUsage, error) {
-	request, err := fakePrefixCacheRead(self.settings.Form, body)
+	request, err := fakePrefixCacheRead(self.settings.Form, self.settings.InstructionsUncached, body)
 	if err != nil {
 		return nil, err
 	}
@@ -527,8 +528,9 @@ func fakePrefixCacheWithoutMarkers(block []byte) []byte {
 	return bare
 }
 
-// body read as form's request (see the file header's prefix row).
-func fakePrefixCacheRead(form FakePrefixCacheForm, body []byte) (*fakePrefixCacheRequest, error) {
+// body read as form's request (see the file header's prefix row), Responses' instructions outside its prefix where
+// instructionsUncached.
+func fakePrefixCacheRead(form FakePrefixCacheForm, instructionsUncached bool, body []byte) (*fakePrefixCacheRequest, error) {
 	parsed := &fakePrefixCacheBody{}
 	if err := json.Unmarshal(body, parsed); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrFakePrefixCacheRequest, err)
@@ -566,7 +568,11 @@ func fakePrefixCacheRead(form FakePrefixCacheForm, body []byte) (*fakePrefixCach
 			add(tool)
 		}
 		if 0 < len(parsed.Instructions) && !bytes.Equal(parsed.Instructions, []byte("null")) {
-			request.uncachedInstruction = slices.Clone(parsed.Instructions)
+			if instructionsUncached {
+				request.uncachedInstruction = slices.Clone(parsed.Instructions)
+			} else {
+				add(parsed.Instructions)
+			}
 		}
 		items := []json.RawMessage{}
 		if 0 < len(parsed.Input) && json.Unmarshal(parsed.Input, &items) != nil {
