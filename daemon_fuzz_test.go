@@ -11,9 +11,10 @@ import (
 )
 
 // §22.6: no hello line panics the parser, every refusal names a code and repeats nothing of the line, and an
-// accepted hello names a mode the daemon knows.
+// accepted hello names a mode the daemon knows and, but for a hook that says so, the daemon's version.
 func FuzzDaemonHello(f *testing.F) {
 	f.Add([]byte(`{"ur_local":1,"mode":"control","version":"synthetic-version"}`))
+	f.Add([]byte(`{"ur_local":1,"mode":"hook","version":"other-version","harness":"synthetic"}`))
 	f.Add([]byte(`{"ur_local":1,"mode":"git","version":"synthetic-version","repo":"k7q2m9/repo","service":"git-upload-pack"}`))
 	f.Add([]byte(`{"ur_local":1,"mode":"mcp","version":"synthetic-version","cwd":"synthetic-canary-cwd"}`))
 	f.Add([]byte(`{"ur_local":1,"mode":"socket","version":"synthetic-version","socket":"k7q2m9:db/primary"}`))
@@ -47,8 +48,8 @@ func FuzzDaemonHello(f *testing.F) {
 		default:
 			t.Fatalf("accepted mode %q", hello.Mode)
 		}
-		if hello.Version != "synthetic-version" {
-			t.Fatal("accepted another version")
+		if other := hello.Version != "synthetic-version"; other != hello.otherVersion || other && hello.Mode != DaemonModeHook {
+			t.Fatalf("accepted another version in mode %q, and says so %t", hello.Mode, hello.otherVersion)
 		}
 	})
 }
