@@ -20,3 +20,5 @@ func (self *Computer) supervise(process *Process, start *launch, started chan<- 
 	started <- supported()
 	close(process.exited)
 }
+
+func (self *Process) interrupt() {}

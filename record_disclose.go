@@ -740,8 +740,8 @@ func (self *RecordDisclosure) Open(ctx context.Context, args *RecordOpenArgs) (*
 	}
 	record := self.record
 	auth := record.writer.auth()
-	vault, err := recordVaultRoute(auth, record.writer.sidecarId)
-	if err != nil || vault.deposit || !auth.Reads(vault.logId, record.writer.sidecarId) {
+	vault, ok := recordDisclosureVault(auth, record.writer.sidecarId)
+	if !ok {
 		return nil, fmt.Errorf("%w: only a consented device of the author's vault opens its entries", ErrRecordNotReader)
 	}
 	if err := record.reader.Sync(ctx, vault.logId); err != nil {

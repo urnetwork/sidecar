@@ -97,6 +97,38 @@ func TestEnclaveIndexerBootComponents(t *testing.T) {
 	}
 }
 
+// The receiver's listen is an outward act, which a Sidecar with no gate
+// refuses. The boot installs one for its own life and keeps a host's.
+func TestEnclaveIndexerBootInstallsItsGate(t *testing.T) {
+	world := newTestEnclaveIndexerBoot(t)
+	if _, err := world.running.ApprovalGate(); !errors.Is(err, ErrApprovalNoState) {
+		t.Fatal("the fixture already has a gate", err)
+	}
+	indexer, err := world.running.StartEnclaveIndexer(t.Context(), world.joined, world.address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := world.running.ApprovalGate(); err != nil {
+		t.Fatal("the indexer's listen would meet no gate", err)
+	}
+	indexer.Service.Close()
+	if _, err := world.running.ApprovalGate(); !errors.Is(err, ErrApprovalNoState) {
+		t.Fatal("the gate outlived its role", err)
+	}
+	held, remove, err := world.running.InstallApprovalGateIfAbsent(&ApprovalGateSources{States: func() (ApprovalStates, error) { return nil, ErrApprovalNoState }})
+	if err != nil || held == nil {
+		t.Fatal("install the host's own gate", err)
+	}
+	defer remove()
+	if indexer, err = world.running.StartEnclaveIndexer(t.Context(), world.joined, world.address); err != nil {
+		t.Fatal(err)
+	}
+	indexer.Service.Close()
+	if kept, err := world.running.ApprovalGate(); err != nil || kept != held {
+		t.Fatal("the role replaced or removed the host's gate", err)
+	}
+}
+
 // A role claim cannot select another host, member, network or key.
 func TestEnclaveIndexerBootAuthority(t *testing.T) {
 	world := newTestEnclaveIndexerBoot(t)

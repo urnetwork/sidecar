@@ -356,9 +356,10 @@ func (self *EvsClient) StartSubscriptions() error {
 	return self.subscriber.start()
 }
 
-// Ends and joins the mount workers, the subscription rounds and their pin waiter. Their durable records stay for the
-// next start.
+// Ends and joins the mount workers, the subscription rounds and their pin waiter, and ends a look being repeated. Their
+// durable records stay for the next start.
 func (self *EvsClient) Close() {
+	self.looks.cancel()
 	self.stateLock.Lock()
 	mounts, _ := self.localTier.(interface{ closeMounts() })
 	self.stateLock.Unlock()
@@ -777,6 +778,28 @@ func (self *evsSubscriber) followsRefWithLock(repoId Id, refId Id) bool {
 		}
 	}
 	return false
+}
+
+// Whether the rounds run and a subscription of the whole ref has its lease: what moves the ref then reaches this client.
+func (self *evsSubscriber) followsWhole(repoId Id, refId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.runCancel == nil {
+		return false
+	}
+	for _, state := range self.subscriptions {
+		if state.repoId == repoId && (state.refId == nil || *state.refId == refId) && len(state.paths) == 0 && !state.leasedAt.IsZero() {
+			return true
+		}
+	}
+	return false
+}
+
+// Whether the rounds run.
+func (self *evsSubscriber) running() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.runCancel != nil
 }
 
 // Each ref a subscription follows that holds no mark yet starts its mark at its pin among pins, so the changes raised

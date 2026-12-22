@@ -109,3 +109,49 @@ func TestAgentsEnclaveSponsorGrantedRepoRights(t *testing.T) {
 		}
 	}
 }
+
+// The engine's repo checks allow the clock skew at both ends of an enclave's interval, so its own daemon serves it from
+// its admission on, and no further out than the skew.
+func TestAgentsEnclaveEngineAllowsSkewAtBothEnds(t *testing.T) {
+	net := newTestEnclaveAgentsNet(t)
+	repoId := net.grantedRepo("granted", net.member, protocol.RepoGrantRole_REPO_GRANT_ROLE_WRITER)
+	vaultId, runner := net.sponsorVaultRunner(true)
+	id, skew := runner.sidecarId, DefaultAclEngineSettings().ClockSkew
+	if skew <= 0 {
+		t.Fatal("the engine allows no skew")
+	}
+	for _, phase := range testEnclaveAclStartAndRestore(t, net.testConfigNet) {
+		acl, err := phase.state.Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		engine := NewAclEngine(id, nil, nil, nil)
+		if err := engine.Install(acl, nil); err != nil {
+			t.Fatal(err)
+		}
+		row := phase.state.SidecarRow(id)
+		start, end := time.UnixMilli(row.GetAdmittedTimeMs()), time.UnixMilli(row.GetNotAfter())
+		for _, check := range []struct {
+			at      time.Time
+			allowed bool
+		}{
+			{at: start.Add(-skew - time.Millisecond), allowed: false},
+			{at: start.Add(-skew), allowed: true},
+			{at: start, allowed: true},
+			{at: start.Add(skew / 2), allowed: true},
+			{at: end, allowed: true},
+			{at: end.Add(skew - time.Millisecond), allowed: true},
+			{at: end.Add(skew), allowed: false},
+		} {
+			for _, id := range []Id{repoId, vaultId} {
+				write := engine.Check(AclSidecarSubject(runner.sidecarId), protocol.AclAction_ACL_ACTION_WRITE, AclResource{Kind: AclResourceRepo, RepoId: id}, check.at)
+				if write.Allowed != check.allowed {
+					t.Errorf("%s: a write of %v %v after the admission is allowed %t (%v)", phase.name, id, check.at.Sub(start), write.Allowed, write.Reason)
+				}
+				if read := engine.ReadRequiresReceipt(id, check.at); read.Allowed != check.allowed {
+					t.Errorf("%s: a read of %v %v after the admission is allowed %t (%v)", phase.name, id, check.at.Sub(start), read.Allowed, read.Reason)
+				}
+			}
+		}
+	}
+}

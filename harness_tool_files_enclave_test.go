@@ -72,6 +72,12 @@ func (self *testHarnessEnclaveFiles) write(name string, data, expected []byte, c
 	return self.root.Stat(name)
 }
 
+// Take one file away inside the same root.
+func (self *testHarnessEnclaveFiles) remove(name string) error {
+	self.before()
+	return self.root.Remove(name)
+}
+
 // Every tool taints before its first file operation and returns an
 // untrusted result, including find over the mutation-side snapshot.
 func TestHarnessEnclaveFileToolsResolveInsideRoot(t *testing.T) {

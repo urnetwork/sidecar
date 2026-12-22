@@ -232,13 +232,34 @@ func (self *AttachedCodexThread) Changed(ctx context.Context, thread, turn, meth
 		reset = self.exchange(ctx, "thread/settings/update", map[string]string{"threadId": thread, "model": self.model, "effort": self.effort}, &struct{}{})
 	}
 	err := self.host.Complete(ctx, self.relay, thread, "app-server", self.task, self.last, reason, self.limit)
-	self.turn = ""
-	self.last = ""
-	self.limit = ""
 	if reset == nil && err == nil {
-		self.task = AgentThreadId{}
+		self.task, self.turn, self.last, self.limit = AgentThreadId{}, "", "", ""
 	}
 	return errors.Join(reset, err)
+}
+
+// Read past the turn of a run that a model policy ended, one event a pass. Its
+// words answer nobody, and its prompts stay at the terminal. Once it is over,
+// restore the person's own settings before the next task. True once restored.
+func (self *AttachedCodexThread) leave(ctx context.Context, peer AttachedCodexPeer) (bool, error) {
+	event, err := peer.Poll(ctx)
+	if err != nil || event != nil {
+		return false, err
+	}
+	settings, err := peer.Settings(ctx)
+	if err != nil || settings.Session != self.session {
+		return false, errors.Join(errAttachedSession, err)
+	}
+	if !settings.Idle {
+		return false, nil
+	}
+	if self.canRestore {
+		if err := self.exchange(ctx, "thread/settings/update", map[string]string{"threadId": self.session, "model": self.model, "effort": self.effort}, &struct{}{}); err != nil {
+			return false, err
+		}
+	}
+	self.task, self.turn, self.last, self.limit = AgentThreadId{}, "", "", ""
+	return true, nil
 }
 
 // Keep a failed or ambiguous start closed. Do not submit a second task

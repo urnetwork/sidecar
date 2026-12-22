@@ -361,6 +361,12 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 					AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
 					Rights:      AclEvsRead | AclEvsWrite | AclEvsDeposit,
 				}
+			case aclRepoKindGeneral(repo.kind) && self.sidecarEvsConsented(sidecar, nil):
+				// It reads and writes a repo granted to its sponsor as the sponsor's devices do (DESIGN-COMPUTE §11.4, §16.6's
+				// evs_member, CO-43). A repo granted to somebody else stays closed below.
+				if access := sponsorGrantAccess(sidecar, repo, nowMs); access.Allowed {
+					return access
+				}
 			}
 		}
 	}
@@ -732,18 +738,39 @@ func (self *AclState) addAccessLogRights(accumulator *aclEvsAccumulator, sidecar
 	if repo.revoked[sidecar.id] {
 		return
 	}
-	// An agents' enclave reads and writes a repo granted to its sponsor as the sponsor's devices do, though its row takes
-	// no member's subject (DESIGN-COMPUTE §11.4, §16.6's evs_member, CO-43). It administers none.
-	sponsored := aclRepoKindGeneral(repo.kind) && sidecar.holdsSponsorVault(nowMs)
 	for i := range repo.grants {
 		grant := &repo.grants[i]
 		if (grant.expiresMs != 0 && grant.expiresMs <= nowMs) || repo.revoked[grant.subject] {
 			continue
 		}
-		if self.namesSidecar(sidecar, grant.subject, sidecar.ephemeral) || sponsored && grant.subject == sidecar.memberId {
+		if self.namesSidecar(sidecar, grant.subject, sidecar.ephemeral) {
 			accumulator.add(aclGrantRoleRights(grant.row.GetRole()), AclDecision{Reason: AclReasonRepoGrant, At: grant.row.GetAt()})
 		}
 	}
+}
+
+// What a repo's standing RepoGrants to an agents' enclave's sponsor give the enclave: their read and write, never
+// administration, and nothing where the repo revoked either of them.
+func sponsorGrantAccess(sidecar *aclSidecarState, repo *aclRepoState, nowMs int64) AclEvsAccess {
+	accumulator := aclEvsAccumulator{}
+	if !repo.revoked[sidecar.id] && !repo.revoked[sidecar.memberId] {
+		for i := range repo.grants {
+			grant := &repo.grants[i]
+			if grant.subject == sidecar.memberId && (grant.expiresMs == 0 || nowMs < grant.expiresMs) {
+				accumulator.add(aclGrantRoleRights(grant.row.GetRole())&^AclEvsAdmin, AclDecision{Reason: AclReasonRepoGrant, At: grant.row.GetAt()})
+			}
+		}
+	}
+	if accumulator.rights == 0 {
+		return AclEvsAccess{AclDecision: aclDeny(AclReasonNoGrant)}
+	}
+	if accumulator.rights.Has(AclEvsWrite) {
+		accumulator.rights |= AclEvsRead
+		if gkmRepoTakesDeposits(repo.row) {
+			accumulator.rights |= AclEvsDeposit
+		}
+	}
+	return AclEvsAccess{Rights: accumulator.rights, AclDecision: accumulator.decision}
 }
 
 // The audit block's read and receipt deposit, while its AuditOptIn stands at nowMs, for a sidecar holding a

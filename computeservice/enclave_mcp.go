@@ -24,12 +24,15 @@
 //	            next session wakes it with the next incarnation, which the sponsor's keeper admits (§11.7's keeper
 //	            gains this one case); a session's first request waits at most WakeWait for it (K-141), answered 503
 //	            starting with Retry-After. An agent-only network's never idle-stops: it runs at the smallest shape
-//	            while its credit lasts (§51.6, D-AG-5)
+//	            while its credit lasts (§51.6, D-AG-5). A stop that did not reach its room is made again by the next
+//	            sweep, since the sweep reads what still runs
 //	replace     make before break, in an agent-only network (§51.6, D-AG-5): the successor is another enclave of the
 //	            network, recorded beside the running one, and the row switches to it once the running incarnation
-//	            checked its evidence and admitted it; the predecessor is then stopped. The orchestrator starts an
+//	            checked its evidence and admitted it; the predecessor is then removed. The orchestrator starts an
 //	            enclave's next incarnation only after its last one stopped (enclaveCheckStart), so a successor that
-//	            must run beside its predecessor is another enclave
+//	            must run beside its predecessor is another enclave. The row names every enclave of the network's that
+//	            may run, a predecessor until its removal is taken, so each step may be repeated and a delete ends
+//	            them all; a successor that ended gives its place to the next
 //	person      a person attaching (§51.6): the row stops being agent-only, so the idle stop and the keeper apply
 //	count       every MCP enclave ever created counts once, when its row is first claimed (§51.27, D-AG-35): a
 //	            replacement, a wake and a restart never count again, and a stop or a delete never lowers it.
@@ -135,6 +138,10 @@ type McpEnclaveRow struct {
 	// A make-before-break successor admitted by nobody yet, and its sidecar; zero for none.
 	SuccessorEnclaveId sidecar.Id
 	SuccessorSidecarId sidecar.Id
+	// The enclave a replacement left behind and its incarnation, until the orchestrator takes its removal; zero for
+	// none. Never beside a successor.
+	PredecessorEnclaveId   sidecar.Id
+	PredecessorIncarnation uint64
 	// SHA-256 of a birth's agent call (the key's client and its idempotency key), so a retried birth is the same one;
 	// zero for a launch a device prepared.
 	BirthKey        [sha256.Size]byte
@@ -151,9 +158,12 @@ type McpEnclaveStore interface {
 	Read(ctx context.Context, networkId sidecar.Id) (*McpEnclaveRow, error)
 	// Changes the network's row under a row lock. change's error leaves it as it was.
 	Update(ctx context.Context, networkId sidecar.Id, change func(row *McpEnclaveRow) error) (*McpEnclaveRow, error)
-	// Removes the network's row if it still names enclaveId, so another MCP enclave may be created; the count stays.
+	// Removes the network's row, so another MCP enclave may be created; the count stays. One that names an enclave beside
+	// enclaveId, or another in its place, stays, with ErrEnclaveConflict; one already gone is removed.
 	Remove(ctx context.Context, networkId sidecar.Id, enclaveId sidecar.Id) error
-	// Rows of networks with a person, not idle-stopped, with no session since before, oldest first, at most limit.
+	// Rows of networks with a person whose incarnation runs with no session since before, oldest first, at most limit:
+	// one marked idle-stopped too, whose stop did not take. A row whose enclave stopped or failed is none, so it never
+	// stands before one that runs.
 	Idle(ctx context.Context, before time.Time, limit int) ([]*McpEnclaveRow, error)
 	// Every MCP enclave ever created.
 	CreatedCount(ctx context.Context) (int64, error)
@@ -386,11 +396,34 @@ func (self *McpEnclaveBroker) Create(ctx context.Context, args *McpEnclaveCreate
 	if err != nil {
 		return self.status(nil, record), err
 	}
-	row, err := self.store.Read(ctx, args.NetworkId)
+	row, err := self.launched(ctx, record.Ref)
+	if errors.Is(err, ErrMcpEnclaveExists) {
+		return self.existing(ctx, row)
+	}
 	if err != nil {
 		return nil, err
 	}
 	return self.status(row, record), nil
+}
+
+// The network's row once the orchestrator took ref's launch. The row may have been deleted, or its place given to
+// another enclave, before the orchestrator held the launch. Nothing else would end ref then, so it is removed here, and
+// the answer is ErrMcpEnclaveNotFound, or ErrMcpEnclaveExists with the row that names the other.
+func (self *McpEnclaveBroker) launched(ctx context.Context, ref EnclaveIncarnation) (*McpEnclaveRow, error) {
+	row, err := self.store.Read(ctx, ref.NetworkId)
+	if err != nil && !errors.Is(err, ErrMcpEnclaveNotFound) {
+		return nil, err
+	}
+	if row != nil && (row.EnclaveId == ref.EnclaveId || row.SuccessorEnclaveId == ref.EnclaveId) {
+		return row, nil
+	}
+	if err := self.remove(ctx, ref); err != nil {
+		return nil, err
+	}
+	if row == nil {
+		return nil, ErrMcpEnclaveNotFound
+	}
+	return row, ErrMcpEnclaveExists
 }
 
 // The launch a birth's row stands for: B made from the row's ids, so a retry makes the same bytes.
@@ -465,8 +498,16 @@ func (self *McpEnclaveBroker) Session(ctx context.Context, networkId sidecar.Id,
 	if err != nil && !errors.Is(err, ErrEnclaveNotFound) {
 		return nil, err
 	}
-	if !row.IdleStopped || start == nil {
+	if !row.IdleStopped || start == nil || record != nil && record.State == enclaveRunning {
+		// one marked idle-stopped that runs serves this session, which holds off the next sweep. The mark stays, since
+		// this sweep's stop may still come, and the next session wakes what it stopped
 		return self.status(row, record), nil
+	}
+	if record != nil && record.State == enclaveStopping {
+		// no incarnation starts until the stopped one's room is gone, so the session waits and asks again for the wake
+		status := self.status(row, record)
+		status.Starting, status.RetryAfter = true, self.settings.StartingRetryAfter
+		return status, nil
 	}
 	// the wake: the next incarnation, the keeper's start
 	if start.NetworkId != networkId || start.Spec == nil || start.Spec.EnclaveId != row.EnclaveId ||
@@ -501,7 +542,8 @@ func (self *McpEnclaveBroker) WakeDeadline(sessionStart time.Time) time.Time {
 }
 
 // Stops the MCP enclaves of networks with a person that had no session for IdleStopAfter, at most IdleSweepMaxCount,
-// answering how many it stopped. An agent-only network's is never one of them (§51.6).
+// answering how many it stopped, with every row's error. One that could not be stopped is the next sweep's. An
+// agent-only network's is never one of them (§51.6).
 func (self *McpEnclaveBroker) IdleSweep(ctx context.Context) (int, error) {
 	if self.settings.IdleStopAfter <= 0 {
 		return 0, nil
@@ -512,13 +554,18 @@ func (self *McpEnclaveBroker) IdleSweep(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	stopped := 0
+	var sweepErr error
 	for _, row := range rows {
-		if row.AgentOnly || row.IdleStopped || !row.LastSessionTime.Before(before) {
+		if row.AgentOnly || !row.LastSessionTime.Before(before) {
 			continue
 		}
 		ref := EnclaveIncarnation{NetworkId: row.NetworkId, EnclaveId: row.EnclaveId, Incarnation: row.Incarnation}
 		record, err := self.launcher.Read(ctx, ref)
-		if err != nil || record.State != enclaveRunning {
+		if err != nil {
+			sweepErr = errors.Join(sweepErr, err)
+			continue
+		}
+		if record.State != enclaveRunning {
 			continue
 		}
 		// mark first, so a session that lands during the stop wakes it again
@@ -529,66 +576,137 @@ func (self *McpEnclaveBroker) IdleSweep(ctx context.Context) (int, error) {
 			current.IdleStopped = true
 			return nil
 		}); err != nil {
+			// a session, a delete or a replacement came first
+			if !errors.Is(err, ErrMcpEnclaveExists) && !errors.Is(err, ErrMcpEnclaveNotFound) {
+				sweepErr = errors.Join(sweepErr, err)
+			}
 			continue
 		}
 		if _, err := self.launcher.Stop(ctx, ref); err != nil {
-			return stopped, err
+			sweepErr = errors.Join(sweepErr, err)
+			continue
 		}
 		stopped++
 	}
-	return stopped, nil
+	return stopped, sweepErr
+}
+
+// Removes an enclave the network's row names or named, nil once the orchestrator took the removal, which its review
+// finishes where the provider has not yet (ReviewRooms), and for one it never held.
+func (self *McpEnclaveBroker) remove(ctx context.Context, ref EnclaveIncarnation) error {
+	record, err := self.launcher.Delete(ctx, ref)
+	if errors.Is(err, ErrEnclaveNotFound) || record != nil && (record.State == enclaveDeleting || record.State == enclaveDeleted) {
+		return nil
+	}
+	return err
+}
+
+// Removes the enclave row's last replacement left behind, and forgets it.
+func (self *McpEnclaveBroker) removePredecessor(ctx context.Context, row *McpEnclaveRow) (*McpEnclaveRow, error) {
+	if row.PredecessorEnclaveId == (sidecar.Id{}) {
+		return row, nil
+	}
+	predecessor := EnclaveIncarnation{NetworkId: row.NetworkId, EnclaveId: row.PredecessorEnclaveId, Incarnation: row.PredecessorIncarnation}
+	if err := self.remove(ctx, predecessor); err != nil {
+		return row, err
+	}
+	return self.store.Update(ctx, row.NetworkId, func(row *McpEnclaveRow) error {
+		if row.PredecessorEnclaveId == predecessor.EnclaveId {
+			row.PredecessorEnclaveId, row.PredecessorIncarnation = sidecar.Id{}, 0
+		}
+		return nil
+	})
 }
 
 // Records a make-before-break successor in an agent-only network (§51.6, D-AG-5): another enclave of the network,
-// created by the running incarnation, which admits it once its evidence checks. Its creation counts nothing.
+// created by the running incarnation, which admits it once its evidence checks. Its creation counts nothing. While
+// another successor starts or runs it answers ErrMcpEnclaveExists; one whose launch was refused, or that ended, is
+// removed for this one.
 func (self *McpEnclaveBroker) Successor(ctx context.Context, networkId sidecar.Id, launch *EnclaveLaunchRequest, successorSidecarId sidecar.Id) (*EnclaveRecord, error) {
 	if launch == nil || launch.Spec == nil || launch.NetworkId != networkId || launch.Spec.Incarnation != 1 ||
 		successorSidecarId == (sidecar.Id{}) {
 		return nil, ErrMcpEnclaveInvalid
 	}
-	_, err := self.store.Update(ctx, networkId, func(row *McpEnclaveRow) error {
+	row, err := self.store.Read(ctx, networkId)
+	if err != nil {
+		return nil, err
+	}
+	if !row.AgentOnly {
+		return nil, ErrMcpEnclaveNotAgentOnly
+	}
+	if row.EnclaveId == launch.Spec.EnclaveId {
+		return nil, ErrMcpEnclaveInvalid
+	}
+	if row, err = self.removePredecessor(ctx, row); err != nil {
+		return nil, err
+	}
+	ended := row.SuccessorEnclaveId
+	if ended != (sidecar.Id{}) && ended != launch.Spec.EnclaveId {
+		ref := EnclaveIncarnation{NetworkId: networkId, EnclaveId: ended, Incarnation: 1}
+		record, err := self.launcher.Read(ctx, ref)
+		if err != nil && !errors.Is(err, ErrEnclaveNotFound) {
+			return nil, err
+		}
+		if record != nil && record.State <= enclaveRunning {
+			return nil, ErrMcpEnclaveExists
+		}
+		if err := self.remove(ctx, ref); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := self.store.Update(ctx, networkId, func(row *McpEnclaveRow) error {
 		if !row.AgentOnly {
 			return ErrMcpEnclaveNotAgentOnly
 		}
 		if row.EnclaveId == launch.Spec.EnclaveId {
 			return ErrMcpEnclaveInvalid
 		}
-		if row.SuccessorEnclaveId != (sidecar.Id{}) && row.SuccessorEnclaveId != launch.Spec.EnclaveId {
+		if row.PredecessorEnclaveId != (sidecar.Id{}) || row.SuccessorEnclaveId != ended && row.SuccessorEnclaveId != launch.Spec.EnclaveId {
+			// another replacement came first
 			return ErrMcpEnclaveExists
 		}
 		row.SuccessorEnclaveId, row.SuccessorSidecarId = launch.Spec.EnclaveId, successorSidecarId
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return nil, err
 	}
-	return self.launcher.Create(ctx, launch)
+	record, err := self.launcher.Create(ctx, launch)
+	if err != nil {
+		return record, err
+	}
+	if _, err := self.launched(ctx, record.Ref); err != nil {
+		return nil, err
+	}
+	return record, nil
 }
 
 // The running incarnation admitted its successor (mcpenclave.Authority.Replace checked its evidence): the row switches
-// to it, and the predecessor is stopped and removed.
+// to it, and the predecessor is removed. A repeat for the same successor finishes a removal that failed, and a
+// replacement that began before a person attached still ends.
 func (self *McpEnclaveBroker) Replaced(ctx context.Context, networkId sidecar.Id, successorEnclaveId sidecar.Id) (*McpEnclaveRow, error) {
-	var predecessor EnclaveIncarnation
 	row, err := self.store.Update(ctx, networkId, func(row *McpEnclaveRow) error {
+		switch successorEnclaveId {
+		case sidecar.Id{}:
+			return ErrMcpEnclaveInvalid
+		case row.SuccessorEnclaveId:
+			row.PredecessorEnclaveId, row.PredecessorIncarnation = row.EnclaveId, row.Incarnation
+			row.EnclaveId, row.Incarnation, row.SidecarId = row.SuccessorEnclaveId, 1, row.SuccessorSidecarId
+			row.SuccessorEnclaveId, row.SuccessorSidecarId = sidecar.Id{}, sidecar.Id{}
+			// an idle stop marked was the predecessor's
+			row.IdleStopped = false
+			return nil
+		case row.EnclaveId:
+			return nil
+		}
 		if !row.AgentOnly {
 			return ErrMcpEnclaveNotAgentOnly
 		}
-		if row.SuccessorEnclaveId != successorEnclaveId || successorEnclaveId == (sidecar.Id{}) {
-			return ErrMcpEnclaveInvalid
-		}
-		predecessor = EnclaveIncarnation{NetworkId: networkId, EnclaveId: row.EnclaveId, Incarnation: row.Incarnation}
-		row.EnclaveId, row.Incarnation, row.SidecarId = row.SuccessorEnclaveId, 1, row.SuccessorSidecarId
-		row.SuccessorEnclaveId, row.SuccessorSidecarId = sidecar.Id{}, sidecar.Id{}
-		return nil
+		return ErrMcpEnclaveInvalid
 	})
 	if err != nil {
 		return nil, err
 	}
-	if _, err := self.launcher.Stop(ctx, predecessor); err != nil {
-		return row, err
-	}
-	_, err = self.launcher.Delete(ctx, predecessor)
-	return row, err
+	return self.removePredecessor(ctx, row)
 }
 
 // A person attached (§51.6): from now on the idle stop and the keeper apply.
@@ -610,13 +728,31 @@ func (self *McpEnclaveBroker) Stop(ctx context.Context, networkId sidecar.Id) (*
 	return self.status(row, record), err
 }
 
-// Deletes the network's MCP enclave and frees its row, so another may be created; the count stays.
+// Deletes the network's MCP enclave, with a successor or a predecessor its row names beside it, and frees the row, so
+// another may be created; the count stays. A replacement that began or ended meanwhile answers ErrEnclaveConflict, its
+// row kept, and a repeat deletes what the row names then.
 func (self *McpEnclaveBroker) Delete(ctx context.Context, networkId sidecar.Id) error {
 	row, err := self.store.Read(ctx, networkId)
 	if err != nil {
 		return err
 	}
-	if _, err := self.launcher.Delete(ctx, EnclaveIncarnation{NetworkId: networkId, EnclaveId: row.EnclaveId, Incarnation: row.Incarnation}); err != nil {
+	if row, err = self.removePredecessor(ctx, row); err != nil {
+		return err
+	}
+	if successorEnclaveId := row.SuccessorEnclaveId; successorEnclaveId != (sidecar.Id{}) {
+		if err := self.remove(ctx, EnclaveIncarnation{NetworkId: networkId, EnclaveId: successorEnclaveId, Incarnation: 1}); err != nil {
+			return err
+		}
+		if row, err = self.store.Update(ctx, networkId, func(row *McpEnclaveRow) error {
+			if row.SuccessorEnclaveId == successorEnclaveId {
+				row.SuccessorEnclaveId, row.SuccessorSidecarId = sidecar.Id{}, sidecar.Id{}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	if err := self.remove(ctx, EnclaveIncarnation{NetworkId: networkId, EnclaveId: row.EnclaveId, Incarnation: row.Incarnation}); err != nil {
 		return err
 	}
 	return self.store.Remove(ctx, networkId, row.EnclaveId)

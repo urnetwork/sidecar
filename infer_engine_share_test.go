@@ -69,7 +69,7 @@ func TestEngineShareFirstPassPassesLaterCalls(t *testing.T) {
 	for _, call := range []struct {
 		name string
 		ctx  context.Context
-	}{{"docs", later}, {"notes", later}, {"login", t.Context()}, {"tests", t.Context()}} {
+	}{{name: "docs", ctx: later}, {name: "notes", ctx: later}, {name: "login", ctx: t.Context()}, {name: "tests", ctx: t.Context()}} {
 		go func() {
 			if err := share.acquire(call.ctx); err == nil {
 				granted <- call.name

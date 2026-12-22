@@ -3,6 +3,7 @@
 package computer_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -472,6 +473,38 @@ sys.exit(int(open(os.path.expanduser("~/fifo-%d" % os.getpid())).read()))
 	shell(t, bare, 127, "systemctl --user daemon-reload")
 }
 
+// A service that asks for its own restart, and reads all systemctl says before it ends, as a program that keeps a
+// command's output does. Systemd does the job itself, so nothing holds that output open.
+func TestComputerRestartsAServiceThatAsksForItself(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain, Units: true})
+	const asks = `#!/usr/bin/python3
+import os, signal, subprocess
+home = os.path.expanduser("~/")
+if os.path.exists(home + "asked"):
+    with open(home + "again", "w") as file:
+        file.write("started again")
+    raise SystemExit
+open(home + "asked", "w").close()
+signal.signal(signal.SIGTERM, lambda *_: None)
+subprocess.check_output(["systemctl", "--user", "--no-block", "restart", "asks"], stderr=subprocess.STDOUT)
+`
+	for name, data := range map[string]string{
+		"/usr/local/bin/asks":                          asks,
+		"/home/dana/.config/systemd/user/asks.service": "[Service]\nExecStart=/usr/local/bin/asks\n",
+	} {
+		if err := on.WriteFile(name, []byte(data), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shell(t, on, 0, "mkfifo ~/again")
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	result, err := on.Run(ctx, &computer.Command{Argv: []string{"/bin/sh", "-c", "systemctl --user start asks && cat ~/again"}})
+	if err != nil || result.Exit != 0 || result.Stdout != "started again" {
+		t.Fatalf("the service waits for its own restart: %+v and %v", result, err)
+	}
+}
+
 func TestComputerIsAMacToAScript(t *testing.T) {
 	on := newComputer(t, &computer.Args{Family: computer.Macos, Programs: map[string][]byte{"/usr/bin/pkgutil": []byte("#!/bin/sh\necho \"pkgutil $*\"\nexit 1\n")}})
 	if got := shell(t, on, 0, `uname -s; uname -m; echo "$HOME"; pkgutil --pkgs || true; command -v dpkg rpm pacman || true`).Stdout; got != "Darwin\narm64\n/Users/dana\npkgutil --pkgs\n" {
@@ -586,5 +619,84 @@ print(int(time.time()), flush=True)
 	still := newComputer(t, &computer.Args{Family: computer.Plain})
 	if err := still.SetClockOffset(fortnight); !errors.Is(err, computer.ErrArgs) {
 		t.Fatalf("got %v for a computer on the machine's clock", err)
+	}
+}
+
+// Time passes while programs run: a day for a server that waits for it, whose clocks move on together, and never back.
+func TestComputerLetsTimePass(t *testing.T) {
+	const day = 24 * time.Hour
+	on := newComputer(t, &computer.Args{Family: computer.Plain, ClockMoves: true})
+	shell(t, on, 0, "mkfifo /tmp/ready")
+	server, err := on.Start(&computer.Command{Argv: []string{"python3", "-c", `
+import select, signal, time
+signal.signal(signal.SIGURG, lambda *_: None)
+wall, monotonic, boot = time.time(), time.monotonic(), time.clock_gettime(time.CLOCK_BOOTTIME)
+open("/tmp/ready", "w").close()
+select.select([], [], [], 86400)
+print(int(time.time() - wall), int(time.monotonic() - monotonic), int(time.clock_gettime(time.CLOCK_BOOTTIME) - boot))
+`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Stop()
+	// ends once the server has read its first times
+	shell(t, on, 0, "cat /tmp/ready")
+	before := on.Now()
+	if err := on.Elapse(day); err != nil {
+		t.Fatal(err)
+	}
+	if passed := on.Now().Sub(before); passed < day || day+time.Minute < passed {
+		t.Errorf("the computer's clock moved on by %s", passed)
+	}
+	// a look at a time, until the server had begun to wait
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	look := time.NewTicker(50 * time.Millisecond)
+	defer look.Stop()
+	for waiting := true; waiting; {
+		select {
+		case <-server.Exited():
+			waiting = false
+		case <-look.C:
+			if err := on.Elapse(0); err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal("a day passed, and the server waits on")
+		}
+	}
+	result, err := server.Wait(ctx)
+	if err != nil || result.Exit != 0 {
+		t.Fatalf("got %+v and %v", result, err)
+	}
+	for _, text := range strings.Fields(result.Stdout) {
+		if passed, err := strconv.Atoi(text); err != nil || passed < 86400 || 86400+60 < passed {
+			t.Errorf("the server measured %q: %v", result.Stdout, err)
+		}
+	}
+	// the wall clock may be set back, and what has passed has passed
+	if err := on.SetClockOffset(0); err != nil {
+		t.Fatal(err)
+	}
+	still := newComputer(t, &computer.Args{Family: computer.Plain})
+	const clocks = `python3 -c 'import time; print(int(time.time()), int(time.monotonic()))'`
+	var wall, monotonic, machineWall, machineMonotonic int64
+	if _, err := fmt.Sscan(shell(t, still, 0, clocks).Stdout, &machineWall, &machineMonotonic); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Sscan(shell(t, on, 0, clocks).Stdout, &wall, &monotonic); err != nil {
+		t.Fatal(err)
+	}
+	if later := wall - machineWall; later < 0 || 60 < later {
+		t.Errorf("the wall clock is %d s from the machine's after it was set back", later)
+	}
+	if later := monotonic - machineMonotonic; later < 86400 || 86400+60 < later {
+		t.Errorf("%d s more have passed than on the machine, want a day", later)
+	}
+	if err := on.Elapse(-time.Second); !errors.Is(err, computer.ErrArgs) {
+		t.Errorf("got %v for time that runs back", err)
+	}
+	if err := still.Elapse(time.Second); !errors.Is(err, computer.ErrArgs) {
+		t.Errorf("got %v for a computer on the machine's clock", err)
 	}
 }

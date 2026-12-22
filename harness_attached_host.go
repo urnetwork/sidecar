@@ -227,12 +227,13 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		name = previous.session.Agent
 		hook.Codex = previous.hook.Codex
 		if previous.codex != nil {
+			temporary := previous.codex.leaving && previous.session.Path == "app-server"
 			for _, task := range previous.tasks {
-				if task.started {
-					// A temporary turn model cannot replace the user's settings.
-					hook.Model, hook.Effort = previous.hook.Model, previous.hook.Effort
-					break
-				}
+				temporary = temporary || task.started
+			}
+			if temporary {
+				// A temporary turn model cannot replace the user's settings.
+				hook.Model, hook.Effort = previous.hook.Model, previous.hook.Effort
 			}
 		}
 		hook.Directory = previous.hook.Directory
@@ -362,10 +363,6 @@ func (self *AttachedHarnessHost) CloseRelay(ctx context.Context, relay *Attached
 
 // Recheck ownership and path conformance while preparing every refresh.
 // Retry only the advertisement. A refresh never resubmits a task.
-// The file names every open session of the device, and ctx belongs to one of
-// them, a hook or a pipe that may end meanwhile. Checks cut short by that end
-// say nothing about the other sessions, so none is withdrawn on their word,
-// and the device writes the file itself at once.
 func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 	if self.stop != nil {
 		self.stop()
@@ -378,15 +375,28 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 		}
 		return err
 	}
+	// What the device offers is not its caller's, whose process may have gone:
+	// a session that ended is withdrawn by then too, and no other with it.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), vault.agents.settings.Attached.WatchTimeout)
+	defer cancel()
 	sessions := []*attachedSession{}
 	var refused error
 	for key, row := range self.sessions {
-		if self.lostRegistration(ctx, vault, row) || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path) {
+		held := self.holdsRegistration(ctx, vault, row) && vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path)
+		var cause error
+		if held {
+			cause = self.eligible(ctx, vault, row.relay)
+		}
+		if ctx.Err() != nil {
+			// Out of time, which says nothing of the session: the retry asks again.
+			break
+		}
+		if !held {
 			self.forget(key)
 			continue
 		}
-		if err := self.eligible(ctx, vault, row.relay); err != nil {
-			refused = errors.Join(refused, self.closeIneligible(ctx, vault, row, err))
+		if cause != nil {
+			refused = errors.Join(refused, self.closeIneligible(ctx, vault, row, cause))
 			if self.sessions[key] != row {
 				continue
 			}
@@ -402,13 +412,6 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 	}
 	if err = ctx.Err(); err == nil {
 		err = vault.publish(ctx, device, sessions)
-	}
-	if err != nil && ctx.Err() != nil {
-		next := self.clock.Now()
-		self.next = next
-		self.stop = func() bool { return false }
-		go self.refreshModels(next)
-		return errors.Join(refused, err)
 	}
 	if len(sessions) > 0 || err != nil {
 		wait := vault.agents.settings.Attached.OfferRefresh

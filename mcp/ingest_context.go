@@ -631,6 +631,9 @@ func (self *attachedRecordTarget) start(ctx context.Context, origin sidecar.Atta
 		}
 	}
 	run := self.run
+	if err := settleRunRecord(ctx, run); err != nil {
+		return fmt.Errorf("%w: %w", errAttachedRecord, err)
+	}
 	run.runLock.Lock()
 	defer run.runLock.Unlock()
 	state := run.state
@@ -657,4 +660,20 @@ func (self *attachedRecordTarget) start(ctx context.Context, origin sidecar.Atta
 		return fmt.Errorf("%w: the entry is not sealed yet", errAttachedRecord)
 	}
 	return nil
+}
+
+// A device's first entries wait in the spool until its record has read its own
+// stream's head, and a later one waits behind them. A task starts only on a
+// sealed entry, so the record gets ready first, and what waits seals ahead of
+// it. No run lock is held here: the record reads the network.
+func settleRunRecord(ctx context.Context, run *ingestRun) error {
+	network, ok := run.network.(McpRecordNetwork)
+	if !ok {
+		return nil
+	}
+	record, err := network.Record()
+	if err != nil {
+		return err
+	}
+	return record.DrainSpool(ctx)
 }

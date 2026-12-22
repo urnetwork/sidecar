@@ -1154,7 +1154,9 @@ type agentsTurnHook struct {
 // One agent's summary clock and where its end is heard.
 type agentsTurnClock struct {
 	clock *AgentSummaryClock
-	done  <-chan struct{}
+	// the id its card carries, which the sidecar keeps for the agent's name; zero for an agent with no card
+	cardId Id
+	done   <-chan struct{}
 }
 
 // The turn hook, including the per-agent summary clocks.
@@ -1345,6 +1347,9 @@ func (self *agentsTurnHook) summaryClock(agent HarnessAgent, writers []*AgentSta
 		settings = writers[0].settings
 	}
 	entry := &agentsTurnClock{clock: NewAgentSummaryClock(settings, settings.SummaryMinutes), done: harnessAgentDone(agent)}
+	if native, ok := agent.(*harnessAgent); ok {
+		entry.cardId = native.statusCardId
+	}
 	self.agentIdClocks[agent.Id()] = entry
 	return entry.clock
 }

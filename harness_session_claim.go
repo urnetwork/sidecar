@@ -338,15 +338,16 @@ func (self *harnessSessionClaims) project(ctx context.Context, sizes *SessionSiz
 	}
 }
 
-// A continue's Switch is unavailable when the source is still held or
-// cannot be checked. Fork and clone keep their independent rules.
-func (self *harnessSessionClaims) available(ctx context.Context, runId Id) (bool, error) {
+// The device that holds the run now, zero for none. A continue's Switch is
+// unavailable when the source is still held, and names its holder, or cannot
+// be checked. Fork and clone keep their independent rules.
+func (self *harnessSessionClaims) holder(ctx context.Context, runId Id) (Id, error) {
 	vault, err := self.openCurrent()
 	if err != nil {
-		return false, err
+		return Id{}, err
 	}
 	holder, _, err := self.observe(ctx, vault, runId)
-	return holder == (Id{}), err
+	return holder, err
 }
 
 // Forget interrupted observations after an unavailable or replaced owner.

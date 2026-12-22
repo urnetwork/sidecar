@@ -193,7 +193,8 @@ func (self mailRecordsTestResolver) Forward(_ context.Context, kind dnsmessage.T
 func TestMailRecordsSelectorRecovery(t *testing.T) {
 	_, secrets := newSmtpDkimTestSecrets(t)
 	publisher := &smtpDkimTestPublisher{}
-	keys := newSmtpDkimTestKeys(secrets, publisher, newSmtpDkimTestClock())
+	clock := newSmtpDkimTestClock()
+	keys := newSmtpDkimTestKeys(secrets, publisher, clock)
 	var values []string
 	var events []SidecarEvent
 	keys.SetDomainAnswers(&SmtpDkimDomainAnswers{Root: "root.example", authority: func(_ context.Context, name string, kind uint16) ([]string, error) {
@@ -233,11 +234,24 @@ func TestMailRecordsSelectorRecovery(t *testing.T) {
 	if repaired, err := keys.checkRecords(t.Context(), &mailRecordRepair{approval: approval, allowed: func() bool { return true }}); err != nil || publisher.callCount() != count+1 || repaired[0].State != "propagating" || !slices.Equal(publisher.lastCall().Publish[0].PublicKey, key.PublicKey) {
 		t.Fatalf("repair %v %v", repaired, err)
 	}
+	// served, and then lost to a restore: the next send posts it at once
+	values = []string{answer}
+	served, err := keys.Current(t.Context(), testDkimBurnerDomain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served.Release()
 	values = nil
 	current()
 	if publisher.callCount() != count+2 {
 		t.Fatal("restore did not post missing selector")
 	}
+	// posted and not served yet: more sends post nothing, until the name servers have had their time
+	current()
+	if publisher.callCount() != count+2 {
+		t.Fatal("a second send posted the selector again")
+	}
+	clock.advance(DefaultSmtpSenderSettings().DkimServeHoldTimeout)
 	// the zone's wildcard answers for a selector it does not hold: missing, never another device's key
 	values = []string{"v=spf1 -all"}
 	alarmed := len(events)

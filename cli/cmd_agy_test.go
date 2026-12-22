@@ -379,6 +379,10 @@ func TestHookAgyAdmitsTheRecordedEvents(t *testing.T) {
 		}
 		cli, stdout, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
 		finished := runTestHook(t.Context(), cli, string(payload), "agy")
+		if mcp.HookTakesTask(event) {
+			// a turn's end first asks whether a task waits
+			hookDaemon.answerTask(t, finished, event.SessionId, false)
+		}
 		call := hookDaemon.next(t, finished)
 		close(call.release)
 		if code := awaitTestHook(t, finished); code != urExitOk {

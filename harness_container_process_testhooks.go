@@ -116,7 +116,7 @@ func (self *harnessTestProcess) Wait() (int, error) {
 	for _, stream := range []struct {
 		from *bytes.Buffer
 		to   io.Writer
-	}{{&self.stdout, self.spec.Stdout}, {&self.stderr, self.spec.Stderr}} {
+	}{{from: &self.stdout, to: self.spec.Stdout}, {from: &self.stderr, to: self.spec.Stderr}} {
 		if stream.to != nil {
 			if _, writeErr := io.WriteString(stream.to, self.container.out.Replace(stream.from.String())); writeErr != nil {
 				return -1, writeErr

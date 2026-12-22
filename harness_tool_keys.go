@@ -276,10 +276,15 @@ var harnessReadOnlyCommands = map[string]bool{
 
 // A bash command's keys (§34.6's read-only and writes rows): its directory read for a read-only pipeline, with the plain
 // names it redirects to or tees written as file: keys; its directory written for anything else. The directory is
-// workspace:. unless a leading cd names one, so test shards that each run in their own directory run at once.
+// workspace:. unless a leading cd names one, so test shards that each run in their own directory run at once. A git
+// command that writes does so in its whole repository, the index and the branch among it, and the repository may begin
+// above the directory, so it writes workspace:. wherever it runs.
 func harnessBashKeys(command string) []HarnessToolKey {
 	if directory, rest, ok := harnessCommandDirectory(command); ok {
 		keys := harnessBashKeys(rest)
+		if keys[0].Writes && harnessNamesGit(rest) {
+			return keys
+		}
 		for i := range keys {
 			keys[i].Name = strings.ToLower(path.Join(directory, keys[i].Name))
 		}
