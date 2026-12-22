@@ -515,9 +515,9 @@ func (self *SessionStorage) expireOldestBlobs(ctx context.Context, capName strin
 	need := state.ExpiryNeed
 	if capName != "" && capName != state.Warning {
 		// a cap the person named: what brings history under ExpiryTargetFraction of it
-		used, base := state.MemberUsed, state.MemberCap
+		used, base := state.expiryUsed(capName), state.MemberCap
 		if capName == SessionCapNetwork {
-			used, base = state.NetworkUsed, state.StorageLimit
+			base = state.StorageLimit
 		}
 		need = 0
 		if 0 <= base {
