@@ -1705,6 +1705,50 @@ func (self *recordEvsWorld) liveVaults() []sidecar.Id {
 	return live
 }
 
+// A daemon's evs client files nothing by itself, so the vault's statements are the confirmed command's: without one
+// nothing is filed, and with one the same filing goes on, its losing vault's RepoDelete{now} included. `ur models set`
+// failed on every computer whose daemon is ur's own until another device had made the member's vault.
+func TestRecordVaultEnsureFilesByAConfirmedCommand(t *testing.T) {
+	world := newRecordEvsWorld(t)
+	sidecarId, store := sidecar.NewId(), sidecartest.NewFakeStore().Root()
+	client := world.newClient(sidecarId, sidecartest.NewFakeStore().Root(), func(args *sidecar.EvsClientArgs) { args.FileStatement = nil })
+	filed := []bridge.SignedType{}
+	other := world.vault(sidecar.NewId(), sidecartest.NewFakeStore().Root())
+	var otherVaultId sidecar.Id
+	var otherErr error
+	command := func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
+		if len(filed) == 0 {
+			// another device's vault lands first
+			otherVaultId, otherErr = other.Ensure(ctx)
+		}
+		filed = append(filed, kind)
+		return world.fileStatement(sidecarId)(ctx, kind, body)
+	}
+	vault := func(fileStatement sidecar.EvsFileStatementFunction) *sidecar.RecordVault {
+		vault, err := sidecar.NewRecordVault(&sidecar.RecordVaultArgs{
+			SidecarId: sidecarId, Client: client, FileStatement: fileStatement, Auth: func() sidecar.RecordAuthView { return recordEvsWorldAuth{world: world} },
+			Authority: recordEvsWorldVaultAuthority{world: world}, Store: store, Clock: &recordEvsWorldClock{clock: world.clock},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return vault
+	}
+	if _, err := vault(nil).Ensure(t.Context()); !errors.Is(err, sidecar.ErrEvsNoStatementPoster) || len(world.liveVaults()) != 0 {
+		t.Fatalf("with no command: %v, and the vaults are %v", err, world.liveVaults())
+	}
+	vaultId, err := vault(command).Ensure(t.Context())
+	if err != nil || otherErr != nil {
+		t.Fatalf("with a command: %v, and the other device: %v", err, otherErr)
+	}
+	if live := world.liveVaults(); len(live) != 1 || live[0] != otherVaultId || vaultId != otherVaultId {
+		t.Fatalf("the vaults left are %v, the devices answer %s and %s", live, vaultId, otherVaultId)
+	}
+	if !slices.Equal(filed, []bridge.SignedType{bridge.SignedType_SIGNED_REPO_CREATE, bridge.SignedType_SIGNED_REPO_DELETE}) {
+		t.Fatalf("the command filed %v", filed)
+	}
+}
+
 // Two devices of one member race to make its vault: the second files its RepoCreate while the first's is on its way,
 // and lands first. Each runs §11.12's creation and then reads the rule: the first to land is the vault, the other
 // device files RepoDelete{now} for its own empty repo, and both answer the one vault left.

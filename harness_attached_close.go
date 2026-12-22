@@ -22,8 +22,12 @@ func attachedPolicyRefusal(binary string, cause error) bool {
 // reason naming the policy. Any other cause ends the binding, and nothing is
 // answered from a revoked registration or an unverified identity.
 func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *attachedVault, row *attachedHostSession, cause error) error {
+	if err := ctx.Err(); err != nil {
+		// the check that gave cause may have ended with its caller
+		return err
+	}
 	if !attachedPolicyRefusal(row.session.Harness, cause) || !vault.place.attachedWriter(vault.place.sidecarId, false) ||
-		!self.holdsRegistration(ctx, vault, row) {
+		self.lostRegistration(ctx, vault, row) {
 		self.forget(row.session.Session)
 		return nil
 	}
@@ -52,7 +56,9 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 			continue
 		}
 		if !self.holdsRegistration(ctx, vault, row) {
-			self.forget(row.session.Session)
+			if ctx.Err() == nil {
+				self.forget(row.session.Session)
+			}
 			return errors.Join(failed, errAttachedStale)
 		}
 		if card.withdrawing {
@@ -97,6 +103,7 @@ func (self *attachedReservation) end(ctx context.Context, vault *attachedVault, 
 // refused. The thread is this device's own answer even as the hook that brought
 // the end gives up, and a session another registration took over keeps its runs.
 func (self *AttachedHarnessHost) endTasks(ctx context.Context, row *attachedHostSession) {
+	ctx = context.WithoutCancel(ctx)
 	if len(row.tasks) == 0 || row.claim != nil && !row.claim.lease.verify(ctx) {
 		return
 	}
@@ -104,7 +111,6 @@ func (self *AttachedHarnessHost) endTasks(ctx context.Context, row *attachedHost
 	if err != nil {
 		return
 	}
-	ctx = context.WithoutCancel(ctx)
 	for id, held := range row.tasks {
 		card, _, err := held.latest(ctx, vault)
 		if err != nil || card.finished() {

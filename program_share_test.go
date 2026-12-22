@@ -98,13 +98,14 @@ func newTestShareWorld(t *testing.T) *testShareWorld {
 	t.Helper()
 	records := newTestRecordWorld(t)
 	world := &testShareWorld{
-		t: t, records: records, device: records.device(true), gate: &testShareGate{approvalId: sidecar.NewId()},
+		t: t, records: records, gate: &testShareGate{approvalId: sidecar.NewId()},
 		removed: map[string]int{}, host: "programs-xzc4wjqf",
 		serving: &sidecar.ProgramCommunityServing{Readers: []*sidecar.ProgramCommunityReader{}, Warning: sidecar.ProgramCommunityServingNone},
 		policy:  protocol.ProgramsShareMode_PROGRAMS_SHARE_MODE_ANYONE,
 		created: time.Date(2026, time.December, 2, 0, 0, 0, 0, time.UTC),
 		body:    sidecar.DefaultRecordBodySettings(),
 	}
+	world.device, _ = records.eraserDevice() // its person may erase from the vault
 	world.record = world.device.open()
 	world.store = testOpenProgramStore(t, world.record)
 	program := testVaultProgram()
@@ -358,6 +359,51 @@ func TestShareApprovedWritesFrozenAgentx(t *testing.T) {
 	}
 	if len(world.gate.presented) != presented {
 		t.Fatal("a refused review reached the gate")
+	}
+}
+
+// A share whose frozen file lost a piece says so in the member's list, since its page and its download answer 404 then
+// (RECORD.md, section 7), and one with every piece does not (MERGE-13).
+func TestProgramShareListsALostPiece(t *testing.T) {
+	world := newTestShareWorld(t)
+	kept := world.approve(world.review())
+	world.created = world.created.Add(time.Minute)
+	world.gate.approvalId = sidecar.NewId()
+	pruned := world.approve(world.review())
+	_, bodies := world.versions()
+	if len(bodies) != 2 {
+		t.Fatalf("%d versions", len(bodies))
+	}
+	unavailable := func() map[string]bool {
+		t.Helper()
+		views, err := world.shares.Shares(t.Context(), world.program.Id)
+		if err != nil || len(views) != 2 {
+			t.Fatalf("the active shares: %+v, %v", views, err)
+		}
+		return map[string]bool{views[0].ShareId: views[0].Unavailable, views[1].ShareId: views[1].Unavailable}
+	}
+	if listed := unavailable(); listed[kept.ShareId] || listed[pruned.ShareId] {
+		t.Fatalf("a whole file reads unavailable: %v", listed)
+	}
+	for _, body := range bodies {
+		if sidecar.ProgramShareIdText(body.GetShareId()) != pruned.ShareId {
+			continue
+		}
+		piece, err := sidecar.IdFromBytes(body.GetBlobEntryIds()[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := world.record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
+			LogId: world.records.vaultId, EntryIds: []sidecar.Id{piece}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := world.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if listed := unavailable(); listed[kept.ShareId] || !listed[pruned.ShareId] {
+		t.Fatalf("after one share's piece was erased: %v", listed)
 	}
 }
 

@@ -178,19 +178,26 @@ func lockUrAgent(files *osKeyStoreDirectory) (func(), error) {
 
 // The wallet of the agent this instance signed up, which --purge would delete: named, then the person's confirmation
 // of its loss on /dev/tty. True where there is none or the person confirmed; false for a no. One that does not read is
-// named by its file and asked about too.
+// named by its file and asked about too. A key --purge cannot reach is said to stay, so nobody takes it for deleted.
 func confirmUrAgentWalletLoss(cli *urCli, stateDirectory string) (bool, error) {
 	files := urAgentFiles(stateDirectory)
 	wallet, err := readUrAgentWallet(files)
 	if err == nil && wallet == nil {
 		return true, nil
 	}
-	name := "in " + files.directory
+	name, fate := "in "+files.directory, "its key is kept nowhere else; --purge deletes it"
 	if err != nil {
 		cli.printf("%s\n", err)
+		fate = "--purge deletes what is there; a key it has in the system's key store may stay there, under a name that starts with " + urAgentWalletItemPrefix
 	} else {
 		name = wallet.WalletAddress
+		if wallet.KeyStoreItem != "" {
+			// a key store that does not open stops the purge later, with the state kept (deleteKeyStoreItems)
+			if store, err := cli.systemKeyStore(stateDirectory); err == nil && store == nil {
+				fate = fmt.Sprintf("its key is in the system's key store, which does not answer here: --purge leaves it there, as %s, and deletes the rest", wallet.KeyStoreItem)
+			}
+		}
 	}
-	cli.printf("this instance signed an agent up: its wallet %s signs in to the agent's network, and its key is kept nowhere else; --purge deletes it\n", name)
+	cli.printf("this instance signed an agent up: its wallet %s signs in to the agent's network; %s\n", name, fate)
 	return confirmOnTty(cli, fmt.Sprintf("Delete the agent's wallet %s, and with it the agent's way into its network, for good?", name))
 }

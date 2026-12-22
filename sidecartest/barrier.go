@@ -373,6 +373,10 @@ func currentGoroutineId() uint64 {
 }
 
 func (self *BarrierDriver) currentRunWithLock() *actorRun {
+	if len(self.goroutineRuns) == 0 {
+		// no actor runs, so no id is read: each read walks the goroutine's stack
+		return nil
+	}
 	return self.goroutineRuns[currentGoroutineId()]
 }
 

@@ -69,6 +69,15 @@ func (self *AttachedHarnessRelay) HasTask(queue *HarnessSessionQueue, session st
 	return queue != nil && queue.Holds(self.queueKey(session))
 }
 
+// The task that runs in one of the relay's sessions, zero for none, read as
+// HasTask is.
+func (self *AttachedHarnessRelay) RunningTask(queue *HarnessSessionQueue, session string) AgentThreadId {
+	if queue == nil {
+		return AgentThreadId{}
+	}
+	return AgentThreadId(queue.Running(self.queueKey(session)))
+}
+
 // Release before forgetting a relay. No replacement or automatic replay
 // is possible after an interrupted transfer.
 func (self *AttachedHarnessHost) release(session *attachedHostSession, id AgentThreadId) {
@@ -453,6 +462,9 @@ func (self *AttachedHarnessHost) nextWithLock(ctx context.Context, relay *Attach
 		return nil, err
 	}
 	if !self.holdsRegistration(ctx, vault, session) {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Join(errAttachedStale, err)
+		}
 		self.forget(name)
 		return nil, errors.Join(errAttachedStale, self.publish(ctx))
 	}

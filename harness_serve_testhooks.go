@@ -9,7 +9,7 @@ import (
 )
 
 // Gives settings' Harness the enclave profile and container, which the test started, as the enclave's daemon does at
-// boot. The role ends with the test. Its sponsor has no harness settings.
+// boot. The role ends with the test. Its sponsor has no harness settings until SponsorEnclaveContainerForTest names one.
 func ServeEnclaveContainerForTest(t testing.TB, settings *HarnessSettings, container *EnclaveContainer) {
 	t.Helper()
 	if !testing.Testing() {
@@ -36,4 +36,24 @@ func ServeEnclaveContainerForTest(t testing.TB, settings *HarnessSettings, conta
 		cancel()
 		stop()
 	})
+}
+
+// Makes the person core is a device of the sponsor of the enclave a test serves on it (ServeEnclaveContainerForTest):
+// its agents then run by their harness settings, read from their vault, as an enclave's daemon reads its sponsor's.
+func SponsorEnclaveContainerForTest(t testing.TB, core *Sidecar) {
+	t.Helper()
+	if !testing.Testing() {
+		panic("SponsorEnclaveContainerForTest runs only in a test binary")
+	}
+	role, _ := core.settings.Harness.container.(*enclaveHarnessRole)
+	store, err := core.MemberHarnessConfig()
+	if role == nil || err != nil {
+		t.Fatalf("no enclave is served here to sponsor: %v", err)
+	}
+	role.stateLock.Lock()
+	defer role.stateLock.Unlock()
+	if role.active == nil {
+		t.Fatal("the enclave no longer runs")
+	}
+	role.active.read = store.Read
 }

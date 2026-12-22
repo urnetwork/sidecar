@@ -23,7 +23,7 @@ type SidecarMcpSettings struct {
 	// resource: 256 KiB (D-MCP-13).
 	ResultByteCount int
 	// When a call times out: 30 s, under Codex's 60 s tool_timeout_sec default. A call awaiting a
-	// person returns pending at once.
+	// person returns pending at once, but for an import's, which waits outside this time (mcp/limits.go).
 	CallTimeout time.Duration
 	// The most of one file a read through MCP holds in memory, evs_read's and ur://evs's: 16 MiB, a reading, since
 	// §16.4 bounds a result, not a resource, and an over-limit result links to its resource. A larger file is refused,
@@ -281,6 +281,9 @@ type SidecarIngestSettings struct {
 	// The most unused harness evidence events kept in memory per network, the oldest dropped first: 1,024, far past
 	// the prompts a person answers in ten minutes. A dropped event is lost evidence, the closed direction.
 	HarnessEvidenceEventCount int
+	// The most of ur's own calls a run keeps in memory until the harness's hook reports each, the oldest dropped first:
+	// 64, past what one turn asks at once. The hook of a dropped call is recorded beside the daemon's entry of it.
+	ObservedCallCount int
 	// The permission modes a hook event's session may report for its event to count as harness evidence, as each
 	// harness names them: Claude Code's default, acceptEdits and plan. Any other mode, an unknown or missing one
 	// included, voids it (§16.6's harness_ok; D-MCP-9), so a harness whose modes this list does not name gives no
@@ -492,6 +495,7 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		HarnessInstallRetryCount:    3,
 		HarnessEvidenceTimeout:      10 * time.Minute,
 		HarnessEvidenceEventCount:   1024,
+		ObservedCallCount:           64,
 		HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
 		InstallHarnesses:            []string{"claude", "codex", "grok"},
 		// §16.18's v1 capture (MCP-M6-03), off until M6's rollout turns it on

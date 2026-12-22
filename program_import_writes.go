@@ -116,6 +116,24 @@ func (self *Sidecar) ProgramImportWrites() *ProgramImportWrites {
 	return &ProgramImportWrites{}
 }
 
+// The context key of what a held call does while its person decides (WithProgramImportWait).
+type programImportWaitKey struct{}
+
+// ctx whose held call runs wait as it begins to wait for the person, and wait's answer once they decided, before the
+// call goes on. The caller's own limit on a call stands still between the two: the request's not_after is the wait's
+// (K-126). An error of resume's ends the call unrun.
+func WithProgramImportWait(ctx context.Context, wait func(ctx context.Context) (resume func() error)) context.Context {
+	return context.WithValue(ctx, programImportWaitKey{}, wait)
+}
+
+// Begins the person's wait of the call ctx runs.
+func programImportWait(ctx context.Context) (resume func() error) {
+	if wait, ok := ctx.Value(programImportWaitKey{}).(func(ctx context.Context) (resume func() error)); ok && wait != nil {
+		return wait(ctx)
+	}
+	return ctx.Err
+}
+
 // Verify the run on the enrolled incarnation immediately before a write.
 func (self *ProgramImportWrites) current(ctx context.Context) (ProgramImportExecution, error) {
 	if self == nil || self.host == nil || self.clock == nil || self.entryId == (Id{}) || self.enclaveId == (Id{}) || self.programId == (Id{}) ||

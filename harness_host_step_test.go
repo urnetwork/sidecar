@@ -6,6 +6,8 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -367,5 +369,85 @@ func TestHarnessHostsWaitingStepStaysOnceTainted(t *testing.T) {
 	defer pool.stateLock.Unlock()
 	if len(pool.queue) != 0 || len(pool.hosts[Id{2}].active) != 0 {
 		t.Fatal("the step that stayed holds the other host")
+	}
+}
+
+// DUE-20. A step placed on another host is measured there like other work. A
+// second one waits for that, and then joins the first.
+func TestHarnessHostsPlacedStepMeasured(t *testing.T) {
+	agent, _, _ := testHarnessPortableStep(t)
+	pool, clock := agent.harness.hosts, agent.harness.clock.(*harnessTestClock)
+	source := pool.sources[Id{2}]
+	room := func() string {
+		pool.stateLock.Lock()
+		defer pool.stateLock.Unlock()
+		return pool.fitWithLock(pool.hosts[Id{2}], harnessHostWork{kind: "independent child"}, harnessHostTarget{id: Id{2}}, clock.Now()).resource
+	}
+	if got := room(); got != "memory" {
+		t.Fatalf("beside a step never measured, a second one has %q", got)
+	}
+	clock.Advance(pool.settings.SampleInterval)
+	sample, err := source.Sample(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sample.At, sample.Available = clock.Now(), sample.Available-2<<30
+	if _, err := pool.refresh(t.Context(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := room(); got != "" {
+		t.Fatalf("beside a measured step, a second one waits for %s", got)
+	}
+}
+
+// DUE-20. A host that misses one read stays a candidate of a step that may
+// wait, as long as another host answers. With none, the step stays here.
+func TestHarnessHostsStepKeepsAHostThatMissedARead(t *testing.T) {
+	agent, _, _ := testHarnessPortableStep(t)
+	clock := agent.harness.clock.(*harnessTestClock)
+	local, first, second := testHarnessHostSample(clock, Id{1}), testHarnessHostSample(clock, Id{2}), testHarnessHostSample(clock, Id{3})
+	pool := testHarnessHostPool(t, clock, &local, &first, &second).hosts
+	missed := map[Id]bool{}
+	for _, id := range []Id{first.SidecarId, second.SidecarId} {
+		source := pool.sources[id]
+		read := source.Sample
+		source.Enclave = agent.profile == HarnessProfileEnclave
+		source.launch = func(context.Context, *harnessAgent, *HarnessLaunchSpec) (harnessPlacedChild, error) {
+			return nil, errors.New("not launched here")
+		}
+		source.Sample = func(ctx context.Context) (*HarnessHostSample, error) {
+			if missed[id] {
+				return nil, errors.New("synthetic lost link")
+			}
+			return read(ctx)
+		}
+		pool.sources[id] = source
+		pool.hosts[id].source = source
+	}
+	agent.harness.hosts = pool
+	step := AgentWorkStep{Id: "next", Agent: &AgentWorkLaunch{Instructions: "Compare again"}}
+	for _, check := range []struct {
+		missed []Id
+		want   []Id
+	}{
+		{missed: []Id{second.SidecarId}, want: []Id{local.SidecarId, first.SidecarId, second.SidecarId}},
+		{missed: []Id{first.SidecarId, second.SidecarId}, want: []Id{local.SidecarId}},
+	} {
+		clear(missed)
+		for _, id := range check.missed {
+			missed[id] = true
+		}
+		clock.Advance(pool.settings.MaximumAge + time.Second)
+		for _, sample := range []*HarnessHostSample{&local, &first, &second} {
+			sample.At = clock.Now()
+		}
+		var got []Id
+		for _, target := range agent.stepTargets(t.Context(), step) {
+			got = append(got, target.id)
+		}
+		slices.SortFunc(got, func(a, b Id) int { return slices.Compare(a[:], b[:]) })
+		if !slices.Equal(got, check.want) {
+			t.Errorf("with %d hosts missing a read the step may go to %v, want %v", len(check.missed), got, check.want)
+		}
 	}
 }
