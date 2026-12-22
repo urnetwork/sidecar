@@ -149,6 +149,7 @@ var rgArgsMoreFlags = []rgArgsFlag{
 	{long: "--stats"},
 }
 
+// Adds these flags, by both their names, to the ones a search over refs takes.
 func init() {
 	for _, flag := range rgArgsMoreFlags {
 		rgEvsOutputFlags[flag.long] = flag

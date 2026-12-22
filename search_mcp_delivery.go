@@ -214,6 +214,30 @@ func (self *SearchTools) mcpDelivery(env *SearchToolEnv, stream *searchEngineStr
 	return searchMcpBind(result, running, self.networkId, sessionId, current)
 }
 
+// Takes a document id out of an answer that no proof vouches for, one hit of outside mail being enough for that, where the
+// whole-response check reads the id as a secret: it refused the whole answer for it. A hit opens by its hit id or its open
+// action, never by this one. An answer the check passes stays as it is, and all that is left is screened as before.
+func searchMcpUnproven(secret func([]byte) bool, hits []*SearchToolHit, groups []*SearchToolGroup) error {
+	if secret == nil {
+		return nil
+	}
+	for _, hit := range hits {
+		doc, err := json.Marshal(hit.Doc)
+		if err != nil {
+			return err
+		}
+		if secret(doc) {
+			hit.Doc.Key = ""
+		}
+	}
+	for _, group := range groups {
+		if err := searchMcpUnproven(secret, group.Top, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Whether hit shows view, a document this device confirmed itself and may show whole. No field in the result is evidence
 // on its own.
 func searchMcpShown(view *SearchHit, hit *SearchToolHit) bool {

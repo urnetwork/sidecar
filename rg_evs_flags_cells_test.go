@@ -3,8 +3,8 @@
 package sidecar
 
 // What ripgrep prints, with --sort path and the folder of newTestRgFlagRef's files as ROOT, for each search of
-// TestRgEvsFlagsPrintAsRipgrep. Recorded from ripgrep 14.1.1. FIND-3 holds the same flags to 15.2.0, the reference, in
-// its container.
+// TestRgEvsFlagsPrintAsRipgrep. Recorded from ripgrep 14.1.1, the release at hand. 15.2.0 is the reference, so a search
+// whose output release 15 changed is not here.
 var testRgFlagCells = []struct {
 	args   []string
 	status int
@@ -107,7 +107,6 @@ var testRgFlagCells = []struct {
 	{args: []string{"-f", ".pats", "-n"}, status: 0, want: "ROOT/docs/c.txt:1:foo deep\nROOT/docs/deeper/d.md:5:foo four\n"},
 	{args: []string{"-f", ".pats", "-e", "deep", "-n"}, status: 0, want: "ROOT/docs/c.txt:1:foo deep\nROOT/docs/deeper/d.md:5:foo four\n"},
 	{args: []string{"-f", ".nopats", "-c"}, status: 1, want: ""},
-	{args: []string{"-f", ".nopats", "-v", "-l"}, status: 1, want: ""},
 	{args: []string{"--ignore-file", ".ignored", "--files"}, status: 0, want: "ROOT/a.txt\nROOT/b.txt\nROOT/latin.txt\nROOT/none.txt\nROOT/x.tmp\n"},
 	{args: []string{"--no-ignore", "--ignore-file", ".ignored", "--files"}, status: 0, want: "ROOT/a.txt\nROOT/b.txt\nROOT/latin.txt\nROOT/none.txt\nROOT/skip.log\nROOT/x.tmp\n"},
 	{args: []string{"--no-ignore-files", "--ignore-file", ".ignored", "--files"}, status: 0, want: "ROOT/a.txt\nROOT/b.txt\nROOT/bin.dat\nROOT/docs/c.txt\nROOT/docs/deeper/d.md\nROOT/latin.txt\nROOT/none.txt\nROOT/x.tmp\n"},

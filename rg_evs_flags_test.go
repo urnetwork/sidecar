@@ -185,6 +185,20 @@ func TestRgEvsFlagsPrintAsRipgrep(t *testing.T) {
 	}
 }
 
+// What release 15 of ripgrep changed after the one the cells were recorded from: -v with files that hold no pattern
+// selects every line, and --json carries what -r makes of each match.
+func TestRgEvsFlagsFollowRelease15(t *testing.T) {
+	ref := newTestRgFlagRef()
+	result := ref.search(t, "-f", ".nopats", "-v", "-n", "-g", "docs/c.txt", "-g", "none.txt")
+	if want := testRgFlagRoot + "/docs/c.txt:1:foo deep\n" + testRgFlagRoot + "/none.txt:1:one\n" + testRgFlagRoot + "/none.txt:2:two\n"; result.ExitCode != 0 || result.Text != want {
+		t.Errorf("-v with no pattern ended with %d and printed %q, wanted %q", result.ExitCode, result.Text, want)
+	}
+	result = ref.search(t, "--json", "-r", "[$0]", "deep", "-g", "docs/c.txt")
+	if want := `"submatches":[{"match":{"text":"deep"},"replacement":{"text":"[deep]"},"start":4,"end":8}]`; result.ExitCode != 0 || !strings.Contains(result.Text, want) {
+		t.Errorf("--json with -r ended with %d and printed %q, wanted %q in it", result.ExitCode, result.Text, want)
+	}
+}
+
 // --stats counts the bytes it printed, which is all of the output before the counts.
 func TestRgEvsStatsCountWhatIsPrinted(t *testing.T) {
 	text := newTestRgFlagRef().search(t, "--stats", "-n", "foo").Text

@@ -104,6 +104,7 @@ func (self *rgPrintJsonFile) record(record rgPrintLineRecord) rgPrintLineDecisio
 	return self.print(kind, text, record.LineNumber, record.Text.Start, searched, 0)
 }
 
+// Yes: --json goes on past a NUL in a file named on the command line.
 func (self *rgPrintJsonFile) printsPastNul() bool { return true }
 
 // Prints a multiline match with every line it touches as one object.

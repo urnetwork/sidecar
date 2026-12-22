@@ -81,34 +81,39 @@ func (self *scope4Policy) expire(world *fs145World) *Step {
 	})
 }
 
-// Her create of name on cloud under the expired policy is refused before anything is made there, and she deletes what
-// the device noted of it.
-func scope4Expired(world *fs145World, cloud string, name string) *Step {
+// Her create of a kind on cloud under the expired policy is refused before anything is made there, told as the policy's own end,
+// and she deletes what the device noted of it.
+func scope4Expired(world *fs145World, cloud string, kind string, name string) *Step {
 	return fsCloudDo("person", world.fsCloudWorld, func(ctx context.Context) error {
 		if err := world.world.SignIn(cloud, sidecar.Id{}); err != nil {
 			return err
 		}
+		stacks := world.world.Stacks()
+		noted, calls := stacks.StackIds(), len(world.world.Calls())
 		outcomes, invites := len(world.world.EnclaveOutcomes()), len(world.world.Invites())
-		result, createErr := fs145Create(ctx, world, cloud, sidecar.CloudKindAgentsEnclave, name)
-		stackId, err := world.stack(name)
-		if err != nil {
-			return errors.Join(err, createErr)
+		result, err := fs145Create(ctx, world, cloud, kind, name)
+		if err == nil || !strings.Contains(err.Error(), sidecar.CloudCodeEvidence) || !strings.Contains(err.Error(), "no current policy") {
+			return fmt.Errorf("%s's create under an expired policy: %+v, %v", name, result, err)
 		}
-		if createErr == nil || !strings.Contains(createErr.Error(), sidecar.CloudCodeEvidence) {
-			return fmt.Errorf("%s's create under an expired policy: %+v, %v", name, result, createErr)
-		}
-		record := world.world.Stacks().Record(stackId)
-		if record == nil || record.Step != sidecar.CloudStepNone || record.Resources != nil || record.SidecarId != nil || record.Bootstrap != nil {
-			return fmt.Errorf("%s got past the expired policy: %+v", name, record)
-		}
-		made := slices.ContainsFunc(world.world.Calls(), func(call *sidecartest.CloudWorldCall) bool {
-			return call.StackId == stackId && call.Op == "create"
-		})
-		if made || world.world.EnclaveVm(stackId) != nil || len(world.world.EnclaveOutcomes()) != outcomes || len(world.world.Invites()) != invites {
+		made := slices.ContainsFunc(world.world.Calls()[calls:], func(call *sidecartest.CloudWorldCall) bool { return call.Op == "create" })
+		if made || len(world.world.EnclaveOutcomes()) != outcomes || len(world.world.Invites()) != invites {
 			return fmt.Errorf("%s has a machine, an invite or evidence after its refusal", name)
 		}
-		world.ask(stackId)
-		return world.world.Call(sidecar.DaemonMethodCloudDelete, &sidecar.DaemonCloudDeleteParams{StackId: stackId}, nil)
+		for _, stackId := range stacks.StackIds() {
+			if slices.Contains(noted, stackId) {
+				continue
+			}
+			record := stacks.Record(stackId)
+			if record == nil || record.Step != sidecar.CloudStepNone || record.Resources != nil || record.SidecarId != nil || record.Bootstrap != nil ||
+				world.world.EnclaveVm(stackId) != nil {
+				return fmt.Errorf("%s got past the expired policy: %+v", name, record)
+			}
+			world.ask(stackId)
+			if err := world.world.Call(sidecar.DaemonMethodCloudDelete, &sidecar.DaemonCloudDeleteParams{StackId: stackId}, nil); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -141,8 +146,8 @@ func Scope4OwnCloudPolicy(net *Net, restartAt int) *Schedule {
 		policy.expire(world),
 		restart(2),
 		policy.refused(world, sidecar.ComputeRemoteLapsePolicyExpired),
-		scope4Expired(world, sidecar.CloudGcp, "late on Google Cloud"),
-		scope4Expired(world, sidecar.CloudAws, "late on AWS"),
+		scope4Expired(world, sidecar.CloudGcp, sidecar.CloudKindAgentsEnclave, "late on Google Cloud"),
+		scope4Expired(world, sidecar.CloudAws, sidecar.CloudKindIndexerEnclave, "late on AWS"),
 		fs145Teardown(world),
 	}, Check: []Invariant{FI(35), fs145Deletes(world)}, Tiers: []Tier{TierT2, TierT3}}
 }

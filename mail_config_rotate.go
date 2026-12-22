@@ -5,7 +5,9 @@
 // one that replaced it.
 //
 //	rotate   RotateBurnerRecord is an outward action as a new burner is (I-8): alias_create with the local part the
-//	         address keeps, so an approver sees what CreateBurnerRecord shows. Its effect draws the new label from
+//	         address keeps, and the mailcfg record of the label it replaces, by repo and path. So an approver sees
+//	         which address changes, and the gate, which answers an action it has done before by that use's outcome,
+//	         takes no rotation for the category's creation or for an earlier rotation. Its effect draws the new label from
 //	         the use's effect_key as a new burner's is drawn, and writes two paths in one push, all or none: the new
 //	         label's record, created only if its path never stood, naming the old label its predecessor, and the old
 //	         label's next version, on the version read, naming the new one its successor with rotated and ends. So no
@@ -170,7 +172,9 @@ func (self *MailConfig) RotateBurnerRecord(ctx context.Context, args *MailRotate
 		return nil, err
 	}
 	effect := &mailConfigRotateBurnerEffect{config: self, old: old, name: args.Name, keep: args.Keep}
-	canonical := &protocol.CanonicalAction{Kind: uint32(SidecarActionAliasCreate), Alias: args.Name}
+	canonical := &protocol.CanonicalAction{
+		Kind: uint32(SidecarActionAliasCreate), Alias: args.Name, RepoId: self.store.RepoId().Bytes(), Path: old.path,
+	}
 	outcome, err := self.authorize(ctx, canonical, effect, &args.Action)
 	if err != nil {
 		return nil, err

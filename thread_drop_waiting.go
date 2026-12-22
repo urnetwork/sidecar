@@ -136,11 +136,12 @@ func (self *threadDrops) notice(versions []*ThreadVersion) {
 }
 
 // Reads a thread's repository again where it moved on since the last scan, so the sheet shows the work as it is now
-// (§36.13's removed). False where the repository no longer holds what the thread names.
+// (§36.13's removed). A version this device wrote and the vault has yet to take is as good to go on from as any. False
+// where the repository no longer holds what the thread names.
 func (self *threadWorkHost) refreshDrop(ctx context.Context, decision *threadDecision) bool {
 	store, version := decision.store, decision.version
 	thread := version.Thread
-	if version.Forked || version.Pending || thread.What == ThreadWhatWorkspace {
+	if version.Forked || thread.What == ThreadWhatWorkspace {
 		return false
 	}
 	settings := store.Settings()
