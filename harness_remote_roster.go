@@ -406,3 +406,19 @@ func (self RemoteHarnessTarget) currentScope() bool {
 	defer cancel()
 	return self.scope.SettledCurrent(ctx)
 }
+
+// Whether a link to this target may be opened or used now. A list belongs to
+// one configuration, and a link outlives it. So where another one arrived, a
+// device is asked for again under that: the same enrollment here, and still
+// one of the member's devices with a live key. The link's transport checks
+// its own grant under it as well.
+func (self RemoteHarnessTarget) standing() bool {
+	if self.currentScope() {
+		return true
+	}
+	if self.DeviceId == (Id{}) || self.EnclaveId != (Id{}) {
+		return false
+	}
+	state := self.scope.standing()
+	return state != nil && remoteHarnessDeviceIds(state, self.CallerId, self.MemberId, clockOrReal(self.scope.host.clock).Now().UnixMilli())[self.DeviceId]
+}
