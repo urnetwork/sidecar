@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The sender derives the one genuine measured destination. The fake
@@ -67,6 +69,26 @@ func TestSshExecTaintedAutoEnclaveIsKind24(t *testing.T) {
 	lookup.origin = client.origin
 	if err := test.invoke(t, lookup, nil); err != nil || !lookup.claimed || test.backend.calls != 1 {
 		t.Fatal("claim only", err)
+	}
+}
+
+// PAR-15. A later configuration ends an approval still being asked. It ends no command that started, and none that asks
+// nothing, since the route refuses one that changed more than the network's repos.
+func TestSshExecPinHoldsAnApproval(t *testing.T) {
+	_, _, cmd := testSshExecRequest(t)
+	later := *cmd.reach
+	later.pin = &bridge.AuthPin{Version: 8, Chain: bytes.Repeat([]byte{8}, sha256.Size)}
+	if !cmd.samePin(cmd.reach) || cmd.samePin(&later) {
+		t.Fatal("an approval outlived the configuration it was asked for")
+	}
+	cmd.started.Store(true)
+	if !cmd.samePin(&later) {
+		t.Fatal("a later configuration ended an approved command that started")
+	}
+	cmd.started.Store(false)
+	cmd.request = nil
+	if !cmd.samePin(&later) {
+		t.Fatal("a later configuration ended a command that needs no approval")
 	}
 }
 
