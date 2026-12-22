@@ -10,6 +10,7 @@
 //	                     client urDaemonGkmClient gives: a daemon with either hook unset withholds every base
 //	urDaemonEvsClient    the EvsClient, for git's service, a mount's git hooks, ur mount and the ur evs commands, once
 //	                     the network's follower stands; before that each refuses, naming what the follower waits for
+//	urDaemonRekey        the network's ur evs rekey jobs, on that EvsClient, which end with it
 //
 // The EvsClient judges statements at the follower's newest verified state, a start's own included
 // (SidecarConfigFollower.VerifiedState), since a base's head is checked on the state the base lands on while the follower
@@ -64,6 +65,7 @@ func init() {
 	urDaemonGkmClient = urNetworkGkmClient
 	urDaemonConfigHeads = urNetworkConfigHeadReader
 	urDaemonEvsClient = urNetworkEvsClient
+	urDaemonRekey = urNetworkRekey
 }
 
 // What ur daemon gives every network's clients: where the local git tier keeps its trees, the git it runs and what its
@@ -146,6 +148,29 @@ func urNetworkEvsClient(running *sidecar.Sidecar) (*sidecar.EvsClient, error) {
 	return client, nil
 }
 
+// urDaemonRekey's: the network's rekey jobs, on its EvsClient once the follower stands, as urNetworkEvsClient answers it.
+func urNetworkRekey(running *sidecar.Sidecar) (*sidecar.GkmRekey, error) {
+	if _, err := urNetworkEvsClient(running); err != nil {
+		return nil, err
+	}
+	clients, err := urNetworkClientsOf(running)
+	if err != nil {
+		return nil, err
+	}
+	rekey := func() *sidecar.GkmRekey {
+		clients.stateLock.Lock()
+		defer clients.stateLock.Unlock()
+		if clients.closed {
+			return nil
+		}
+		return clients.rekey
+	}()
+	if rekey == nil {
+		return nil, errUrClientsClosed
+	}
+	return rekey, nil
+}
+
 // running's clients, made at the first call with their component on the Sidecar, and kept until it closes;
 // ErrSidecarClosed once it has.
 func urNetworkClientsOf(running *sidecar.Sidecar) (*urNetworkClients, error) {
@@ -209,6 +234,8 @@ type urNetworkClients struct {
 	// closed once group is built, so a follower asking whether the config key is held asks the group client next
 	groupBuiltSignal chan struct{}
 	evs              *sidecar.EvsClient
+	// ur evs rekey's jobs over evs, made with it
+	rekey *sidecar.GkmRekey
 	// the head reader, over the config repo the trusted genesis names
 	reader       *sidecar.EvsConfigHeadReader
 	readerRepoId sidecar.Id
@@ -324,12 +351,13 @@ func retireUrNetworkClientsForJoin(running *sidecar.Sidecar) {
 	}
 }
 
-// Ends the clients: the hint intake, the upkeep and the key client's timers stop, and the hooks build nothing more for
-// this Sidecar. The evs component ends with the Sidecar on its own.
+// Ends the clients: the hint intake, the upkeep, the key client's timers and a running rekey job stop, and the hooks
+// build nothing more for this Sidecar. The evs component ends with the Sidecar on its own.
 func (self *urNetworkClients) close() {
 	var hints *sidecar.GkmHints
 	var upkeep *sidecar.GkmUpkeep
 	var removeRecovery func()
+	var rekey *sidecar.GkmRekey
 	closed := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -337,7 +365,7 @@ func (self *urNetworkClients) close() {
 			return false
 		}
 		self.closed = true
-		hints, upkeep, removeRecovery = self.hints, self.upkeep, self.removeRecovery
+		hints, upkeep, removeRecovery, rekey = self.hints, self.upkeep, self.removeRecovery, self.rekey
 		return true
 	}()
 	if !closed {
@@ -347,6 +375,10 @@ func (self *urNetworkClients) close() {
 		self.removeStore()
 	}
 	self.cancel()
+	if rekey != nil {
+		// a stopped job keeps its place, and goes on when the command is run again
+		rekey.Close()
+	}
 	if removeRecovery != nil {
 		removeRecovery()
 	}
@@ -683,12 +715,18 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 		client.Close()
 		return nil, err
 	}
+	rekey, err := sidecar.NewGkmRekey(&sidecar.GkmRekeyArgs{Evs: client, Store: args.Store, Clock: args.Clock, Log: self.log})
+	if err != nil {
+		client.Close()
+		return nil, err
+	}
 	if err := self.startLocalTier(client, args); err != nil {
 		// git's service refuses for want of the tier, naming it, and the rest of evs runs on
 		self.log.Warningf("[ur]network %s serves no local git tier: %s", client.NetworkId(), err)
 	}
 	removeEvs, err := self.running.AddComponent(sidecar.NewEvsComponent(client))
 	if err != nil {
+		rekey.Close()
 		client.Close()
 		return nil, err
 	}
@@ -699,12 +737,14 @@ func (self *urNetworkClients) evsClient() (*sidecar.EvsClient, error) {
 			return false
 		}
 		self.evs = client
+		self.rekey = rekey
 		self.removeEvs = removeEvs
 		return true
 	}()
 	if !kept {
 		removeEvs()
 		// the Sidecar closed meanwhile, and its component with it
+		rekey.Close()
 		return nil, errUrClientsClosed
 	}
 	self.keepStore(moves, client, nil)

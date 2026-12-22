@@ -102,3 +102,44 @@ func TestRemoteHarnessesTargetsShareCurrentScope(t *testing.T) {
 		t.Fatal("the original scope survived a signed revocation")
 	}
 }
+
+// BOT-14, TEE-13. A link to the person's own enclave outlives a later configuration as one to a device does: the first
+// agent started there moves it, and the answer to that start was refused. It ends with the enclave's admission, and
+// another enclave's name on the same incarnation is given nothing.
+func TestRemoteHarnessEnclaveLinkStandsUnderALaterConfiguration(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	enclaveId := NewEnclaveId()
+	incarnation := net.incarnation("studio incarnation 1")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclaveId))
+	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
+		Enclaves: func(context.Context, Id) ([]RemoteHarnessEnclave, error) {
+			return []RemoteHarnessEnclave{{Name: "studio", EnclaveId: enclaveId, SidecarId: incarnation.sidecarId, Incarnation: 1, State: "running"}}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	_, targets, _, err := core.remoteHarnessList(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	studio := targets["enclave:studio"]
+	if !studio.currentScope() || !studio.standing() {
+		t.Fatal("an enclave found now does not stand")
+	}
+	net.admitRemoteHarnessDevice("tablet")
+	if studio.currentScope() || !studio.standing() {
+		t.Fatalf("under a later configuration the enclave is current %t and stands %t", studio.currentScope(), studio.standing())
+	}
+	other, stopped := studio, studio
+	other.EnclaveId, stopped.writer = NewEnclaveId(), Id{}
+	if other.standing() || stopped.standing() {
+		t.Fatal("an incarnation admitted for one enclave stands for another, or one that never ran does")
+	}
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+		net.revocation(incarnation, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	if studio.standing() {
+		t.Fatal("the link survives the enclave's admission")
+	}
+}

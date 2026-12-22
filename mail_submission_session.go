@@ -48,6 +48,7 @@ type mailSubmissionSession struct {
 
 	stateLock  sync.Mutex
 	account    *MailSubmissionAccount
+	signIn     *MailLocalSignIn
 	mailTaken  bool
 	recipients []string
 	loggedOut  bool
@@ -90,15 +91,22 @@ func (self *mailSubmissionSession) Auth(mechanism string) (sasl.Server, error) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.account = accounts[matched]
+		self.signIn = newMailLocalSignIn(credentials[matched], username, password)
 		return nil
 	}), nil
 }
 
-// The session's account, nil before AUTH.
+// The session's account, nil before AUTH and once its credential has been replaced.
 func (self *mailSubmissionSession) authenticated() *MailSubmissionAccount {
-	self.stateLock.Lock()
-	defer self.stateLock.Unlock()
-	return self.account
+	account, signIn := func() (*MailSubmissionAccount, *MailLocalSignIn) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.account, self.signIn
+	}()
+	if signIn == nil || signIn.Replaced() {
+		return nil
+	}
+	return account
 }
 
 // Starts a transaction. The envelope's reverse path is not the message's sender and is not used (the server's data
@@ -170,6 +178,10 @@ func (self *mailSubmissionSession) Data(reader io.Reader) error {
 		return err
 	}
 	defer message.Close()
+	if self.authenticated() == nil {
+		// replaced while the message came in
+		return mailSubmitReplyAuthRequired
+	}
 	if len(recipients) == 0 {
 		return mailSubmitReplyNoMail
 	}
