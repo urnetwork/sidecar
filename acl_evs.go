@@ -183,6 +183,20 @@ func aclRepoKindEnclaveShared(kind protocol.RepoKind) bool {
 	return aclRepoKindAgentRepos(kind) || kind == protocol.RepoKind_REPO_KIND_SECRET || kind == protocol.RepoKind_REPO_KIND_MAILBOX
 }
 
+// What an agents' enclave holds in a repo of its network's, by the kind defaults of every admitted sidecar: it reads and
+// writes the directory (D-ACL-24), the listeners repo (DESIGN-COMPUTE §26.6) and the Team inbox (DESIGN-COMPUTE §20.4),
+// and deposits in the Team record as a tagged subject (§8.5). It administers none, and any other repo gives it nothing here.
+// Its admission is never read_only or ephemeral (DESIGN-COMPUTE §11.4), the two that narrow these defaults.
+func aclEnclaveNetworkRights(repo *aclRepoState) AclEvsRights {
+	switch {
+	case repo.kind == protocol.RepoKind_REPO_KIND_DIRECTORY, aclRepoKindListeners(repo.kind), AclRepoIsTeamInbox(repo.row):
+		return AclEvsRead | AclEvsWrite
+	case repo.kind == protocol.RepoKind_REPO_KIND_TEAM_RECORD:
+		return AclEvsDeposit
+	}
+	return 0
+}
+
 // The owner-bound kinds, whose readers only the owner's consent adds (§8.5, owner decision 126): vault, mailbox and
 // secret, and the agent_repos feature's agents and agent (DESIGN-COMPUTE §20.4, D-SKILL-1), so no admin reads a
 // member's agents by granting itself.
@@ -350,6 +364,13 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 				return AclEvsAccess{
 					AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
 					Rights:      AclEvsRead,
+				}
+			case aclEnclaveNetworkRights(repo) != 0:
+				// The network's own repos, whose kind defaults name every admitted sidecar and which, like the config's, its row
+				// never reaches below.
+				return AclEvsAccess{
+					AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
+					Rights:      aclEnclaveNetworkRights(repo),
 				}
 			case aclRepoKindEnclaveShared(repo.kind) && repo.ownerId == sidecar.memberId && self.sidecarEvsConsented(sidecar, repo):
 				// Its Harness's agents keep their cards, status and messages in its sponsor's agents and agent repos, and its
