@@ -15,7 +15,8 @@
 //	           second lookup can rebind it; one hop, one connection, nothing kept between them
 //	robots     before each hop goes, its site's robots.txt (FetchRobots, fetch_robots.go): a group naming ur-fetch that
 //	           disallows the path refuses robots_disallowed; a site's robots.txt is read once a day, through the same
-//	           session, under the same checks, its first hop on the addresses the page's lookup checked
+//	           session, under the same checks, its first hop on the addresses the page's lookup checked, and one read
+//	           serves every fetch waiting for it, the session staying open for them where this fetch ends first
 //	redirects  301, 302, 303, 307 and 308 with a Location are followed as GET, at most FetchRedirectMaxCount, each to
 //	           http or https alone and checked as the first hop is; another scheme, a Location that does not read or a
 //	           hop past the count is refused redirect_refused, and a refused hop's address its egress refusal
@@ -349,14 +350,28 @@ type fetchFilledRequest struct{}
 
 // One fetch's state across its hops.
 type fetchState struct {
-	session  FetchSession
-	language string
+	session FetchSession
+	// whether the fetch opened session, and so closes it once nothing holds it
+	owned bool
+	// the fetch, and the robots.txt read of it that other fetches may wait for after it has ended
+	sessionHoldCount atomic.Int64
+	language         string
 	// whether the fetch's own time cap ended its context
 	timedOut func() bool
 	// whether any hop of the page went over plain http
 	insecure bool
 	// whether the page's first request may have left: a refusal past it is Sent
 	sent bool
+}
+
+// Holds the session until the answer is called, once; the last hold's closes a session the fetch owns.
+func (self *fetchState) holdSession() func() {
+	self.sessionHoldCount.Add(1)
+	return func() {
+		if self.sessionHoldCount.Add(-1) == 0 && self.owned {
+			self.session.Close()
+		}
+	}
 }
 
 // The fetch, its session from open, closed at its end where owned.
@@ -387,10 +402,9 @@ func (self *FetchClient) get(ctx context.Context, rawUrl string, open FetchSessi
 	if session == nil {
 		return nil, fetchRefusal(FetchCodeUnreachable, nil, "no session to fetch through")
 	}
-	if owned {
-		defer session.Close()
-	}
-	state := &fetchState{session: session, language: self.AcceptLanguage(), timedOut: timedOut.Load}
+	state := &fetchState{session: session, owned: owned, language: self.AcceptLanguage(), timedOut: timedOut.Load}
+	release := state.holdSession()
+	defer release()
 	page, err := self.fetchPage(fetchCtx, ctx, target, state)
 	if err != nil {
 		if state.sent {
@@ -418,7 +432,7 @@ func (self *FetchClient) fetchPage(ctx context.Context, callerCtx context.Contex
 		}
 		if err := self.robots.Check(ctx, current, func(robotsCtx context.Context, robotsUrl *url.URL) (int, []byte, error) {
 			return self.readRobots(robotsCtx, robotsUrl, addrs, state)
-		}); err != nil {
+		}, state.holdSession()); err != nil {
 			return nil, self.timedOutOr(callerCtx, state, err)
 		}
 		// from here the page's request may leave

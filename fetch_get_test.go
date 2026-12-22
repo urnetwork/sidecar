@@ -93,6 +93,13 @@ func (self *testFetchSession) Close() error {
 	return nil
 }
 
+// Whether the session was closed.
+func (self *testFetchSession) ended() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.closed
+}
+
 // Every connection dialed, in order.
 func (self *testFetchSession) dialed() []*testFetchConn {
 	self.stateLock.Lock()
