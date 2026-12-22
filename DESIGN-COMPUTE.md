@@ -18295,6 +18295,11 @@ weak        the model orders and delegates the work itself: it sets its steps to
 backstop    in a weak harness the scheduler is the backstop for:
               resources: every start is admitted and placed by capacity (§35.15, §35.16); where capacity is
                 short, pass-1 work starts first and later work waits with cause host (§35.13)
+                a later step the model sets to doing waits this way too, in its own report and before the plan
+                changes (K-97): it is admitted once, behind waiting pass-1 work, and gives that room back at
+                once, since each call the step makes is admitted by itself; the wait ends when the step may no
+                longer start, at the first pass's due or where the step wouldn't finish before finalize, and
+                the report is then refused with that reason; where no host's capacity can be read it starts
               deadlines: the clock on the meter, no new step in the wrap-up window, and later work stopped
                 at the deadline (§35.8, §35.9)
               the first pass: the steps marked pass 1 are delivered as soon as their checks pass (§35.7);
