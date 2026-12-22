@@ -18,8 +18,9 @@
 // run budget ledger, as on ur.io's page, refuses a run with a run cap every priced call: the check fails closed.
 //
 // In weak harness that enforced budget is the run's turn limit, with HarnessSettings.WeakMaxTurnCount turns a prompt as
-// the backstop that ends the run with max_turns (Q-HARN-32); strong harness, and a weak run with no enforced run budget,
-// keep the per-prompt cap (turnCap).
+// the backstop that ends the run with max_turns (Q-HARN-32), as they are the whole limit of a weak run on a local model
+// or a plan's, which has nothing to spend; strong harness, and a weak run that spends with no enforced run budget, keep
+// the per-prompt cap (turnCap).
 //
 // What stays open: settlement reads the charge the call reported, not an authenticated terminal receipt (the private
 // V2 reservations and V3 settlement evidence in budget_ledger_run_*.go have no production caller), and a call whose
@@ -77,10 +78,11 @@ func (self *harnessAgent) runBudgetChain() []*ComputeBudget {
 // turn's start (Q-HARN-32, D-HARN-28): in weak harness, where a run budget this Harness's ledger enforces caps the
 // run's calls, that budget is the run's limit and HarnessSettings.WeakMaxTurnCount the backstop, a positive cap the
 // agent's spec names applying where it is lower; elsewhere strong's cap, the spec's or HarnessSettings.MaxTurnCount.
-// A weak run with no enforced run budget keeps strong's cap, so lifting the cap never leaves a run unbounded by a
-// budget. Non-positive is no cap.
+// A weak run on a local model or a plan's spends nothing a budget could bound, so the backstop alone is its cap. One
+// that spends with no enforced run budget keeps strong's cap, so lifting the cap never leaves what it spends unbounded.
+// Non-positive is no cap.
 func (self *harnessAgent) turnCap() int {
-	if !self.weakHarness() || self.harness.runBudgets == nil || len(self.runBudgetChain()) == 0 {
+	if !self.weakHarness() || self.spendsCredit() && (self.harness.runBudgets == nil || len(self.runBudgetChain()) == 0) {
 		return self.maxTurns
 	}
 	backstop := self.harness.settings.WeakMaxTurnCount
@@ -90,6 +92,13 @@ func (self *harnessAgent) turnCap() int {
 		}
 	}
 	return backstop
+}
+
+// Whether the calls of the agent's model spend the compute balance.
+func (self *harnessAgent) spendsCredit() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.spends
 }
 
 // What the device's ledger has left of the run's own budget, read only: its cap less what the run and the runs it
