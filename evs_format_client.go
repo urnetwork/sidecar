@@ -12,8 +12,8 @@
 // as a format-1 client does (EVS2-M10-30).
 //
 // api's gates are of its own stores. A store a device holds, an island or a network's, takes format 2 by its holder's
-// setting alone, off until its owner turns it on (storage_gates.go), so on one a client writes format 1 whatever core
-// says: evs there would refuse the first small file with VERSIONING.
+// setting alone (SidecarStorageSettings.Format2), off until its owner turns it on, so while it is off a client writes
+// format 1 to one whatever core says: evs there would refuse the first small file with VERSIONING.
 //
 // On every leg but ios_extension. Safe for concurrent use.
 
@@ -129,13 +129,14 @@ func (self *Sidecar) evsFormat2Gate(client *EvsClient) (bool, bool) {
 		!self.admittedBy(config.Authority()) {
 		return false, false
 	}
-	return evsFormat2GateOf(self.storeInUseHeld(), generation.currentCore())
+	return evsFormat2GateOf(self.storeInUseHeld(), self.storageSettings().Format2, generation.currentCore())
 }
 
-// The gate of the store a client writes to and whether it is known: a held store's is closed, the hosted one's is core's.
-func evsFormat2GateOf(held bool, core *SidecarSyncCore) (admitted bool, known bool) {
+// The gate of the store a client writes to and whether it is known: a held store's is this host's setting, closed by
+// default, and the hosted one's is core's.
+func evsFormat2GateOf(held bool, heldAdmits bool, core *SidecarSyncCore) (admitted bool, known bool) {
 	if held {
-		return false, true
+		return heldAdmits, true
 	}
 	return EvsFormat2AdmittedBy(core), core != nil
 }
