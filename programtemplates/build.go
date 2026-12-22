@@ -41,6 +41,31 @@ func encode(value any) []byte {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 }
 
+// Refuses to cut a version that names a tool whose licence or terms the release left out (refused-tools.json), or one
+// with no recorded licence. The release reader checks the archives again.
+func checkLicences(id string, template map[string]any) {
+	data, err := os.ReadFile(filepath.Join("programtemplates", "refused-tools.json"))
+	check(err)
+	var refused []struct{ Tool, Why string }
+	check(json.Unmarshal(data, &refused))
+	for _, raw := range template["checks"].([]any) {
+		row := raw.(map[string]any)
+		if licence, _ := row["licence"].(string); licence == "" {
+			panic(fmt.Sprintf("%s: %s has no recorded licence", id, row["tool"]))
+		}
+		words := []string{row["tool"].(string)}
+		for _, word := range row["command"].([]any) {
+			tool, _, _ := strings.Cut(filepath.Base(word.(string)), "@")
+			words = append(words, tool)
+		}
+		for _, tool := range refused {
+			if slices.ContainsFunc(words, func(word string) bool { return strings.EqualFold(word, tool.Tool) }) {
+				panic(fmt.Sprintf("%s: %s can't be in a template: %s", id, tool.Tool, tool.Why))
+			}
+		}
+	}
+}
+
 // Packs one source with a fixed order and timestamp for reproducible builds.
 func pack(id string) entry {
 	data, err := os.ReadFile(filepath.Join("programtemplates", id+".json"))
@@ -51,6 +76,7 @@ func pack(id string) entry {
 	if template["id"] != id {
 		panic("template id mismatch")
 	}
+	checkLicences(id, template)
 	files := map[string][]byte{}
 	for _, raw := range template["install"].([]any) {
 		file := raw.(map[string]any)

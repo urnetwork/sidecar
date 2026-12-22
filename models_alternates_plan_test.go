@@ -6,6 +6,7 @@ package sidecar
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -65,6 +66,20 @@ func TestInferAlternatePlanIsolation(t *testing.T) {
 	}
 	if world.dispatched() != 0 || len(world.asker.asked()) != 0 {
 		t.Fatal("checking mixed routes reached a provider or asked for disclosure")
+	}
+}
+
+// The person is told why a subscription's model takes no alternate and is none, though their list of models shows it.
+func TestInferAlternatePlanRefusalSaysWhy(t *testing.T) {
+	world := newTestAlternateWorld(t)
+	checker := world.router.checker.(*inferSourceChecker)
+	subscription := PlanIdChatGpt + "-glm-5.2-high"
+	for name, alternate := range map[string]string{testAlternatePrimary: subscription, subscription: testAlternatePrimary} {
+		change := &InferModelsChange{Alternates: map[string][]string{name: {alternate}}}
+		_, err := checker.alternateChange(t.Context(), world.router.brokerCatalog(t.Context()), change)
+		if !errors.Is(err, ErrModelsKeyInvalid) || !strings.Contains(err.Error(), subscription+" is a subscription's model, which has one provider") {
+			t.Errorf("naming %s for %s: %v", alternate, name, err)
+		}
 	}
 }
 

@@ -404,6 +404,42 @@ func unlockStoreItemName(instanceId Id, storeGeneration uint64) string {
 	return fmt.Sprintf("%s%s/%d", unlockStoreItemPrefix, instanceId, storeGeneration)
 }
 
+// The key store's items that may hold W for the instance whose state is in backend, none where no instance is there:
+// the generation unlock.wrap names, and the ones beside it a cut-off rotation leaves. ur uninstall-daemon --purge
+// deletes them, since a key store is not in the folder it then removes (§5.8, §5.9).
+func SidecarUnlockItemNames(backend SidecarStoreBackend, settings *SidecarKeychainSettings) ([]string, error) {
+	encoded, err := readBackendFile(backend, stateJsonPath, settings.StateJsonMaxByteCount)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	document, err := decodeStateDocument(encoded)
+	if err != nil {
+		return nil, err
+	}
+	generation := uint64(unlockFirstStoreGeneration)
+	encoded, err = readBackendFile(backend, unlockWrapPath, unlockWrapMaxByteCount)
+	if err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, err
+	}
+	if err == nil {
+		wrap, err := decodeUnlockWrap(encoded)
+		if err != nil {
+			return nil, err
+		}
+		if wrap.store != nil {
+			generation = wrap.store.generation
+		}
+	}
+	names := []string{}
+	for at := max(unlockFirstStoreGeneration, generation-1); at <= generation+1; at += 1 {
+		names = append(names, unlockStoreItemName(document.InstanceId, at))
+	}
+	return names, nil
+}
+
 // Reads unlock.wrap. nil with no error means it is not there.
 func (self *SidecarInstance) readUnlockWrap() (*unlockWrap, error) {
 	encoded, err := readBackendFile(self.backend, unlockWrapPath, unlockWrapMaxByteCount)

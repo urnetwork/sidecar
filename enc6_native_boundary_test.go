@@ -24,11 +24,22 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
 )
 
+// Requires a namespace whose one interface that is up is its loopback. A kernel with tunnel support lists its fallback
+// tunnel devices in every new namespace, down, and those carry nothing.
 func requireEnc6BoundaryLoopback(t *testing.T) {
 	t.Helper()
 	ifs, err := net.Interfaces()
-	if err != nil || len(ifs) != 1 || ifs[0].Flags&(net.FlagLoopback|net.FlagUp) != net.FlagLoopback|net.FlagUp {
-		t.Fatalf("run the ENC-6 companion in a loopback-only network namespace: %v, %v", ifs, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := []net.Interface{}
+	for _, one := range ifs {
+		if one.Flags&net.FlagUp != 0 {
+			up = append(up, one)
+		}
+	}
+	if len(up) != 1 || up[0].Flags&net.FlagLoopback == 0 {
+		t.Fatalf("run the ENC-6 companion in a loopback-only network namespace: %v", up)
 	}
 }
 
