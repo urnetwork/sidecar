@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -47,6 +49,13 @@ func openForegroundTestInstance(t *testing.T, instance *SidecarInstance, network
 	clock.now = time.Now()
 	settings := testSidecarSettings(platform)
 	settings.Clock = clock
+	// No service answers, and nothing asks this computer's resolver for one: net keeps a channel from its first lookup,
+	// and one made in a test's synctest bubble ends the process at the next lookup outside it.
+	settings.Connect.ClientStrategySettings.ConnectSettings.DialContextSettings = &connect.DialContextSettings{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("no service answers in this test")
+		},
+	}
 	host := &foregroundTestHost{testSidecarHost: &testSidecarHost{store: instance.Store(networkId)}, policy: policy}
 	local, err := NewSidecar(t.Context(), host, components, settings)
 	if err != nil {

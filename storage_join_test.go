@@ -669,6 +669,9 @@ func TestStorageJoinedDeviceSpeaksOfTheStoresGenesis(t *testing.T) {
 		if _, genesis, err := device.sidecar.RecoveryAnchor(); err != nil || !bytes.Equal(genesis, storageJoinTestGenesis(world.net)) {
 			t.Fatalf("%s a recovery key would sign another Genesis than the store's: %v", when, err)
 		}
+		if check, err := device.sidecar.storageImportCheck(); err != nil || !bytes.Equal(check.AnchorGenesisSha256, storageJoinTestGenesis(world.net)) {
+			t.Fatalf("%s the phone holds an export of the store to another Genesis than the store's: %v", when, err)
+		}
 	}
 	requireStores("once joined")
 	if kept, err := device.sidecar.Anchor(); err != nil || !bytes.Equal(kept.GenesisSha256, island[:]) {

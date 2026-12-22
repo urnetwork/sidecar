@@ -175,7 +175,9 @@ func harnessRemoteEvent(event *HarnessEvent, status bool) *HarnessEvent {
 		return nil
 	}
 	switch event.Type {
-	case HarnessEventApprovalPending, HarnessEventApprovalResolved, HarnessEventUiResponse, HarnessEventAttachStatus, HarnessEventAttestation:
+	case HarnessEventApprovalPending, HarnessEventApprovalResolved, HarnessEventUiResponse, HarnessEventAttachStatus, HarnessEventAttestation,
+		// the list is this device's alone, so another device's copy was not masked by it
+		HarnessEventRedaction:
 		return nil
 	case HarnessEventUiRequest:
 		request := harnessRelayedDialog(event.UiRequest())

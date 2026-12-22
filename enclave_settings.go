@@ -87,6 +87,9 @@ type EnclaveSettings struct {
 	SettingsFileMaxByteCount int
 	// The versions of the file a read walks back past ones it takes nothing from before it reads as unreadable. 32.
 	SettingsReadVersionMaxCount int
+	// Readings of the member's whole directory of files a lookup makes while pushes move the vault's head under it, the
+	// first among them, before it is refused as moved. 5.
+	SettingsWalkMaxCount int
 	// Incarnations' provisioning states the file keeps. 16.
 	SettingsIncarnationMaxCount int
 	// Chip identities the file keeps for the keeper's rule (§11.7). 64.
@@ -174,6 +177,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		Tiers:                       DefaultEnclaveTierLimits(),
 		SettingsFileMaxByteCount:    256 * 1024,
 		SettingsReadVersionMaxCount: 32,
+		SettingsWalkMaxCount:        5,
 		SettingsIncarnationMaxCount: 16,
 		SettingsChipIdMaxCount:      64,
 		SettingsReleasedMaxCount:    1024,
