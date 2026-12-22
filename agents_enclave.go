@@ -163,9 +163,10 @@ func (self *AgentsClient) takeOverEnclaveCards(ctx context.Context, transfers ma
 	if !found || own.SponsorId != place.memberId {
 		return nil, fmt.Errorf("%w: this sidecar is no incarnation of the member's enclave", ErrAgentsNotWriter)
 	}
-	// a person's first enclave can start before a device of theirs has made the repo (§20.4): no incarnation has a card
-	if place.agentsRepo == nil {
-		return []AgentName{}, nil
+	if place.agentsRepoId == (Id{}) {
+		// a member's first enclave may start before any device of theirs ran an agent and made the repo (§20.4), so no
+		// earlier incarnation left a card
+		return nil, nil
 	}
 	views, err := self.Cards(ctx, false)
 	if err != nil {
