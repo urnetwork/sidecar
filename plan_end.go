@@ -90,6 +90,8 @@ type PlanEnded struct {
 	Revoked bool `json:"revoked"`
 	// Whether the login's repo was deleted.
 	Deleted bool `json:"deleted"`
+	// This device holds no copy of the login yet, so nothing was done to it: another of the person's devices ends it.
+	NoCopy bool `json:"no_copy,omitempty"`
 }
 
 // How entry's login ends at its company.
@@ -368,6 +370,10 @@ func (self *PlanEnd) Leave(ctx context.Context, origin SidecarActOrigin, anyway 
 		if err != nil {
 			if !errors.Is(err, ErrPlanNotRevoked) && !errors.Is(err, ErrPlanEndNoCopy) {
 				return ended, err
+			}
+			if errors.Is(err, ErrPlanEndNoCopy) {
+				planned := planEndPlanOf(entry)
+				ended = append(ended, &PlanEnded{PlanId: planned.PlanId, RepoId: planned.RepoId, Account: planned.Account, How: planned.How, NoCopy: true})
 			}
 			failed = append(failed, err)
 		}

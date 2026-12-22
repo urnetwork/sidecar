@@ -114,7 +114,7 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 		cancel()
 		return nil, err
 	}
-	stop, err := role.start(&enclaveHarnessService{ctx: serve, container: container, mark: mark, check: check, read: current, observe: observe})
+	stop, err := role.start(&enclaveHarnessService{ctx: serve, container: container, measured: true, mark: mark, check: check, read: current, observe: observe})
 	if err != nil {
 		cancel()
 		removeGate()
