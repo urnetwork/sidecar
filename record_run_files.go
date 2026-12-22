@@ -16,16 +16,6 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// A copy that shares no find with the original; nil for nil.
-func (self *RunFileCounts) clone() *RunFileCounts {
-	if self == nil {
-		return nil
-	}
-	cloned := *self
-	cloned.Finds = slices.Clone(self.Finds)
-	return &cloned
-}
-
 // Counts one more find.
 func (self *RunFileCounts) addFind(tier uint32, linked bool) {
 	find := RunFindCount{Tier: tier, Linked: linked, Count: 1}

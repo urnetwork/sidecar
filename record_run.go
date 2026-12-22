@@ -205,6 +205,16 @@ type RunFindCount struct {
 	Count  uint64 `json:"count"`
 }
 
+// A copy that shares no find with the original; nil for nil.
+func (self *RunFileCounts) clone() *RunFileCounts {
+	if self == nil {
+		return nil
+	}
+	cloned := *self
+	cloned.Finds = slices.Clone(self.Finds)
+	return &cloned
+}
+
 // A deep copy.
 func (self *RunFile) clone() *RunFile {
 	cloned := *self
