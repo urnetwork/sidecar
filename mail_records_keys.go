@@ -32,7 +32,7 @@ func (self *SmtpDkimKeys) customAnswer(ctx context.Context, answers *SmtpDkimDom
 	if answers.Doh == nil {
 		return "", nil, ErrSmtpDkimSelectorUnanswered
 	}
-	for _, selector := range []string{record.Selector + ".ur", record.Selector} {
+	for _, selector := range []string{record.Selector + smtpDkimDelegatedSuffix, record.Selector} {
 		name := SmtpDkimKeyName(selector, record.Domain)
 		answer, ok := smtpDohLookup(ctx, answers.Doh, self.clock, self.settings.DkimAnswerLookupTimeout, dnsmessage.TypeTXT, name)
 		if !ok {
@@ -51,7 +51,7 @@ func (self *SmtpDkimKeys) customAnswer(ctx context.Context, answers *SmtpDkimDom
 		}
 		return selector, records, nil
 	}
-	return record.Selector + ".ur", nil, nil
+	return record.Selector + smtpDkimDelegatedSuffix, nil, nil
 }
 
 // Report only a hosted selector under the network itself to the public
@@ -148,7 +148,8 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 }
 
 // Every signing path, including a rotation failure falling back to the old
-// key, rechecks service. The preamble and keychain retain the raw selector.
+// key, rechecks service. The keychain and the published row keep the raw selector; the preamble and both signatures
+// carry the name the domain answers (Z5).
 func (self *SmtpDkimKeys) checkedPinWithPublishLock(ctx context.Context, record *smtpDkimRecord) (*SmtpDkimSelector, error) {
 	selector, _, err := self.checkWithPublishLock(ctx, record, &mailRecordRepair{})
 	if err != nil {

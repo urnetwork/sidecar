@@ -36,8 +36,9 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// plan-SMTP-small-readings#5: a selector is 26 lowercase base32 characters, one label.
-var smtpDkimSelectorPattern = regexp.MustCompile(`^[a-z2-7]{26}$`)
+// plan-SMTP-small-readings#5: a selector is 26 lowercase base32 characters, one label, and a custom domain that
+// delegates ur._domainkey signs it under <sel>.ur (§15.9.1).
+var smtpDkimSelectorPattern = regexp.MustCompile(`^[a-z2-7]{26}(\.ur)?$`)
 
 // A Message-ID's left side (RFC 5322 §3.6.4's dot-atom-text): atext and dots.
 var smtpMessageIdLeftPattern = regexp.MustCompile("^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]+$")
