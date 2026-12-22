@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"html"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,19 +15,31 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
-// Never use callDaemon here. It is allowed to start the service doctor is inspecting.
+// A read of the whole instance. Never use callDaemon here: it may start the service doctor is inspecting.
 func (self *urDoctor) query(ctx context.Context, method string, reply any) error {
+	return self.ask(ctx, method, struct{}{}, reply)
+}
+
+// The same, with a method's params, a network's among them.
+func (self *urDoctor) ask(ctx context.Context, method string, params any, reply any) error {
 	cli := self.cli
 	path, err := cli.socketPath(cli.instance)
 	if err != nil {
 		return err
 	}
-	client, err := cli.dialDaemon(ctx, path, cli.hello(sidecar.DaemonModeControl))
+	hello := cli.hello(sidecar.DaemonModeControl)
+	client, err := cli.dialDaemon(ctx, path, hello)
+	var skew *sidecar.DaemonHelloRefusal
+	if errors.As(err, &skew) && skew.Code == sidecar.DaemonHelloErrorVersionSkew && skew.Version != "" {
+		// the daemon of the release before an update answers its own ur alone, and what it still runs is what a restart ends
+		hello.Version = skew.Version
+		client, err = cli.dialDaemon(ctx, path, hello)
+	}
 	if err != nil {
 		return err
 	}
 	defer client.Close()
-	return client.Call(ctx, method, struct{}{}, false, reply)
+	return client.Call(ctx, method, params, false, reply)
 }
 
 // A file is in scope only at a generated path and only if it is a regular file of this user.
@@ -80,6 +93,34 @@ func (self *urDoctor) unchanged(files []*urDoctorFile) error {
 		}
 	}
 	return nil
+}
+
+// The program a unit's file runs: the first of ExecStart's arguments, or of a LaunchAgent's; empty where it names none.
+func urDoctorUnitExecutable(data []byte) string {
+	if _, rest, found := strings.Cut(string(data), "<key>ProgramArguments</key>"); found {
+		_, rest, _ = strings.Cut(rest, "<string>")
+		argument, _, _ := strings.Cut(rest, "</string>")
+		return html.UnescapeString(argument)
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if command, found := strings.CutPrefix(strings.TrimSpace(line), "ExecStart="); found {
+			if quoted, found := strings.CutPrefix(command, `"`); found {
+				argument, _, _ := strings.Cut(quoted, `"`)
+				return argument
+			}
+			argument, _, _ := strings.Cut(command, " ")
+			return argument
+		}
+	}
+	return ""
+}
+
+// A path for a report's line, saying so where nothing is there any more.
+func urDoctorPath(path string) string {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return path + ", which is gone"
+	}
+	return path
 }
 
 // The service manager itself reports whether the unit is loaded. The control socket separately proves it runs.
@@ -149,7 +190,13 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 		return nil
 	}
 	if preview != "" {
-		reason += " The unit is missing or differs from the install-daemon template for " + self.executable + "."
+		words := " The unit differs from ur install-daemon's."
+		if !files[0].exists {
+			words = " The unit is missing."
+		} else if named := urDoctorUnitExecutable(files[0].before); named != "" && named != self.executable {
+			words = " The unit names " + urDoctorPath(named) + "."
+		}
+		reason += words
 	}
 	if port == 0 {
 		for _, path := range plan.removePaths {
@@ -160,9 +207,17 @@ func (self *urDoctor) daemon(ctx context.Context) []urDoctorFinding {
 	}
 	activity := &urDoctorActivity{}
 	if statusErr == nil && self.query(ctx, urMethodDoctorHooks, activity) == nil {
-		preview += fmt.Sprintf("%d open runs. ", activity.Open)
+		runs := "runs"
+		if activity.Open == 1 {
+			runs = "run"
+		}
+		preview += fmt.Sprintf("%d open %s. ", activity.Open, runs)
 	}
-	preview += fmt.Sprintf("Restart the %s daemon. Open runs may be interrupted (%d sockets, %d live shares).", cli.instance, status.Sockets, status.LiveShares)
+	preview += "Restart the " + cli.instance + " daemon. Open runs may be interrupted"
+	if statusErr == nil {
+		preview += fmt.Sprintf(" (%d sockets, %d live shares)", status.Sockets, status.LiveShares)
+	}
+	preview += "."
 	return []urDoctorFinding{{message: strings.TrimSpace(reason) + " Restart the unit.", failure: true, preview: preview, apply: func(ctx context.Context) error {
 		if err := self.unchanged(files); err != nil {
 			return err
@@ -219,6 +274,7 @@ func (self *urDoctor) nativeHost(ctx context.Context) []urDoctorFinding {
 	}
 	files := []*urDoctorFile{}
 	preview := ""
+	wrong := map[string][]string{}
 	for i, part := range plan.files {
 		file, err := self.inspect(part.path, part.content, part.mode)
 		if err != nil {
@@ -226,12 +282,35 @@ func (self *urDoctor) nativeHost(ctx context.Context) []urDoctorFinding {
 		}
 		files = append(files, file)
 		plan.files[i].mode = file.mode
-		preview += file.preview()
+		change := file.preview()
+		if change == "" {
+			continue
+		}
+		preview += change
+		what := "launcher"
+		if part.browser != "" {
+			what = "manifest for " + part.browser
+		}
+		state := "changed"
+		if !file.exists {
+			state = "missing"
+		}
+		wrong[state] = append(wrong[state], what)
 	}
 	if preview == "" {
 		return nil
 	}
-	return []urDoctorFinding{{message: "The extension host manifest or launcher is missing or changed.", failure: true, preview: preview, apply: func(ctx context.Context) error {
+	parts := []string{}
+	for _, state := range []string{"missing", "changed"} {
+		if named := wrong[state]; len(named) > 0 {
+			verb := " is "
+			if len(named) > 1 {
+				verb = " are "
+			}
+			parts = append(parts, strings.Join(named, ", ")+verb+state)
+		}
+	}
+	return []urDoctorFinding{{message: "The extension's host " + strings.Join(parts, "; ") + ".", failure: true, preview: preview, apply: func(ctx context.Context) error {
 		if err := self.unchanged(files); err != nil {
 			return err
 		}
@@ -245,21 +324,40 @@ func (self *urDoctor) identity(ctx context.Context) []urDoctorFinding {
 	if err := self.query(ctx, urMethodStatus, status); err != nil {
 		return []urDoctorFinding{urDoctorFailure("Sign-in unknown. Check ur status after the daemon starts.")}
 	}
-	problems := urDoctorIdentity(status)
+	problems := self.identities(status)
+	return append(problems, self.data(ctx, status)...)
+}
+
+// Data waiting for a command of its own (§38.16): named with that command as a note, since the setup isn't wrong and
+// doctor never touches data.
+func (self *urDoctor) data(ctx context.Context, status *urStatusReply) []urDoctorFinding {
+	problems := []urDoctorFinding{}
 	prefix := &urStatusPrefixReply{}
-	if err := self.query(ctx, urMethodStatusPrefix, prefix); err == nil && len(prefix.Lines) > 0 {
-		problems = append(problems, urDoctorNote("Ignored paths await repair. See ur status, then ur evs repair <repo>."))
+	if err := self.query(ctx, urMethodStatusPrefix, prefix); err == nil {
+		for _, repo := range prefix.Repos {
+			words := "A path waits for its repair"
+			if repo.PathCount > 1 {
+				words = fmt.Sprintf("%d paths wait for their repair", repo.PathCount)
+			}
+			problems = append(problems, urDoctorNote(fmt.Sprintf("%s in repo %s. Data, not doctor's: %s", words, repo.RepoId, self.command("evs repair "+repo.RepoId.String()))))
+		}
 	}
-	indexers := &urIndexerDesignationsReply{}
-	if self.query(ctx, urMethodIndexerDesignations, indexers) == nil && len(indexers.StoreNetworks) > 0 {
-		problems = append(problems, urDoctorNote("A network store must move before uninstalling. Run ur storage migrate."))
+	for _, network := range status.Networks {
+		storage := &sidecar.DaemonStorageReply{}
+		params := &sidecar.DaemonStorageStatusParams{Network: network.NetworkId.String()}
+		if self.ask(ctx, sidecar.DaemonMethodStorageStatus, params, storage) != nil || storage.Storage == nil {
+			continue
+		}
+		if state := storage.Storage; state.Migrations > 0 || state.MigrationBytes > 0 {
+			problems = append(problems, urDoctorNote(fmt.Sprintf("A store of network %s must move. Data, not doctor's: %s", network.NetworkId, self.command("storage migrate --network="+network.NetworkId.String()))))
+		}
 	}
 	coverage := &urStatusCoverageReply{}
 	if self.query(ctx, urMethodStatusCoverage, coverage) == nil {
 		for _, network := range coverage.Networks {
 			for _, line := range network.Lines {
 				if strings.Contains(line, "no indexer") {
-					problems = append(problems, urDoctorNote("A network needs a mirror. Run ur indexer add."))
+					problems = append(problems, urDoctorNote(fmt.Sprintf("No indexer mirrors all of network %s. Data, not doctor's: %s", network.NetworkId, self.command("indexer add --network="+network.NetworkId.String()))))
 					break
 				}
 			}
@@ -269,19 +367,19 @@ func (self *urDoctor) identity(ctx context.Context) []urDoctorFinding {
 }
 
 // Include a locked or unenrolled network even when another network is healthy.
-func urDoctorIdentity(status *urStatusReply) []urDoctorFinding {
+func (self *urDoctor) identities(status *urStatusReply) []urDoctorFinding {
 	findings := []urDoctorFinding{}
 	if status.NoSidecar != "" || len(status.Networks) == 0 {
-		findings = append(findings, urDoctorFailure("Not signed in. Run ur setup or ur login."))
+		findings = append(findings, urDoctorFailure("Not signed in. Run "+self.command("setup")+" or "+self.command("login")+"."))
 	}
 	for _, network := range status.Networks {
 		switch {
 		case network.Reason == "keystore_lost" || network.Reason == "parent_lost" || network.State == "unenrolled":
-			findings = append(findings, urDoctorFailure("This network needs enrollment. Run ur setup."))
+			findings = append(findings, urDoctorFailure("This device is no longer enrolled in network "+network.NetworkId.String()+" ("+network.Reason+"). Run "+self.command("setup")+"."))
 		case network.State == "locked" || network.Reason == "locked" || status.State == "locked":
-			findings = append(findings, urDoctorFailure("This instance is locked. Run ur unlock."))
+			findings = append(findings, urDoctorFailure("This instance is locked. Run "+self.command("unlock")+"."))
 		case network.SidecarId == nil:
-			findings = append(findings, urDoctorFailure("Sign in with ur login."))
+			findings = append(findings, urDoctorFailure("Not signed in to network "+network.NetworkId.String()+". Run "+self.command("login")+"."))
 		}
 	}
 	for _, store := range status.CredentialStores {
