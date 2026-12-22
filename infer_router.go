@@ -548,6 +548,26 @@ func (self *inferRouter) source(call *InferCall) (func(ctx context.Context, call
 	return nil, refused(newInferError(InferErrorModelRefused, "the catalog kind %s is no model's", call.Entry.Kind))
 }
 
+// A provider's half that speaks more than Chat Completions says which API each of its models is called on, by the
+// provider's own id for it, so what the Harness writes for the provider's cache fits the API its bytes go out in
+// (DESIGN-SECOND-PASS.md entry 25 §50.4 rule 9, §50.10).
+type inferApiFormHalf interface {
+	ApiForm(providerModelId string) InferApiForm
+}
+
+// The API entry's route speaks: what its path says of the entry's provider, else its kind's (inferApiFormOf). The route
+// says it, never the catalog.
+func (self *inferRouter) apiForm(model string, entry *InferCatalogEntry) InferApiForm {
+	if entry != nil && self.remotePaths != nil {
+		if path, ok := self.remotePaths.paths[entry.Kind].(interface {
+			apiForm(entry *InferCatalogEntry) InferApiForm
+		}); ok {
+			return path.apiForm(entry)
+		}
+	}
+	return inferApiFormOf(entry)
+}
+
 // Starts call on source once its final admission succeeds. The source and the stream relay run separately under
 // the app lifecycle and the caller's context.
 func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source func(ctx context.Context, call *InferCall, emit InferEmit) error, gpu bool) (<-chan *InferEvent, error) {

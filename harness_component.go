@@ -175,6 +175,16 @@ func (self *harnessSidecarRouter) infer(ctx context.Context, request *InferReque
 	return component.router.infer(ctx, request, expected)
 }
 
+// The API model's route speaks, as the Sidecar's router says it (harnessApiFormRouter).
+func (self *harnessSidecarRouter) apiForm(model string, entry *InferCatalogEntry) InferApiForm {
+	if router, err := self.router(); err == nil {
+		if forms, ok := router.(harnessApiFormRouter); ok {
+			return forms.apiForm(model, entry)
+		}
+	}
+	return inferApiFormOf(entry)
+}
+
 // A check, through the Sidecar's router.
 func (self *harnessSidecarRouter) Check(ctx context.Context, request *InferRequest) error {
 	router, err := self.router()

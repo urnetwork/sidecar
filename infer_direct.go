@@ -274,6 +274,19 @@ func NewInferDirectPath(args *InferDirectPathArgs) (*InferDirectPath, error) {
 	}, nil
 }
 
+// The API entry's model is called on: what its provider's half says where it speaks more than Chat Completions, else its
+// kind's (inferApiFormOf).
+func (self *InferDirectPath) apiForm(entry *InferCatalogEntry) InferApiForm {
+	if entry != nil && entry.Remote != nil {
+		if half, err := self.halves(entry.Provider, self.settings); err == nil {
+			if form, ok := half.(inferApiFormHalf); ok {
+				return form.ApiForm(entry.Remote.ProviderModelId)
+			}
+		}
+	}
+	return inferApiFormOf(entry)
+}
+
 // One call's plan, made before anything leaves the device.
 type inferDirectPlan struct {
 	direct      *ComputePolicyDirect
