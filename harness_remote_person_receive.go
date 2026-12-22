@@ -2,39 +2,22 @@
 
 package sidecar
 
-import (
-	"context"
-)
+import "context"
 
 // The receiving end of a person's own act, on the agent the command names. It
-// takes the same path as the app's and the terminal's, so a stale revision, a
-// run that moved on and an answered question are refused the same way.
+// takes the same path as the app's and the terminal's, so a stale revision and
+// a run that moved on are refused the same way.
 func (self *harnessAgent) remotePersonAct(ctx context.Context, command *HarnessRpcCommand) (*HarnessRpcResponse, error) {
+	params := &HarnessDeadlineParams{}
+	if command.Type != HarnessRpcDeadline || !command.personParams(params) || params.Network != "" || params.Agent != self.id.String() {
+		return nil, ErrHarnessRpcRefused
+	}
 	var reading any
 	var err error
-	switch command.Type {
-	case HarnessRpcDeadline:
-		params := &HarnessDeadlineParams{}
-		if !command.personParams(params) || params.Network != "" || params.Agent != self.id.String() {
-			return nil, ErrHarnessRpcRefused
-		}
-		if params.Card {
-			reading, err = self.harness.RunCardAction(ctx, self, params)
-		} else {
-			reading, err = self.harness.DeadlineAction(ctx, self, params)
-		}
-	case HarnessRpcQuestions:
-		params := &HarnessRunQuestions{}
-		if !command.personParams(params) || params.Run != self.run.Id() {
-			return nil, ErrHarnessRpcRefused
-		}
-		if params.Response != nil {
-			err = self.harness.AnswerQuestion(self.id, params.Run, params.Response)
-		} else {
-			reading = self.harness.PendingQuestions(self.id, params.Run)
-		}
-	default:
-		return nil, ErrHarnessRpcRefused
+	if params.Card {
+		reading, err = self.harness.RunCardAction(ctx, self, params)
+	} else {
+		reading, err = self.harness.DeadlineAction(ctx, self, params)
 	}
 	if err != nil {
 		return nil, err

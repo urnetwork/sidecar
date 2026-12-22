@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
-// A person's own acts on a run open on another of their devices: its
-// deadline, its card and the questions its agent asked (§34.7, §35.5).
+// A person's own acts on a run open on another of their devices: its deadline
+// and its card (§35.5). Its questions are harness_remote_question.go's.
 package sidecar
 
 import (
@@ -11,21 +11,10 @@ import (
 	"io"
 )
 
-// One run's questions, and the person's answer to one of them.
-type HarnessRunQuestions struct {
-	Run      Id                       `json:"run"`
-	Response *HarnessQuestionResponse `json:"response,omitempty"`
-}
-
 // The caller's body for one agent, sent as the command's one argument.
 type HarnessRemotePersonAct struct {
 	Agent  string          `json:"agent"`
 	Params json.RawMessage `json:"params"`
-}
-
-// Whether operation is an act only the run's own person has.
-func harnessRemotePersonOperation(operation string) bool {
-	return operation == HarnessRpcDeadline || operation == HarnessRpcQuestions
 }
 
 // Reads the command's argument into dst, refusing any field dst does not have.
@@ -44,7 +33,7 @@ func (self *HarnessRpcCommand) personParams(dst any) bool {
 
 // Submits one act and returns the receiver's reading. An act is never sent twice.
 func (self *HarnessRemoteSession) personAct(ctx context.Context, id Id, operation string, params json.RawMessage) (json.RawMessage, error) {
-	if self == nil || self.codec.Mode() != HarnessRpcModeManage || !harnessSponsorPerson(self.codec.link) || !harnessRemotePersonOperation(operation) {
+	if self == nil || self.codec.Mode() != HarnessRpcModeManage || !harnessSponsorPerson(self.codec.link) || operation != HarnessRpcDeadline {
 		return nil, ErrHarnessRpcRefused
 	}
 	command := NewHarnessRpcCommand(self.codec.newId(), operation)
@@ -61,7 +50,7 @@ func (self *HarnessRemoteSession) personAct(ctx context.Context, id Id, operatio
 	return response.Data, nil
 }
 
-// Reads or changes one open run's deadline, card or questions as this device's person.
+// Reads or changes one open run's deadline or card as this device's person.
 func (self *HarnessManagement) PersonAct(ctx context.Context, agent Id, operation string, params json.RawMessage) (json.RawMessage, error) {
 	self.host.lock.Lock()
 	defer self.host.lock.Unlock()
