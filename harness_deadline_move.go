@@ -171,7 +171,7 @@ func (self *agentWorkRun) applyPlanMove(move HarnessPlanMove, at time.Time, scop
 	}
 	if move.MoveBack {
 		row.step.Pass = AgentWorkFirstPass
-		row.cut = nil
+		row.cut, row.restored = nil, true
 		for i, other := range steps {
 			if other.step.Pass == AgentWorkLater {
 				if slices.Contains(row.step.After, other.step.Id) {
@@ -229,6 +229,39 @@ func (self *agentWorkRun) fillCard(card *HarnessRunCard) {
 	}
 }
 
+// The steps the person moved back, which no cut takes again.
+func (self *agentWorkRun) restoredSteps() map[string]bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	restored := map[string]bool{}
+	if self.current != nil {
+		for _, row := range self.current.steps {
+			if row.restored {
+				restored[row.step.Id] = true
+			}
+		}
+	}
+	return restored
+}
+
+// Names the steps the person moved back since the last model call, by id alone:
+// a model's own titles never become trusted text.
+func (self *harnessAgent) restoredSteer() string {
+	state := &self.deadline
+	state.lock.Lock()
+	restored := state.restored
+	state.restored = nil
+	state.lock.Unlock()
+	if len(restored) == 0 {
+		return ""
+	}
+	ids, err := json.Marshal(restored)
+	if err != nil {
+		return ""
+	}
+	return "Your person moved steps back into the first pass. Keep them there. Step ids follow.\n" + string(ids)
+}
+
 // Serialize a personal edit with the ordinary native work receipts. Keep
 // the private entry off the model's active leaf. A failed write leaves the
 // previous work and its authorization intact.
@@ -284,6 +317,7 @@ func (self *harnessAgent) movePlan(ctx context.Context, move HarnessPlanMove) er
 				back = &HarnessPlanCut{Step: cut.Step, Title: cut.Title, Why: "Moved back by the person.", Back: true, At: at}
 				return true
 			})
+			state.restored = append(state.restored, move.Step)
 		}
 		reading := state.current
 		reading.FirstCount = len(scope.FirstPass)

@@ -45,7 +45,9 @@ func TestHarnessHostsScriptedMachine(t *testing.T) {
 	settings.Harness = DefaultHarnessSettings()
 	settings.Harness.SetHostMeterForTest(meter)
 	settings.Harness.SetClockForTest(clock)
-	settings.Harness.SetContainerForTest(newTestHarnessBashContainer())
+	if err := settings.Harness.SetContainerForTest(newTestHarnessBashContainer()); err != nil {
+		t.Fatal(err)
+	}
 	running := newTestRunningSidecar(t, instance, &enrollment.networkId, settings)
 	awaitSidecarStatus(t, running, atStatus(SidecarStateOffline, 1))
 	harness, err := running.Harness()

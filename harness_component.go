@@ -335,15 +335,15 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		// the release's support switch (§28.21): off, no agent lists the support tools or their skill
 		support = sidecar.Support
 	}
+	clock := settings.clock
+	if clock == nil {
+		clock = sidecar.settings.ClockOrReal()
+	}
 	// the session journal's recorder observes the Harness's events (harness_record.go)
 	var observer func(agentId Id, event *HarnessEvent)
 	observed, hasObserver := sources.Journal.(harnessObservedJournal)
 	if hasObserver {
 		observer = observed.observe
-	}
-	clock := settings.runClock
-	if clock == nil {
-		clock = sidecar.settings.ClockOrReal()
 	}
 	harness, err := NewHarness(&HarnessArgs{
 		Container:    settings.container,

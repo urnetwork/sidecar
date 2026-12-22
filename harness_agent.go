@@ -267,6 +267,7 @@ type harnessAgent struct {
 	// Authenticated person messages, protected by stateLock.
 	memory            harnessMemoryPrompt
 	planning          harnessPlanning
+	planCard          *harnessPlanCard
 	personMessages    []harnessPersonMessage
 	personBytes       int
 	mentor            harnessMentor
@@ -1093,8 +1094,12 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 
 // Marks the agent idle once its run settled.
 func (self *harnessAgent) endRun() {
+	waiting := self.harness.parked.waitsForApproval(self)
 	self.stateLock.Lock()
-	self.clearCacheHeadWithLock()
+	if head := self.keepParkedHeadWithLock(waiting); head != nil {
+		// before idle closes, which a close of the agent waits for ahead of these workers
+		self.parkedWorkers.Go(func() { self.harness.renewWhileParked(self, head) })
+	}
 	if self.cancelRun != nil {
 		self.cancelRun()
 		self.cancelRun = nil
