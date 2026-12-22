@@ -22,7 +22,7 @@ import (
 )
 
 // Runs an enclave's commands on this host.
-type HarnessContainerForTest struct {
+type HarnessProcessContainerForTest struct {
 	root string
 	into *strings.Replacer
 	out  *strings.Replacer
@@ -30,7 +30,7 @@ type HarnessContainerForTest struct {
 
 // A container whose /workspace is a folder under root. The search path is this
 // host's, after any directories the test puts first.
-func NewHarnessContainerForTest(t testing.TB, root string) *HarnessContainerForTest {
+func NewHarnessProcessContainerForTest(t testing.TB, root string) *HarnessProcessContainerForTest {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
@@ -42,7 +42,7 @@ func NewHarnessContainerForTest(t testing.TB, root string) *HarnessContainerForT
 		}
 	}
 	later := "/tmp/ur-later-"
-	return &HarnessContainerForTest{
+	return &HarnessProcessContainerForTest{
 		root: root,
 		into: strings.NewReplacer(harnessAttemptSource, filepath.Join(root, "workspace"), later, root+later),
 		out:  strings.NewReplacer(filepath.Join(root, "workspace"), harnessAttemptSource, root+later, later),
@@ -50,27 +50,27 @@ func NewHarnessContainerForTest(t testing.TB, root string) *HarnessContainerForT
 }
 
 // Gives a Harness this container, and with it the enclave's profile, before its device opens.
-func UseHarnessContainerForTest(t testing.TB, settings *HarnessSettings, container HarnessContainer) {
+func (self *HarnessProcessContainerForTest) Serve(t testing.TB, settings *HarnessSettings) {
 	t.Helper()
 	if settings == nil || settings.container != nil {
 		t.Fatal("give the container to a new device's own Harness settings")
 	}
-	settings.container = container
+	settings.container = self
 }
 
 // Where the container's /workspace is on this host.
-func (self *HarnessContainerForTest) Workspace() string {
+func (self *HarnessProcessContainerForTest) Workspace() string {
 	return filepath.Join(self.root, "workspace")
 }
 
 // Says the container holds a repository, as the agents' role does.
-func (self *HarnessContainerForTest) Plan() *EnclaveContainerPlan {
+func (self *HarnessProcessContainerForTest) Plan() *EnclaveContainerPlan {
 	return &EnclaveContainerPlan{Role: EnclaveContainerRoleAgents}
 }
 
 // Runs one command in a process group of its own. Its output is written once
 // it has ended, with the container's own paths back in place.
-func (self *HarnessContainerForTest) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
+func (self *HarnessProcessContainerForTest) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -100,7 +100,7 @@ func (self *HarnessContainerForTest) Exec(ctx context.Context, spec *EnclaveCont
 // One command, ended as the container's cgroup ends one: with everything it started.
 type harnessTestProcess struct {
 	cmd            *exec.Cmd
-	container      *HarnessContainerForTest
+	container      *HarnessProcessContainerForTest
 	spec           *EnclaveContainerExec
 	stdout, stderr bytes.Buffer
 }

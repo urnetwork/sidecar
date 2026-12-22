@@ -44,7 +44,7 @@ class TestLogout(unittest.TestCase):
 // One enclave agent over a repository with a first commit.
 type testGateRun struct {
 	world     *harnessTestWorld
-	container *HarnessContainerForTest
+	container *HarnessProcessContainerForTest
 	agent     *harnessAgent
 	log       *harnessEventLog
 }
@@ -57,7 +57,7 @@ func newTestGateRun(t *testing.T, files map[string]string) *testGateRun {
 			t.Fatalf("this host lacks %s", name)
 		}
 	}
-	run := &testGateRun{container: NewHarnessContainerForTest(t, t.TempDir())}
+	run := &testGateRun{container: NewHarnessProcessContainerForTest(t, t.TempDir())}
 	files[".gitignore"] = "__pycache__/\n"
 	for name, text := range files {
 		if err := os.WriteFile(filepath.Join(run.container.Workspace(), name), []byte(text), 0o600); err != nil {
