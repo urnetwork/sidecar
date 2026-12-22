@@ -206,6 +206,7 @@ func (self *Sidecar) RedactValue(ctx context.Context, value []byte) (*RedactionD
 	if preview, err := self.PreviewRedaction(ctx, value); err == nil && self.historyList() == list {
 		decided.FileRepositories = preview.FileRepositories
 		decided.Caveats = preview.Caveats
+		decided.Exports = preview.Exports
 	}
 	return decided, nil
 }

@@ -78,6 +78,11 @@ func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) 
 	}, nil
 }
 
+// Whether its files are the agents' container's own, in the agents' image, and not a directory of its own.
+func (self *harnessWorkspace) inContainer() bool {
+	return self.container != nil
+}
+
 // The workspace's root on this host, for the bundled git's worktrees, which live beneath it; never shown to a model.
 func (self *harnessWorkspace) HostPath() string {
 	return self.hostPath
@@ -157,6 +162,29 @@ func (self *harnessWorkspace) Usage() (int64, error) {
 		return nil
 	})
 	return total, err
+}
+
+// Whether any folder holds a git repository.
+func (self *harnessWorkspace) holdsClone() (bool, error) {
+	if err := self.usable(); err != nil {
+		return false, err
+	}
+	cloned := false
+	err := fs.WalkDir(self.walkFS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			// a folder gone since the listing holds nothing
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if entry.IsDir() && entry.Name() == ".git" {
+			cloned = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return cloned, err
 }
 
 // held's mutation lock, the queue a write to it waits in.
@@ -340,6 +368,8 @@ type harnessContainerFiles interface {
 // has one, as a plan's outputs and git's names do.
 type harnessFolderFiles interface {
 	follow(folder string)
+	// The same container's files again, for a holder with a folder of its own to close.
+	again() (harnessContainerFiles, error)
 }
 
 // A confined write publishes the descriptor's result before returning.
@@ -369,4 +399,21 @@ func (self *harnessWorkspace) followFolder(folder string) error {
 	}
 	files.follow(folder)
 	return self.rescanNames(".")
+}
+
+// Another workspace over the same container, for a copy that this one's sharers
+// don't follow. A workspace on this machine's own disk has none, and answers nil.
+func (self *harnessWorkspace) again() (*harnessWorkspace, error) {
+	files, ok := self.container.(harnessFolderFiles)
+	if !ok {
+		return nil, nil
+	}
+	held, err := files.again()
+	if err != nil {
+		return nil, err
+	}
+	workspace := &harnessWorkspace{container: held, capByteCount: self.capByteCount, pathLocks: map[string]*sync.Mutex{}}
+	workspace.names.enclave = self.names.enclave
+	workspace.names.setDevice(self.names.snapshot().deviceId)
+	return workspace, nil
 }

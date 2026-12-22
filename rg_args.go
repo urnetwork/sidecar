@@ -9,7 +9,9 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -273,6 +275,22 @@ func rgArgsRefuseFlag(name string, value string) *rgArgsError {
 		text.WriteString(flag.usage())
 	}
 	return &rgArgsError{Kind: rgArgsFlagAvailability(name, value), Flag: name, message: text.String()}
+}
+
+// A refused flag of a search over ur:// paths, with every flag that one takes.
+func rgEvsRefusal(name string) string {
+	text := strings.Builder{}
+	text.WriteString(rgArgsRefuseFlag(name, "").message)
+	listed := map[string]bool{}
+	for _, short := range slices.Sorted(maps.Keys(rgEvsOutputFlags)) {
+		flag := rgEvsOutputFlags[short]
+		if !listed[flag.long] {
+			listed[flag.long] = true
+			text.WriteString(", ")
+			text.WriteString(flag.usage())
+		}
+	}
+	return text.String()
 }
 
 // Reads ripgrep's unsigned decimal counts, including a leading plus and the full 64-bit range.

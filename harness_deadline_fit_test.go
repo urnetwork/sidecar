@@ -151,7 +151,8 @@ func TestHarnessDeadlineConsecutiveDrift(t *testing.T) {
 			t.Fatalf("early steer %q", got)
 		}
 	}
-	if got := step("doc"); !strings.Contains(got, "Next in the first pass") {
+	// the next action is the plan's own words, which the model reads as data
+	if got := step("doc"); !strings.HasSuffix(got, "Next in the first pass: "+HarnessUntrustedText("the plan", "login: Fix login")) {
 		t.Fatalf("missing steer %q", got)
 	}
 	for range 4 {

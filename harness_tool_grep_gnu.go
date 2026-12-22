@@ -66,7 +66,7 @@ func (self *harnessRgTool) grep(ctx context.Context, input []byte, gnu rgGnuSett
 				if err != nil {
 					return nil, err
 				}
-				search.readByteCount, err = rgEvsReadBudget(&rgArgs{})
+				search.readByteCount, err = access.readBudget(&rgArgs{})
 				if err != nil {
 					return nil, err
 				}

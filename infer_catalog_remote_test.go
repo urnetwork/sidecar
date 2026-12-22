@@ -197,6 +197,41 @@ func TestRemoteCatalogOmitsUncoveredTEEEntries(t *testing.T) {
 	}
 }
 
+// A TEE row that names a host the signed transport does not pin is unusable, and sends no call anywhere. The transport's
+// own host, or none, changes nothing.
+func TestRemoteCatalogTeeRowNamesNoOtherHost(t *testing.T) {
+	policy, err := testAttestVerify(t, "policy.json.sig", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const pinned = "api.teetest.example"
+	provider := policy.Provider("teetest")
+	for _, test := range []struct {
+		host      string
+		transport *ComputePolicyTeeTransport
+		usable    bool
+	}{
+		{host: "", usable: true},
+		{host: pinned},
+		{host: "", transport: &ComputePolicyTeeTransport{Invoke: ComputePolicyTeeEndpoint{Host: pinned}}, usable: true},
+		{host: pinned, transport: &ComputePolicyTeeTransport{Invoke: ComputePolicyTeeEndpoint{Host: pinned}}, usable: true},
+		{host: "llm.teetest.example", transport: &ComputePolicyTeeTransport{Invoke: ComputePolicyTeeEndpoint{Host: pinned}}},
+	} {
+		provider.Transport = test.transport
+		model := testInferCatalogAnswerModel(provider.Id, "test-model-27b", protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE, "AP")
+		model.Host = test.host
+		answer := &protocol.InferCatalogAnswer{Version: 1, Models: []*protocol.InferCatalogModel{model}}
+		catalog := newTestInferRemoteCatalog(t, &testInferCatalogFetcher{answers: []*protocol.InferCatalogAnswer{answer}}, policy, newTestInferCatalogClock(testAttestNow))
+		entries, err := catalog.Entries(t.Context())
+		if err != nil || len(entries) != 1 {
+			t.Fatalf("the catalog has %d entries: %v", len(entries), err)
+		}
+		if usable := entries[0].Unavailable == ""; usable != test.usable || !usable && !strings.Contains(entries[0].Unavailable, "a host the compute policy does not pin") {
+			t.Errorf("a row at host %q under the transport %+v: %q", test.host, test.transport, entries[0].Unavailable)
+		}
+	}
+}
+
 // Duplicate or malformed broker TEE rows never expose the raw name through the device fetch diagnostics.
 func TestRemoteCatalogDoesNotEchoMalformedTEENames(t *testing.T) {
 	const provider = "fixtureprivate"
