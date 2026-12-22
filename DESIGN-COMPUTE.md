@@ -15174,6 +15174,9 @@ caller    the daemon reads from the process tree whose `ur bash` it is; one from
           under that harness, and to none, so it doesn't run, where its relays name two
 runner    one container isolates it today, systemd-nspawn's; gVisor's, and any other, refuses. The user is
           60800 of the container's own range, with one capability, reading and writing the container's files
+          as its root does; a container without that user runs as before and refuses the command. The daemon
+          makes the command, as it makes the container, on a thread that never ends, since the kernel ends such
+          a process with the thread that made it
 bounds    its programs and libraries are the container's files, which the agents may have changed: the command
           is as trustworthy as they are, as any command there is. It shares the container's network, so what it
           sends in the clear, the container's root can see
