@@ -260,9 +260,7 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 			available -= lease.memory
 		}
 		if lease.volume == volume.Name {
-			if !lease.retained || !sample.At.After(lease.copiedAt) {
-				free -= held.bytes
-			}
+			free -= lease.unseenBytes(sample.At)
 			if !lease.retained {
 				// Until the first measured transfer, let one writer copy
 				// establish throughput without competing with another.

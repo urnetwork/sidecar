@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,53 @@ func testHarnessHostPool(t *testing.T, clock Clock, samples ...*HarnessHostSampl
 		}
 	}
 	return &Harness{settings: settings, clock: clock, hosts: pool}
+}
+
+// DUE-22. A run's reporter and a step that looks for a host read the same
+// host at once. The read the other one overtook goes on with the newer sample
+// and does not lose the host.
+func TestHarnessHostsOvertakenRead(t *testing.T) {
+	clock := newHarnessTestClock()
+	id := Id{1}
+	first := testHarnessHostSample(clock, id)
+	pool := testHarnessHostPool(t, clock, &first).hosts
+	for _, lost := range []bool{false, true} {
+		var newer HarnessHostSample
+		later := pool.sources[id]
+		later.Sample = func(context.Context) (*HarnessHostSample, error) { return &newer, nil }
+		overtaken := pool.sources[id]
+		overtaken.Sample = func(ctx context.Context) (*HarnessHostSample, error) {
+			clock.Advance(time.Second)
+			older := testHarnessHostSample(clock, id)
+			clock.Advance(time.Second)
+			newer = testHarnessHostSample(clock, id)
+			newer.Load = .5
+			if _, err := pool.refresh(ctx, later, false); err != nil {
+				t.Fatal(err)
+			}
+			if lost {
+				gone := pool.sources[id]
+				gone.Sample = func(context.Context) (*HarnessHostSample, error) { return nil, errors.New("no answer") }
+				if _, err := pool.refresh(ctx, gone, false); err == nil {
+					t.Fatal("a host that gave no answer was read")
+				}
+			}
+			return &older, nil
+		}
+		sample, err := pool.refresh(t.Context(), overtaken, false)
+		if host := pool.hosts[id]; host.reachable == lost || !host.sample.At.Equal(newer.At) {
+			t.Fatalf("lost %t left the host reachable %t with the sample of %s, want %s", lost, host.reachable, host.sample.At, newer.At)
+		}
+		if lost {
+			if err == nil {
+				t.Fatalf("an old answer brought back a lost host: %+v", sample)
+			}
+			continue
+		}
+		if err != nil || !sample.At.Equal(newer.At) || sample.Load != newer.Load {
+			t.Fatalf("the overtaken read answered %+v, %v", sample, err)
+		}
+	}
 }
 
 // Admission waits are observed by advancing the actual wait helper's

@@ -20,11 +20,11 @@
 //	surplus   per agent and minute, the charges past the record's authorizations, those whose request id no recorded
 //	          payment names first, then by charge id; a minute the record could not be read for is left undisputed and
 //	          counted. Never compared by settlement time
-//	dispute   each surplus raised as charge_mismatch through INFER's dispute route (§6.7), once per charge: a charge
-//	          raised is remembered for the reach, and api keeps one dispute per request id, so two devices raising it
-//	          make one dispute; the dispute holds the charge, refunded at URnetwork's cost if the record bears it out
-//	          (BAL's). Until INFER-M12-06's device route lands, the Sidecar's disputer refuses each, which the result
-//	          counts as failed, and nothing is held
+//	dispute   each surplus raised as charge_mismatch through INFER's charge watch (§6.7), which shows it in ur status
+//	          and the apps and files it on the broker's dispute route, once per charge: a charge raised is remembered
+//	          for the reach, and the broker keeps one dispute per request id, so two devices raising it make one
+//	          dispute; the dispute holds the charge, refunded at URnetwork's cost if the record bears it out (BAL's). One
+//	          the broker refuses, past a network's disputes of the day, is counted as failed and filed again next check
 //
 // The check reads ids, minutes and counts, never a query or a result. On a Sidecar it runs every ChargeCheckInterval
 // while the newest verified policy offers search (G-SRCH-parallel), on a member's own device (an untagged one, or an
@@ -56,8 +56,6 @@ const (
 )
 
 var (
-	// What the Sidecar's disputer answers until INFER-M12-06's device route for charge_mismatch lands: nothing is held.
-	ErrWebSearchDisputeUnbuilt = errors.New("web search: charge_mismatch's route is not built on this device yet (INFER-M12-06)")
 	// The device holds no member's records to check: a tagged sidecar other than an enclave, or one whose admission does
 	// not read yet.
 	ErrWebSearchChargeCheckNoMember = errors.New("web search: this device checks no member's charges")
@@ -693,12 +691,24 @@ func (self *webSearchSidecarCharges) Charges(ctx context.Context, cursor string)
 	return charges, nil
 }
 
-// A Sidecar's dispute route: INFER-M12-06's, not built yet, so each dispute is refused and nothing is held.
-type webSearchSidecarDisputes struct{}
+// A Sidecar's dispute route: INFER's charge watch (INFER-M12-06), looked up at use.
+type webSearchSidecarDisputes struct {
+	chargeWatch func() (*InferChargeWatch, error)
+}
 
 // See WebSearchChargeDisputes.
 func (self *webSearchSidecarDisputes) Dispute(ctx context.Context, dispute *WebSearchChargeDispute) error {
-	return ErrWebSearchDisputeUnbuilt
+	charge := dispute.Charge
+	provider, known := computeProviderSlugs[charge.Provider]
+	if !known {
+		return fmt.Errorf("web search: a charge names provider code %d, which this release does not know", charge.Provider)
+	}
+	watch, err := self.chargeWatch()
+	if err != nil {
+		return err
+	}
+	// one payment is one search, whatever its units say
+	return watch.DisputeSearch(ctx, charge.SubjectRef, charge.ChargeId, provider, uint64(max(charge.Units.Searches, 1)))
 }
 
 // The member whose agents' charges sidecar checks, by its own row in the verified config: an untagged device's member,
@@ -756,7 +766,7 @@ func newWebSearchChargesComponent(sidecar *Sidecar) (*webSearchChargesComponent,
 		MemberId: func() (Id, error) { return webSearchSidecarChargeMember(sidecar) },
 		Charges:  &webSearchSidecarCharges{sidecar: sidecar},
 		Records:  &webSearchSidecarChargeRecords{sidecar: sidecar, settings: settings},
-		Disputes: &webSearchSidecarDisputes{},
+		Disputes: &webSearchSidecarDisputes{chargeWatch: sidecar.InferChargeWatch},
 		Enabled:  policy.Offered,
 		Clock:    sidecar.clock,
 		Log:      sidecar.log,

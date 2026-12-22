@@ -42,7 +42,7 @@ var (
 	ErrFakeDnsHostUnscripted = errors.New("sidecartest: the fake DNS host holds no such zone")
 	// The host takes no NS at a name with an underscore label.
 	ErrFakeDnsHostNsRefused = errors.New("sidecartest: the fake DNS host takes no NS at an underscore name")
-	// A CNAME beside other records, or a second CNAME.
+	// A CNAME beside other records, a second CNAME, or a record that is already there.
 	ErrFakeDnsHostConflict = errors.New("sidecartest: another record at the name forbids this one")
 	ErrFakeDnsHostRecord   = errors.New("sidecartest: not a record this DNS host takes")
 )
@@ -85,6 +85,8 @@ type FakeDnsHostSettings struct {
 	SignatureBackdate time.Duration
 	// the versions of a zone kept, so the most a server can lag
 	VersionCount int
+	// how many aliases inside one zone an answer follows, as name servers bound it
+	AliasMaxCount int
 	// the longest one string of a TXT record (RFC 1035 section 3.3.14)
 	TxtStringByteCount int
 }
@@ -104,6 +106,7 @@ func DefaultFakeDnsHostSettings() *FakeDnsHostSettings {
 		SignatureLifetime:  14 * 24 * time.Hour,
 		SignatureBackdate:  time.Hour,
 		VersionCount:       256,
+		AliasMaxCount:      8,
 		TxtStringByteCount: 255,
 	}
 }
@@ -266,6 +269,7 @@ func (self *FakeDnsHost) AddZone(origin string, settings FakeDnsHostZoneSettings
 		signatureLifetime: self.settings.SignatureLifetime,
 		signatureBackdate: self.settings.SignatureBackdate,
 		versionCount:      max(1, self.settings.VersionCount),
+		aliasMaxCount:     max(1, self.settings.AliasMaxCount),
 		mailbox:           fakeDnsUnder("hostmaster", origin),
 		primary:           self.servers[0].settings.Name,
 		versions:          []*fakeDnsVersion{{serial: 1, at: self.clock.Now(), nameRecords: nameRecords}},
@@ -560,7 +564,8 @@ func (self *FakeDnsHost) Records(domain string) ([]string, error) {
 }
 
 // The customer adds one record by hand, as the host's form takes it: the owner absolute, relative or "@",
-// and the value as the setup page shows it, a TXT without quotes. It keeps every other record.
+// and the value as the setup page shows it, a TXT without quotes. It keeps every other record, and a record
+// already there is refused, as an RRset holds each once.
 func (self *FakeDnsHost) AddRecord(domain string, owner string, recordType string, value string) error {
 	return self.editRecords(domain, owner, recordType, false, []string{value}, false)
 }
@@ -614,6 +619,9 @@ func (self *FakeDnsHost) editRecords(domain string, owner string, recordType str
 			if err != nil {
 				return err
 			}
+			if slices.ContainsFunc(plan.Added, func(other dns.RR) bool { return dns.IsDuplicate(other, rr) }) {
+				return fmt.Errorf("%w: %s twice", ErrFakeDnsHostConflict, fakeDnsRecordText(rr))
+			}
 			plan.Added = append(plan.Added, rr)
 		}
 		// what stays beside the new records
@@ -621,7 +629,8 @@ func (self *FakeDnsHost) editRecords(domain string, owner string, recordType str
 			if slices.Contains(plan.Removed, rr) || len(plan.Added) == 0 {
 				continue
 			}
-			if rrtype == dns.TypeCNAME || rr.Header().Rrtype == dns.TypeCNAME {
+			if rrtype == dns.TypeCNAME || rr.Header().Rrtype == dns.TypeCNAME ||
+				slices.ContainsFunc(plan.Added, func(added dns.RR) bool { return dns.IsDuplicate(added, rr) }) {
 				return fmt.Errorf("%w: %s", ErrFakeDnsHostConflict, fakeDnsRecordText(rr))
 			}
 		}

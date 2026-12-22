@@ -290,8 +290,14 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 		return nil, errors.New("host connection changed")
 	}
 	if ok && host.sample.At.After(sample.At) {
+		// Two reads crossed and the later one was here first. The host
+		// answered both, so the caller goes on with the newer sample.
+		newer, reachable := host.sample.clone(), host.reachable
 		self.stateLock.Unlock()
-		return nil, errors.New("stale host sample")
+		if !reachable {
+			return nil, errors.New("stale host sample")
+		}
+		return &newer, nil
 	}
 	host.reachable = ok
 	var stop []context.CancelFunc
