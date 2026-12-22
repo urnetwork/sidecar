@@ -5,7 +5,8 @@
 // rtnetlink from the daemon itself, never a spawned ip, which would not inherit a CAP_NET_ADMIN granted to ur by file:
 //
 //	device     ur-<instance>, up, its MTU the settings'; creating it takes CAP_NET_ADMIN or root, refused clearly
-//	           otherwise (errUrTunPrivilege), and a host with no /dev/net/tun is named as such
+//	           otherwise (errUrTunPrivilege), and a host with no /dev/net/tun is named as such; a CAP_NET_ADMIN the
+//	           daemon holds permitted alone, as in the bringyour/ur image, is raised first
 //	addresses  this host's overlay /32s on the device, so the kernel picks one as the source of what the tun carries
 //	routes     each of Bridge.Routes() through the device in the main table, ur's protocol and the settings' metric,
 //	           created exclusively: a route another interface holds at the same prefix and metric keeps it, counted
@@ -60,6 +61,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"github.com/urnetwork/connect"
 	"golang.org/x/sys/unix"
@@ -171,8 +173,32 @@ func urTunLinuxError(err error) error {
 	return err
 }
 
+// Puts CAP_NET_ADMIN into effect where the daemon holds it permitted alone, as the bringyour/ur image's file capability
+// gives it: one in effect from the start would keep ur from running at all in a container without NET_ADMIN
+// (docker/ur/Dockerfile). Every thread takes it, since any of them may ask the kernel later.
+func urTunLinuxRaiseNetAdmin() error {
+	header := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
+	sets := [2]unix.CapUserData{}
+	if err := unix.Capget(&header, &sets[0]); err != nil {
+		return err
+	}
+	set, bit := &sets[unix.CAP_NET_ADMIN/32], uint32(1)<<(unix.CAP_NET_ADMIN%32)
+	if set.Permitted&bit == 0 || set.Effective&bit != 0 {
+		return nil
+	}
+	set.Effective |= bit
+	if _, _, errno := syscall.AllThreadsSyscall(unix.SYS_CAPSET, uintptr(unsafe.Pointer(&header)), uintptr(unsafe.Pointer(&sets[0])), 0); errno != 0 {
+		return errno
+	}
+	return nil
+}
+
 // Opens the device, with virtio offloads where the kernel takes them and without where it does not, then sets it up.
 func (self *urTunLinuxSystem) Open(name string, mtu int) (urTunInterface, error) {
+	if err := urTunLinuxRaiseNetAdmin(); err != nil {
+		// the open below refuses in the person's words
+		self.log.Warningf("[tun]CAP_NET_ADMIN was not raised: %s", err)
+	}
 	device, err := urTunLinuxCreate(name, mtu, true)
 	if err != nil && !errors.Is(err, errUrTunPrivilege) && !errors.Is(err, errUrTunNoDevice) {
 		// a kernel without TUNSETOFFLOAD's flags, or a sandbox's tun: the plain device carries the same packets

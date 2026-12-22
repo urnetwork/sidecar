@@ -1,7 +1,8 @@
 #!/usr/bin/env zsh
 # Checks a locally built bringyour/ur image (DESIGN-MCP.md AGENT-38, step 1): it runs unprivileged, `ur --help`
-# answers, `ur mcp` answers an MCP initialize and tools/list with no sign-in, and the state lands in the volume at
-# /var/lib/ur, open to its user alone. Nothing is pushed; the test volume is removed at the end.
+# answers, `ur mcp` answers an MCP initialize and tools/list with no sign-in, the state lands in the volume at
+# /var/lib/ur, open to its user alone, and ur holds the capability ur tun needs where the container has it. Nothing is
+# pushed; the test volume is removed at the end.
 set -euo pipefail
 image=${1:-bringyour/ur:dev}
 volume=ur-image-test-$$
@@ -37,6 +38,18 @@ modes=$(docker run --rm --entrypoint stat -v "$volume:/var/lib/ur" "$image" -c '
   fail "no state in the volume: $modes"
 [[ $modes == $'700 65532 /var/lib/ur\n700 65532 /var/lib/ur/default' ]] || fail "the state is not its user's alone: $modes"
 pass "state landed in the volume, mode 0700, uid 65532"
+
+# What ur itself holds as the image's user. ur tun, which raises it, takes a signed-in network, so it isn't run here.
+permitted() {
+  docker run --rm "$@" --entrypoint sh "$image" -c 'ur daemon --ephemeral > /dev/null 2>&1 & pid=$!
+    for try in $(seq 100); do [ "$(cat /proc/$pid/comm)" = ur ] && break; sleep 0.1; done
+    awk "/^CapPrm/ {print \$2}" /proc/$pid/status'
+}
+plain=$(permitted)
+[[ $plain == 0000000000000000 ]] || fail "ur holds capabilities in a plain container: $plain"
+granted=$(permitted --cap-add NET_ADMIN --device /dev/net/tun)
+[[ $granted == 0000000000001000 ]] || fail "ur does not hold CAP_NET_ADMIN with ur tun's flags: $granted"
+pass "ur holds CAP_NET_ADMIN with ur tun's flags, and nothing without them"
 
 keystore=$(timeout 120 docker run --rm -v "$volume:/var/lib/ur" "$image" status 2>&1 | awk -F': *' '$1 == "key store" {print $2}')
 [[ $keystore == key_file* ]] || fail "the key store is not the volume's key file: $keystore"

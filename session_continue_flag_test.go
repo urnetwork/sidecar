@@ -5,6 +5,7 @@
 package sidecar_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"testing"
 
@@ -85,6 +86,55 @@ func TestSessionForkKeepsAutoFlagOnSecondDevice(t *testing.T) {
 	}
 	if flagged, err := desktop.runs.AutoFlagged(again.NewRunId); err != nil || !flagged {
 		t.Fatalf("a fork's clone is flagged %v, %v", flagged, err)
+	}
+}
+
+// A continuation inherits its flag in its own device's run file alone, so once the asked run's history is gone from the
+// vault, another device continuing the continuation cannot tell: it asks the person.
+func TestSessionContinueKeepsAutoFlagPastAMissingSource(t *testing.T) {
+	recordWorld := newTestRecordWorld(t)
+	eraser, _ := recordWorld.eraserDevice()
+	world := &testSessionJournalWorld{t: t, world: recordWorld, device: eraser, store: testSessionStore(t), ingest: sidecar.DefaultSidecarSettings().Ingest}
+	world.open(nil)
+	source, _ := testSessionContinueSource(t, world, "List the caterers.", "Three answered.")
+	testSessionContinueVerdict(t, world, source.run.RunId, sidecar.SafetyReasonInjection)
+	laptop := newTestSessionHarnessHost(t, recordWorld, false)
+	continued, err := laptop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: source.run.RunId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if flagged, err := laptop.runs.AutoFlagged(continued.NewRunId); err != nil || !flagged {
+		t.Fatalf("the continuation is flagged %v, %v", flagged, err)
+	}
+	agent, _ := laptop.harness.Agent(continued.AgentId)
+	laptop.prompt(agent, "And their prices?")
+	if err := laptop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// the asked run's nodes erased, its verdict left standing
+	if err := world.record.Reader().Sync(t.Context(), recordWorld.vaultId); err != nil {
+		t.Fatal(err)
+	}
+	entryIds := []sidecar.Id{}
+	for _, entry := range world.record.Reader().Entries(recordWorld.vaultId) {
+		if entry.Kind() == sidecar.RecordKindSessionEntry && bytes.Equal(entry.Header.Header.GetRunId(), source.run.RunId.Bytes()) {
+			entryIds = append(entryIds, entry.EntryId)
+		}
+	}
+	if _, err := world.record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{LogId: recordWorld.vaultId, EntryIds: entryIds,
+		Reason: sidecar.RecordErasureReasonPerson, Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	desktop := newTestSessionHarnessHost(t, recordWorld, false)
+	again, err := desktop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: continued.NewRunId, Model: testSessionContinueModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !again.Plan.Cut {
+		t.Fatalf("the path is not cut, so this shows nothing: %+v", again.Plan)
+	}
+	if flagged, err := desktop.runs.AutoFlagged(again.NewRunId); err != nil || !flagged {
+		t.Fatalf("a continuation whose source is gone is flagged %v, %v", flagged, err)
 	}
 }
 
