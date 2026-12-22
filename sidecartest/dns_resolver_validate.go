@@ -180,8 +180,8 @@ func (self *FakeValidatingResolver) verifyEntry(entry *fakeResolverEntry, zone *
 		if err != nil {
 			return err
 		}
-		// a signature does not count a wildcard's own label (RFC 4034 section 3.1.3), so one that leaves out only the
-		// asterisk of the name asked for is that name's and expanded nothing
+		// a signature leaves a leading * out of its count (RFC 4034 §3.1.3), so the wildcard asked for by its own name is
+		// no expansion
 		if int(signature.Labels) < dns.CountLabel(strings.TrimPrefix(name, "*.")) {
 			// a wildcard answered: nothing closer may exist
 			labels := dns.SplitDomainName(name)
