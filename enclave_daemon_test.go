@@ -221,6 +221,55 @@ func TestEnclaveDaemonWaitsForItsFirstWraps(t *testing.T) {
 	}
 }
 
+// A guest started right after a stop joins while the config repo still waits for the generation past the last
+// incarnation's revocation. Its address claim is refused with nothing signed, and it claims again until a device has
+// rotated the key. Any other refusal ends the boot at once.
+func TestEnclaveDaemonJoinWaitsForACoveringConfigKey(t *testing.T) {
+	args := testEnclaveDaemonArgs(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	refused := func(reason error) error {
+		return fmt.Errorf("%w: %w: no current config key: %w", ErrSidecarEffectNotDone, ErrBridgeFileNoState, errors.Join(reason, ErrConfigSealGenerationMissing))
+	}
+	waits := []error{refused(ErrGkmWait), refused(ErrGkmAuthAhead), refused(ErrGkmKeyMissing)}
+	claims := 0
+	join := args.JoinNetwork
+	args.JoinNetwork = func(ctx context.Context) (netip.Addr, error) {
+		claims++
+		if claims <= len(waits) {
+			return netip.Addr{}, waits[claims-1]
+		}
+		return join(ctx)
+	}
+	served := false
+	args.Support = testEnclaveDaemonSupport(func(code SupportLogCode, _ ...SupportLogField) {
+		if code == SupportLogCodeEnclaveDaemonServing {
+			served = true
+			cancel()
+		}
+	})
+	daemon, err := NewEnclaveDaemon(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(ctx); err != nil || !served || claims != len(waits)+1 {
+		t.Fatalf("a guest ahead of the rotation: served %t after %d claims, %v", served, claims, err)
+	}
+
+	denied := testEnclaveDaemonArgs(t)
+	claims = 0
+	denied.JoinNetwork = func(context.Context) (netip.Addr, error) {
+		claims++
+		return netip.Addr{}, refused(ErrGkmNotWriter)
+	}
+	if daemon, err = NewEnclaveDaemon(denied); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(t.Context()); !errors.Is(err, ErrGkmNotWriter) || claims != 1 {
+		t.Fatalf("a refused claim: %d claims, %v", claims, err)
+	}
+}
+
 // TestEnclaveDaemonSelfRevokesOnStopping distinguishes a failed liveness read from an authenticated stop.
 func TestEnclaveDaemonSelfRevokesOnStopping(t *testing.T) {
 	testEnclaveDaemonStop(t, nil)
