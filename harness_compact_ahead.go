@@ -21,8 +21,10 @@ type harnessAheadSummary struct {
 	lead      *harnessCompactionLead
 	cut       int
 	branch    bool
-	cancel    context.CancelFunc
-	done      chan struct{}
+	// The agent's call it was prepared beside, which it goes after, so all but its instruction is read from the cache.
+	call   *inferCacheLead
+	cancel context.CancelFunc
+	done   chan struct{}
 	// Published by closing done.
 	text string
 	err  error
@@ -100,14 +102,14 @@ func (self *harnessAgent) compactAhead(ctx context.Context, selection *InferCata
 		branch := self.planCompactionBranch(nodes, lead, cut, leaf, system, "") == nil
 		background, cancel := context.WithCancel(self.lifeCtx)
 		pending := &harnessAheadSummary{selection: selection, nodes: nodes, system: system, lead: lead, cut: cut, branch: branch,
-			cancel: cancel, done: make(chan struct{})}
+			call: newInferCacheLead(), cancel: cancel, done: make(chan struct{})}
 		self.ahead = pending
 		self.emit(NewHarnessCompactionStartEvent(HarnessCompactionThreshold))
 		instruction := harnessCompactionInstructionFor(lead.summaryCount, lead.merge || !branch, "")
 		self.summaries.Go(func() {
 			defer close(pending.done)
 			defer cancel()
-			pending.text, pending.err = self.advisoryFrom(self.workContext(background), instruction, selection, harnessAdvisorySummary, leaf, system, nil)
+			pending.text, pending.err = self.advisoryFrom(self.workContext(background), instruction, selection, harnessAdvisorySummary, leaf, system, nil, pending.call)
 		})
 		return nil
 	}

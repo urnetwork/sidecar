@@ -108,11 +108,77 @@ func (self *inferCacheFanout) head(call *InferCall, minimum int64) (inferCacheHe
 	return inferCacheHead{run: affinity.RunId, conversation: affinity.Conversation, model: call.Name, providerModel: call.Entry.Remote.ProviderModelId, prefix: sha256.Sum256(raw)}, true
 }
 
+// An agent's own call, which a summary prepared beside it repeats and extends
+// by one message (D-CACHE-22). warm closes at the call's first token or its end.
+type inferCacheLead struct {
+	once sync.Once
+	warm chan struct{}
+}
+
+// A lead whose call has not been sent.
+func newInferCacheLead() *inferCacheLead {
+	return &inferCacheLead{warm: make(chan struct{})}
+}
+
+// Lets the fork go: the call's prefix is readable, or never will be.
+func (self *inferCacheLead) release() {
+	self.once.Do(func() { close(self.warm) })
+}
+
+// The longest a call waits for another's first token.
+func (self *inferCacheFanout) limit(p95 time.Duration) time.Duration {
+	if p95 > 0 {
+		return min(self.settings.MaxFirstTokenWait, p95)
+	}
+	return self.settings.MaxFirstTokenWait
+}
+
+// Holds a fork until the call it extends has written what they share. That is
+// the whole call, so all of it is measured: its head alone may be too short to
+// wait for. A fork never leads, so the agent's call never waits on a summary.
+func (self *inferCacheFanout) follow(ctx context.Context, call *InferCall, p95 time.Duration) error {
+	if call.Entry == nil || call.Entry.Remote == nil || call.Entry.Remote.Cache == nil || self.settings.TokenEstimateByteCount <= 0 {
+		return nil
+	}
+	lead := call.Request.cacheFollows
+	select {
+	case <-lead.warm:
+		return ctx.Err()
+	default:
+	}
+	messages := call.Request.Messages
+	raw, err := json.Marshal(struct {
+		Messages []*InferMessage
+		Tools    []*InferTool
+	}{Messages: messages[:max(0, len(messages)-1)], Tools: call.Request.Tools})
+	if err != nil || int64(len(raw)/self.settings.TokenEstimateByteCount) < max(self.settings.MinPrefixTokens, call.Entry.Remote.Cache.MinPrefixTokens) {
+		return ctx.Err()
+	}
+	if wait := call.Request.cacheWait; wait != nil {
+		if err := wait(ctx, self.clock.Now().Add(self.limit(p95)), lead.warm, func() {}); err != nil {
+			return err
+		}
+		return ctx.Err()
+	}
+	late := make(chan struct{})
+	stop := self.clock.AfterFunc(self.limit(p95), func() { close(late) })
+	defer stop()
+	select {
+	case <-ctx.Done():
+	case <-lead.warm:
+	case <-late:
+	}
+	return ctx.Err()
+}
+
 // Join an in-flight first call, or start one. A cancelled follower does
 // not release the others. The first timeout releases all of them.
 func (self *inferCacheFanout) enter(ctx context.Context, call *InferCall, p95 time.Duration) (func(), error) {
 	if self == nil || self.settings.MaxFirstTokenWait <= 0 || call != nil && call.Request != nil && call.Request.cacheBypassFanout {
 		return nil, nil
+	}
+	if call != nil && call.Request != nil && call.Request.cacheFollows != nil {
+		return nil, self.follow(ctx, call, p95)
 	}
 	key, ok := self.head(call, self.settings.MinPrefixTokens)
 	if !ok {
@@ -127,11 +193,7 @@ func (self *inferCacheFanout) enter(ctx context.Context, call *InferCall, p95 ti
 			self.lock.Unlock()
 			return nil, nil
 		}
-		limit := self.settings.MaxFirstTokenWait
-		if p95 > 0 {
-			limit = min(limit, p95)
-		}
-		active = &inferCacheWarm{start: now, limit: limit, done: make(chan struct{})}
+		active = &inferCacheWarm{start: now, limit: self.limit(p95), done: make(chan struct{})}
 		self.active[key] = active
 	}
 	self.lock.Unlock()

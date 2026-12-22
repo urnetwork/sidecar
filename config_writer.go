@@ -439,10 +439,12 @@ func (self *ConfigWriter) publish(ctx context.Context, fold bool, edit func(head
 }
 
 // The publish request asks for, planned and signed at each new tip up to PublishAttemptCount times. The tip moves under
-// a base three ways, which it treats alike: api answers 409 to the base signed; the log applies an entry while the plan
-// reads the config head, which plan answers ErrConfigTipMoved before the request's edit, its block and any push; or
-// the log applies one between the plan and its signing, which signBase answers ErrConfigTipMoved rather than sign a
-// plan judged against a base no longer the newest. Each way the writer catches up and plans again at the new tip: a
+// a base four ways, which it treats alike: api answers 409 to the base signed; the log applies an entry while the plan
+// reads the config head, which plan answers ErrConfigTipMoved before the request's edit, its block and any push; evs
+// answers the plan's push 412 GATE_CLOSED, a shrink landed that the plan's state did not hold, and commits nothing
+// (11.8's rebuild row); or the log applies one between the plan and its signing, which signBase answers
+// ErrConfigTipMoved rather than sign a plan judged against a base no longer the newest. Each way the writer catches up
+// and plans again at the new tip, where a confirmed save's own check answers ErrAclSaveStale if its state moved: a
 // plan made in full is kept, its fold and compile, where plan keeps one, and an edit or a block not yet made is made
 // there; past the bound it gives up with the last moved tip. Where another writer's base already names the head a
 // plan of this publish saved or stood on, or one pushed past it, folded as far as the next plan would, nothing is left
@@ -503,8 +505,9 @@ func (self *ConfigWriter) publishRequest(ctx context.Context, request *configWri
 // The plan for a base at the client's tip, which it records as the tip the plan was made or kept at. A plan from the
 // attempt before is kept, its fold and compile, while no other base landed and its fold stays within FoldEntryCount of
 // the tip; else the fold, the head and the rows are planned anew from the newest base. Its own ErrConfigTipMoved only
-// where the log applied an entry while the head was read, which it finds before the edit, the block and any push, so
-// nothing of this plan was made yet. ErrConfigWriterNothing where the base would keep the newest base's fold and head;
+// where the log applied an entry while the head was read, which it finds before the edit, the block and any push, or
+// where evs refused the push at its closed gate, so nothing of this plan stands at the ref.
+// ErrConfigWriterNothing where the base would keep the newest base's fold and head;
 // but where a plan from the attempt before was made, so this publish's head was pushed or stood on already, the newest
 // base naming that head or one pushed past it published it, and the plan answers that base as landed.
 func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, request *configWriterRequest) (*configWriterPlan, error) {
@@ -644,6 +647,10 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 			return nil, fmt.Errorf("%w: the prepared push does not extend the selected version and chain", ErrConfigHeadConflict)
 		}
 		if err := self.args.Heads.CommitConfigHead(ctx, push); err != nil {
+			if IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED) {
+				// evs holds a shrink this plan's state or generation does not cover, and committed nothing
+				return nil, fmt.Errorf("%w: %w", ErrConfigTipMoved, err)
+			}
 			return nil, err
 		}
 		version, chain = push.Version, push.Chain

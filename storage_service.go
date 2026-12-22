@@ -22,6 +22,10 @@
 //	          gives it each landed entry's position (LogLanded), and at open the store's tip, so a restarted holder's
 //	          first resets carry where the log stands; a log not yet readable, mid-adoption say, gives none until its
 //	          next entry lands
+//	gate      nothing raises {acl_}v here as api's script does for a hosted log, so each landed entry reaches the evs
+//	          engine's gate from the sequencer, before the append answers and before the hint goes out: a device that
+//	          made a repo is let into it, and one that was revoked let into nothing, by their next request and not by
+//	          the gate's poll. An append waits Tuning.GateTimeout for it at most, since the entry stands either way
 //	routes    /evs/v1/ to evs and /gkm/ to gkm, each StorageRouteScoped; /network/config/ to the log core's
 //	          ConfigLogRoutes, StorageRoutePreAdmission; /evs/v1/store/status to the service (storage_service_status.go);
 //	          /evs/v1/store/objects and /evs/v1/store/object/ to evs, a local store's own routes, which evs serves an
@@ -54,8 +58,10 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A call on a closed service.
@@ -137,11 +143,14 @@ type StorageServiceTuning struct {
 	Export *StorageExportSettings
 	// The largest hints frame a reader takes: 64 KiB, far past a reset part's 48 versions or a hint's 256 B.
 	HintFrameMaxByteCount int
+	// The longest an append waits for the store's gate to hold its entry: 10 s, past the one FailureBackoff a gate asked
+	// before the log's first entry waits out. Not positive waits for nothing, and the gate loads meanwhile.
+	GateTimeout time.Duration
 }
 
 // The defaults.
 func DefaultStorageServiceTuning() *StorageServiceTuning {
-	return &StorageServiceTuning{HintFrameMaxByteCount: 64 * 1024}
+	return &StorageServiceTuning{HintFrameMaxByteCount: 64 * 1024, GateTimeout: 10 * time.Second}
 }
 
 // What OpenStorageService opens.
@@ -218,6 +227,24 @@ func (self *storageServiceStates) Changed(networkId Id) {
 	}
 }
 
+// Has the engines' source hold version, waiting up to timeout where it can say when it does.
+func (self *storageServiceStates) await(ctx context.Context, networkId Id, version uint64, timeout time.Duration) error {
+	source := self.source.Load()
+	if source == nil {
+		return nil
+	}
+	gate, ok := (*source).(interface {
+		AwaitVersion(ctx context.Context, networkId Id, version uint64) error
+	})
+	if !ok || timeout <= 0 {
+		(*source).Changed(networkId)
+		return nil
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return gate.AwaitVersion(waitCtx, networkId, version)
+}
+
 // One store's service. See the file header.
 type StorageService struct {
 	// A measured guest must re-establish the same live volume for every request.
@@ -227,6 +254,7 @@ type StorageService struct {
 	settings  *SidecarStorageSettings
 	tuning    *StorageServiceTuning
 	clock     Clock
+	log       Logger
 
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -314,6 +342,7 @@ func OpenStorageService(args *StorageServiceArgs) (*StorageService, error) {
 		settings:   settings,
 		tuning:     tuning,
 		clock:      clock,
+		log:        loggerOrDefault(args.Log),
 		ctx:        ctx,
 		cancel:     cancel,
 		states:     &storageServiceStates{},
@@ -445,7 +474,7 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 	}
 	sequencerSettings.Clock = self.clock
 	sequencerSettings.Control = self.backend
-	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{Landed: self.hints.LogLanded})
+	self.sequencer = NewConfigSequencer(cluster, sequencerSettings, &ConfigSequencerHooks{Landed: self.logLanded})
 	// the file header's hints: the store's tip, which no stream is open yet to hear as a hint
 	if tip, err := self.sequencer.Tip(self.ctx, self.networkId); err == nil && tip != nil {
 		self.hints.HintTeam(tip.GetVersion(), uint32(protocol.MessageType_AUTHORITY_HEAD_CHANGED))
@@ -480,6 +509,15 @@ func closeStorageEngines(evs HttpEngine, gkm HttpEngine) {
 	if evs != nil {
 		evs.Close()
 	}
+}
+
+// The held log's Landed hook: the gate holds the entry before the append answers and before any device hears of it (the
+// file header).
+func (self *StorageService) logLanded(ctx context.Context, networkId Id, pin *bridge.AuthPin, state *ConfigState, entry []byte) {
+	if err := self.states.await(ctx, networkId, pin.GetVersion(), self.tuning.GateTimeout); err != nil {
+		self.log.Warningf("[storage]the gate does not hold the log at %d yet: %v", pin.GetVersion(), err)
+	}
+	self.hints.LogLanded(ctx, networkId, pin, state, entry)
 }
 
 // The store's directory name under <state>/store/.

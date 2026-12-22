@@ -238,7 +238,7 @@ func TestProgramTemplateRepairSuite(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		result, err := run.run(ctx)
 		cancel()
-		if len(result.observations) != 1 || result.observations[0].Rule != templateCheckName(run.checks[0]) || strings.Contains(work.requests[0].Failure, "suite") {
+		if len(result.observations) != 1 || result.observations[0].Rule != templateCheckName(run.checks[0])+"/errcheck" || strings.Contains(work.requests[0].Failure, "suite") {
 			t.Errorf("%s: the suite is a rule of the template's: %+v", mode, result.observations)
 		}
 		if mode != "clean" {

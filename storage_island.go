@@ -55,14 +55,15 @@ func (self *Sidecar) firstUseMakesGenesis() bool {
 
 // The handle a first-use bootstrap posts its Genesis and base 1 through, with whether the store is an island. On
 // hosted it is today's (api); on Community it must be this device's own island, peer-authenticated in process, and
-// anything else is refused: a Community Genesis never goes to api.
+// anything else is refused: a Community Genesis never goes to api. A mode not known yet is refused too, though
+// StorageMode reads it hosted.
 func (self *Sidecar) storageBootstrapIsIsland(handle *StorageStoreHandle) (bool, error) {
 	if _, active := self.storeTracker().activeSelection(handle.selection, false); !active {
 		return false, ErrStorageMoveUnnamed
 	}
 	ref := handle.Ref()
 	if ref.Mode == StorageModeHosted || ref.Mode == "" {
-		if self.StorageMode() != StorageModeHosted {
+		if mode, _, _ := self.knownStorageModeAndHolder(); mode != StorageModeHosted {
 			return false, ErrStorageIslandNotOwn
 		}
 		return false, nil
