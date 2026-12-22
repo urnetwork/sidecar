@@ -140,7 +140,8 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 		}
 		return nil, cloudRefusal(CloudCodeUnknownStack, "no such stack")
 	}
-	status.Record, status.Label = read.Record, self.verifiedLabel(read.Record)
+	status.Record = read.Record
+	status.Label, status.Holder = self.verifiedLabel(read.Record)
 	if !listing && (status.Running || status.Code != "") {
 		return status, nil
 	}

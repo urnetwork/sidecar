@@ -10,7 +10,7 @@ import (
 )
 
 // A plan carries the policy's label for the machine it names, with its holder and line, and none for a cloud indexer or
-// a machine the policy pins no image on; a stack carries it only once its evidence was verified.
+// a machine the policy pins no image on; a stack carries the label and the holder only once its evidence was verified.
 func TestCloudEnclaveLabelIsThePolicys(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
 	provider := world.verify.provider
@@ -52,12 +52,12 @@ func TestCloudEnclaveLabelIsThePolicys(t *testing.T) {
 	record := &CloudStackRecord{Cloud: CloudGcp, Kind: CloudKindAgentsEnclave, MachineType: "c3-standard-4"}
 	for _, step := range cloudSteps {
 		record.Step = step
-		want := ComputeLabel("")
+		want, wantHolder := ComputeLabel(""), ""
 		if step == CloudStepEvidence || step == CloudStepAdmit || step == CloudStepDesignate {
-			want = ComputeLabelA1
+			want, wantHolder = ComputeLabelA1, "Google Cloud"
 		}
-		if label := world.wizard.verifiedLabel(record); label != want {
-			t.Errorf("after the step %q the card says %q, wanted %q", step, label, want)
+		if label, holder := world.wizard.verifiedLabel(record); label != want || holder != wantHolder {
+			t.Errorf("after the step %q the card says %q by %q, wanted %q by %q", step, label, holder, want, wantHolder)
 		}
 	}
 }

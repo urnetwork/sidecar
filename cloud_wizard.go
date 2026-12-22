@@ -288,8 +288,9 @@ const CloudPendingSignIn = "sign_in"
 // Where a create stands.
 type CloudCreateResult struct {
 	Record *CloudStackRecord `json:"record"`
-	// The enclave's label, as CloudStackStatus holds it.
-	Label ComputeLabel `json:"label,omitempty"`
+	// The enclave's label and holder, as CloudStackStatus holds them.
+	Label  ComputeLabel `json:"label,omitempty"`
+	Holder string       `json:"holder,omitempty"`
 	// A background create is running. Read Status for progress (QD-1858).
 	Running bool `json:"running,omitempty"`
 	// What the next step waits for: "" when every step is done, "approval" for kind 19, "admission" for admission,
@@ -782,8 +783,10 @@ type CloudStackStatus struct {
 	StackId Id                `json:"stack_id"`
 	Record  *CloudStackRecord `json:"record,omitempty"`
 	Vm      *CloudVmStatus    `json:"vm,omitempty"`
-	// An enclave's label (CL10), once this member's device verified its evidence; empty before that and for an indexer.
+	// An enclave's label (CL10) and who holds its machine, once this member's device verified its evidence; empty before
+	// that and for an indexer.
 	Label   ComputeLabel `json:"label,omitempty"`
+	Holder  string       `json:"holder,omitempty"`
 	Running bool         `json:"running,omitempty"`
 	Pending string       `json:"pending,omitempty"`
 	Deleted bool         `json:"deleted,omitempty"`
