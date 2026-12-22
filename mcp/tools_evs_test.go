@@ -1086,7 +1086,7 @@ func TestHeldVersionAnswersItsReason(t *testing.T) {
 		{err: sidecar.ErrHarnessVersionHeld, code: McpCodeRefused, retryable: false},
 		{err: sidecar.ErrHarnessHoldUnavailable, code: McpCodeUnavailable, retryable: true},
 	} {
-		answer := mcpEvsError(fmt.Errorf("src/secret-name.go: %w", held.err))
+		answer := mcpWireError(mcpEvsError(fmt.Errorf("src/secret-name.go: %w", held.err)))
 		if code, retryable := mcpErrorCode(t, answer); code != held.code || retryable != held.retryable || strings.Contains(answer.Error(), "secret-name") {
 			t.Errorf("%v answered %d, retryable %t: %q", held.err, code, retryable, answer)
 		}
