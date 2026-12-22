@@ -255,6 +255,8 @@ func (self *ComputeClient) Overruns(ctx context.Context, cursor string) (*Comput
 		if result.CanAnswer {
 			if _, writable, head, err := device.aclSaveContext(ctx, true); err == nil {
 				state, tip = writable, head
+			} else {
+				device.log.Infof("[compute]the network's settings can't be saved from this device: %s", err)
 			}
 		}
 		if state != nil {
