@@ -92,6 +92,10 @@ type EnclaveChainStop interface {
 type EnclaveLaunchRequest struct {
 	// Derived solely from a verified start, independent of the month reserve choice.
 	keeperRestart bool
+	// The agent's call a birth stands for (DESIGN-MCP.md §51.6), which the
+	// MCP enclave's broker alone sets, in an agent-only network. Zero for
+	// every other launch, whose ApprovedAction is a stored approval.
+	birthKey [sha256.Size]byte
 	// An authenticated route can narrow admission again after a wait.
 	recheck             func(context.Context) error
 	NetworkId           sidecar.Id
