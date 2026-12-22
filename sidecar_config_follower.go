@@ -750,10 +750,18 @@ func (self *SidecarConfigFollower) bindRecordWithRetry(client *ConfigClient) (fu
 	return nil, false
 }
 
-// The anchor, asked again at a doubling interval while the keychain is locked or api serves no genesis to trust. The
-// follower's error once it has ended, a retry's wait taken as it ended included, so no anchor is asked for, recorded
-// on first use or followed past the end.
+// The anchor, asked again at a doubling interval while the keychain is locked or api serves no genesis to trust, and at
+// once when the store in use changes or opens, since an island's own Genesis waits for its store alone. The follower's
+// error once it has ended, a retry's wait taken as it ended included, so no anchor is asked for, recorded on first use
+// or followed past the end.
 func (self *SidecarConfigFollower) anchorWithRetry(networkId Id) (*SidecarAnchor, error) {
+	storeChanged := make(chan struct{}, 1)
+	defer self.sidecar.AddStoreListener(func(*StorageStoreHandle) {
+		select {
+		case storeChanged <- struct{}{}:
+		default:
+		}
+	})()
 	wait := self.settings.AnchorRetryInterval
 	for {
 		release, err := self.sidecar.awaitWorkItem(self.ctx)
@@ -770,15 +778,18 @@ func (self *SidecarConfigFollower) anchorWithRetry(networkId Id) (*SidecarAnchor
 		if self.log.V(1).Enabled() {
 			self.log.Infof("[config]%s no anchor yet, asking again in %s: %v", networkId, wait, err)
 		}
+		next := min(2*wait, self.settings.AnchorRetryMaxInterval)
 		select {
 		case <-self.ctx.Done():
 		case <-self.clock.After(wait):
+		case <-storeChanged:
+			next = self.settings.AnchorRetryInterval
 		}
-		// select takes either of its ready cases at random: the wait taken as the follower ended answers the end
+		// select takes any of its ready cases at random: the wait taken as the follower ended answers the end
 		if err := self.ctx.Err(); err != nil {
 			return nil, err
 		}
-		wait = min(2*wait, self.settings.AnchorRetryMaxInterval)
+		wait = next
 	}
 }
 
@@ -823,6 +834,11 @@ func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) 
 func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.AnchorReadTimeout)
 	defer cancel()
+	if self.args.BootstrapFirstOwner {
+		if err := self.sidecar.learnStorageMode(ctx); err != nil {
+			return err
+		}
+	}
 	source, err := self.sidecar.firstUseStore(networkId)
 	if err != nil {
 		return err
