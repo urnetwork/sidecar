@@ -418,8 +418,10 @@ func (self *sidecarComputeBlockSource) ComputeNetworkModels(ctx context.Context)
 		return nil, err
 	}
 	models := NewComputePolicyView(installed.local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy)).NetworkModels()
-	models.ownerApprovedAnonymousEu = models.AnonymousEu && self.sidecar.ConfigFollower().approvalPolicyCurrent(state, installed.local) &&
-		state.isOwnersConfigWriter(installed.local.anonymousEuSignerId)
+	if models.AnonymousEu && self.sidecar.ConfigFollower().approvalPolicyCurrent(state, installed.local) {
+		models.ownerApprovedAnonymousEu = state.isOwnersConfigWriter(installed.local.anonymousEuSignerId)
+		models.unapprovedAnonymousEu = !models.ownerApprovedAnonymousEu
+	}
 	if device, ok := any(self.sidecar).(interface{ pausedDirectProviders() []string }); ok {
 		models.DirectPaused = device.pausedDirectProviders()
 	}
