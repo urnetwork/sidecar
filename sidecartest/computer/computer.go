@@ -851,7 +851,19 @@ done
 ` + ask + `[ "$validate" = 0 ] || exit 0
 [ "$#" -gt 0 ] || { echo 'usage: sudo command' >&2; exit 1; }
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-program=$(command -v "$1") || { echo "sudo: $1: command not found" >&2; exit 1; }
+case "$1" in
+*/*) program=$1 ;;
+*)
+	# command -v would answer a builtin's bare name, true's say, and sudo starts files
+	program=
+	IFS=:
+	for folder in $PATH; do
+		[ ! -f "$folder/$1" ] || [ ! -x "$folder/$1" ] || { program=$folder/$1; break; }
+	done
+	unset IFS
+	;;
+esac
+[ -n "$program" ] || { echo "sudo: $1: command not found" >&2; exit 1; }
 export SUDO_USER=` + person + ` SUDO_UID=1000 USER=root LOGNAME=root
 exec ` + asRootPath + ` "$program" "$@"
 `
