@@ -15,6 +15,8 @@
 //	                with the subscription past_due, Stripe's billing retry; RetryInvoice pays a failed invoice with
 //	                another card, as the customer updating their card does
 //
+// A yearly subscription, and the customer's balance an invoice is settled against, are stores_stripe_yearly.go's.
+//
 // Each invoice carries its subscription's metadata in parent.subscription_details, its lines' periods, its subtotal and
 // its billing_reason (subscription_create, subscription_cycle or subscription_update), as Stripe's basil API writes
 // them. Not built: metered prices and usage records, billing thresholds, Stripe Tax's amounts, trials and pauses; a
@@ -45,16 +47,18 @@ const (
 	fakeStripePaymentBehaviorIncomplete = "error_if_incomplete"
 )
 
-// A subscription: one monthly item.
+// A subscription: one item, monthly but for a yearly Pro's (stores_stripe_yearly.go).
 type fakeStripeSubscription struct {
-	id            string
-	created       int64
-	customer      string
-	status        string
-	itemId        string
-	product       string
-	currency      string
-	unitAmount    int64
+	id         string
+	created    int64
+	customer   string
+	status     string
+	itemId     string
+	product    string
+	currency   string
+	unitAmount int64
+	// fakeStripeIntervalYear, or empty for a month
+	interval      string
 	periodStart   time.Time
 	periodEnd     time.Time
 	metadata      map[string]string
@@ -73,9 +77,14 @@ type fakeStripeInvoice struct {
 	subscription string
 	customer     string
 	currency     string
-	amount       int64
-	// The unused part of the old period credited against the first full month.
+	// what its lines come to, and what is due of it after the customer's balance
+	total           int64
+	amount          int64
+	startingBalance int64
+	endingBalance   int64
+	// The unused part of the old period credited against the first full month, and that period's end.
 	prorationCredit int64
+	prorationEnd    time.Time
 	billingReason   string
 	periodStart     time.Time
 	periodEnd       time.Time
@@ -126,6 +135,10 @@ func fakeStripeMetadataCopy(metadata map[string]string) map[string]string {
 
 // Renders a subscription, its one item carrying its period as the basil API writes it. Called with the lock.
 func (self *FakeStripe) renderSubscriptionWithLock(subscription *fakeStripeSubscription) map[string]any {
+	interval := fakeStripeIntervalMonth
+	if subscription.interval != "" {
+		interval = subscription.interval
+	}
 	rendered := map[string]any{
 		"id":                     subscription.id,
 		"object":                 "subscription",
@@ -152,7 +165,7 @@ func (self *FakeStripe) renderSubscriptionWithLock(subscription *fakeStripeSubsc
 					"product":     subscription.product,
 					"currency":    subscription.currency,
 					"unit_amount": subscription.unitAmount,
-					"recurring":   map[string]any{"interval": fakeStripeIntervalMonth, "interval_count": 1},
+					"recurring":   map[string]any{"interval": interval, "interval_count": 1},
 				},
 			}},
 			"has_more": false,
@@ -170,28 +183,41 @@ func (self *FakeStripe) renderInvoiceWithLock(invoice *fakeStripeInvoice) map[st
 	if invoice.status == "paid" {
 		paid = invoice.amount
 	}
+	lines := []any{map[string]any{
+		"id":       "il_" + strings.TrimPrefix(invoice.id, "in_"),
+		"object":   "line_item",
+		"amount":   invoice.total + invoice.prorationCredit,
+		"currency": invoice.currency,
+		"period":   map[string]any{"start": invoice.periodStart.Unix(), "end": invoice.periodEnd.Unix()},
+	}}
+	if 0 < invoice.prorationCredit {
+		// the unused part of the plan it replaced
+		lines = append(lines, map[string]any{
+			"id":       "il_unused_" + strings.TrimPrefix(invoice.id, "in_"),
+			"object":   "line_item",
+			"amount":   -invoice.prorationCredit,
+			"currency": invoice.currency,
+			"period":   map[string]any{"start": invoice.periodStart.Unix(), "end": invoice.prorationEnd.Unix()},
+		})
+	}
 	return map[string]any{
-		"id":             invoice.id,
-		"object":         "invoice",
-		"created":        invoice.created,
-		"customer":       invoice.customer,
-		"currency":       invoice.currency,
-		"status":         invoice.status,
-		"billing_reason": invoice.billingReason,
-		"subtotal":       invoice.amount,
-		"total":          invoice.amount,
-		"amount_due":     invoice.amount,
-		"amount_paid":    paid,
-		"livemode":       false,
+		"id":               invoice.id,
+		"object":           "invoice",
+		"created":          invoice.created,
+		"customer":         invoice.customer,
+		"currency":         invoice.currency,
+		"status":           invoice.status,
+		"billing_reason":   invoice.billingReason,
+		"subtotal":         invoice.total,
+		"total":            invoice.total,
+		"starting_balance": invoice.startingBalance,
+		"ending_balance":   invoice.endingBalance,
+		"amount_due":       invoice.amount,
+		"amount_paid":      paid,
+		"livemode":         false,
 		"lines": map[string]any{
-			"object": "list",
-			"data": []any{map[string]any{
-				"id":       "il_" + strings.TrimPrefix(invoice.id, "in_"),
-				"object":   "line_item",
-				"amount":   invoice.amount + invoice.prorationCredit,
-				"currency": invoice.currency,
-				"period":   map[string]any{"start": invoice.periodStart.Unix(), "end": invoice.periodEnd.Unix()},
-			}},
+			"object":   "list",
+			"data":     lines,
 			"has_more": false,
 		},
 		"parent": map[string]any{
@@ -207,6 +233,12 @@ func (self *FakeStripe) renderInvoiceWithLock(invoice *fakeStripeInvoice) map[st
 // Bills invoice on method off session, as Stripe's invoice payment does: paid, invoice.paid queued; or open, the card's
 // failure queued as invoice.payment_failed, and the failure answered. Called with the lock.
 func (self *FakeStripe) payInvoiceWithLock(invoice *fakeStripeInvoice, method *fakeStripePaymentMethod) map[string]any {
+	if invoice.amount == 0 {
+		// the customer's balance paid all of it: no payment is made
+		invoice.status = "paid"
+		self.emitWithLock("invoice.paid", self.renderInvoiceWithLock(invoice))
+		return nil
+	}
 	intent := &fakeStripePaymentIntent{
 		id:            self.newIdWithLock("pi"),
 		created:       self.clock.Now().Unix(),
@@ -238,13 +270,14 @@ func (self *FakeStripe) newInvoiceWithLock(subscription *fakeStripeSubscription,
 		subscription:  subscription.id,
 		customer:      subscription.customer,
 		currency:      subscription.currency,
-		amount:        amount,
+		total:         amount,
 		billingReason: billingReason,
 		periodStart:   start,
 		periodEnd:     end,
 		status:        "draft",
 		metadata:      fakeStripeMetadataCopy(subscription.metadata),
 	}
+	self.applyBalanceWithLock(invoice)
 	self.invoices = append(self.invoices, invoice)
 	return invoice
 }
@@ -376,12 +409,14 @@ func (self *FakeStripe) serveSubscriptionUpdate(writer http.ResponseWriter, requ
 		credit := int64(0)
 		if form.Get("billing_cycle_anchor") == "now" {
 			credit = fakeStripeProration(0, previous.unitAmount, previous.periodStart, previous.periodEnd, now)
+			subscription.interval = ""
 			subscription.periodStart, subscription.periodEnd = now, now.AddDate(0, 1, 0)
 			amount = subscription.unitAmount - credit
 		}
-		if 0 < amount {
+		if 0 < amount || 0 < credit {
 			invoice := self.newInvoiceWithLock(subscription, amount, fakeStripeBillingReasonUpdate, now, subscription.periodEnd)
 			invoice.prorationCredit = credit
+			invoice.prorationEnd = previous.periodEnd
 			method := self.paymentMethodWithLock(subscription.paymentMethod)
 			if method == nil {
 				return fakeStripeInvalid("The subscription has no default payment method.")
@@ -390,6 +425,7 @@ func (self *FakeStripe) serveSubscriptionUpdate(writer http.ResponseWriter, requ
 				// error_if_incomplete: the change does not take
 				*subscription = previous
 				invoice.status = "void"
+				self.restoreBalanceWithLock(invoice)
 				intent := self.paymentIntentWithLock(invoice.paymentIntent)
 				return http.StatusPaymentRequired, &fakeStripeErrorAnswer{body: fakeStripeErrorBody("card_error", failure["code"].(string), failure["decline_code"].(string), failure["message"].(string), self.renderPaymentIntentWithLock(intent, false, false))}
 			}
@@ -478,7 +514,7 @@ func (self *FakeStripe) RenewSubscription(subscriptionId string) (string, error)
 	if method == nil {
 		return "", fmt.Errorf("%w: the subscription has no default payment method", ErrFakeStoreState)
 	}
-	subscription.periodStart, subscription.periodEnd = subscription.periodEnd, subscription.periodEnd.AddDate(0, 1, 0)
+	subscription.periodStart, subscription.periodEnd = subscription.periodEnd, fakeStripePeriodEnd(subscription.interval, subscription.periodEnd)
 	invoice := self.newInvoiceWithLock(subscription, subscription.unitAmount, fakeStripeBillingReasonCycle, subscription.periodStart, subscription.periodEnd)
 	if failure := self.payInvoiceWithLock(invoice, method); failure != nil {
 		subscription.status = "past_due"
