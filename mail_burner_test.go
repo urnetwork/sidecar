@@ -380,6 +380,37 @@ func TestMailBurnerLimitsAreDarkWhileNotEnforced(t *testing.T) {
 	}
 }
 
+// A sign-up with api out of reach is held to the answer the core kept last: under it the burner is made, past it the
+// creation is refused naming the limit, and with nothing kept it is refused as unread.
+func TestMailBurnerOfflineIsHeldToTheKeptLimits(t *testing.T) {
+	world := newMailBurnerTestWorld(t)
+	ctx := context.Background()
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := &QuotaLimits{Tier: "pro", Enforced: true, Limits: map[string]int64{mailLimitBurnersActive: 1, mailLimitBurnerCreatesPerDay: 5}}
+	bound := *binding
+	bound.KeptLimits = func() (*QuotaLimits, bool) { return kept, kept != nil }
+	world.client.Bind(&bound)
+	world.api.stateLock.Lock()
+	world.api.down = true
+	world.api.stateLock.Unlock()
+
+	created, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "alpha.example"})
+	if err != nil || created.Address == "" {
+		t.Fatalf("a sign-up with api out of reach %+v: %v", created, err)
+	}
+	var limit *MailBurnerLimitError
+	if _, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "bravo.example"}); !errors.As(err, &limit) || limit.Limit != mailLimitBurnersActive || limit.Value != 1 {
+		t.Fatalf("past the kept active limit: %v", err)
+	}
+	kept = nil
+	if _, err := world.client.CreateBurner(ctx, &MailBurnerCreateArgs{Site: "bravo.example"}); !errors.Is(err, ErrMailBurnerLimit) || errors.As(err, &limit) && limit.Value == 0 {
+		t.Fatalf("with no answer kept: %v", err)
+	}
+}
+
 // The label of the burner made for site, which a test burns.
 func mustMailBurnerLabel(t *testing.T, world *mailBurnerTestWorld, site string) string {
 	t.Helper()

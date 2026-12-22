@@ -56,7 +56,7 @@ func urComputeGuardMethods(methods []*sidecar.DaemonMethod) []*sidecar.DaemonMet
 		case sidecar.DaemonMethodComputeRefund:
 			refused = errUrComputeRefundUnderHarness
 		case sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun:
-			refused = sidecar.ErrComputeProviderChoice
+			refused = sidecar.ErrComputeProviderUnderHarness
 		default:
 			guarded = append(guarded, method)
 			continue
