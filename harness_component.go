@@ -144,6 +144,15 @@ func (self *harnessSidecarRouter) catalogForModel(ctx context.Context, model str
 	return inferCatalogForModel(ctx, router, model)
 }
 
+// The form a model's route speaks, as the Sidecar's router reaches it.
+func (self *harnessSidecarRouter) apiForm(_ string, entry *InferCatalogEntry) InferApiForm {
+	component, err := sidecarComputeComponent[sidecarInfer](self.sidecar, computeInferComponentName)
+	if err != nil {
+		return inferApiFormOf(entry)
+	}
+	return component.router.remotePaths.apiForm(entry)
+}
+
 // A call, through the Sidecar's router.
 func (self *harnessSidecarRouter) Infer(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
 	router, err := self.router()
@@ -266,6 +275,24 @@ func (self *harnessSidecarRuns) Marks(runId Id) ([]string, error) {
 	return runs.Marks(runId)
 }
 
+// FlagAuto, on the network's store.
+func (self *harnessSidecarRuns) FlagAuto(ctx context.Context, runId Id) error {
+	runs, err := self.store()
+	if err != nil {
+		return err
+	}
+	return runs.FlagAuto(ctx, runId)
+}
+
+// AutoFlagged, true where there is no store.
+func (self *harnessSidecarRuns) AutoFlagged(runId Id) (bool, error) {
+	runs, err := self.store()
+	if err != nil {
+		return true, err
+	}
+	return runs.AutoFlagged(runId)
+}
+
 // The approvals as the Harness reaches them on a Sidecar: the installed gate's, read at use.
 type harnessSidecarApprovals struct {
 	sidecar *Sidecar
@@ -335,6 +362,10 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		// the release's support switch (§28.21): off, no agent lists the support tools or their skill
 		support = sidecar.Support
 	}
+	clock := settings.clock
+	if clock == nil {
+		clock = sidecar.settings.ClockOrReal()
+	}
 	// the session journal's recorder observes the Harness's events (harness_record.go)
 	var observer func(agentId Id, event *HarnessEvent)
 	observed, hasObserver := sources.Journal.(harnessObservedJournal)
@@ -345,7 +376,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		Container:    settings.container,
 		Settings:     settings,
 		Log:          sidecar.log,
-		Clock:        sidecar.settings.ClockOrReal(),
+		Clock:        clock,
 		Router:       &harnessSidecarRouter{sidecar: sidecar},
 		Journal:      sources.Journal,
 		Skill:        sources.Skill,
@@ -378,7 +409,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	if err != nil {
 		return nil, err
 	}
-	harness.hosts = sidecar.nativeHarnessHosts(harness)
+	harness.openHosts = sidecar.harnessHostsOpener(harness)
 	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, clock: harness.clock, settings: settings, owner: sidecar.ctx}
 	if hasObserver {
 		observed.bind(harness)

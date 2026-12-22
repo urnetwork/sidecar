@@ -41,7 +41,7 @@ func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarn
 		return func() {}
 	}
 	component, err := sidecarComputeComponent[sidecarHarness](self, harnessComponentName)
-	if err != nil || component.harness == nil || component.harness.hosts == nil {
+	if err != nil || component.harness == nil || component.harness.hostPool() == nil {
 		return func() {}
 	}
 	source := HarnessHostSource{SidecarId: target.writer, Enclave: target.EnclaveId != (Id{}), Phone: target.EnclaveId == (Id{})}
@@ -77,7 +77,7 @@ func (self *Sidecar) attachRemoteHost(host *RemoteHarnessHost, target RemoteHarn
 		}
 		return child, nil
 	}
-	release, err := component.harness.hosts.attach(source)
+	release, err := component.harness.hostPool().attach(source)
 	if err != nil {
 		return func() {}
 	}

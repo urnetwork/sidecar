@@ -216,8 +216,10 @@ type McpServer struct {
 	bridges McpBridges
 	// where the run tools reach past this device's Harness (tools_harness_run.go); nil answers not_available_yet
 	subagentTargets *McpSubagentTargets
-	// the models the run tools list and refuse (tools_harness_run.go); nil lists none
+	// the models the run tools list and refuse (tools_harness_run.go); nil lists the connected harnesses' alone
 	harnessModelSources *McpHarnessModelSources
+	// the agents sessions with no agent registered (tools_agents.go), made at the first ask
+	sessionAgents *mcpAgentsSessions
 	// the search the installed search tools reach, which a hit argument resolves through (tools_hit.go); nil while no
 	// search tool is installed, which opens no hit
 	searchOf mcpSearchOfFunction

@@ -246,6 +246,73 @@ func TestHumanInputSaved(t *testing.T) {
 	}
 }
 
+// A vault that also says where its one name is bound.
+type testHumanBoundVault struct {
+	testHumanVault
+	kind   string
+	erased bool
+}
+
+// Reads the binding and never the value.
+func (self *testHumanBoundVault) Binding(ctx context.Context, name string) (*HumanSecret, error) {
+	if self.erased || name != self.name {
+		return nil, ErrHumanInputUnavailable
+	}
+	return &HumanSecret{Name: self.name, Kind: self.kind, Destination: self.destination, SavedAtMs: 1}, nil
+}
+
+// A saved name used at another destination asks for a new value there and
+// says where the saved one goes. It once asked for a confirmation, and then
+// failed. An erased name asks nothing at all.
+func TestHumanInputSavedElsewhere(t *testing.T) {
+	host := &testHumanHost{text: "synthetic heather"}
+	home := HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}
+	vault := &testHumanBoundVault{testHumanVault: testHumanVault{destination: home, name: "Demo", value: []byte("synthetic violet")}, kind: "token"}
+	settings := DefaultHumanInputSettings()
+	settings.DeviceId = NewId()
+	settings.Host = host
+	settings.Vault = vault
+	input, err := NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := HumanInputField{Label: "Demo", Saved: true}
+	request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: home}
+	defer input.EndRun(request.RunId)
+	check := func(want string, warning string, prompts int) {
+		t.Helper()
+		values, err := input.resolve(t.Context(), request, []HumanInputField{named})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer values.close()
+		if string(values.byField[named]) != want || host.calls != prompts || host.prompt.Destination.Warning != warning {
+			t.Fatalf("%d dialogs, the last warning %q", host.calls, host.prompt.Destination.Warning)
+		}
+	}
+	check("synthetic violet", "", 1)
+	if fields := host.prompt.Fields; len(fields) != 1 || fields[0] != named {
+		t.Fatalf("the saved name's own destination asked for %+v", fields)
+	}
+	request.Destination.Origin = "https://mirror.example:443"
+	const elsewhere = "Your saved Demo is for https://demo.example:443 and is not used here."
+	check("synthetic heather", elsewhere, 2)
+	if fields := host.prompt.Fields; len(fields) != 1 || fields[0] != (HumanInputField{Kind: "token", Label: "Demo"}) {
+		t.Fatalf("another destination asked for %+v", fields)
+	}
+	host.use = HumanInputUseRun
+	check("synthetic heather", elsewhere, 3)
+	check("synthetic heather", elsewhere, 3)
+	if vault.opens != 1 {
+		t.Fatalf("the saved value was opened %d times", vault.opens)
+	}
+	vault.erased = true
+	request.Destination = home
+	if values, err := input.resolve(t.Context(), request, []HumanInputField{named}); values != nil || !errors.Is(err, ErrHumanInputUnavailable) || host.calls != 3 {
+		t.Fatalf("an erased name filled a call or opened a dialog: %v", err)
+	}
+}
+
 // A short one-time code remains private when the destination echoes it
 // as an encoded string, a number, or a key in a structured response.
 func TestHumanInputShortCodeEcho(t *testing.T) {

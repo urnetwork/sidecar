@@ -42,6 +42,27 @@ func TestDeadlineTrialsUseIndependentWindows(t *testing.T) {
 			t.Fatalf("arms %+v %+v", countdown, phase)
 		}
 	}
+	// Bias and error stay apart, by kind of task and whether a deadline showed.
+	// The countdown arm delivered nothing, so it has no estimate to count.
+	seen := map[DeadlineKind]int{}
+	for _, task := range report.Tasks {
+		if task.FirstPass != nil && task.Trial.Frame != DeadlineHidden {
+			seen[deadlineKindOf(task.Trial.Trial.TaskId)]++
+		}
+	}
+	if len(report.Estimates) != len(seen) || len(seen) < 4 {
+		t.Fatalf("estimates by kind %+v, tasks %v", report.Estimates, seen)
+	}
+	for kind, rows := range report.Estimates {
+		if kind == "" || rows[true].Runs != seen[kind] || rows[false].Runs*2 != rows[true].Runs ||
+			rows[true].MeanBias != 15*time.Second || rows[false].MeanError != 15*time.Second {
+			t.Fatalf("%q estimates %+v", kind, rows)
+		}
+	}
+	// a first pass that takes twice its estimate proposes that correction, and tries a closer watch on drift
+	if want := (DeadlineProposal{DriftTurns: 2, EstimatePercent: 200, WrapPercent: 15}); report.Proposal != want {
+		t.Fatalf("the report proposes %+v", report.Proposal)
+	}
 	trial := report.Tasks[0].Trial
 	obs, err := source(t.Context(), trial.Trial)
 	if err != nil {
@@ -61,5 +82,26 @@ func TestDeadlineTrialsUseIndependentWindows(t *testing.T) {
 	before.Bias, before.AbsoluteError = 0, 0
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("the worker estimate affected the score")
+	}
+}
+
+// Two misses of one size in opposite directions have no bias and all their
+// error. Every task has one kind, except those that only read an intent.
+func TestDeadlineEstimatesByKind(t *testing.T) {
+	report := &DeadlineReport{Estimates: map[DeadlineKind]map[bool]DeadlineEstimate{}}
+	first := time.Minute
+	for _, bias := range []time.Duration{20 * time.Second, -20 * time.Second} {
+		task := DeadlineTask{Trial: DeadlineTrial{Trial: CalibrationRequest{TaskId: "HB-14"}, Frame: DeadlineTiers}, FirstPass: &first, Bias: bias, AbsoluteError: 20 * time.Second, estimated: true}
+		if err := report.addEstimate(task); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if row := report.Estimates[DeadlineKindEnclave][true]; row.Runs != 2 || row.MeanBias != 0 || row.MeanError != 20*time.Second {
+		t.Fatalf("estimates %+v", row)
+	}
+	for _, task := range taskDefinitionRows() {
+		if kind := deadlineKindOf(task.id); (kind == "") != task.intent || task.requiredProfile == ProfileEnclave && kind != DeadlineKindEnclave && task.id != "HB-41" {
+			t.Fatalf("%s is %q", task.id, kind)
+		}
 	}
 }

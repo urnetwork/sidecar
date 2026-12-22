@@ -47,6 +47,7 @@ type attachedCard struct {
 	SwitchTo     string          `json:"switch_to,omitempty"`
 	opening      *AgentMessageRead
 	hostId       Id
+	relayed      bool
 	started      bool
 	withdrawing  bool
 	stopId       AgentMessageId
@@ -158,7 +159,7 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 				return nil, errAttachedStale
 			}
 			card.Position, card.Project = run.Place, run.Label
-			card.Reason = "waiting for the session to finish its turn"
+			card.Reason = "starts when that session next finishes a turn"
 		case "started":
 			if card.started {
 				return nil, errAttachedStale

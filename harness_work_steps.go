@@ -171,11 +171,19 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 	if self.planning.required {
 		return nil
 	}
+	// Work starts on a plan that fits (§35.11). The turn asked to cut an unfit
+	// first draft answers before any child of the draft launches.
+	self.deadline.lock.Lock()
+	refitting := self.deadline.refitting
+	self.deadline.lock.Unlock()
+	if refitting {
+		return nil
+	}
 
 	goal, ready := self.run.work.readyChildren()
-	if self.harness.hosts != nil && !self.weakHarness() && len(ready) > 1 {
+	if self.harness.hostPool() != nil && !self.weakHarness() && len(ready) > 1 {
 		if plan, _ := self.run.work.deadlinePlan(); plan != nil {
-			if forecast, err := self.harness.hosts.forecast(plan, self.profile == HarnessProfileEnclave); err == nil {
+			if forecast, err := self.harness.hostPool().forecast(plan, self.profile == HarnessProfileEnclave); err == nil {
 				slices.SortStableFunc(ready, func(a, b AgentWorkStep) int {
 					return slices.Index(forecast.Order, a.Id) - slices.Index(forecast.Order, b.Id)
 				})

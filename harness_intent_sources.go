@@ -47,6 +47,7 @@ func (self *harnessAgent) rememberPerson(entry *HarnessPiEntry) {
 	if !ok {
 		return
 	}
+	self.run.addPersonInput(source.text)
 	settings := self.harness.settings
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -116,4 +117,41 @@ func (self *harnessAgent) intentSnapshot() (string, *agentWorkIntent) {
 		return "", nil
 	}
 	return work.current.goal, work.current.intent.clone()
+}
+
+// The files the replaced turns touched and the commands they ran (§31.6), read from their calls and never from the
+// model's words, each once and the newest where they pass the limit. The calls were the agent's own, so the list is
+// fenced as its text.
+func (self *harnessAgent) recordedWorkSection(nodes []*harnessContextNode) string {
+	lines, byteCount := []string{}, 0
+	for i := len(nodes) - 1; 0 <= i; i-- {
+		message := nodes[i].entry.Message()
+		if message == nil || message.Role() != HarnessPiRoleAssistant {
+			continue
+		}
+		calls := message.ToolCalls()
+		for j := len(calls) - 1; 0 <= j; j-- {
+			args := struct {
+				Path    string `json:"path"`
+				Command string `json:"command"`
+			}{}
+			if json.Unmarshal(calls[j].Arguments, &args) != nil || args.Path == "" && args.Command == "" {
+				continue
+			}
+			line := calls[j].Name + " " + strings.Join(strings.Fields(args.Path+" "+args.Command), " ")
+			if slices.Contains(lines, line) {
+				continue
+			}
+			if byteCount += len(line) + 1; self.harness.settings.SummaryWorkByteCount < byteCount {
+				i = 0
+				break
+			}
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	slices.Reverse(lines)
+	return "\n\nFiles touched and commands run\n" + HarnessUntrustedText("tool calls", strings.Join(lines, "\n"))
 }

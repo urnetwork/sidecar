@@ -15,7 +15,7 @@ import (
 )
 
 // A differential leg against miekg/dns, test-only (dependencies.yml's test leg): zones signed by miekg
-// with RSA/SHA-256 at the root, Ed25519 below it and ECDSA P-256 below that, SHA-384 and SHA-256 DS
+// with RSA/SHA-256 at the root, Ed25519 below it and ECDSA P-256 or P-384 below that, SHA-384 and SHA-256 DS
 // digests, NSEC denials, a CNAME at the TLSA name, an insecure delegation by NSEC and a DS of an
 // algorithm this validator does not verify. MxWorld signs only ECDSA with NSEC3, so this is where the
 // other paths meet an independent signer, and where every RRSIG's verdict is held to miekg's.
@@ -31,7 +31,7 @@ type testMiekgZone struct {
 
 func newTestMiekgZone(t *testing.T, name string, algorithm uint8) *testMiekgZone {
 	t.Helper()
-	bits := map[uint8]int{dns.RSASHA256: 2048, dns.ECDSAP256SHA256: 256, dns.ED25519: 256}[algorithm]
+	bits := map[uint8]int{dns.RSASHA256: 2048, dns.ECDSAP256SHA256: 256, dns.ECDSAP384SHA384: 384, dns.ED25519: 256}[algorithm]
 	// miekg/dns will not sign under a key whose tag is 0, and about one random key in 65536 has
 	// that tag, so such a key is drawn again.
 	for {
@@ -153,6 +153,37 @@ func TestSmtpDnssecFollowsACnameAcrossAlgorithms(t *testing.T) {
 	}
 	if result.Status != SmtpDnssecStatusTlsa || len(result.TlsaRecords) != 1 || !bytes.Equal(result.TlsaRecords[0].Data, bytes.Repeat([]byte{0xab}, 32)) {
 		t.Errorf("result %+v", result)
+	}
+}
+
+// The dns edges sign a root's zone with ECDSA P-384 (owner decision 821), so a network's MX and TLSA records hold
+// under it, and one whose signature another key made does not.
+func TestSmtpDnssecValidatesAP384Zone(t *testing.T) {
+	world := newTestMiekgWorld(t)
+	edge := newTestMiekgZone(t, "edge.example.", dns.ECDSAP384SHA384)
+	edgeDs := edge.key.ToDS(dns.SHA384)
+	edgeDs.Hdr.Ttl = 300
+	mx := testMiekgRr(t, "label.edge.example. 300 IN MX 10 label.edge.example.")
+	tlsa := testMiekgRr(t, "_25._tcp.label.edge.example. 300 IN TLSA 3 1 1 "+strings.Repeat("ab", 32))
+	chain := func(tlsaSigner *testMiekgZone) []byte {
+		chain := edge.signed(t, mx)
+		chain = append(chain, tlsaSigner.signed(t, tlsa)...)
+		chain = append(chain, edge.signed(t, edge.key)...)
+		chain = append(chain, world.example.signed(t, edgeDs)...)
+		return append(chain, world.material(t)...)
+	}
+	result, err := testMiekgValidate(t, chain(edge), world.anchors(t), "label.edge.example", "label.edge.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Status != SmtpDnssecStatusTlsa || len(result.TlsaRecords) != 1 {
+		t.Errorf("a P-384 zone's TLSA: %+v", result)
+	}
+	// a signature of another P-384 key under the zone's own tag
+	forger := newTestMiekgZone(t, "edge.example.", dns.ECDSAP384SHA384)
+	forger.key = edge.key
+	if result, err := testMiekgValidate(t, chain(forger), world.anchors(t), "label.edge.example", "label.edge.example"); !errors.Is(err, ErrSmtpDnssecBogus) {
+		t.Errorf("another key's signature: %+v, %v", result, err)
 	}
 }
 

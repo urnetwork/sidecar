@@ -10,7 +10,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"sync/atomic"
-	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -29,35 +28,16 @@ func (self *Sidecar) childReach(ctx context.Context, target RemoteHarnessTarget)
 		return nil, ErrHarnessRpcRefused
 	}
 	read, err := store.readAt(ctx, place, target.EnclaveId)
-	if err != nil || read == nil || read.File == nil || read.Version == 0 || len(read.PassedOver) != 0 || read.base != read.Version {
-		return nil, ErrHarnessRpcRefused
-	}
-	file := read.File
-	if file.Role != "agents" || file.EnclaveId != target.EnclaveId || "enclave:"+file.Name != target.Name || len(file.Incarnations) == 0 {
-		return nil, ErrHarnessRpcRefused
-	}
-	last := file.Incarnations[len(file.Incarnations)-1]
-	if last == nil || last.SidecarId == nil || *last.SidecarId != target.writer || last.Incarnation != target.Incarnation || last.Step != EnclaveStepRunning {
+	if err != nil {
 		return nil, ErrHarnessRpcRefused
 	}
 	state, err := self.verifiedConfigState()
-	if err != nil || state == nil || !state.AuthFeatureOn(AuthFeatureEnclaves) {
+	if err != nil {
 		return nil, ErrHarnessRpcRefused
 	}
-	acl, err := state.Acl()
-	if err != nil || acl == nil {
-		return nil, ErrHarnessRpcRefused
-	}
-	now := time.UnixMilli(max(state.TimeMs(), self.clock.Now().UnixMilli()))
-	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(target.writer))
-	if !ok || !admission.Agents || admission.MemberId != target.MemberId || admission.EnclaveTagId != EnclaveIdTagAtom(file.EnclaveId) ||
-		!acl.EvsMember(target.writer, target.MemberId, now) || !target.currentScope() {
-		return nil, ErrHarnessRpcRefused
-	}
-	view := &harnessCrossingView{read: read, owner: self, guest: target.writer, sponsor: target.MemberId, pin: acl.Pin(), mode: EnclaveEgressMode(file.Egress),
-		dials:   acl.enclaveDials(AclSidecarSubject(target.writer), now),
-		enclave: &protocol.EnclaveFields{EnclaveId: file.EnclaveId.Bytes(), Name: file.Name, Provider: file.Provider, Incarnation: last.Incarnation, Shape: file.Shape, Label: file.Label}}
-	if !view.valid() {
+	view, err := sponsorCrossingView(self, read, target.MemberId, state, self.clock.Now())
+	if err != nil || view.guest != target.writer || view.enclave.Incarnation != target.Incarnation || "enclave:"+view.enclave.Name != target.Name ||
+		!target.currentScope() {
 		return nil, ErrHarnessRpcRefused
 	}
 	return view, nil
