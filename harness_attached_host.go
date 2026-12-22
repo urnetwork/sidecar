@@ -74,6 +74,7 @@ type attachedHostSession struct {
 	hook         AttachedHarnessHook
 	session      *attachedSession
 	codex        *attachedCodexController
+	over         map[AgentThreadId]bool // the threads of its agent's inbox that have ended (end)
 }
 
 // A single writer. The lock serializes publications with closure, including
