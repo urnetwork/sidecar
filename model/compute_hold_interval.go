@@ -7,8 +7,9 @@
 // rest: the projection's settled leaves the month out, so model calls and searches never reach it. At suspension a
 // running interval is held from its month alone, and the network's indexer enclave's also from its grace past the
 // floor, 72 hours of its price; any other enclave with no month left is refused, which stops it (§9.9). The indexer's
-// grace counts in the account's own grace too: the floor runs out there first, in the pass that would otherwise stop
-// the enclave before any review suspends the account (TIER-10).
+// grace counts in every state its running interval may be held in, not at suspension alone: the floor runs out before
+// the review that suspends the account, in the same pass or in the backlog of one after an outage, and the indexer
+// stops only once its grace is spent (TIER-10).
 
 package model
 
@@ -36,7 +37,7 @@ const (
 //
 // KEYS: the projection and the unconfirmed set.
 // ARGV: op, kind, amount, mode, unconfirmed max age ms, memo ttl ms, held retry ms, rebuild retry ms, the month's room,
-// the grace past the floor in grace and at suspension, 1 to take the whole interval or nothing.
+// a running interval's grace past the floor, 1 to take the whole interval or nothing.
 // Reply: {outcome, retry ms, time ms, held amount}.
 var computeHoldIntervalScript = &operator.RedisScript{
 	Name: "compute-hold-interval",
@@ -76,7 +77,7 @@ local wanted = covered
 local rest = amount - covered
 if rest > 0 and (open or grace > 0) then
 	local free = cmp_get(1, 'settled') - cmp_get(1, 'unsettled') + cmp_get(1, 'floor')
-	if suspended or state == 3 then
+	if running then
 		free = free + math.max(0, grace)
 	end
 	if free <= 0 or (not running and free < rest) then

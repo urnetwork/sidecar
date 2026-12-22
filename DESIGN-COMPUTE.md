@@ -760,9 +760,9 @@ Could be exposed
 - The check rests on a signature from Intel's chip, of a kind that may have been broken (2026). If it
   has, someone could fake the check without touching a machine.
 - Who holds the machine, and where it is: neither Chutes nor this device can tell.
-- Without touching the machine, its holder can see the size and timing of each piece of the answer,
-  which can tell the conversation's topic, and can read a prompt from how Intel's chip splits it into
-  tokens (2026 research).
+- Without touching the machine, its holder can see the size and timing of each piece of the answer, as
+  can the network it crosses, which can tell the conversation's topic. The holder can also read a
+  prompt from how Intel's chip splits it into tokens (2026 research).
 - The external audit of the code on your device that checks the TEE is still pending.
 - URnetwork's servers see the model, the token counts, the sizes, the times and the charge.
 

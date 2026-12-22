@@ -126,7 +126,8 @@ ur tun ip [<ip>] [--network=<name>]     show this host's overlay address and the
 ```
 
 - The daemon needs CAP_NET_ADMIN or root: `sudo setcap cap_net_admin=ep "$(command -v ur)"` grants it to the ur the
-  daemon runs as. Without it `ur tun` says so, and `ur bridge` still works over the userspace stack.
+  daemon runs as. A container takes `--cap-add NET_ADMIN --device /dev/net/tun` (docker/ur/README.md). Without it
+  `ur tun` says so, and `ur bridge` still works over the userspace stack.
 - The tun carries the block, the granted prefixes and `<block>.0.53`, and under the egress mode `exits` the default
   route too, in a routing table of its own with wg-quick's rules (`lookup main suppress_prefixlength 0`, then
   `not fwmark <mark> lookup <table>`): the daemon's own connect sockets carry connect's egress mark, so its transport

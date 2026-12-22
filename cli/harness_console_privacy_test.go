@@ -135,6 +135,30 @@ func TestUrHarnessConsoleHumanTakeover(t *testing.T) {
 	input.checkIntents(t)
 }
 
+// A value asked afresh because its name is saved for another destination
+// can be used for the run, and Save is never offered for it.
+func TestUrHarnessConsoleHumanTakenName(t *testing.T) {
+	input := newTestUrHarnessConsoleInput("", 0, 256)
+	size := urHarnessConsoleSize{columns: 96, rows: 20}
+	owner := &urHarnessConsolePrivacy{ctx: t.Context(),
+		human: &sidecar.HumanInputRequest{
+			RequestId: sidecar.NewId(), AgentId: sidecar.NewId(), Task: "example", Call: "⟦secret:Demo⟧",
+			Destination: sidecar.HumanDestination{Origin: "https://demo.example:443", ConnectionId: sidecar.NewId()},
+			Fields:      []sidecar.HumanInputField{{Kind: "token", Label: "Demo"}}, SavedNames: []string{"Demo"},
+		},
+		submit: func(context.Context, *sidecar.HumanInputRequest, [][]byte, []string) error { return nil },
+	}
+	if !input.view.beginHuman(owner) {
+		t.Fatal("missing prompt")
+	}
+	input.feed("synthetic-one\x1b[C\x1b[C")
+	screen := input.view.frame.layoutViewport(size, "", new(urHarnessConsoleScrollback), 0).screen()
+	if strings.Contains(screen, "Save to my vault") || !strings.Contains(screen, "Use for this run") {
+		t.Fatal("the dialog offers to save over a name the person already saved")
+	}
+	input.checkIntents(t)
+}
+
 // A reuse change requires rendering the updated approval. A saved
 // reference takes no value, even from a paste, and cannot be saved again.
 func TestUrHarnessConsoleHumanReuse(t *testing.T) {

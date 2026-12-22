@@ -52,6 +52,13 @@ func (self *templateTestRunWork) CheckTree(ctx context.Context, tree map[string]
 		if self.mode == "red suite" || self.mode == "reddened" && tree["api/user.go"] == "fixed" {
 			return []byte(`<testsuite><testcase name="parse"><failure message="want 2"/></testcase></testsuite>`), 1, nil
 		}
+		if self.mode == "skipped base" || self.mode == "newly skipped" {
+			outcome := ""
+			if self.mode == "newly skipped" && tree["api/user.go"] == "fixed" {
+				outcome = "<skipped/>"
+			}
+			return []byte(`<testsuite><testcase name="parse">` + outcome + `</testcase><testcase name="darwin"><skipped/></testcase></testsuite>`), 0, nil
+		}
 		return []byte(`<testsuite><testcase name="` + name + `"/></testsuite>`), 0, nil
 	}
 	if self.mode == "broken" {
@@ -230,9 +237,10 @@ func TestProgramTemplateMissingCommand(t *testing.T) {
 
 // The repository's own tests finish every run and are no rule of the
 // template's: a red one is no finding of the run's, and holds the work back
-// whether the work turned it red or not.
+// whether the work turned it red or not. A test the base skips already holds
+// nothing back and is counted against nobody.
 func TestProgramTemplateRepairSuite(t *testing.T) {
-	for _, mode := range []string{"clean", "red suite", "reddened"} {
+	for _, mode := range []string{"clean", "skipped base", "red suite", "reddened", "newly skipped"} {
 		run, work := testTemplateRepair(mode)
 		run.suites = map[string]bool{templateCheckName(run.checks[1]): true}
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -241,12 +249,12 @@ func TestProgramTemplateRepairSuite(t *testing.T) {
 		if len(result.observations) != 1 || result.observations[0].Rule != templateCheckName(run.checks[0])+"/errcheck" || strings.Contains(work.requests[0].Failure, "suite") {
 			t.Errorf("%s: the suite is a rule of the template's: %+v", mode, result.observations)
 		}
-		if mode != "clean" {
+		if mode != "clean" && mode != "skipped base" {
 			if err == nil || !strings.HasPrefix(err.Error(), "Check failed: suite 1\n") || len(work.requests) != 3 {
 				t.Errorf("%s: %d attempts, %v", mode, len(work.requests), err)
 			}
-		} else if err != nil || result.fixed != 1 || result.left != 0 || !result.observations[0].Fixed {
-			t.Errorf("%s: fixed %d, left %d: %v", mode, result.fixed, result.left, err)
+		} else if err != nil || result.fixed != 1 || result.left != 0 || !result.observations[0].Fixed || len(work.requests) != 1 {
+			t.Errorf("%s: fixed %d, left %d after %d attempts: %v", mode, result.fixed, result.left, len(work.requests), err)
 		}
 	}
 }

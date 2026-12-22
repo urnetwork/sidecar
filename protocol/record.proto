@@ -320,13 +320,15 @@ message SupportFields {
   string product = 1;                       // urnetwork
   string entry = 2;                         // the item it continues; empty opens one
   uint32 kind = 3;                          // FB section 4's hint: 1 bug, 2 feature, 3 question, 4 praise, 5 security,
-                                            // 6 other; 0 none
+                                            // 6 other, 7 review, 8 fix_check; 0 none
   string text = 4;                          // whole, at most 16 KiB of UTF-8
   BundleManifest bundle = 5;                // the support log's bundle's, where the message carries one
   repeated FileFields files = 6;            // at most 3, each shown whole on the card
   bytes client_ref = 7;                     // 16 bytes (§28.6)
   uint32 readers = 8;                       // floor only: 1 a person, 2 a person and authorized AI triage
   bytes reader_scope = 9;                   // floor only: 32 bytes binding readers, route and disclosure (QD-2129)
+  uint32 rating = 10;                       // kind 7 alone, always: 1 to 5 (DESIGN-MCP §51.24)
+  uint32 worked = 11;                       // kind 8 alone, always: 1 yes, 2 no (DESIGN-MCP §51.24)
 }
 // A support log bundle's manifest (§28.7): what an agent and a card learn of it, never an event's fields.
 message BundleManifest {

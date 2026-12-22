@@ -306,7 +306,14 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 	cancelCtx, cancel := context.WithCancel(ctx)
 	// the platform transports' TLS under ServiceKeyExchange (service_tls_connect.go): the generations' clients, the
 	// egress windows' and BringYourApi's
-	strategy := connect.NewClientStrategy(cancelCtx, ServicePlatformClientStrategySettings(settings.Connect.ClientStrategySettings, settings.ServiceKeyExchange))
+	// It outlives the Sidecar's own end by CloseReportTimeout at most: the last client reports the contracts it closes
+	// as it ends, and those bytes are billed by that report.
+	strategyCtx, strategyCancel := closeReportContext(cancelCtx, settings.Connect.CloseReportTimeout)
+	strategy := connect.NewClientStrategy(strategyCtx, ServicePlatformClientStrategySettings(settings.Connect.ClientStrategySettings, settings.ServiceKeyExchange))
+	closeStrategy := func() {
+		strategy.Close()
+		strategyCancel()
+	}
 	platform := settings.Connect.Platform
 	if platform == nil {
 		platform = connectSidecarPlatform{}
@@ -321,16 +328,17 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 	sidecarApi, err := newSidecarApi(settings, apiTransport, self.clock.Now)
 	if err != nil {
 		cancel()
-		strategy.Close()
+		closeStrategy()
 		return nil, err
 	}
 	self.sidecarApi = sidecarApi
 	leg := &sidecarConnectLeg{
-		sidecar:  self,
-		strategy: strategy,
-		platform: platform,
-		budget:   NewSubprotocolBudget(settings.ProtocolSettings, settings.MemoryBudgetByteCount),
-		tls:      newTlsDeviceState(settings.Tls),
+		sidecar:       self,
+		strategy:      strategy,
+		closeStrategy: closeStrategy,
+		platform:      platform,
+		budget:        NewSubprotocolBudget(settings.ProtocolSettings, settings.MemoryBudgetByteCount),
+		tls:           newTlsDeviceState(settings.Tls),
 	}
 	if storage := sidecarStorageComponentFor(self, settings); storage != nil {
 		// the device's limits and storage mode on every host, and the store it holds where the host set StorageEngines
@@ -340,7 +348,7 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 	for _, component := range components {
 		if err := leg.addComponent(component); err != nil {
 			cancel()
-			strategy.Close()
+			closeStrategy()
 			return nil, err
 		}
 	}
@@ -348,11 +356,33 @@ func NewSidecar(ctx context.Context, host SidecarHost, components []SidecarCompo
 	return self, nil
 }
 
+// A context for what a closing client still needs: it keeps ctx's values and ends timeout after ctx does, or at its
+// cancel, which every caller makes. connect sends a closed client's contract close reports by the client strategy and
+// gives each up when the strategy ends, leaving the relayed bytes unbilled and the grant reserved until the platform
+// expires the contract; so a strategy lives by this rather than by the context whose end closes its clients. timeout
+// bounds a close that cannot reach the api.
+func closeReportContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	reportCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		// real time, not the Sidecar's clock: it bounds a request on the network
+		timeoutCtx, timeoutCancel := context.WithTimeout(reportCtx, timeout)
+		defer timeoutCancel()
+		<-timeoutCtx.Done()
+		cancel()
+	})
+	return reportCtx, func() {
+		stop()
+		cancel()
+	}
+}
+
 // The connect legs' half of a Sidecar: the components, and what every generation's client shares.
 type sidecarConnectLeg struct {
 	sidecar  *Sidecar
 	strategy *connect.ClientStrategy
-	platform SidecarPlatform
+	// Closes strategy and releases the context it lives by (closeReportContext).
+	closeStrategy func()
+	platform      SidecarPlatform
 	// §6's process-wide caps for this Sidecar's dispatchers, inside MemoryBudgetByteCount (§6.6). Several networks
 	// in one daemon share one from CORE-M6-01.
 	budget *SubprotocolBudget
@@ -544,7 +574,7 @@ func (self *sidecarConnectLeg) close() {
 	for _, component := range components {
 		component.Close()
 	}
-	self.strategy.Close()
+	self.closeStrategy()
 }
 
 // One generation's connect half.
