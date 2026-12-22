@@ -155,7 +155,7 @@ func importLicenceChanges(before, after []*protocol.ImportLicence) []ProgramImpo
 // A new or modified privileged item stays off until an explicit Keep.
 // Unknown or deleted choices never become instructions for another path.
 func (self *importCheckout) updateOptions(ctx context.Context, prior *ProgramImportReference, old importTree, policy ProgramImportPolicy, keep []string) (ProgramImportOptions, error) {
-	found, err := self.tree.detect(policy.ImageSkills(ctx))
+	found, err := self.detect(policy.ImageSkills(ctx))
 	if err != nil {
 		return ProgramImportOptions{}, err
 	}

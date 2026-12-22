@@ -57,7 +57,7 @@ func TestProgramFeaturedReviewSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !slices.ContainsFunc(review.Notices, func(text string) bool {
-		return strings.Contains(text, "superpowers") && strings.Contains(text, "https://github.com/fixtures/folding")
+		return text == "This isn't the featured superpowers: it comes from fixtures/folding."
 	}) {
 		t.Fatalf("missing source in %v", review.Notices)
 	}
