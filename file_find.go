@@ -821,6 +821,9 @@ func (self *fileFinder) consider(pass *fileFindPass, at int, part *fileFindPart)
 			return
 		}
 	}
+	if set.deny != nil && set.deny(set.prefix+name) {
+		return
+	}
 	if (file.Tainted || file.Outside) && self.args.Untrusted != "include" {
 		part.withheld++
 		return

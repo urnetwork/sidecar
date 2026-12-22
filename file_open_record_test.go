@@ -95,7 +95,7 @@ func TestFileEditorOpenedLinkScope(t *testing.T) {
 	agentId, runId := NewId(), NewId()
 	link := &protocol.FileLink{Kind: 7, Who: 1, Where: 2, FileId: NewId().Bytes(), SidecarId: NewId().Bytes(), Path: "notes.md"}
 	workspace := &fileWorkspaceTarget{agent: &harnessAgent{id: agentId, run: &HarnessRun{agentId: agentId, runId: runId}}}
-	draft, err := fileOpenedDraft(workspace, link, 123)
+	draft, err := fileOpenedDraft(workspace, nil, link, 123)
 	if err != nil || draft.NoSession || draft.RunId == nil || *draft.RunId != runId || draft.AgentId == nil || *draft.AgentId != agentId || draft.Source != RecordSourceApprover {
 		t.Fatal("lost session scope", err)
 	}
@@ -107,10 +107,16 @@ func TestFileEditorOpenedLinkScope(t *testing.T) {
 		t.Fatal("person attributed to agent")
 	}
 	workspace.agent.id = NewId()
-	if _, err := fileOpenedDraft(workspace, link, 123); err == nil {
+	if _, err := fileOpenedDraft(workspace, nil, link, 123); err == nil {
 		t.Fatal("mismatched run accepted")
 	}
-	standalone, err := fileOpenedDraft(&fileEvsTarget{}, link, 123)
+	// a repo's file opened from a session is that session's too
+	workspace.agent.id = agentId
+	shared, err := fileOpenedDraft(&fileEvsTarget{}, workspace.agent, link, 123)
+	if err != nil || shared.NoSession || shared.RunId == nil || *shared.RunId != runId || shared.AgentId == nil || *shared.AgentId != agentId {
+		t.Fatal("a repo's file lost the session it was opened from", err)
+	}
+	standalone, err := fileOpenedDraft(&fileEvsTarget{}, nil, link, 123)
 	if err != nil || !standalone.NoSession || standalone.AgentId != nil || standalone.RunId != nil {
 		t.Fatal("standalone file attributed to a run")
 	}

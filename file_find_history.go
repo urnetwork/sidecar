@@ -146,13 +146,12 @@ func fileOpenedTurn(header *protocol.RecordHeader, body []byte) *fileTurn {
 // An external harness supplies its own target and permission guards. They
 // remain authoritative even when a turn matches a previously readable file.
 func (self *Sidecar) FindRepoFiles(ctx context.Context, args FileFindArgs, repos []*FileFindRepo, now time.Time, tainted bool) (*FileFindResult, error) {
-	return self.findFiles(ctx, args, repos, now, tainted, false, nil)
+	return self.findFiles(ctx, args, repos, now, tainted, false)
 }
 
 // Only the local owner can request files in the daemon's attached folders.
-// An external harness searches its own files. A person who asks from one of
-// their sessions has its workspace searched first.
-func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*FileFindRepo, now time.Time, tainted, local bool, session *fileWorkspaceTarget) (*FileFindResult, error) {
+// An external harness searches its own files.
+func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*FileFindRepo, now time.Time, tainted, local bool) (*FileFindResult, error) {
 	if args.Untrusted == "include" && !tainted {
 		return nil, errHarnessDesignNotAllowed
 	}
@@ -175,19 +174,12 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 	}
 	var history *fileHistory
 	var turns []*fileTurn
-	if local && session != nil && args.Path == "" {
-		names := &session.agent.workspace.names
-		set := names.findSet(DefaultFileFindSettings())
-		set.own = true
-		sets = append(sets, set)
-		turns = names.heldTurns()
-	}
 	if args.Query != "" {
 		history = self.fileHistory(ctx)
 		if history == nil {
 			coverage = append(coverage, "Session history unavailable")
 		} else {
-			turns = append(turns, history.turns...)
+			turns = history.turns
 		}
 	}
 	out, err := findFileNames(ctx, args, DefaultFileFindSettings(), now, sets, &fileFindAccess{turns: turns, untrusted: tainted, person: local})

@@ -347,26 +347,6 @@ func (self *harnessFindTool) repoNames(ctx context.Context, args FileFindArgs) (
 // A person's search uses the same standing policy and credential filter as
 // an agent's. Trusted by default, an untrusted search needs the caller's gate.
 func (self *Sidecar) FindFiles(ctx context.Context, args FileFindArgs, taint func(context.Context) error) (*FileFindResult, error) {
-	return self.findOwnFiles(ctx, args, taint, nil)
-}
-
-// The person's own search from one of their live sessions (§39.13).
-func (self *Sidecar) findPersonFiles(ctx context.Context, args FileFindArgs, session *fileWorkspaceTarget) (*FileFindResult, error) {
-	return self.findOwnFiles(ctx, args, nil, session)
-}
-
-// The time by which a find and a card tell days: the Harness's, whose sessions they tell of. It is the device's own
-// unless a test gave the Harness a clock (HarnessSettings.SetClockForTest).
-func (self *Sidecar) fileNow() time.Time {
-	if self.settings != nil && self.settings.Harness != nil && self.settings.Harness.clock != nil {
-		return self.settings.Harness.clock.Now()
-	}
-	return self.clock.Now()
-}
-
-// Every search of the person's own passes the same policy and the same
-// credential filter over what it is about to show.
-func (self *Sidecar) findOwnFiles(ctx context.Context, args FileFindArgs, taint func(context.Context) error, session *fileWorkspaceTarget) (*FileFindResult, error) {
 	if args.Untrusted == "include" {
 		if taint == nil {
 			return nil, errHarnessDesignNotAllowed
@@ -381,7 +361,7 @@ func (self *Sidecar) findOwnFiles(ctx context.Context, args FileFindArgs, taint 
 		return nil, err
 	}
 	repos := harnessFindRepos(ctx, network, self.clock)
-	out, err := self.findFiles(ctx, args, repos, self.fileNow(), args.Untrusted == "include", true, session)
+	out, err := self.findFiles(ctx, args, repos, self.fileNow(), args.Untrusted == "include", true)
 	if err != nil {
 		return nil, err
 	}
@@ -391,6 +371,15 @@ func (self *Sidecar) findOwnFiles(ctx context.Context, args FileFindArgs, taint 
 		}
 	}
 	return out, nil
+}
+
+// The time by which a find and a card tell days: the Harness's, whose sessions they tell of. It is the device's own
+// unless a test gave the Harness a clock (HarnessSettings.SetClockForTest).
+func (self *Sidecar) fileNow() time.Time {
+	if self.settings != nil && self.settings.Harness != nil && self.settings.Harness.clock != nil {
+		return self.settings.Harness.clock.Now()
+	}
+	return self.clock.Now()
 }
 
 // Supply the bundled rg walker without exposing any other ref or opening

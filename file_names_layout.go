@@ -39,7 +39,9 @@ type fileNameSet struct {
 	// Only the names below this folder, named from it. Empty for every name.
 	under string
 	// The folder or repo the search is made from, whose names come first within a tier.
-	own     bool
+	own bool
+	// Refuses a result's whole path, so that it neither shows nor counts. Nil refuses none.
+	deny    func(name string) bool
 	layouts []*fileNamesLayout
 	// Names the first layout holds as they were before a change.
 	changed map[string]bool
@@ -182,6 +184,17 @@ func newFileNameSet(scope fileScope, prefix string, rows ...*fileCandidate) *fil
 		layout.add(row, -1)
 	}
 	return &fileNameSet{scope: scope, prefix: prefix, layouts: []*fileNamesLayout{layout}}
+}
+
+// Visits each name the set holds now, whatever folder a find of it is under.
+func (self *fileNameSet) current(visit func(row *fileCandidate)) {
+	for at, layout := range self.layouts {
+		for _, row := range layout.rows {
+			if at != 0 || !self.changed[row.file.Path] {
+				visit(row)
+			}
+		}
+	}
 }
 
 // How many names the set holds, before any of them is judged.

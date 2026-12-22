@@ -8,7 +8,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"io/fs"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -126,32 +125,4 @@ func (self *fileWorkspaceTarget) save(ctx context.Context, base *fileEditorVersi
 		return err
 	})
 	return saved, err
-}
-
-// Query the selected workspace only. Its names and retained turns are
-// already scoped by the agent's lifetime, including in a page Worker.
-func (self *fileWorkspaceTarget) find(ctx context.Context, args FileFindArgs) (*FileFindResult, error) {
-	scope := args.Path
-	if scope == "" {
-		scope = "."
-	}
-	names := &self.agent.workspace.names
-	settings := DefaultFileFindSettings()
-	set, held := names.findSetUnder(scope, settings)
-	if !held {
-		return nil, fs.ErrNotExist
-	}
-	result, err := findFileNames(ctx, args, settings, self.owner.fileNow(), []*fileNameSet{set}, &fileFindAccess{turns: names.heldTurns()})
-	if err != nil {
-		return nil, err
-	}
-	for _, match := range result.Files {
-		if scope != "." {
-			match.Path = scope + "/" + match.Path
-		}
-		if err := self.check(ctx, match.Path); err != nil {
-			return nil, err
-		}
-	}
-	return result, nil
 }
