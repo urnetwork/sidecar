@@ -123,6 +123,8 @@ type ScriptedToolCall struct {
 	// The argument deltas tool_call_args carries, which join to Arguments; nil sends Arguments as one delta, none
 	// where it is empty.
 	ArgumentDeltas []string
+	// The text deltas sent after this call and before the next one, for an answer that goes on around its calls.
+	Text []string
 }
 
 // Where a turn's stream is cut, as a dropped connection or a crashed engine cuts one.
@@ -538,7 +540,7 @@ func (self *ScriptedToolCall) argumentDeltas() []string {
 func (self *ScriptedTurn) deltaCount() int {
 	count := len(self.Reasoning) + len(self.Text)
 	for _, toolCall := range self.ToolCalls {
-		count += len(toolCall.argumentDeltas())
+		count += len(toolCall.argumentDeltas()) + len(toolCall.Text)
 	}
 	return count
 }
@@ -560,6 +562,9 @@ func scriptedTurnCheck(turn *ScriptedTurn, index int, held []*scriptedTurnState)
 	for i, toolCall := range turn.ToolCalls {
 		if toolCall == nil || toolCall.Name == "" {
 			return invalid("tool call %d has no name", i+1)
+		}
+		if slices.Contains(toolCall.Text, "") {
+			return invalid("an empty delta after tool call %d", i+1)
 		}
 		if toolCall.ArgumentDeltas != nil {
 			if slices.Contains(toolCall.ArgumentDeltas, "") || strings.Join(toolCall.ArgumentDeltas, "") != toolCall.Arguments {
@@ -646,6 +651,11 @@ func (self *ScriptedModel) play(ctx context.Context, turn *ScriptedTurn, index i
 			Name:      toolCall.Name,
 			Arguments: toolCall.Arguments,
 		}})
+		for _, text := range toolCall.Text {
+			if err := delta(&sidecar.InferEvent{Kind: sidecar.InferEventText, Text: text}); err != nil {
+				return err
+			}
+		}
 	}
 	if err := at(); err != nil {
 		return err

@@ -181,6 +181,48 @@ func TestHumanInputReuseAndEcho(t *testing.T) {
 	check(4)
 }
 
+// A value kept for the run is erased eight hours after the person gave it,
+// however long the run lasts, and an echo of it stays redacted to the end.
+func TestHumanInputHeldExpires(t *testing.T) {
+	host := &testHumanHost{text: "fictional violet 67890", use: HumanInputUseRun}
+	clock := newHarnessTestClock()
+	settings := DefaultHumanInputSettings()
+	settings.DeviceId = NewId()
+	settings.Host = host
+	settings.Clock = clock
+	input, err := NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: HumanDestination{Origin: "https://demo.example:443"}}
+	defer input.EndRun(request.RunId)
+	field := HumanInputField{Kind: "password", Label: "Secret"}
+	check := func(want int) {
+		t.Helper()
+		values, err := input.resolve(t.Context(), request, []HumanInputField{field})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer values.close()
+		if host.calls != want {
+			t.Fatalf("asked %d times, want %d", host.calls, want)
+		}
+	}
+	check(1)
+	clock.Advance(settings.RunLifetime - time.Second)
+	check(1)
+	clock.Advance(time.Second)
+	if held := input.runs[request.RunId].held; len(held) != 0 {
+		t.Fatal("the value outlived its hours")
+	}
+	if masked := input.echoesForRun(request.RunId).mask([]byte(host.text)); bytes.Contains(masked, []byte(host.text)) {
+		t.Fatal("a late echo survived")
+	}
+	check(2)
+	clock.Advance(settings.RunLifetime - time.Second)
+	check(2)
+}
+
 // A synthetic owner-bound repository. Only the matching destination can
 // open its fixture, and every open returns a new, caller-owned buffer.
 type testHumanVault struct {
@@ -243,6 +285,73 @@ func TestHumanInputSaved(t *testing.T) {
 	request.Destination.ConnectionId = NewId()
 	if _, err := input.resolve(t.Context(), request, []HumanInputField{named}); !errors.Is(err, ErrHumanInputUnavailable) {
 		t.Fatal("changed account accepted")
+	}
+}
+
+// A vault that also says where its one name is bound.
+type testHumanBoundVault struct {
+	testHumanVault
+	kind   string
+	erased bool
+}
+
+// Reads the binding and never the value.
+func (self *testHumanBoundVault) Binding(ctx context.Context, name string) (*HumanSecret, error) {
+	if self.erased || name != self.name {
+		return nil, ErrHumanInputUnavailable
+	}
+	return &HumanSecret{Name: self.name, Kind: self.kind, Destination: self.destination, SavedAtMs: 1}, nil
+}
+
+// A saved name used at another destination asks for a new value there and
+// says where the saved one goes. It once asked for a confirmation, and then
+// failed. An erased name asks nothing at all.
+func TestHumanInputSavedElsewhere(t *testing.T) {
+	host := &testHumanHost{text: "synthetic heather"}
+	home := HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}
+	vault := &testHumanBoundVault{testHumanVault: testHumanVault{destination: home, name: "Demo", value: []byte("synthetic violet")}, kind: "token"}
+	settings := DefaultHumanInputSettings()
+	settings.DeviceId = NewId()
+	settings.Host = host
+	settings.Vault = vault
+	input, err := NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := HumanInputField{Label: "Demo", Saved: true}
+	request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: home}
+	defer input.EndRun(request.RunId)
+	check := func(want string, warning string, prompts int) {
+		t.Helper()
+		values, err := input.resolve(t.Context(), request, []HumanInputField{named})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer values.close()
+		if string(values.byField[named]) != want || host.calls != prompts || host.prompt.Destination.Warning != warning {
+			t.Fatalf("%d dialogs, the last warning %q", host.calls, host.prompt.Destination.Warning)
+		}
+	}
+	check("synthetic violet", "", 1)
+	if fields := host.prompt.Fields; len(fields) != 1 || fields[0] != named {
+		t.Fatalf("the saved name's own destination asked for %+v", fields)
+	}
+	request.Destination.Origin = "https://mirror.example:443"
+	const elsewhere = "Your saved Demo is for https://demo.example:443 and is not used here."
+	check("synthetic heather", elsewhere, 2)
+	if fields := host.prompt.Fields; len(fields) != 1 || fields[0] != (HumanInputField{Kind: "token", Label: "Demo"}) {
+		t.Fatalf("another destination asked for %+v", fields)
+	}
+	host.use = HumanInputUseRun
+	check("synthetic heather", elsewhere, 3)
+	check("synthetic heather", elsewhere, 3)
+	if vault.opens != 1 {
+		t.Fatalf("the saved value was opened %d times", vault.opens)
+	}
+	vault.erased = true
+	request.Destination = home
+	if values, err := input.resolve(t.Context(), request, []HumanInputField{named}); values != nil || !errors.Is(err, ErrHumanInputUnavailable) || host.calls != 3 {
+		t.Fatalf("an erased name filled a call or opened a dialog: %v", err)
 	}
 }
 

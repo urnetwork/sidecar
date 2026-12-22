@@ -111,7 +111,11 @@ func (self *urHarnessConsoleInputView) paintPrivate() {
 		if request.Tainted {
 			warning = "This run read outside content. Check where this goes.\n"
 		}
-		title = fmt.Sprintf("%sYour agent %s asks for %q (%s)\nTask %q\nCall %q\nDestination %q %s", warning, request.AgentId, field.Label, field.Kind, request.Task, request.Call, dest.Origin, dest.Warning)
+		agent := request.AgentId.String()
+		if request.AgentName != "" {
+			agent = fmt.Sprintf("%q (%s)", request.AgentName, agent)
+		}
+		title = fmt.Sprintf("%sYour agent %s asks for %q (%s)\nTask %q\nCall %q\nDestination %q %s", warning, agent, field.Label, field.Kind, request.Task, request.Call, dest.Origin, dest.Warning)
 		if dest.ConnectionId != (sidecar.Id{}) {
 			title += fmt.Sprintf("\nConnection %s", dest.ConnectionId)
 		}

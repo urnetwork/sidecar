@@ -96,7 +96,7 @@ func printUrComputePrices(cli *urCli, data json.RawMessage) error {
 		cli.printf("%s  Local · free  Context %s  Max output —\n", local.Label, window)
 		cli.printf("  %s\n", strings.Join(devices, " · "))
 		if local.RemoteUse {
-			cli.printf("  Use it from your other devices while connected to your network.\n")
+			cli.printf("  Use it from your other devices too, while it's connected to your network.\n")
 		}
 	}
 	cli.printf("Private models per %d tokens\n", list.TokenCount)
@@ -156,7 +156,11 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if review == nil {
 			return errors.New("the current tier price or network is unavailable")
 		}
-		prompt := fmt.Sprintf("Subscribe network %s to %s at $%s a month? A prorated invoice may be charged immediately.", review.NetworkId.String(), tier.Name(), urComputeCredits(review.MonthNanoUsd))
+		charge := "A prorated invoice may be charged immediately."
+		if line := review.RenewalLine(); line != "" {
+			charge = line + "; nothing is charged today."
+		}
+		prompt := fmt.Sprintf("Subscribe network %s to %s at $%s a month? %s", review.NetworkId.String(), tier.Name(), urComputeCredits(review.MonthNanoUsd), charge)
 		confirmed, err := confirmOnTty(cli, prompt)
 		if err != nil {
 			return err
@@ -193,7 +197,7 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			description = "Three seats, roles and a shared balance"
 		default:
 			if plan.Tier != "" {
-				description = fmt.Sprintf("Pro, mail enclave and %d compute credits a month", plan.ComputeCredits)
+				description = fmt.Sprintf("Includes Pro, a mail enclave and %d compute credits a month", plan.ComputeCredits)
 			}
 		}
 		cli.printf("%s %-16s %-30s %s\n", marker, plan.Name, price, description)
@@ -259,16 +263,6 @@ func urComputeBuyInvoice(ctx context.Context, cli *urCli, network string, usd in
 	return nil
 }
 
-// A two-decimal estimate, keeping the full price for the admission test.
-func urComputeEstimateCredits(nano int64) string {
-	const cent = urComputeNanoUsdPerUsd / 100
-	cents := nano / cent
-	if nano%cent >= cent/2 {
-		cents++
-	}
-	return strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%d.%02d", cents/100, cents%100), "0"), ".")
-}
-
 // One check before an aggregate copy to a hosted store. A move to an
 // island never uses this path and remains available after suspension.
 func urComputeStorageCheck(ctx context.Context, cli *urCli, network string, addedBytes int64) error {
@@ -277,11 +271,7 @@ func urComputeStorageCheck(ctx context.Context, cli *urCli, network string, adde
 	if estimate == nil {
 		return nil
 	}
-	gb := addedBytes / price.GbByteCount
-	if addedBytes%price.GbByteCount >= price.GbByteCount/2 {
-		gb++
-	}
-	cli.printf("This adds about %d GB: %s credits set aside for retention, and %s credits a month to store\n", gb, urComputeEstimateCredits(estimate.RetentionNanoUsd), urComputeEstimateCredits(estimate.MonthNanoUsd))
+	cli.printf("%s\n", price.EstimateText(estimate))
 	balance := &sidecar.ComputeBalance{}
 	if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBalance, &sidecar.DaemonComputeParams{Network: network}, false, balance); err != nil {
 		return err

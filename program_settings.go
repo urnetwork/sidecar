@@ -32,6 +32,8 @@ type ProgramSettings struct {
 	TemplateDoneMaxCharCount int
 	// Set only on a dedicated, verified import runtime.
 	importWrites func() *ProgramImportWrites
+	// The clock schedules fall due on. Nil is the Sidecar's own, always outside a test.
+	scheduleClock Clock
 	// Name characters. Zero allows no name.
 	NameMaxCharCount int
 	// Description characters. Zero requires an empty description.
@@ -62,6 +64,8 @@ type ProgramSettings struct {
 	ArchiveMemoryMaxByteCount int64 `settings:"zero"`
 	// Schedules per member. Zero allows none.
 	ScheduleMaxCount int
+	// How long a runner waits before it reads its schedules again after a read that failed. Zero never reads again.
+	ScheduleReadRetryInterval time.Duration
 	// Scheduled runs per program per day. Zero allows none.
 	ScheduleRunDayMaxCount int
 	// Minimum whole hours for an "every" trigger. Zero is outside the trigger's range.
@@ -176,6 +180,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		NameMaxByteCount:           255,
 		ArchiveMemoryMaxByteCount:  1024 * 1024,
 		ScheduleMaxCount:           20,
+		ScheduleReadRetryInterval:  time.Minute,
 		ScheduleRunDayMaxCount:     24,
 		EveryMinHours:              DefaultProgramActionSettings().TriggerEveryMinHours,
 		EveryMaxHours:              DefaultProgramActionSettings().TriggerEveryMaxHours,
@@ -213,6 +218,14 @@ func DefaultProgramSettings() *ProgramSettings {
 		DeclaredWorkStepMaxCount:      100,
 		DeclaredWorkMaxByteCount:      4 * 1024 * 1024,
 	}
+}
+
+// The clock a device's program schedules fall due on.
+func (self *SidecarSettings) programScheduleClock() Clock {
+	if self.Program != nil && self.Program.scheduleClock != nil {
+		return self.Program.scheduleClock
+	}
+	return self.ClockOrReal()
 }
 
 // The Work validator's settings for a declared starting plan, from the format's bounds above.

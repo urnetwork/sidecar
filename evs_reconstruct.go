@@ -37,6 +37,7 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -183,10 +184,6 @@ func (self *evsReadObjects) add(object *protocol.EvsReadObject) error {
 	if err := self.finish(); err != nil {
 		return err
 	}
-	if held := self.objects[key]; held != nil {
-		held.Close()
-		delete(self.objects, key)
-	}
 	self.writer = NewBlobWriter(self.client.args.Store, self.budget)
 	if _, err := self.writer.Write(object.GetBody()); err != nil {
 		return err
@@ -207,17 +204,28 @@ func (self *evsReadObjects) finish() error {
 	if err != nil {
 		return err
 	}
-	self.objects[self.last] = blob
+	self.keep(self.last, blob)
 	return nil
 }
 
-// Takes a later round's objects and missing ones, each object replacing what is held under its key.
+// Holds blob under key. A segment's bytes never change, and a reply may carry two ranges of one that start alike, its
+// header's and its first record's (§11.9's aligned ranges), so the longer of the two stands whichever came last. Any
+// other object is replaced by the later one.
+func (self *evsReadObjects) keep(key evsReadObjectKey, blob *Blob) {
+	if held := self.objects[key]; held != nil {
+		if key.kind == protocol.EvsReadObjectKind_EVS_READ_OBJECT_SEGMENT && blob.Size() < held.Size() {
+			blob.Close()
+			return
+		}
+		held.Close()
+	}
+	self.objects[key] = blob
+}
+
+// Takes a later round's objects and missing ones, each held as its own reply's are (keep).
 func (self *evsReadObjects) merge(other *evsReadObjects) {
 	for key, blob := range other.objects {
-		if held := self.objects[key]; held != nil {
-			held.Close()
-		}
-		self.objects[key] = blob
+		self.keep(key, blob)
 	}
 	other.objects = map[evsReadObjectKey]*Blob{}
 	for id := range other.missing {
@@ -293,6 +301,15 @@ func (self *EvsRepo) fetchVersionMissing(ctx context.Context, result *evsReadRes
 		}
 	}
 	ranges := []*protocol.EvsReadRange{}
+	// a chain's records may lie in one segment, whose header is then asked for once
+	want := func(segmentId []byte, offset uint32, length uint32) {
+		if _, ok := result.objects.segmentRange(segmentId, offset, length); ok || slices.ContainsFunc(ranges, func(wanted *protocol.EvsReadRange) bool {
+			return bytes.Equal(wanted.GetSegmentId(), segmentId) && wanted.GetOffset() == offset && wanted.GetLength() == length
+		}) {
+			return
+		}
+		ranges = append(ranges, &protocol.EvsReadRange{SegmentId: segmentId, Offset: offset, Length: length})
+	}
 	for _, locator := range entry.GetChain() {
 		headerByteCount := uint32(evsSegmentKeyedHeaderByteCount)
 		switch protocol.EvsLocatorKind(locator.GetKind()) {
@@ -308,17 +325,11 @@ func (self *EvsRepo) fetchVersionMissing(ctx context.Context, result *evsReadRes
 			if EvsStagedSegmentMaxByteCount < through {
 				return fmt.Errorf("%w: a staged locator past %d bytes", ErrEvsEntryRefused, EvsStagedSegmentMaxByteCount)
 			}
-			if _, ok := result.objects.segmentRange(locator.GetId(), 0, uint32(through)); !ok {
-				ranges = append(ranges, &protocol.EvsReadRange{SegmentId: locator.GetId(), Offset: 0, Length: uint32(through)})
-			}
+			want(locator.GetId(), 0, uint32(through))
 			continue
 		}
-		if _, ok := result.objects.segmentRange(locator.GetId(), 0, headerByteCount); !ok {
-			ranges = append(ranges, &protocol.EvsReadRange{SegmentId: locator.GetId(), Offset: 0, Length: headerByteCount})
-		}
-		if _, ok := result.objects.segmentRange(locator.GetId(), locator.GetOffset(), locator.GetLength()); !ok {
-			ranges = append(ranges, &protocol.EvsReadRange{SegmentId: locator.GetId(), Offset: locator.GetOffset(), Length: locator.GetLength()})
-		}
+		want(locator.GetId(), 0, headerByteCount)
+		want(locator.GetId(), locator.GetOffset(), locator.GetLength())
 	}
 	slotIds := [][]byte{}
 	for _, slotId := range entry.GetSlotIds() {

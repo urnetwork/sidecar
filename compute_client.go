@@ -131,6 +131,8 @@ type ComputeClient struct {
 
 	stateLock sync.Mutex
 	notNow    map[string]time.Time
+	// By enclave, the end of the last month whose renewal was raised to this device's person.
+	monthsRaised map[Id]int64
 	// Roles can change without an account version change. A newer read supersedes the old device warning.
 	balanceRead uint64
 	// How many client generations hold the compute push topic now.
@@ -693,12 +695,13 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 				<-self.spendScopeGate
 				return nil, err
 			}
-			if !core.enrollLock.TryLock() {
+			unlock, ok := core.lockEnrollCheck()
+			if !ok {
 				<-self.spendScopeGate
 				return nil, errComputeSpendScope
 			}
 			release = func() {
-				core.enrollLock.Unlock()
+				unlock()
 				<-self.spendScopeGate
 			}
 		}
@@ -720,10 +723,11 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 			if err := checkCtx.Err(); err != nil {
 				return nil, err
 			}
-			if !core.enrollLock.TryLock() {
+			unlock, ok := core.lockEnrollCheck()
+			if !ok {
 				return nil, errComputeSpendScope
 			}
-			release = core.enrollLock.Unlock
+			release = unlock
 			if err := self.checkSpendPublication(checkCtx, generation, instanceChanged, permission, *pin); err != nil {
 				release()
 				return nil, err
@@ -1031,8 +1035,9 @@ func (self *ComputeClient) readBalance(ctx context.Context) error {
 	if self.host.currentIdentity() == nil {
 		return nil
 	}
-	_, err := self.Balance(ctx)
+	balance, err := self.Balance(ctx)
 	if err == nil {
+		self.raiseMonthsDue(ctx, balance)
 		if _, ok := self.host.(*Sidecar); ok {
 			_, _ = self.Overruns(ctx, "")
 		}

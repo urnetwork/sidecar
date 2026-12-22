@@ -33,7 +33,7 @@ type mailAuthority struct {
 func newMailAuthority(root string, doh SmtpDohForwarder, clock Clock, timeout time.Duration) *mailAuthority {
 	reader := &mailAuthority{root: strings.TrimSuffix(root, "."), doh: doh, clock: clockOrReal(clock), timeout: timeout}
 	if !testing.Testing() {
-		reader.exchange = exchangeMailAuthority
+		reader.exchange = mailAuthorityExchange((&net.Dialer{}).DialContext)
 	}
 	return reader
 }
@@ -42,25 +42,26 @@ func newMailAuthority(root string, doh SmtpDohForwarder, clock Clock, timeout ti
 // detect a larger reply. DNS over TCP carries a two-octet length prefix.
 const mailAuthorityUdpBytes = 512
 
-// Use the numeric address of the operator's authority. No OS resolver or
+// One query over dial. Use the numeric address of the operator's authority. No OS resolver or
 // recursive resolver gets the private name. The caller owns the whole budget.
-func exchangeMailAuthority(ctx context.Context, network, endpoint string, query []byte) ([]byte, error) {
-	deadline, ok := ctx.Deadline()
-	if !ok {
-		return nil, ErrMailUnbound
+func mailAuthorityExchange(dial MailAuthorityDial) func(context.Context, string, string, []byte) ([]byte, error) {
+	return func(ctx context.Context, network, endpoint string, query []byte) ([]byte, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok {
+			return nil, ErrMailUnbound
+		}
+		conn, err := dial(ctx, network, endpoint)
+		if err != nil {
+			return nil, err
+		}
+		defer conn.Close()
+		if err := conn.SetDeadline(deadline); err != nil {
+			return nil, err
+		}
+		stop := context.AfterFunc(ctx, func() { conn.Close() })
+		defer stop()
+		return mailAuthorityFrame(conn, network, query)
 	}
-	dialer := &net.Dialer{}
-	conn, err := dialer.DialContext(ctx, network, endpoint)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-	if err := conn.SetDeadline(deadline); err != nil {
-		return nil, err
-	}
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
-	return mailAuthorityFrame(conn, network, query)
 }
 
 // Only standard requests without extensions are sent. A short TCP frame is a

@@ -481,6 +481,37 @@ func TestPushStepSevenLostAnswer(t *testing.T) {
 	}
 }
 
+// A slot whose create never left the process, its wait for a connection ending first, answers the push 503 with no read
+// of the slot, which would wait in the same queue, and the client's retry of the same push commits.
+func TestPushUnsentSlotIsNotReadBack(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	slotId, slotObject, slotBody := checkTestSlot(t, "slot a")
+	plan := fixture.plan()
+	plan.Changes = append(plan.Changes, &sidecar.EvsPlannedChange{
+		TokenPath: checkTestPath("a"), EntryVersion: fixture.check.fileEntry(plan, 1, nil, slotId),
+	})
+	plan.NewObjects = append(plan.NewObjects, slotObject)
+	plan.SlotBodies = append(plan.SlotBodies, slotBody)
+	body := fixture.body(plan)
+	slotKey := SlotKey(fixture.check.repoId, slotId)
+	faults := fixture.host.Blobs.Faults()
+	if _, err := faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpPut, KeyPrefix: slotKey, Result: sidecartest.Unsent}); err != nil {
+		t.Fatal(err)
+	}
+	read, err := faults.Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpGet, KeyPrefix: slotKey, Result: sidecartest.FailBeforeApply})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := fixture.token(fixture.check.signerId)
+	requireRefusal(t, fixture.post(token, body), http.StatusServiceUnavailable, protocol.EvsRefusalCode_EVS_REFUSAL_UNAVAILABLE)
+	select {
+	case <-read:
+		t.Error("a slot that was never sent was read back")
+	default:
+	}
+	fixture.requireCommitted(fixture.post(token, body), 1)
+}
+
 // With the store unreachable for every head write and read, the push answers 503 {push_id, outcome: unknown} and
 // deletes nothing.
 func TestPushStoreUnreachableAnswersUnknown(t *testing.T) {

@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -75,7 +76,11 @@ func importModelPrice(ctx context.Context, gate ProgramImportGate, model string)
 	return price, nil
 }
 
-// A review is useful only while both quoted prices are available from this network.
+// What a review says where this device has no provider to run the import on.
+const importNoProviderNotice = "This device has no enclave provider, so there is no price to show and it can't be imported from here yet."
+
+// Prices the review, whose two quoted prices both come from this network. With no enclave provider the review stands
+// without an offer and says so, and no Get takes it.
 func (self *ProgramPackReview) quote(ctx context.Context, gate ProgramImportGate) error {
 	if self == nil || self.Reference == nil || self.Reference.Fields == nil || gate == nil {
 		return ErrProgramImportUnavailable
@@ -83,6 +88,10 @@ func (self *ProgramPackReview) quote(ctx context.Context, gate ProgramImportGate
 	self.Offer = nil
 	ctx = context.WithValue(ctx, programImportAttemptKey{}, &programImportAttempt{detail: self.Reference.detail()})
 	action, err := gate.EnclaveOffer(ctx, self.Reference.Fields.Size)
+	if errors.Is(err, ErrEnclaveNoProvider) {
+		self.Notices = append(self.Notices, importNoProviderNotice)
+		return nil
+	}
 	if err != nil {
 		return err
 	}

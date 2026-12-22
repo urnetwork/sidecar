@@ -138,3 +138,53 @@ func TestUrComputePlanConfirmsExactNetworkAndRate(t *testing.T) {
 		}
 	}
 }
+
+// TIER-18. The six plans keep their order, and a compute plan says it includes
+// Pro, never "Pro" alone.
+func TestUrComputePlanSaysComputePlansIncludePro(t *testing.T) {
+	stand := newTestUrComputeStand()
+	tiers := stand.replies[sidecar.DaemonMethodComputeTiers][0].(*sidecar.ComputeTiers)
+	tiers.Plans = []*sidecar.ComputePlan{
+		{Plan: "community", Name: "Community"}, {Plan: "network_pro", Name: "Pro", MonthNanoUsd: 5 * urComputeNanoUsdPerUsd},
+		{Plan: "mini", Name: "Compute Mini", Tier: "mini", MonthNanoUsd: 14_990_000_000, ComputeCredits: 5},
+		{Plan: "pro", Name: "Compute Pro", Tier: "pro", MonthNanoUsd: 29_990_000_000, ComputeCredits: 15},
+	}
+	cli, out := testUrComputeCli(t, stand)
+	if code := cli.main(t.Context(), []string{"ur", "compute", "plan"}); code != urExitOk {
+		t.Fatalf("plan: %d %s", code, out.stderr.String())
+	}
+	rows := strings.Split(strings.TrimRight(out.stdout.String(), "\n"), "\n")
+	if len(rows) != len(tiers.Plans) {
+		t.Fatalf("%d rows for %d plans: %q", len(rows), len(tiers.Plans), rows)
+	}
+	for i, plan := range tiers.Plans {
+		if includes := strings.Contains(rows[i], "Includes Pro,"); !strings.HasPrefix(rows[i], "  "+plan.Name+" ") || includes != (plan.Tier != "") {
+			t.Errorf("%s reads %q", plan.Name, rows[i])
+		}
+	}
+}
+
+// A smaller plan starts at the renewal, so neither the question nor the answer speaks of a charge today.
+func TestUrComputePlanNamesTheRenewalOfASmallerPlan(t *testing.T) {
+	end := time.Date(2027, 1, 14, 0, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		current, tier, asked, answered string
+	}{
+		{"ultra", "pro", "Compute Pro starts when Compute Ultra renews on Jan 14, 2027; nothing is charged today.", "changed    Compute Pro starts when Compute Ultra renews on Jan 14, 2027\n"},
+		{"mini", "pro", "A prorated invoice may be charged immediately.", "changed    Compute Pro on Stripe, prorated; its grant lands once the invoice is paid\n"},
+	} {
+		stand := newTestUrComputeStand()
+		tiers := stand.replies[sidecar.DaemonMethodComputeTiers][0].(*sidecar.ComputeTiers)
+		tiers.Period = &sidecar.ComputePeriod{Tier: c.current, State: "active", Market: "stripe", EndMs: end.UnixMilli()}
+		stand.replies[sidecar.DaemonMethodComputeCheckout] = []any{&sidecar.ComputeCheckout{Changed: true}}
+		cli, out := testUrComputeCli(t, stand)
+		tty := &testTty{lines: []string{"yes"}}
+		cli.openTty = func() (urTty, error) { return tty, nil }
+		if code := cli.main(t.Context(), []string{"ur", "compute", "plan", c.tier}); code != urExitOk {
+			t.Fatalf("%s to %s: %d %s", c.current, c.tier, code, out.stderr.String())
+		}
+		if asked := tty.written.String(); !strings.Contains(asked, c.asked) || out.stdout.String() != c.answered {
+			t.Fatalf("%s to %s asked %q and answered %q", c.current, c.tier, asked, out.stdout.String())
+		}
+	}
+}

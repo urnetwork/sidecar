@@ -7,6 +7,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -62,7 +63,9 @@ type programScheduleWatch struct {
 }
 
 // A worker sends results serially to the owner's report callback. Its
-// channel stays open when idle and closes when the schedule goes off.
+// channel stays open when idle and closes when the schedule goes off. A run
+// that stopped or reached its pause limit has used up its own occurrence, and
+// the trigger's next one still comes due (§29.10).
 func (self *ProgramScheduler) follow(ctx context.Context, id Id, watch *programScheduleWatch, events chan<- ProgramScheduleNotice) {
 	send := func(notice ProgramScheduleNotice) {
 		select {
@@ -70,18 +73,18 @@ func (self *ProgramScheduler) follow(ctx context.Context, id Id, watch *programS
 		case <-ctx.Done():
 		}
 	}
-	var last ProgramScheduleResult
-	err := self.WatchSchedule(ctx, id, watch.changes, func(result ProgramScheduleResult) {
-		last = result
-		if result.Outcome != ProgramScheduleStopped && result.Outcome != ProgramSchedulePausedTimeout {
-			send(ProgramScheduleNotice{ScheduleId: id, Result: result})
+	err := self.watchSchedule(ctx, id, watch.changes, func(result ProgramScheduleResult, err error) bool {
+		ended := result.Outcome == ProgramScheduleStopped || result.Outcome == ProgramSchedulePausedTimeout
+		if ctx.Err() != nil || err != nil && !ended {
+			return err == nil
 		}
+		if result.Outcome != "" {
+			send(ProgramScheduleNotice{ScheduleId: id, Result: result, Err: err})
+		}
+		return true
 	})
 	if err != nil && ctx.Err() == nil {
-		if last.Outcome != ProgramScheduleStopped && last.Outcome != ProgramSchedulePausedTimeout {
-			last = ProgramScheduleResult{}
-		}
-		send(ProgramScheduleNotice{ScheduleId: id, Result: last, Err: err})
+		send(ProgramScheduleNotice{ScheduleId: id, Err: err})
 	}
 }
 
@@ -152,6 +155,8 @@ func (self *ProgramScheduler) Watch(ctx context.Context, report func(ProgramSche
 
 // Reconcile same-activation versions without starting another worker.
 // A close stops an old timer without canceling an ongoing, admitted run.
+// A read that fails changes nothing: each timer proves its own schedule
+// before a run, and the read is repeated at the next change or interval.
 func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-chan struct{}, report func(ProgramScheduleNotice)) error {
 	ctx, cancel := context.WithCancel(parent)
 	var workers sync.WaitGroup
@@ -161,11 +166,22 @@ func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-
 	}()
 	events := make(chan ProgramScheduleNotice)
 	active := map[Id]*programScheduleWatch{}
+	unread := false
 	for {
 		current, err := self.watches(ctx, vault)
-		if err != nil {
+		if err != nil && (errors.Is(err, ErrProgramVaultUnavailable) || !self.readsAgain(ctx, err)) {
 			return err
 		}
+		again := make(chan struct{})
+		stopAgain := func() bool { return false }
+		if err != nil {
+			current = active
+			if !unread {
+				report(ProgramScheduleNotice{Err: err})
+			}
+			stopAgain = ClockAfterFuncAt(clockOrReal(self.Clock), self.readAgainAt(), func() { close(again) })
+		}
+		unread = err != nil
 		for id, old := range active {
 			next := current[id]
 			if next == nil || old.activation != next.activation {
@@ -202,11 +218,15 @@ func (self *ProgramScheduler) watch(parent context.Context, vault Id, changes <-
 		for {
 			select {
 			case <-ctx.Done():
+				stopAgain()
 				return ctx.Err()
 			case _, ok := <-changes:
+				stopAgain()
 				if !ok {
 					return nil
 				}
+				break wait
+			case <-again:
 				break wait
 			case event := <-events:
 				report(event)

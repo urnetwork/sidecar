@@ -449,6 +449,9 @@ func (self *InferCacheForm) content(body map[string]any, args *InferProviderRequ
 		}
 		if message.Role == InferRoleTool {
 			content := []map[string]any{}
+			// Claude Code may mark the text inside a result, not the result. Messages takes that marker where it is. A
+			// Responses output is one item, so the last of its inner markers is the item's, unless it has its own.
+			marker := message.cacheMarker
 			references := message.cacheToolReferences
 			for index := 0; index <= len(message.Parts); index += 1 {
 				for !responses && len(references) > 0 && references[0].afterParts == index {
@@ -464,9 +467,16 @@ func (self *InferCacheForm) content(body map[string]any, args *InferProviderRequ
 					return nil, 0, 0, 0, err
 				}
 				content = append(content, value)
+				if part.cacheMarker != "" && part.cacheMarker != "null" {
+					if !responses {
+						blocks = append(blocks, &inferCacheBlock{fields: value, marker: part.cacheMarker})
+					} else if message.cacheMarker == "" || message.cacheMarker == "null" {
+						marker = part.cacheMarker
+					}
+				}
 			}
 			if responses {
-				add("", map[string]any{"type": "function_call_output", "call_id": message.ToolCallId, "output": content}, message.cacheMarker, false)
+				add("", map[string]any{"type": "function_call_output", "call_id": message.ToolCallId, "output": content}, marker, false)
 			} else {
 				add("user", map[string]any{"type": "tool_result", "tool_use_id": message.ToolCallId, "content": content}, message.cacheMarker, false)
 			}

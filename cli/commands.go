@@ -237,6 +237,8 @@ type urCli struct {
 	unitRunner func(cli *urCli) unitRunner
 	// <state> of an instance
 	stateDirectory func(instance string) (string, error)
+	// The host's own key store for the instance with this state, nil where it has none (newOsKeyStore).
+	systemKeyStore func(stateDirectory string) (sidecar.SidecarKeyStore, error)
 	// a socket session past its status line, the daemon's dial answered (cmd_socket.go): socketSession, unless a test
 	// stands a stream in
 	openSocketSession func(ctx context.Context, hello *sidecar.DaemonHello) (sidecar.DaemonSessionStream, func(), error)
@@ -275,11 +277,15 @@ func newUrCli() *urCli {
 		unitEnv:          hostUnitEnv,
 		unitRunner:       execUnitRunner,
 		stateDirectory:   sidecar.SidecarStateDirectory,
-		getenv:           os.Getenv,
-		cwd:              os.Getwd,
-		pid:              os.Getpid(),
-		updateHost:       newUrUpdateHost(),
-		installSettings:  defaultUrInstallSettings(),
+		systemKeyStore: func(stateDirectory string) (sidecar.SidecarKeyStore, error) {
+			store, _, err := newOsKeyStore(&osKeyStoreArgs{Directory: filepath.Join(stateDirectory, urKeyStoreDirectoryName)})
+			return store, err
+		},
+		getenv:          os.Getenv,
+		cwd:             os.Getwd,
+		pid:             os.Getpid(),
+		updateHost:      newUrUpdateHost(),
+		installSettings: defaultUrInstallSettings(),
 	}
 	if urContainerSocketPath != "" {
 		cli.container = true
@@ -549,6 +555,19 @@ func (self *urCli) callDaemon(ctx context.Context, method string, params any, co
 	}
 	defer client.Close()
 	return client.Call(callCtx, method, params, confirmed, result)
+}
+
+// callDaemon for a method that waits for the person's approval and then for work with a bound of its own: only the
+// connection is under CallTimeout, and the wait ends with ctx. The daemon finishes a call its caller left.
+func (self *urCli) awaitDaemon(ctx context.Context, method string, params any, confirmed bool, result any) error {
+	connectCtx, cancel := context.WithTimeout(ctx, self.settings.CallTimeout)
+	defer cancel()
+	client, err := self.connectDaemon(connectCtx, self.hello(sidecar.DaemonModeControl), nil)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	return client.Call(ctx, method, params, confirmed, result)
 }
 
 // Prints to stdout, for the person.

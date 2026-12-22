@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/sidecartest/harnesswaits"
 )
 
 // The ordinary js host, its page and native counterpart, and their common reader.
@@ -83,8 +85,8 @@ func rosterChecksHostBeforeBinding(file *sourceFile) bool {
 		}
 		guard, ok := fn.Body.List[0].(*ast.IfStmt)
 		return ok && guard.Init == nil && guard.Else == nil && len(guard.Body.List) == 1 &&
-			astExpressionText(file.fileSet, guard.Cond) == "!host.valid()" &&
-			astExpressionText(file.fileSet, guard.Body.List[0]) == "return nil, ErrRemoteHarnessUnavailable"
+			harnesswaits.ExpressionText(file.fileSet, guard.Cond) == "!host.valid()" &&
+			harnesswaits.ExpressionText(file.fileSet, guard.Body.List[0]) == "return nil, ErrRemoteHarnessUnavailable"
 	}
 	return false
 }
@@ -141,7 +143,7 @@ func rosterHostFindings(file *sourceFile, controller bool) []string {
 					if len(field.Names) != 1 || field.Tag != nil {
 						return []string{findingf("%s must keep named roster callbacks", name)}
 					}
-					actual[field.Names[0].Name] = astExpressionText(file.fileSet, field.Type)
+					actual[field.Names[0].Name] = harnesswaits.ExpressionText(file.fileSet, field.Type)
 				}
 			}
 		case *ast.FuncDecl:
@@ -153,9 +155,9 @@ func rosterHostFindings(file *sourceFile, controller bool) []string {
 			}
 			ret, ok := item.Body.List[0].(*ast.ReturnStmt)
 			receiver := item.Recv.List[0]
-			valid = ok && len(ret.Results) == 1 && astExpressionText(file.fileSet, ret.Results[0]) == condition &&
-				astExpressionText(file.fileSet, item.Type) == "func() bool" &&
-				len(receiver.Names) == 1 && receiver.Names[0].Name == "self" && astExpressionText(file.fileSet, receiver.Type) == "*RemoteHarnessHost"
+			valid = ok && len(ret.Results) == 1 && harnesswaits.ExpressionText(file.fileSet, ret.Results[0]) == condition &&
+				harnesswaits.ExpressionText(file.fileSet, item.Type) == "func() bool" &&
+				len(receiver.Names) == 1 && receiver.Names[0].Name == "self" && harnesswaits.ExpressionText(file.fileSet, receiver.Type) == "*RemoteHarnessHost"
 		}
 	}
 	if !hasContext || !maps.Equal(fields, actual) || !valid {

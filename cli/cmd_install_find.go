@@ -4,6 +4,7 @@ package main
 import (
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -125,8 +126,8 @@ func (self *urCli) installProgramDirs(home string) []string {
 	return dirs
 }
 
-// One path per distinct program, following links for status and version only.
-func (self *urCli) installPrograms(home string, dirs []string, binary string) []string {
+// One path per distinct program, following links for status and version only, and the first link whose target is gone.
+func (self *urCli) installPrograms(home string, dirs []string, binary string) (programs []string, gone string) {
 	names := []string{binary}
 	dirs = slices.Clone(dirs)
 	switch binary {
@@ -149,7 +150,6 @@ func (self *urCli) installPrograms(home string, dirs []string, binary string) []
 		extensions = []string{".exe", ".cmd", ".bat", ".com"}
 	}
 	seen := map[string]bool{}
-	var programs []string
 	for _, dir := range dirs {
 		if !filepath.IsAbs(dir) {
 			continue
@@ -158,6 +158,11 @@ func (self *urCli) installPrograms(home string, dirs []string, binary string) []
 			for _, extension := range extensions {
 				path := filepath.Join(dir, name+extension)
 				info, err := os.Stat(path)
+				if gone == "" && errors.Is(err, os.ErrNotExist) {
+					if link, err := os.Lstat(path); err == nil && link.Mode()&os.ModeSymlink != 0 {
+						gone = path
+					}
+				}
 				if err != nil || !info.Mode().IsRegular() || runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
 					continue
 				}
@@ -170,7 +175,7 @@ func (self *urCli) installPrograms(home string, dirs []string, binary string) []
 			}
 		}
 	}
-	return programs
+	return programs, gone
 }
 
 // A numeric version in the native installer link or a package's own metadata.
@@ -241,7 +246,7 @@ func (self *urCli) findHarnesses(home string) ([]urHarnessChoice, string) {
 		if mcp.HarnessReleased(binary, self.ingest) != nil {
 			continue
 		}
-		paths := self.installPrograms(home, dirs, binary)
+		paths, gone := self.installPrograms(home, dirs, binary)
 		evidence, version := "", ""
 		if len(paths) > 0 {
 			evidence = urInstallPath(home, paths[0])
@@ -292,6 +297,9 @@ func (self *urCli) findHarnesses(home string) ([]urHarnessChoice, string) {
 				continue
 			}
 			evidence = "config only: no " + binary + " found"
+			if gone != "" {
+				evidence = "config only: " + urInstallPath(home, gone) + " links to a file that is gone"
+			}
 		}
 		if version != "" {
 			evidence += " · " + version
@@ -301,7 +309,7 @@ func (self *urCli) findHarnesses(home string) ([]urHarnessChoice, string) {
 	}
 	var others, commands []string
 	for _, binary := range []string{"opencode", "goose", "aider", "zed", "continue", "cline", "roo", "pi"} {
-		if len(self.installPrograms(home, dirs, binary)) == 0 {
+		if paths, _ := self.installPrograms(home, dirs, binary); len(paths) == 0 {
 			continue
 		}
 		others = append(others, binary)

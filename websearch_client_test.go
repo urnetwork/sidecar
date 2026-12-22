@@ -834,6 +834,27 @@ func TestWebSearchClientBrokerRefusals(t *testing.T) {
 	}
 }
 
+// A search refused for its money names what ran out: the balance, or whose budget and for how long.
+func TestWebSearchClientNamesWhatRanOut(t *testing.T) {
+	for _, refused := range []struct {
+		refusal *sidecar.ComputeServiceError
+		message string
+	}{
+		{&sidecar.ComputeServiceError{Reason: "balance"}, "the compute balance ran out"},
+		{&sidecar.ComputeServiceError{Reason: "budget", Budget: "agent", Period: "day"}, "the agent budget for the day ran out"},
+		{&sidecar.ComputeServiceError{Reason: "held"}, "the broker refused the authorization: held"},
+		{&sidecar.ComputeServiceError{}, "the broker refused the authorization"},
+	} {
+		world := newTestWebSearchWorld(t, nil)
+		refused.refusal.Route, refused.refusal.Status, refused.refusal.Code = "POST /v1/search/authorize", http.StatusTooManyRequests, "insufficient_quota"
+		world.broker.refusal = refused.refusal
+		_, err := world.client.Search(context.Background(), testWebSearchQuery())
+		if err == nil || err.Error() != "web search: insufficient_quota: "+refused.message {
+			t.Errorf("a refusal for %q reads %v", refused.refusal.Reason, err)
+		}
+	}
+}
+
 // A 429 waits its Retry-After and goes again through the same exit, never another; past its retries the search is
 // refused.
 func TestWebSearchClient429SameExit(t *testing.T) {

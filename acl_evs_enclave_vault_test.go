@@ -228,3 +228,70 @@ func TestAgentsEnclaveSponsorVaultScope(t *testing.T) {
 		}
 	}
 }
+
+// The incarnation's daemon follows the config before anything else, so it reads that repo as every admitted sidecar
+// does, by a wrap, inside its signed interval. It writes, forms and administers nothing there.
+func TestAgentsEnclaveReadsTheConfig(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	vaultId, runner := net.sponsorVaultRunner(true)
+	id := runner.sidecarId
+	for _, phase := range testEnclaveAclStartAndRestore(t, net.testConfigNet) {
+		state := phase.state
+		configRepoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		acl, err := state.Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := state.SidecarRow(id)
+		start, end := time.UnixMilli(row.GetAdmittedTimeMs()), time.UnixMilli(row.GetNotAfter())
+		for _, at := range []time.Time{start.Add(-time.Millisecond), start, end.Add(-time.Millisecond), end} {
+			want := AclEvsRights(0)
+			if !at.Before(start) && at.Before(end) {
+				want = AclEvsRead
+			}
+			for _, audience := range []AclTokenAudience{AclTokenAudienceEvs, AclTokenAudienceGkm} {
+				if access := acl.EvsAccess(AclSidecarSubject(id), configRepoId, audience, at); access.Rights != want ||
+					access.Allowed != (want != 0) {
+					t.Errorf("%s: audience %v at %v got %+v, want rights %v", phase.name, audience, at, access, want)
+				}
+			}
+			holders, err := KeyHolders(state, configRepoId, at)
+			if err != nil || holders.Contains(GkmHolderAgent, id.Bytes()) != (want != 0) || holders.Contains(GkmHolderLeaf, id.Bytes()) {
+				t.Errorf("%s: config holders at %v are %+v, %v", phase.name, at, holders, err)
+			}
+		}
+		at := time.UnixMilli(state.TimeMs())
+		read := aclExchangeScope(configRepoId, "r")
+		refused := []string{aclExchangeScope(configRepoId, "rw"), aclExchangeScope(configRepoId, "admin")}
+		for _, audience := range []AclTokenAudience{AclTokenAudienceEvs, AclTokenAudienceGkm} {
+			grant, err := AclExchangeScopes(state, &AclExchangeRequest{
+				SidecarId: id, Audience: audience, Now: at, Scopes: append([]string{read}, refused...),
+			})
+			if err != nil || !slices.Equal(grant.Scopes, []string{read}) || !slices.Equal(grant.Refused, refused) {
+				t.Errorf("%s: exchange for %v returned %+v, %v", phase.name, audience, grant, err)
+			}
+		}
+		if slices.Contains(state.RepoWriters(configRepoId), id) || state.IsConfigWriter(id) || state.LeafEntitled(id) {
+			t.Errorf("%s: reading the config conferred a writer's or a leaf's place", phase.name)
+		}
+		if vaultId == configRepoId {
+			t.Fatal("the vault and the config are one repo")
+		}
+	}
+
+	// a revoked incarnation reads it no longer
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+		net.revocation(runner, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_LOST))
+	for _, phase := range testEnclaveAclStartAndRestore(t, net.testConfigNet) {
+		configRepoId, err := IdFromBytes(phase.state.Genesis().GetConfigRepoId())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(phase.state.RepoReaders(configRepoId), id) {
+			t.Errorf("%s: a revoked incarnation still reads the config", phase.name)
+		}
+	}
+}

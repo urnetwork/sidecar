@@ -114,6 +114,11 @@ func (self *programStandingRegistryModels) StandingModel(model string) (*Program
 	if err != nil {
 		return nil, err
 	}
+	if name.Provider == computeLocalProvider {
+		// the device's own engine sends nothing to a provider, so its label comes from no policy (§2.8, §6.6): a
+		// device that holds none yet, offline or new, still schedules a program on its local model
+		return &ProgramStandingModel{Label: ComputeLabelLocal}, nil
+	}
 	registry, err := self.registry()
 	if err != nil {
 		return nil, err
@@ -342,7 +347,7 @@ func newSidecarProgramStanding(sidecar *Sidecar) (*ProgramStanding, error) {
 	if err != nil {
 		return nil, err
 	}
-	standing.schedules = NewProgramSchedules(standing, sidecar.settings.ClockOrReal(), sidecar.programPageDevices, sidecar.programScheduleDecision)
+	standing.schedules = NewProgramSchedules(standing, sidecar.settings.programScheduleClock(), sidecar.programPageDevices, sidecar.programScheduleDecision)
 	// Imports have a different isolated guest. An ordinary installation
 	// resolves its existing provisioner lazily, including after recovery.
 	if standing.program.importWrites == nil && standing.program.TemplateHost == nil {

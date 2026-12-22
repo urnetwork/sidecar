@@ -274,7 +274,7 @@ func (self *urFileEditor) inPlace(name string) bool {
 // The saved file stays on disk. Review starts a normal edit against that
 // version. A draft, if requested, goes to the person's own sealed store.
 func (self *urFileEditor) displaced(ctx context.Context, result *sidecar.FileEditorResult) error {
-	fmt.Fprintln(self.tty, "Changed while you edited. Your save replaced a write from an attached session.")
+	fmt.Fprintln(self.tty, "Changed while you edited. Your save replaced a write from a connected harness.")
 	if result.ReadOnly != "" {
 		fmt.Fprintln(self.tty, "Check file history. This version cannot be recovered here.")
 		return nil

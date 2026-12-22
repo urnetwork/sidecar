@@ -81,6 +81,7 @@ message ProgramShareBody {
   string description = 10;
   int64 created_millis = 11;
   int64 revoked_millis = 12;
+  uint32 audience = 13;  // who sees the graph and the file (QD-1876): 1 anyone signed in, 2 the team's members, and 0 reads as 2
 }
 
 // QD-1675: a device-only action's complete review text and the exact bytes its effect sends.
