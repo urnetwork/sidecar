@@ -487,6 +487,23 @@ func TestUrModelsShowsHarnessStrength(t *testing.T) {
 	}
 }
 
+// HSTR-1. A plan's list is unsigned, so its names stay marked as untrusted, but the strength of its model comes from the
+// signed policy and shows as any other.
+func TestUrModelsShowsPlanStrength(t *testing.T) {
+	listing := &sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{
+		{Name: "chatgpt-gpt-6.2-astra-high", Kind: sidecar.InferCatalogKindPlan, HarnessStrength: sidecar.HarnessStrengthWeak, Frontier: true},
+		{Name: "acme-anything-high", Kind: sidecar.InferCatalogKindDirect, HarnessStrength: sidecar.HarnessStrengthWeak},
+	}}
+	lines := urModelsListingLines(listing)
+	at := slices.Index(lines, "    harness: weak (frontier-class, not yet measured)")
+	if at < 1 || !strings.Contains(lines[at-1], sidecar.ComputeUntrustedBegin) || lines[at+1] != "    "+urHarnessStrengthExplanation {
+		t.Fatalf("the plan's model prints %q", lines)
+	}
+	if printed := strings.Join(lines, "\n"); strings.Count(printed, "harness: ") != 1 {
+		t.Fatalf("a provider's unsigned model claims a strength: %q", lines)
+	}
+}
+
 // The bare filter and the older tier setting share a spelling. Each
 // form must still parse independently, including a space before the label.
 func TestUrModelsAttachedFlagAndTier(t *testing.T) {

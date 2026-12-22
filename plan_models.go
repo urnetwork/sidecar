@@ -34,6 +34,8 @@ type planSelection struct {
 	modelId string
 	// A private witness for independent review, never a public catalog signature.
 	review string
+	// What the signed definition claims of the model's strength (plan_strength.go).
+	claims planModelClaims
 }
 
 // Company identifiers arrive without any trust. Strip no instructions from
@@ -93,6 +95,7 @@ func (self *planPath) entries(selection *planSelection, definition *PlanDefiniti
 			Tools: true, Modalities: []InferModality{InferModalityText}, HarnessStrength: HarnessStrengthStrong,
 			PlanName: "your " + definition.Name + " plan", ModelsAtMs: login.ModelsAtMs, plan: &binding,
 		}
+		entry.takePlanModel(definition)
 		if entry.fault(self.infer) == "" {
 			entries = append(entries, entry)
 		}

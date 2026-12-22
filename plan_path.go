@@ -118,7 +118,7 @@ func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) 
 	rows := path.planLoginEntries(selection, definition, entry)
 	if !slices.ContainsFunc(rows, func(row *InferCatalogEntry) bool {
 		return row.planModelId() == call.Entry.planModelId() && row.Model == call.Entry.Model &&
-			(selection.review == "" || row.plan.review == selection.review) && row.ContextWindow == call.Entry.ContextWindow &&
+			(selection.review == "" || row.plan.review == selection.review) && row.plan.claims == selection.claims && row.ContextWindow == call.Entry.ContextWindow &&
 			row.MaxOutput == call.Entry.MaxOutput && slices.Contains(row.Efforts, call.Effort)
 	}) {
 		return inferSelectionRefused(call)
