@@ -331,13 +331,19 @@ func (self *harnessWorkspace) walkFS() fs.FS {
 	return self.root.FS()
 }
 
-// Restore the absence of a file created by this failed verified slice.
-// Its canonical name is still held under the mutation lock.
+// Restore the absence of a file created by a slice or a child whose work is
+// undone. Its canonical name is still held under the mutation lock.
 func (self *harnessWorkspace) undoCreatedFile(held string) error {
+	var err error
 	if self.container != nil {
-		return ErrHarnessWorkspacePath
+		err = self.container.remove(held)
+	} else {
+		err = harnessWorkspaceError(self.root.Remove(harnessWorkspaceHostName(held)))
 	}
-	return harnessWorkspaceError(self.root.Remove(harnessWorkspaceHostName(held)))
+	if err == nil {
+		self.names.withdrawFile(held)
+	}
+	return err
 }
 
 // Linux supplies this adapter only in the measured agents' image.
@@ -348,6 +354,7 @@ type harnessContainerFiles interface {
 	io.Closer
 	openFile(name string) (*os.File, error)
 	write(name string, data, expected []byte, createOnly bool) (fs.FileInfo, error)
+	remove(name string) error
 	belongsTo(container HarnessContainer) bool
 	admit(ctx context.Context) error
 }

@@ -42,23 +42,32 @@ for name in node_modules .venv venv vendor; do
 done
 trap 'rm -rf -- "$tmp"' EXIT`
 
+// Ask the checkout what one git command answers by its exit status, 0 for yes
+// and 1 for no. A command that ended any other way has answered nothing, and
+// neither has one that could not run or that git reports an error of: its grep
+// passes over a file it can't read and still ends with 1.
+func (self *harnessAgent) checkoutAnswer(ctx context.Context, command string) (bool, error) {
+	raw, err := self.checkoutCommand(ctx, "status=0\nerrors=$(export LC_ALL=C; "+command+" 2>&1 >/dev/null) || status=$?\n[[ $errors != *error:* ]] || exit 1\nprintf '%s\\n' \"$status\"")
+	if err != nil {
+		return false, err
+	}
+	switch raw {
+	case "0\n":
+		return true, nil
+	case "1\n":
+		return false, nil
+	}
+	return false, errHarnessCheckout
+}
+
 // Whether an original test was edited, renamed or removed in tree.
 func (self *harnessAgent) originalTestsChanged(ctx context.Context, tree string) (bool, error) {
 	original := self.delivery.checkout.original
 	if original == "" {
 		return false, errHarnessCheckout
 	}
-	raw, err := self.checkoutCommand(ctx, "status=0\ng diff --quiet --no-ext-diff --no-textconv --no-renames --diff-filter=a "+original+" "+tree+harnessCheckoutTests+" || status=$?\nprintf '%s\\n' \"$status\"")
-	if err != nil {
-		return false, err
-	}
-	switch raw {
-	case "0\n":
-		return false, nil
-	case "1\n":
-		return true, nil
-	}
-	return false, errHarnessCheckout
+	same, err := self.checkoutAnswer(ctx, "g diff --quiet --no-ext-diff --no-textconv --no-renames --diff-filter=a "+original+" "+tree+harnessCheckoutTests)
+	return err == nil && !same, err
 }
 
 // Run the configured test on the original tests where the agent changed one.
@@ -67,6 +76,10 @@ func (self *harnessAgent) originalTestsChanged(ctx context.Context, tree string)
 func (self *harnessAgent) originalOutcome(ctx context.Context, tree string) harnessOutcome {
 	failed := harnessOutcome{status: "failed", detail: "The original tests could not be run. Restore them before delivery."}
 	changed, err := self.originalTestsChanged(ctx, tree)
+	if err == nil && !changed {
+		// an added file can change what the originals do and leave each as it was
+		changed, err = self.addedTestsSteer(ctx, self.delivery.checkout.original, tree)
+	}
 	if err != nil {
 		return failed
 	}
@@ -97,26 +110,51 @@ func (self *harnessAgent) originalOutcome(ctx context.Context, tree string) harn
 	return harnessOutcome{status: "failed", detail: harnessEvidence(self.harness.settings, "The original tests fail on this code.\n"+result.detail)}
 }
 
+// Look for a file added between two trees that runs before the tests and so can answer for them: pytest's conftest.py, a
+// test package's own code, and Go's TestMain or init. Where the first tree holds no test there is none to answer for, and
+// a runner with none fails, which would refuse a run that writes a repository's first ones.
+const harnessAddedSteer = `from=%s to=%s status=0
+added() { [[ $status != 0 ]] || g diff --quiet --no-ext-diff --no-textconv --no-renames --diff-filter=A "$@" || status=$?; }
+added "$from" "$to" -- ':(glob,icase)**/conftest.py'
+added -G. "$from" "$to" -- ':(glob,icase)**/tests/**/__init__.py'
+added -G'^func[[:space:]]+(TestMain|init)[[:space:]]*\(' "$from" "$to" -- ':(glob,icase)**/*_test.go'
+if [[ $status = 1 ]]; then
+    g grep -q -e . "$from"` + harnessCheckoutTests + ` ':(glob,icase)**/*_test.*' ':(exclude,glob,icase)**/conftest.py' ':(exclude,glob,icase)**/__init__.py' || status=$(($? - 1))
+fi
+printf '%%s\n' "$status"`
+
+// Whether a file added in to can answer for the tests in from.
+func (self *harnessAgent) addedTestsSteer(ctx context.Context, from, to string) (bool, error) {
+	raw, err := self.checkoutCommand(ctx, fmt.Sprintf(harnessAddedSteer, from, to))
+	if err != nil {
+		return false, err
+	}
+	if raw != "0\n" && raw != "1\n" {
+		return false, errHarnessCheckout
+	}
+	return raw == "1\n", nil
+}
+
 // A test's name as the common runners spell one.
 var harnessTestName = regexp.MustCompile(`\b(?:Test[A-Za-z0-9_]+|test_[A-Za-z0-9_]+|[A-Za-z0-9_]+(?:Test|_test))\b`)
 
 // Whether the plan's done names one of the tests the run started with. A run
 // asked to rewrite the tests names none, and only its first pass waits for them.
-func (self *harnessAgent) doneNamesOriginal(ctx context.Context) bool {
+// A checkout that can't be read doesn't say, which is an error and never a no.
+func (self *harnessAgent) doneNamesOriginal(ctx context.Context) (bool, error) {
 	_, intent := self.run.work.deadlinePlan()
 	if intent == nil {
-		return false
+		return false, nil
 	}
 	names := harnessTestName.FindAllString(intent.Done, -1)
 	if len(names) == 0 {
-		return false
+		return false, nil
 	}
 	command := "g grep -q -w -F"
 	for _, name := range names {
 		command += " -e " + name
 	}
-	_, err := self.checkoutCommand(ctx, command+" "+self.delivery.checkout.original+harnessCheckoutTests)
-	return err == nil
+	return self.checkoutAnswer(ctx, command+" "+self.delivery.checkout.original+harnessCheckoutTests)
 }
 
 // A quoted value a test gives the code or expects back, and a line that decides on one.

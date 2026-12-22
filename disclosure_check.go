@@ -6,10 +6,10 @@
 //
 //	asks      an id that asks nothing is covered
 //	whose     the acknowledgments that cover this sidecar are its member's where it reads its member's vault, an
-//	          untagged member device (and from M14 the member's agents' enclave, which never takes the network's); else
-//	          the network's, an Owner's or Admin's, on a tagged or cloud sidecar, which reads no vault (CO-41): the
-//	          entries of the compute block ComputeNetworkDisclosures takes (disclosure_network.go), so with none such a
-//	          sidecar is refused, naming --network
+//	          untagged member device or the member's agents' enclave, which never takes the network's
+//	          (disclosure_enclave.go); else the network's, an Owner's or Admin's, on a tagged or cloud sidecar, which
+//	          reads no vault (CO-41): the entries of the compute block ComputeNetworkDisclosures takes
+//	          (disclosure_network.go), so with none such a sidecar is refused, naming --network
 //	covered   at the current version, or at the previous one while now is before the instant the current version took
 //	          effect plus its grace days (QD-1242's since_ms; 14 unless the signers set 0, and 0 where the policy names
 //	          no instant, so a new version refuses at once); a revision changes nothing
@@ -269,8 +269,12 @@ func (self *ComputeDisclosureCheck) Require(ctx context.Context, id string, loca
 
 // The check's component parts on a Sidecar, built with the registry's component (disclosure_registry.go).
 func newComputeDisclosureParts(sidecar *Sidecar, registry *ComputeDisclosureRegistry, settings *ComputeDisclosureSettings) (*ComputeDisclosureAcks, *computeDisclosureMarks, *ComputeDisclosureCheck, error) {
+	store, err := newComputeDisclosureStore(sidecar)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	acks, err := NewComputeDisclosureAcks(&ComputeDisclosureAcksArgs{
-		Store:    sidecar.MemberHarnessConfig,
+		Store:    store,
 		Registry: registry,
 		Watch: func(vaultId Id, notify func()) func() {
 			client := sidecar.EvsClient()

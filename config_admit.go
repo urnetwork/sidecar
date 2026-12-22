@@ -484,6 +484,14 @@ func (self *ConfigState) admitSigners(signers []ConfigSigner, admission *configA
 	return signer, nil
 }
 
+// Whether signerId's one signature admits memberId's untagged device sidecarId now, under the rule the log judges its
+// SidecarAdmit by.
+func (self *ConfigState) AdmitsAlone(signerId Id, sidecarId Id, memberId Id) bool {
+	_, err := self.admitSigners([]ConfigSigner{{Kind: ConfigSignerSidecar, SidecarId: signerId}},
+		&configAdmission{sidecarId: sidecarId, memberId: memberId}, self.timeMs)
+	return err == nil
+}
+
 // A SidecarAdmit's device and its member's AdminSet standing.
 func configSidecarAdmitTargets(state *ConfigState, statement *configStatement) ConfigTargets {
 	admission, err := configSidecarAdmission(statement.body.(*protocol.SidecarAdmit))

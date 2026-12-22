@@ -8,7 +8,6 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -40,6 +39,8 @@ type ProgramTemplateDelivery struct {
 	Result ProgramTemplateResult
 	Branch string
 	Title  string
+	// The pull request's description, in the Harness's own words.
+	Body   string
 	Files  map[string]string
 	Parked bool
 	Draft  bool
@@ -227,7 +228,7 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 	if err := workspace.Prepare(ctx, maps.Clone(planned)); err != nil {
 		return err
 	}
-	baseline := map[string][]string{}
+	var baseline templateBaseline
 	for _, check := range preview.Checks {
 		environment := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1"}
 		checkCtx, cancel := context.WithTimeout(ctx, time.Duration(check.Seconds)*time.Second)
@@ -249,9 +250,9 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 		if preview.Template == "ci-gate" && len(findings) != 0 {
 			return fmt.Errorf("%w: %s gate failed", ErrProgramInvalid, check.Tool)
 		}
-		baseline[check.Tool] = append(baseline[check.Tool], findings...)
-		result.Findings += len(findings)
+		baseline.add(check, findings)
 	}
+	result.Findings = baseline.count
 	actual, err := workspace.Changes(ctx)
 	if err != nil {
 		return err
@@ -275,18 +276,16 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 	if _, exists := actual[preview.Baseline]; exists {
 		return fmt.Errorf("%w: baseline changed outside reader", ErrProgramInvalid)
 	}
-	data, err := json.Marshal(baseline)
-	if err != nil {
+	if actual[preview.Baseline], err = baseline.text(); err != nil {
 		return err
 	}
-	actual[preview.Baseline] = string(data) + "\n"
 	title := "Install " + preview.Name + " " + preview.Version
 	result.Branch = preview.branch()
 	if preview.Previous != "" {
 		title = "Changes checks: " + preview.Name + " " + preview.Version
 	}
 	result.Draft = preview.Hosted && !result.Parked
-	delivery := &ProgramTemplateDelivery{Result: *result, Branch: result.Branch, Title: title, Files: actual, Draft: result.Draft, Parked: result.Parked}
+	delivery := &ProgramTemplateDelivery{Result: *result, Branch: result.Branch, Title: title, Body: preview.body(&baseline), Files: actual, Draft: result.Draft, Parked: result.Parked}
 	if strings.Contains(result.Branch, "..") {
 		return ErrProgramInvalid
 	}

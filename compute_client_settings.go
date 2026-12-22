@@ -21,6 +21,8 @@ import (
 // DESIGN-COMPUTE §9, the device's compute client: the balance, purchases, auto-renew and the spend view
 // (BAL-M12-17).
 type ComputeClientSettings struct {
+	// A test's clock for the compute client alone (SetClockForTest); nil for the device's.
+	clock Clock
 	// The same rate and reserve threshold the ledger uses.
 	StoragePrice ComputeStoragePrice
 	// At most 10,000 local, final scheduled savings per live generation.

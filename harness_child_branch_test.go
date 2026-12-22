@@ -187,6 +187,30 @@ func TestHarnessWriterBranchCap(t *testing.T) {
 	}
 }
 
+// The files of an agents' image, which no test here opens.
+type harnessTestImageFiles struct{ harnessContainerFiles }
+
+// In the agents' image a writing child works on the container's own files, and an attempt in the clone its parent made
+// for it: neither copies a tree, and neither needs the host directory an enclave's workspace does not have.
+func TestHarnessEnclaveChildCopiesNoTree(t *testing.T) {
+	_, parent := harnessTestWriterParent(t)
+	image := &harnessWorkspace{container: harnessTestImageFiles{}}
+	for _, test := range []struct {
+		name   string
+		parent *harnessAgent
+		spec   *HarnessAgentSpec
+	}{
+		{name: "writer", parent: &harnessAgent{workspace: image, run: parent.run, workspaceRef: &harnessWorkspaceRef{workspace: image, owners: 1}}, spec: &HarnessAgentSpec{}},
+		{name: "attempt", parent: parent, spec: &HarnessAgentSpec{attemptDir: "/tmp/ur-attempt-1"}},
+	} {
+		child := newGitTestToolWorld(t, nil)
+		writer := &harnessAgent{workspace: child.workspace, run: child.run, spec: test.spec}
+		if err := writer.admitParentBranches(t.Context(), test.parent); err != nil || len(writer.branches) != 0 {
+			t.Fatalf("%s: copied %v, %v", test.name, writer.branches, err)
+		}
+	}
+}
+
 // A later edit in the workspace must not turn a broken merge into a pass.
 // Schedule exactly one job even when the next commit still contains the tip.
 func TestHarnessWriterMergeChecksUseCommit(t *testing.T) {
@@ -224,6 +248,9 @@ func TestHarnessWriterMergeChecksUseCommit(t *testing.T) {
 	git.write("repo/main.go", "package main\nfunc fixed() {}\n")
 	agent.checkChildMerge(ctx, "merge", "repo", files, settings, nil)
 	agent.checkChildMerge(ctx, "next", "repo", files, settings, nil)
+	if agent.mergedTips[branch] != tip.String() {
+		t.Fatalf("the merged tips are %v", agent.mergedTips)
+	}
 	select {
 	case request := <-world.router.called:
 		notice := request.Messages[len(request.Messages)-1].Text()
@@ -240,5 +267,51 @@ func TestHarnessWriterMergeChecksUseCommit(t *testing.T) {
 	defer agent.jobs.stateLock.Unlock()
 	if len(agent.jobs.idJobs) != 1 {
 		t.Fatalf("merge jobs %d", len(agent.jobs.idJobs))
+	}
+}
+
+// A child's next turn pushes its branch again. Where that turn changed
+// nothing, the tip is the one the parent has merged, and it leaves nothing to
+// merge. A tip of new work does.
+func TestHarnessWriterMergedTipPushedAgain(t *testing.T) {
+	_, parent := testHarnessJobWorld(t, &harnessTestTool{name: "local_check"}, 1)
+	git := newGitTestToolWorld(t, nil)
+	git.workspace = parent.workspace
+	git.git("-C", "repo", "init")
+	git.write("repo/a.txt", "one")
+	git.git("add", "-A")
+	git.git("commit", "-m", "base")
+	files, closeFiles, err := newGitWorkspaceFileSystem(parent.workspace, "repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFiles()
+	refs := newGitRefs(files, DefaultGitSettings())
+	merged, err := refs.ResolveHead()
+	if err != nil || merged == nil {
+		t.Fatalf("tip %v: %v", merged, err)
+	}
+	git.write("repo/a.txt", "two")
+	git.git("commit", "-a", "-m", "more")
+	more, err := refs.ResolveHead()
+	if err != nil || more == nil || *more == *merged {
+		t.Fatalf("tip %v: %v", more, err)
+	}
+	branch := harnessChildBranch{directory: "repo", name: harnessChildBranchName(parent.run.Id(), NewId()), remote: "ur://network/id:" + NewId().String()}
+	child := &harnessAgent{workspace: parent.workspace, parent: parent}
+	parent.mergedTips = map[harnessChildBranch]string{branch: merged.String()}
+	for _, sample := range []struct {
+		tip   EvsGitOid
+		waits int
+	}{{tip: *merged}, {tip: *more, waits: 1}} {
+		if err := refs.Set(GitRemotePrefix+branch.name, sample.tip); err != nil {
+			t.Fatal(err)
+		}
+		if err := child.trackPublishedBranch(branch); err != nil {
+			t.Fatal(err)
+		}
+		if waits := parent.publishedChildren("repo"); len(waits) != sample.waits {
+			t.Fatalf("after a push of %s the parent has %v to merge", sample.tip.String(), waits)
+		}
 	}
 }

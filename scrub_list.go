@@ -209,6 +209,8 @@ type RedactionDecided struct {
 	HistoryRewritePending bool `json:"history_rewrite_pending,omitempty"`
 	// The affected files keep their actual names. Only the repo is shown.
 	FileRepositories []string `json:"file_repositories,omitempty"`
+	// Where the value had gone by the time it was redacted, which redacting it cannot take back (§37.10).
+	Caveats []RedactionCaveat `json:"caveats,omitempty"`
 }
 
 // What `redact` would do with a string, before the person confirms (§37.12): nothing of the string itself.

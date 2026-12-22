@@ -17,8 +17,9 @@ import (
 	"strings"
 )
 
-// A later item the Harness carries out itself.
-var harnessPruneItem = regexp.MustCompile(`(?i)^prun(?:e|ing)\b`)
+// The title of a later item the Harness carries out itself, which names the run's own change and nothing else. Any other
+// item that starts with the word, such as pruning old sessions, is work for the agent.
+var harnessPruneItem = regexp.MustCompile(`(?i)^prun(?:e|ing) (?:the|this|my) (?:first[- ]pass(?:['’]s)?(?: (?:changes?|diff|patch|hunks))?|(?:changes?|diff|patch|hunks)(?: (?:from|in|of) the first pass)?)\.?$`)
 
 // One changed place in one file, as git reports it with no context lines.
 type harnessHunk struct {
@@ -160,7 +161,7 @@ func (self *harnessAgent) pruneFirstPass(ctx context.Context) harnessOutcome {
 		return slices.ContainsFunc(since, func(later harnessHunk) bool { return later.path == hunk.path })
 	})
 	without := map[int]bool{}
-	best, tried := "", 0
+	best, tried, restored := "", 0, false
 	for i := range hunks {
 		if ctx.Err() != nil || self.deadlineSnapshot(self.harness.clock.Now()).Phase == "stop" {
 			break
@@ -173,6 +174,12 @@ func (self *harnessAgent) pruneFirstPass(ctx context.Context) harnessOutcome {
 		} else {
 			delete(without, i)
 		}
+		restored = !passed
+	}
+	// The files journaled with the checkpoint are read from the copy, which holds the last try whether it passed or not.
+	if best != "" && restored && self.buildPruned(context.WithValue(ctx, harnessCheckoutSaveKey{}, true), hunks, without) != nil {
+		c.verified = ""
+		return harnessOutcome{status: "failed", detail: "The pruned change could not be put back in place."}
 	}
 	c.verified = best
 	if best == "" {

@@ -60,6 +60,9 @@ type ProgramImportWriteUse struct {
 type ProgramImportWriteHost interface {
 	CurrentImportRun(ctx context.Context) (*ProgramImportExecution, error)
 	ImportBranchProtected(ctx context.Context, repoId Id, branch string) (bool, error)
+	// Whether anything can leave the import's enclave now, by its egress in force or a rule letting it dial, never by
+	// the egress signed at its install (QD-2062). What cannot be read reaches out.
+	ImportReachesOut(ctx context.Context) bool
 	ConsumeImportWrite(ctx context.Context, request ProgramImportWrite, digest ProgramSha256) (*ProgramImportWriteUse, error)
 }
 
@@ -71,15 +74,8 @@ type ProgramImportWrites struct {
 	programId Id
 	enclaveId Id
 	networkId Id
-	egress    string
 	clock     Clock
 	host      ProgramImportWriteHost
-}
-
-// Whether the import's enclave reaches out. Only a signed egress of none does not, and there the private mark restricts
-// nothing (§7.8, §43.8).
-func (self *ProgramImportWrites) reachesOut() bool {
-	return EnclaveEgressMode(self.egress) != EnclaveEgressNone
 }
 
 // Attach only to an enrolled runtime whose active version was read from
@@ -97,7 +93,7 @@ func (self *ProgramSettings) ImportRuntimeSettings(ctx context.Context, ref *Pro
 		return nil, ErrProgramImportChanged
 	}
 	settings := *self
-	scope := &ProgramImportWrites{name: ref.Name, entryId: version.EntryId, programId: version.Program.Id, enclaveId: id, networkId: networkId, egress: ref.Fields.Egress, clock: clock, host: host}
+	scope := &ProgramImportWrites{name: ref.Name, entryId: version.EntryId, programId: version.Program.Id, enclaveId: id, networkId: networkId, clock: clock, host: host}
 	settings.importWrites = func() *ProgramImportWrites { return scope }
 	// A running import cannot install other programs or use the person's
 	// release registry, even when its sponsor can.
@@ -118,6 +114,24 @@ func (self *Sidecar) ProgramImportWrites() *ProgramImportWrites {
 	}
 	// An unavailable binding still marks this instance as dedicated.
 	return &ProgramImportWrites{}
+}
+
+// The context key of what a held call does while its person decides (WithProgramImportWait).
+type programImportWaitKey struct{}
+
+// ctx whose held call runs wait as it begins to wait for the person, and wait's answer once they decided, before the
+// call goes on. The caller's own limit on a call stands still between the two: the request's not_after is the wait's
+// (K-126). An error of resume's ends the call unrun.
+func WithProgramImportWait(ctx context.Context, wait func(ctx context.Context) (resume func() error)) context.Context {
+	return context.WithValue(ctx, programImportWaitKey{}, wait)
+}
+
+// Begins the person's wait of the call ctx runs.
+func programImportWait(ctx context.Context) (resume func() error) {
+	if wait, ok := ctx.Value(programImportWaitKey{}).(func(ctx context.Context) (resume func() error)); ok && wait != nil {
+		return wait(ctx)
+	}
+	return ctx.Err
 }
 
 // Verify the run on the enrolled incarnation immediately before a write.
@@ -167,7 +181,7 @@ func (self *ProgramImportWrites) AdmitTool(ctx context.Context, networkId, runId
 }
 
 // AdmitTool for a call that may also read the person's private data: such a read waits for the person as a write does,
-// unless the import's enclave doesn't reach out.
+// unless the import's enclave doesn't reach out as the read is made, where the mark restricts nothing (§7.8, §43.8).
 func (self *ProgramImportWrites) AdmitCall(ctx context.Context, networkId, runId Id, agentId *Id, name string, arguments []byte, write, private bool) (context.Context, error) {
 	current, err := self.current(ctx)
 	if err != nil || networkId != current.NetworkId || runId != current.RunId || agentId == nil || *agentId != current.AgentId ||
@@ -178,7 +192,7 @@ func (self *ProgramImportWrites) AdmitCall(ctx context.Context, networkId, runId
 	case "agent_send", "agent_launch", "agent_prompt", "agent_broadcast", "evs_write", "evs_delete":
 		write = true
 	}
-	private = private && self.reachesOut()
+	private = private && self.host.ImportReachesOut(ctx)
 	if !write && !private {
 		return ctx, nil
 	}

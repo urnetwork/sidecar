@@ -118,10 +118,11 @@ var (
 	// urTunPrivilegeError, which is this error too.
 	errUrTunPrivilege = errors.New("ur tun needs CAP_NET_ADMIN or root in the daemon: grant ur the capability " +
 		"(sudo setcap cap_net_admin=ep \"$(command -v ur)\") and run ur again, or run the daemon as root; " +
+		"a container takes --cap-add NET_ADMIN --device /dev/net/tun; " +
 		"ur bridge works without it over the userspace stack")
 	// The host has no tun device to clone.
-	errUrTunNoDevice = errors.New("this host has no /dev/net/tun: load the tun module, or pass --device /dev/net/tun " +
-		"to a container")
+	errUrTunNoDevice = errors.New("this host has no /dev/net/tun: load the tun module, or give a container " +
+		"--cap-add NET_ADMIN --device /dev/net/tun")
 	// An app's bridge holds the block on this host (§17.11's yield).
 	errUrTunYield = errors.New("ur tun yields to the app's bridge")
 	// The tun is closed.

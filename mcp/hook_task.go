@@ -21,6 +21,9 @@ type HookTaskRequest struct {
 	Version uint32 `json:"version"`
 	Sidecar bool   `json:"sidecar,omitempty"`
 	Wait    bool   `json:"wait,omitempty"`
+	// Whether a task waits for Session, whose turn has ended: asked before
+	// its event, which then waits for the task or does not.
+	Ask     bool   `json:"ask,omitempty"`
 	Session string `json:"session,omitempty"`
 }
 
@@ -41,6 +44,10 @@ func (self *HookEventParams) validTask() bool {
 	request := self.Attached
 	if request == nil {
 		return true
+	}
+	if request.Ask {
+		return request.Version == 1 && !request.Wait && !request.Sidecar && !self.Oversize && self.ByteCount == 0 && len(self.Payload) == 0 &&
+			request.Session != "" && !strings.ContainsAny(request.Session, "/\r\n\x00")
 	}
 	if request.Sidecar {
 		return request.Version == 2 && !request.Wait && !self.Oversize && self.ByteCount == 0 && len(self.Payload) == 0 && !strings.ContainsAny(request.Session, "/\r\n\x00")
@@ -206,6 +213,25 @@ func (self *McpServer) waitTask(ctx context.Context, call *sidecar.DaemonCall, r
 	}
 }
 
+// What `ur hook` asks at the end of a session's turn: "waiting" where this
+// daemon already has a task for the caller's session, else nil. It reads
+// memory alone, since the turn waits for the answer.
+func (self *McpServer) taskWaiting(call *sidecar.DaemonCall, session string) *HookTaskReply {
+	_, relay, err := self.taskPeer(call.Hello, call.NetworkId)
+	if err != nil {
+		return nil
+	}
+	queue := func() *sidecar.HarnessSessionQueue {
+		self.attached.stateLock.Lock()
+		defer self.attached.stateLock.Unlock()
+		return self.attached.queue
+	}()
+	if !relay.HasTask(queue, session) {
+		return nil
+	}
+	return &HookTaskReply{Version: 1, Session: session, Kind: "waiting"}
+}
+
 // End-of-turn delivery does not append a task to a user's prompt. The
 // returned final answer comes only from the captured assistant text.
 func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHello, network sidecar.Id, event *HookEvent, payload []byte) *HookTaskReply {
@@ -329,6 +355,11 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 // the next one. A subagent's end and a turn that failed take none.
 func HookTakesTask(event *HookEvent) bool {
 	return event != nil && event.Kind == HookEventStop && event.HarnessEvent != "SubagentStop" && event.StopError == ""
+}
+
+// Whether the daemon answered a hook's question that a task waits for its session.
+func (self *HookTaskReply) Waits(session string) bool {
+	return self != nil && self.Version == 1 && self.Kind == "waiting" && self.Session == session && self.Text == "" && self.Decision == ""
 }
 
 // What the asking device is told of an event the harness takes no answer to

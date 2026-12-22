@@ -244,8 +244,11 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 	}
 	maps.Copy(skipped, self.suites)
 	var findings []string
+	found := make([]*templateMachineReport, len(base))
 	for i, report := range base {
-		active, _ := report.withoutPaused(self.checks[i], skipped)
+		// a test the base skips is nothing to fix, in a template's own suite too (§41.15)
+		found[i] = report.withoutStillSkipped(report)
+		active, _ := found[i].withoutPaused(self.checks[i], skipped)
 		for _, finding := range active.findings {
 			findings = append(findings, self.checks[i].Tool+" "+finding)
 			result.observations = append(result.observations, templateObservation{Rule: templateFindingCheck(self.checks[i], finding), FindingId: NewId()})
@@ -317,11 +320,12 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			}
 		}
 		var failures []string
-		counted := slices.Clone(candidate)
+		counted := make([]*templateMachineReport, len(candidate))
 		left := 0
 		for i, report := range candidate {
+			counted[i] = report.withoutStillSkipped(base[i])
 			before, heldBefore := base[i].withoutPaused(self.checks[i], paused)
-			after, held := report.withoutPaused(self.checks[i], paused)
+			after, held := counted[i].withoutPaused(self.checks[i], paused)
 			// Still enforce CI. Never send the paused diagnostic to a fixer.
 			if err := held.against(heldBefore, nil); err != nil {
 				return result, ErrProgramStandingNotCovered
@@ -331,8 +335,6 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			}
 			if !self.suites[templateCheckName(self.checks[i])] {
 				left += len(after.findings)
-			} else {
-				counted[i] = report.withoutStillSkipped(base[i])
 			}
 		}
 		if fixed := len(findings) - left; fixed <= 0 || fixed > 20 {
@@ -363,7 +365,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		if _, _, err := self.meter(ctx); err != nil {
 			return result, err
 		}
-		if err := result.markFixed(self.checks, base, candidate, skipped); err != nil {
+		if err := result.markFixed(self.checks, found, counted, skipped); err != nil {
 			return nil, err
 		}
 		result.tree = tree

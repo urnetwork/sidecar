@@ -48,6 +48,57 @@ type harnessMemoryPrompt struct {
 	notes  []HarnessMemoryEntry
 	saved  []HarnessMemoryEntry
 	repair harnessRepairHistory
+	// How the paired mentor says the work was done, given with its PASS.
+	approach string
+	// The prompt's work is in the vault. The run's end check may bring another reply, which adds no second entry.
+	kept bool
+}
+
+// What the paired mentor is asked for beside its verdict, where the run may leave an entry.
+const harnessMemoryApproachAsk = " Below a line that says only PASS, say in at most three lines how the work was done, for the person's memory of it."
+
+// What a mentor said below its PASS, or empty.
+func harnessMentorApproach(advice string) string {
+	_, text, passed := strings.Cut(advice, "\nPASS\n")
+	if !passed {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), "[/Mentor]"))
+}
+
+// The same where the mentor grades by criteria (harness_rubric.go), whose array must stand alone.
+const harnessMemoryGradeAsk = " Below the array write a line that says only HOW, and after it say in at most three lines how the work was done, for the person's memory of it."
+
+// A mentor's grade apart from what it said below it.
+func harnessGradeApproach(answer string) (grade string, approach string) {
+	grade, approach, _ = strings.Cut(answer, "\nHOW\n")
+	return grade, strings.TrimSpace(approach)
+}
+
+// The entry a prompt's checked work leaves, once: the repair where a check failed before it passed, and the work itself
+// otherwise. The paired mentor's words say how the work was done where it gave any, and a template from the record does
+// elsewhere. A repair keeps the record's own lesson, by which a later one of the same failure joins it (§31.14.1).
+func (self *harnessMemoryPrompt) checkedWork(run Id, guard *harnessAmplifier, limit int) (HarnessMemoryEntry, bool) {
+	if self.kept || limit <= 0 {
+		return HarnessMemoryEntry{}, false
+	}
+	if self.repair.failed != "" {
+		return self.repair.entry(run, self.task, guard.checks, limit)
+	}
+	if guard.checks.status != "passed" || self.task.id == "" {
+		return HarnessMemoryEntry{}, false
+	}
+	how := self.approach
+	if how == "" {
+		how = fmt.Sprintf("Verified %d workspace files.", len(guard.files))
+		if len(guard.commands) > 0 {
+			how += fmt.Sprintf(" Ran %d commands.", len(guard.commands))
+		}
+		if len(guard.files) > 0 {
+			how += "\n" + strings.Join(slices.Sorted(maps.Keys(guard.files)), ", ")
+		}
+	}
+	return HarnessMemoryEntry{Id: NewId(), Run: run, Source: self.task.id, Kind: harnessMemorySuccess, Text: self.task.text, Why: guard.checks.detail, How: how}, true
 }
 
 // Proposals are staged only. A taint later in the prompt still excludes them.
@@ -185,7 +236,7 @@ func (self *harnessAgent) recallMemory(ctx context.Context, origin *HarnessOrigi
 	if !ok || self.profile != HarnessProfileLocal || origin == nil || origin.Kind != HarnessOriginPerson || self.parent != nil {
 		return nil
 	}
-	memory, err := source.sidecar.HarnessMemory(ctx)
+	memory, err := source.sidecar.promptHarnessMemory(ctx)
 	if err != nil || memory.Disabled {
 		return nil
 	}
@@ -248,33 +299,22 @@ func (self *harnessAgent) finishMemory(ctx context.Context) {
 			return
 		}
 	}
-	checked := self.amplifier.checks.status == "passed"
-	if len(notes) > 0 && !checked {
+	// each proposal is asked about or kept once, whatever other replies the prompt still brings
+	self.memory.notes = nil
+	if len(notes) > 0 && self.amplifier.checks.status != "passed" {
 		preview, _ := json.Marshal(notes)
 		approved, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiConfirm, Title: "Remember these preferences?", Message: HarnessSanitize(string(preview))})
 		if err != nil || approved == nil || approved.Cancelled || approved.Confirmed == nil || !*approved.Confirmed {
 			return
 		}
 	}
-	task := self.memory.task
-	if self.memory.repair.failed != "" {
-		if entry, ok := self.memory.repair.entry(self.run.Id(), task, self.amplifier.checks, settings.MemoryEvidenceByteCount); ok {
-			entry.TimeMillis = self.harness.clock.Now().UnixMilli()
-			notes = append(notes, entry)
+	if work, ok := self.memory.checkedWork(self.run.Id(), &self.amplifier, settings.MemoryEvidenceByteCount); ok {
+		work.TimeMillis = self.harness.clock.Now().UnixMilli()
+		if work.Kind == harnessMemorySuccess {
+			work, err = store.checkedEntry(work, settings.MemoryEvidenceByteCount)
 		}
-	} else if checked && task.id != "" && settings.MemoryEvidenceByteCount > 0 {
-		kind := harnessMemorySuccess
-		evidence := self.amplifier.checks.detail
-		how := fmt.Sprintf("Verified %d workspace files.", len(self.amplifier.files))
-		if len(self.amplifier.commands) > 0 {
-			how += fmt.Sprintf(" Ran %d commands.", len(self.amplifier.commands))
-		}
-		if len(self.amplifier.files) > 0 {
-			how += "\n" + strings.Join(slices.Sorted(maps.Keys(self.amplifier.files)), ", ")
-		}
-		note, err := store.checkedEntry(HarnessMemoryEntry{Id: NewId(), Run: self.run.Id(), Source: task.id, Kind: kind, Text: task.text, Why: evidence, How: how, TimeMillis: self.harness.clock.Now().UnixMilli()}, settings.MemoryEvidenceByteCount)
 		if err == nil {
-			notes = append(notes, note)
+			notes = append(notes, work)
 		}
 	}
 	if len(notes) == 0 || !self.mayRemember() {
@@ -284,6 +324,8 @@ func (self *harnessAgent) finishMemory(ctx context.Context) {
 		for _, note := range notes {
 			if note.Kind == harnessMemoryPreference {
 				self.memory.saved = append(self.memory.saved, note)
+			} else {
+				self.memory.kept = true
 			}
 		}
 	}

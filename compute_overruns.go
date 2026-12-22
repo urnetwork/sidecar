@@ -53,6 +53,23 @@ type ComputeOverrunItem struct {
 	SettleTimeMs   int64               `json:"settle_time_ms"`
 }
 
+// The charge in the words a call's own usage event has (§44.4).
+func (self *ComputeOverrunItem) DirectCharge() *InferDirectChargeNote {
+	note := &InferDirectChargeNote{Provider: self.ProviderSlug, ChargeNanoUsd: uint64(max(self.AmountNanoUsd, 0)),
+		OverrunNanoUsd: uint64(max(self.OverrunNanoUsd, 0)), BindingBudget: self.BindingBudget}
+	if self.AgentName != nil {
+		note.Agent = self.AgentName.Text
+	}
+	if self.DeclaredId != "" {
+		note.ServedModel = inferServedModelOther
+		if _, served := inferDirectModelPart(self.CatalogId); served != "" {
+			note.ServedModel = served
+		}
+		_, note.DeclaredModel = inferDirectModelPart(self.DeclaredId)
+	}
+	return note
+}
+
 // Provider choices with a page of the evidence the current caller may see.
 type ComputeOverrunsView struct {
 	CanAnswer        bool                     `json:"can_answer"`
@@ -69,17 +86,6 @@ type ComputeProviderDecision struct {
 	Revision int64  `json:"revision"`
 	// A local stop confirmation also names the exact preview displayed.
 	PolicyRevision string `json:"policy_revision,omitempty"`
-}
-
-// Older charges omit the binding budget. A new one carries only the
-// category and period. Never display policy text received from the wire.
-func computeBindingBudgetValid(binding string) bool {
-	switch binding {
-	case "", "agent_day", "agent_month", "device_day", "device_month", "tagged_day", "tagged_month",
-		"ceiling_day", "ceiling_month", "policy_day", "policy_month":
-		return true
-	}
-	return false
 }
 
 // Only direct providers can be stopped or paused.
@@ -160,18 +166,26 @@ func (self *Sidecar) mayAnswerOverrun() bool {
 // The signed edit can only change one provider on the direct path. Compare
 // the compiled rows after removing just that field to protect all other rules.
 func (self *Sidecar) setDirectStopped(ctx context.Context, decision ComputeProviderDecision) error {
-	writer, state, tip, err := self.aclSaveContext(ctx, false)
-	if err != nil {
-		return err
+	var writer *ConfigWriter
+	var state *ConfigState
+	var tip *ConfigHeadTip
+	at := func() (*ConfigState, *ConfigHeadTip, error) {
+		var err error
+		writer, state, tip, err = self.aclSaveContext(ctx, false)
+		return state, tip, err
 	}
 	stopped := decision.Answer == "stop"
 	if stopped {
 		// Check the same dispositions again at the exact head the writer will edit.
 		status := &ComputeProviderStatus{Provider: decision.Provider}
-		self.computeProviderPreviews(ctx, &ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{status}}, state, tip)
+		if err := self.computeProviderPreviews(ctx, &ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{status}}, at); err != nil {
+			return err
+		}
 		if !status.confirmsStop(decision) {
 			return ErrComputeProviderChoice
 		}
+	} else if _, _, err := at(); err != nil {
+		return err
 	}
 	actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: self.clock.Now(), repoKeyAt: self.aclRepoKeyAt()}
 	return self.finishDirectStopped(ctx, writer, actor.setDirectStopped(ctx, decision.Provider, stopped))
@@ -277,18 +291,18 @@ func (self *ComputeClient) Overruns(ctx context.Context, cursor string) (*Comput
 		self.observeOverruns(result, identity.NetworkId)
 	}
 	if ok {
-		state, _, _ := device.computePolicySnapshot()
-		var tip *ConfigHeadTip
-		if result.CanAnswer {
-			if _, writable, head, err := device.aclSaveContext(ctx, true); err == nil {
-				state, tip = writable, head
-			} else {
+		// a device that reads no settings shows its providers without previews
+		_ = device.computeProviderPreviews(ctx, result, func() (*ConfigState, *ConfigHeadTip, error) {
+			if result.CanAnswer {
+				_, writable, head, err := device.aclSaveContext(ctx, true)
+				if err == nil {
+					return writable, head, nil
+				}
 				device.log.Infof("[compute]the network's settings can't be saved from this device: %s", err)
 			}
-		}
-		if state != nil {
-			device.computeProviderPreviews(ctx, result, state, tip)
-		}
+			state, _, err := device.computePolicySnapshot()
+			return state, nil, err
+		})
 		current = self.host.currentIdentity()
 		if current == nil || current.NetworkId != identity.NetworkId || current.SidecarId != identity.SidecarId ||
 			current.ClientId != identity.ClientId || current.Generation != identity.Generation ||

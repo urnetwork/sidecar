@@ -335,6 +335,11 @@ type InferUsage struct {
 	ProviderChargeNanoUsd uint64 `json:"provider_charge_nano_usd,omitempty"`
 	// Part of the call's full amount past the budget reservation (§44.4).
 	OverrunNanoUsd uint64 `json:"overrun_nano_usd,omitempty"`
+	// The budget that part ran past, by category and period (agent_day), empty where the broker names none.
+	BindingBudget string `json:"binding_budget,omitempty"`
+	// The model a direct provider served in place of the one declared, by its catalog name without the provider, or
+	// "other" for one outside the catalog; empty where it served what was declared (§6.6).
+	ServedModel string `json:"served_model,omitempty"`
 	// Legacy covered amounts from older broker replies. New settlements return zero.
 	CoveredNanoUsd uint64 `json:"covered_nano_usd,omitempty"`
 	// Why the call's cache served less than its request shared with the one before, as the device labeled it

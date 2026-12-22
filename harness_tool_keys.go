@@ -13,8 +13,9 @@
 //	workspace workspace:<dir>: bash reads its workspace for a command on the read-only list and writes it otherwise;
 //	          a read-only pipeline whose only writes are > or >> to plain names, or tee's, writes those names as file:
 //	          keys and reads its workspace. A leading "cd <dir> &&" makes that directory the command's workspace, where
-//	          the rest names nothing outside it (harness_host_command.go)
+//	          the rest names nothing outside it (harness_host_command.go) and no git, which has its whole repository
 //	none      result_read, skill_read, web_search, web_fetch, compute_balance: nothing the run shares
+//	ur        a weak harness's ur command that only reads touches what its tool does (commandKeys)
 //	unknown   any other tool, unless it names its keys (HarnessToolKeyed), writes every key
 //
 // Keys nest: a workspace:<dir> or repo:<root> holds every file: and repo: key beneath it. Two keys conflict where one
@@ -275,11 +276,18 @@ var harnessReadOnlyCommands = map[string]bool{
 
 // A bash command's keys (§34.6's read-only and writes rows): its directory read for a read-only pipeline, with the plain
 // names it redirects to or tees written as file: keys; its directory written for anything else. The directory is
-// workspace:. unless a leading cd names one, so test shards that each run in their own directory run at once.
+// workspace:. unless a leading cd names one, so test shards that each run in their own directory run at once. git reads
+// and writes its whole repository from any directory of it, the index and the branch among it, and the repository may
+// begin above the directory, so a command that names git keeps workspace:. wherever it runs.
 func harnessBashKeys(command string) []HarnessToolKey {
 	if directory, rest, ok := harnessCommandDirectory(command); ok {
 		keys := harnessBashKeys(rest)
+		wide := harnessNamesGit(rest)
 		for i := range keys {
+			if i == 0 && wide {
+				// the directory's own key comes first, before the files the command writes there
+				continue
+			}
 			keys[i].Name = strings.ToLower(path.Join(directory, keys[i].Name))
 		}
 		return keys

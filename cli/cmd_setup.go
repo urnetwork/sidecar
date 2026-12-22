@@ -76,16 +76,21 @@ func urSetupSignedIn(ctx context.Context, cli *urCli) string {
 		return ""
 	}
 	for _, network := range reply.Networks {
-		if network.NetworkId != (sidecar.Id{}) && network.SidecarId != nil {
+		// an unenrolled one, its keys lost or its session over, is ur login's to bring back
+		if network.NetworkId != (sidecar.Id{}) && network.SidecarId != nil && network.State != string(sidecar.SidecarStateUnenrolled) {
 			return urSignedInName(cli, network.NetworkId, network.Name)
 		}
 	}
 	return ""
 }
 
-// A step's own failure, with ur doctor beside it. A reason that is whole sentences, as a checklist with no terminal
-// gives, takes one more sentence.
+// A step's own failure, with ur doctor beside it once. A reason that is whole sentences, as a checklist with no
+// terminal gives, takes one more sentence.
 func urSetupStepFailed(step string, err error) error {
+	if strings.Contains(err.Error(), "ur doctor") {
+		// a harness that failed names it already
+		return fmt.Errorf("ur %s: %w", step, err)
+	}
 	if strings.HasSuffix(err.Error(), ".") {
 		return fmt.Errorf("ur %s: %w Or run ur doctor.", step, err)
 	}

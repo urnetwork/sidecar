@@ -113,6 +113,18 @@ type attachedVault struct {
 	agents  *AgentsClient
 	repo    AgentsRepoAccess
 	paths   *attachedPathManifest
+	// where the member's me reads answers, once person found it
+	personName   AgentName
+	personRepoId Id
+}
+
+// The name and repo at which the member's me reads answers, none where its card names no repo. Finding them reads
+// every card the member has, and a list of runs asks for each run, so a vault finds them once.
+func (self *attachedVault) person(ctx context.Context) (AgentName, Id) {
+	if self.personRepoId == (Id{}) {
+		self.personName, self.personRepoId = self.agents.personRepo(ctx, self.place)
+	}
+	return self.personName, self.personRepoId
 }
 
 // Only a person's untagged consented devices and their agents' enclave ask
@@ -209,7 +221,8 @@ func (self *attachedVault) publish(ctx context.Context, device string, sessions 
 
 // Read the standing files of admitted devices, omitting malformed or expired offers.
 func (self *attachedVault) offers(ctx context.Context) ([]*attachedOffer, error) {
-	listing, err := self.repo.List(ctx, &EvsReadArgs{Path: "offers", NoWait: true})
+	repo := evsLooked(ctx, self.repo)
+	listing, err := repo.List(ctx, &EvsReadArgs{Path: "offers", NoWait: true})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return nil, nil
 	}
@@ -233,7 +246,7 @@ func (self *attachedVault) offers(ctx context.Context) ([]*attachedOffer, error)
 			continue
 		}
 		buffer := &harnessConfigBuffer{maxByteCount: self.agents.settings.Attached.OfferMaxByteCount}
-		info, err := self.repo.ReadHead(ctx, &EvsReadArgs{Path: attachedFilePath(hostId), Provenance: true, NoWait: true,
+		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: attachedFilePath(hostId), Provenance: true, NoWait: true,
 			MaxByteCount: int64(self.agents.settings.Attached.OfferMaxByteCount)}, buffer)
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue

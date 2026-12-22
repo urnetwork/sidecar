@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
@@ -37,8 +38,12 @@ func (self *harnessCrossingView) reaches() bool {
 }
 
 // Use the admitted source, including its denies. Check each current
-// peer, and application sockets whose destination need not be an id.
+// peer, application sockets whose destination need not be an id, and
+// the listener grants, which give no dial of their own (§7.8, §26.7).
 func (self *AclState) enclaveDials(source AclSubject, now time.Time) bool {
+	if self.ListenerGrantsReach(source, now) {
+		return true
+	}
 	for id := range self.sidecarIndexes {
 		if id != source.Id && self.MayDial(source, AclSidecarSubject(id), now).Allowed {
 			return true
@@ -50,21 +55,24 @@ func (self *AclState) enclaveDials(source AclSubject, now time.Time) bool {
 // Never infer isolation from the sponsor's desired settings alone.
 // The measured daemon's currently applied firewall and route must agree.
 func (self *Sidecar) crossingView(ctx context.Context, file *EnclaveSettingsFile, guest Id) (*harnessCrossingView, error) {
+	refuse := func(why string) (*harnessCrossingView, error) {
+		return nil, fmt.Errorf("%w: %s", ErrConnectionPrivateContainer, why)
+	}
 	if ctx.Err() != nil || file == nil || len(file.Incarnations) == 0 {
-		return nil, ErrConnectionPrivateContainer
+		return refuse("no settings to read")
 	}
 	last := file.Incarnations[len(file.Incarnations)-1]
 	identity := self.currentIdentity()
 	if last == nil || last.SidecarId == nil || *last.SidecarId != guest || identity == nil || identity.SidecarId != guest {
-		return nil, ErrConnectionPrivateContainer
+		return refuse("the settings name another incarnation")
 	}
 	state, err := self.verifiedConfigState()
 	if err != nil || state == nil || !state.AuthFeatureOn(AuthFeatureEnclaves) {
-		return nil, ErrConnectionPrivateContainer
+		return refuse("no configuration with enclaves on")
 	}
 	acl, err := state.Acl()
 	if err != nil || acl == nil {
-		return nil, ErrConnectionPrivateContainer
+		return refuse("no access rules")
 	}
 	now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
 	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(guest))
@@ -73,19 +81,19 @@ func (self *Sidecar) crossingView(ctx context.Context, file *EnclaveSettingsFile
 	if !ok || !admission.Agents || admission.EnclaveTagId != EnclaveIdTagAtom(file.EnclaveId) ||
 		current.deny != 0 || current.sidecar == nil || !acl.agentsEnclaveAdmission(current.sidecar) ||
 		!agentsEnclaveAdmitted(current.sidecar, now.UnixMilli()) || !acl.EvsMember(guest, admission.MemberId, now) {
-		return nil, ErrConnectionPrivateContainer
+		return refuse("the enclave's admission does not hold")
 	}
 	component, err := sidecarComputeComponent[fetchEnclaveComponent](self, fetchEnclaveComponentName)
 	if err != nil || component == nil {
-		return nil, ErrConnectionPrivateContainer
+		return refuse("no egress on this device")
 	}
 	plan, ok := component.installedEgress().(*EnclaveEgressPlan)
 	if !ok || plan == nil {
-		return nil, ErrConnectionPrivateContainer
+		return refuse("no egress plan installed")
 	}
 	applied, ok := plan.Applied()
 	if !ok || applied == nil || string(applied.Mode) != file.Egress {
-		return nil, ErrConnectionPrivateContainer
+		return refuse("the egress in force is not the settings'")
 	}
 	return &harnessCrossingView{owner: self, guest: guest, sponsor: admission.MemberId, pin: acl.Pin(), mode: applied.Mode,
 		dials: acl.enclaveDials(source, now), enclave: &protocol.EnclaveFields{EnclaveId: file.EnclaveId.Bytes(), Name: file.Name, Provider: file.Provider,

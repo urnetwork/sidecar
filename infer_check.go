@@ -92,6 +92,19 @@ type InferBudgetGate interface {
 	Admit(ctx context.Context, call *InferCall) error
 }
 
+// A budget gate that also counts what the calls it admitted were charged, so what is left of a budget here falls as the
+// broker's does (§16.4).
+type inferBudgetCounter interface {
+	// What counts call's charge in each budget it spends, in the period the call begins in; nil where something else
+	// counts it.
+	charging(ctx context.Context, call *InferCall) func(chargeNanoUsd uint64)
+}
+
+// The words for a budget with no room left for a call, the broker's refusal or the device's own.
+func inferBudgetRanOut(budget string, period string) string {
+	return fmt.Sprintf("the %s budget for the %s ran out", budget, period)
+}
+
 // Whose acknowledgments cover this sidecar's calls (§2.8, CO-41).
 type InferAcknowledgmentScope string
 
@@ -312,6 +325,19 @@ func (self *inferSidecarPolicy) Now() time.Time {
 // model_refused for call by rule, saying why.
 func inferRefused(call *InferCall, rule string, format string, a ...any) *InferError {
 	return &InferError{Code: InferErrorModelRefused, Model: call.Name, Reason: rule, Message: fmt.Sprintf(format, a...)}
+}
+
+// See inferChargeChecker.
+func (self *inferSourceChecker) charging(ctx context.Context, call *InferCall) *inferBudgetCharge {
+	counter, ok := self.sources.Budgets.(inferBudgetCounter)
+	if !ok {
+		return nil
+	}
+	count := counter.charging(ctx, call)
+	if count == nil {
+		return nil
+	}
+	return &inferBudgetCharge{count: count}
 }
 
 // See inferChecker.
@@ -619,7 +645,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		return entry.remote() && entry.Unavailable == ""
 	})
 	facts := self.read(ctx, remote)
-	refusals := map[string]string{}
+	refusals := map[string]*InferError{}
 	remoteReasons := []string{}
 	policyChanged := false
 	for _, entry := range entries {
@@ -646,7 +672,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		if refused == nil {
 			continue
 		}
-		refusals[inferCatalogEntryKey(entry)] = refused.Message
+		refusals[inferCatalogEntryKey(entry)] = refused
 		if entry.remote() && !slices.Contains(remoteReasons, refused.Message) {
 			remoteReasons = append(remoteReasons, refused.Message)
 		}
@@ -656,17 +682,26 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		remoteUnavailable = remoteReasons[0]
 	}
 	limited := catalog.Refuse(func(entry *InferCatalogEntry) string {
-		return refusals[inferCatalogEntryKey(entry)]
+		if refused := refusals[inferCatalogEntryKey(entry)]; refused != nil {
+			return refused.Message
+		}
+		return ""
 	}, remoteUnavailable)
-	if !policyChanged {
+	if len(refusals) == 0 && !policyChanged {
 		return limited
 	}
 	return limited.derive(func(entry *InferCatalogEntry) *InferCatalogEntry {
-		if !entry.policyChanged(facts.policy) {
+		refused, changed := refusals[inferCatalogEntryKey(entry)], entry.policyChanged(facts.policy)
+		if refused == nil && !changed {
 			return entry
 		}
 		current := entry.clone()
-		current.clearHarnessStrength()
+		if refused != nil {
+			current.refusedBy = ComputeModelRule(refused.Reason)
+		}
+		if changed {
+			current.clearHarnessStrength()
+		}
 		return current
 	})
 }

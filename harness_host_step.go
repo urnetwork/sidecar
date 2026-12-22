@@ -58,13 +58,16 @@ func (self *harnessAgent) portableStep(step AgentWorkStep) bool {
 }
 
 // Read a stale link only for a real candidate. Authorization is checked
-// before the request, at the reader, at reservation and again on use.
+// before the request, at the reader, at reservation and again on use. While
+// another host answers, one that missed this read stays a candidate: a step
+// may wait a while, and only hosts read since can be given it.
 func (self *harnessAgent) stepTargets(ctx context.Context, step AgentWorkStep) []harnessHostTarget {
 	pool := self.harness.hostPool()
-	var targets []harnessHostTarget
+	var local, targets []harnessHostTarget
+	answered := false
 	for _, source := range pool.sourceSnapshot() {
 		if source.Local {
-			targets = append(targets, harnessHostTarget{id: source.SidecarId})
+			local = append(local, harnessHostTarget{id: source.SidecarId})
 			continue
 		}
 		if source.launch == nil || source.Enclave != (self.profile == HarnessProfileEnclave) || !source.Allowed(ctx) {
@@ -79,13 +82,17 @@ func (self *harnessAgent) stepTargets(ctx context.Context, step AgentWorkStep) [
 		}
 		if refresh {
 			run := context.WithValue(ctx, harnessSchedulerAgent{}, self)
-			if _, err := pool.refresh(run, source, false); err != nil {
-				continue
-			}
+			_, err := pool.refresh(run, source, false)
+			answered = answered || err == nil
+		} else {
+			answered = true
 		}
 		targets = append(targets, harnessHostTarget{id: source.SidecarId, transfer: int64(len(step.Agent.Instructions))})
 	}
-	return targets
+	if !answered {
+		return local
+	}
+	return append(local, targets...)
 }
 
 // A new private launch borrows turn cancellation only until the remote
@@ -158,6 +165,8 @@ func (self *harnessAgent) placeStep(ctx context.Context, receipt *harnessStepRec
 	if item := self.activeItemClock(self.harness.clock.Now()); !item.Due.IsZero() && (remote.Deadline.IsZero() || item.Due.Before(remote.Deadline)) {
 		remote.Deadline = item.Due
 	}
+	// Measured there like other work, so the next step can join it.
+	lease.startObservation()
 	child, err := source.launch(lease.ctx, self, &remote)
 	if err != nil || child == nil {
 		release()

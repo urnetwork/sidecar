@@ -7,6 +7,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"sync"
 )
 
@@ -133,7 +134,10 @@ func (self *sshCommandRoute) invoke(ctx context.Context, client *sshCommandClien
 	client.matches = self.matches
 	ctx = client.dial(ctx, self.target.writer)
 	args, err := self.core.openSshEnclaveHarness(ctx, self.target, Id{}, client.origin, false, self.host.enclaveDial)
-	if args != nil || err != nil || !client.current() || !self.current(ctx) {
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrSshCommandRefused, err)
+	}
+	if args != nil || !client.current() || !self.current(ctx) {
 		return ErrSshCommandRefused
 	}
 	return nil

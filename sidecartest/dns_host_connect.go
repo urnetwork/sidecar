@@ -46,6 +46,7 @@ import (
 	"github.com/miekg/dns"
 )
 
+// Why an apply request or the customer's answer to it was refused.
 var (
 	// No onboarded template of this provider and service, or a request no template takes.
 	ErrFakeDnsHostTemplate = errors.New("sidecartest: the fake DNS host has no such template")
@@ -70,6 +71,7 @@ var fakeDnsHostCodeErrs = map[string]error{
 	"ns_refused": ErrFakeDnsHostNsRefused,
 }
 
+// What the host offers over Domain Connect. Start from DefaultFakeDnsHostConnectSettings.
 type FakeDnsHostConnectSettings struct {
 	// the templates onboarded, which nothing else applies
 	Templates []*FakeConnectTemplate
@@ -267,6 +269,7 @@ type fakeDnsHostConnect struct {
 	secrets         []string
 }
 
+// Starts the host's web server on loopback, under a certificate made for its web name.
 func newFakeDnsHostConnect(host *FakeDnsHost, settings *FakeDnsHostConnectSettings) (*fakeDnsHostConnect, error) {
 	certificate, roots, err := newFakeDnsHostCertificate(host.settings.WebHost)
 	if err != nil {
@@ -351,10 +354,12 @@ func newFakeDnsHostCertificate(host string) (tls.Certificate, *x509.CertPool, er
 	return tls.Certificate{Certificate: [][]byte{leafDer}, PrivateKey: leafKey}, roots, nil
 }
 
+// The loopback address behind the host's public one.
 func (self *fakeDnsHostConnect) endpoint() string {
 	return self.listener.Addr().String()
 }
 
+// Stops the web server and waits until it has.
 func (self *fakeDnsHostConnect) close() {
 	self.server.Close()
 	<-self.served
@@ -428,6 +433,7 @@ func (self *fakeDnsHostConnect) serveSettings(request *http.Request) (any, error
 	}, nil
 }
 
+// The onboarded template a request's path names.
 func (self *fakeDnsHostConnect) template(request *http.Request) (*FakeConnectTemplate, error) {
 	for _, template := range self.settings.Templates {
 		if template.ProviderId == request.PathValue("provider") && template.ServiceId == request.PathValue("service") {
@@ -524,6 +530,7 @@ func (self *fakeDnsHostConnect) verify(request *http.Request, template *FakeConn
 	return nil
 }
 
+// A template's variable, as %name%.
 var fakeConnectVariablePattern = regexp.MustCompile(`%([A-Za-z0-9_@-]+)%`)
 
 // What applying the groups does to the zone as it will stand, every edit still to be served counted.
@@ -773,6 +780,7 @@ func (self *FakeDnsHost) OpenApply(ctx context.Context, applyUrl string, account
 	return consent, nil
 }
 
+// Where the consent screen posts an answer.
 func (self *FakeDnsHostConsent) url(action string) string {
 	return "https://" + self.host.settings.WebHost + "/consent/" + self.id + "/" + action
 }
@@ -789,6 +797,8 @@ func (self *FakeDnsHostConsent) Decline(ctx context.Context) error {
 	return self.call(ctx, http.MethodPost, self.url("decline"), nil, &map[string]bool{})
 }
 
+// One request of the customer's browser, with the session it signed in under. A refusal comes back as the host's own
+// error.
 func (self *FakeDnsHostConsent) call(ctx context.Context, method string, requestUrl string, body any, answer any) error {
 	encoded, err := json.Marshal(body)
 	if err != nil {

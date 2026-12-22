@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,9 +159,9 @@ func TestHarnessRemoteChildSendReadsTheDaemonsCredentials(t *testing.T) {
 		secrets      SafetySecretMatcher
 		rules        []uint32
 	}{
-		{"Read the plan.", held, nil},
-		{"Use fixture credential.", held, []uint32{uint32(SafetyRuleSecret)}},
-		{"Read the plan.", nil, []uint32{uint32(SafetyRuleSecret)}},
+		{instructions: "Read the plan.", secrets: held, rules: nil},
+		{instructions: "Use fixture credential.", secrets: held, rules: []uint32{uint32(SafetyRuleSecret)}},
+		{instructions: "Read the plan.", secrets: nil, rules: []uint32{uint32(SafetyRuleSecret)}},
 	} {
 		offer := &harnessChildOffer{Parent: NewId(), Card: NewId(), ParentName: "parent", Leaf: NewHarnessPiEntryId(), Depth: 2,
 			Name: "child", Model: "fixture", Instructions: check.instructions, Tools: []string{AgentToolList}, Turns: 1, Deadline: time.Now().Add(time.Hour)}
@@ -170,6 +171,71 @@ func TestHarnessRemoteChildSendReadsTheDaemonsCredentials(t *testing.T) {
 		}
 		if rules := action.Action.GetAuto().GetRules(); !slices.Equal(rules, check.rules) {
 			t.Fatalf("a launch told %q names the rules %v, want %v", check.instructions, rules, check.rules)
+		}
+	}
+}
+
+// What an agent's start for another device lacks in its parent's card and status goes to this device's log, and the
+// agent reads the plain refusal alone (DUE-17, DUE-19).
+func TestHarnessRemoteChildRefusalKeepsItsCause(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	desktop := net.admitRemoteHarnessDevice("desktop")
+	net.registerRemoteHarnessKey(desktop, "desktop ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
+		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
+			return &RemoteHarnessObservation{Allowed: true, Answered: true}, nil
+		},
+		launch: func(context.Context, *harnessAgent, RemoteHarnessTarget) (*HarnessRemoteSession, error) {
+			t.Error("a refused start reached the other device")
+			return nil, ErrHarnessRpcRefused
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(detach)
+	name := "device:" + desktop.sidecarId.String()
+	_, targets, _, err := core.remoteHarnessList(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, ok := targets[name]
+	if !ok {
+		t.Fatalf("the member's other device is no target: %v", targets)
+	}
+
+	cards := newTestAgentCardsWorld(t)
+	cards.members[target.CallerId], cards.consented[target.CallerId] = cards.member, true
+	client := cards.client(target.CallerId)
+	world := newTestAgentsHarness(t, client)
+	entry, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Name: "planner", Model: harnessTestModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := entry.(*harnessAgent)
+	log := &testApprovalLogger{}
+	world.harness.log, world.harness.network = log, &harnessSidecarNetwork{sidecar: core}
+	now := world.harness.clock.Now()
+	parent.startDeadline(&harnessInput{requested: now, text: "in 20 minutes", origin: HarnessPersonOrigin()})
+	wrap, ok := parent.remoteChildWrapAt(now)
+	if !ok {
+		t.Fatal("the parent has no time to give a child")
+	}
+	for _, want := range []string{"the parent has no status that stands", "the parent's status is another run's"} {
+		child, err := world.harness.launchRemote(t.Context(), parent, target, &HarnessLaunchSpec{
+			Name: "helper", Model: harnessTestModel, Instructions: "Summarize this task", Deadline: wrap,
+		})
+		if child != nil || err == nil || err.Error() != ErrHarnessRpcRefused.Error() {
+			t.Fatalf("the agent reads %v, want the plain refusal", err)
+		}
+		if lines := log.all(); !strings.Contains(lines, "its parent's card and status") || !strings.Contains(lines, want) {
+			t.Fatalf("the log lacks %q:\n%s", want, lines)
+		}
+		// the next start finds a status, of a run that isn't the parent's
+		if err := client.WriteStatus(t.Context(), &AgentStatusWrite{Name: AgentName(parent.name), Status: &AgentStatus{
+			State: AgentStateWorking, RunId: NewId(), Activity: "planning", Updated: cards.now(),
+		}}); err != nil {
+			t.Fatal(err)
 		}
 	}
 }

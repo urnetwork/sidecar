@@ -16,3 +16,16 @@ func (self *ProgramStore) ProgramRunBindingMatchesForTest(ctx context.Context, r
 		rootEntry: root.EntryId, rootLeaf: root.Leaf,
 	}), nil
 }
+
+// What both ends of a link hold a remote child's parent to (QD-2074), read here as the parent's own device reads it.
+func (self *ProgramStore) CheckChildPromptForTest(ctx context.Context, programId Id, name string, runId, agentId Id) error {
+	version, err := self.Get(ctx, programId)
+	if err != nil {
+		return err
+	}
+	peer := self.record.writer.sidecarId
+	if !childPromptVersion(version, programId, peer, AgentName(name)) {
+		return ErrProgramInvalid
+	}
+	return self.childPromptRoot(ctx, version, peer, HarnessRunOrigin(runId, agentId, false))
+}

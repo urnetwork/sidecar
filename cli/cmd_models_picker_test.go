@@ -111,6 +111,34 @@ func TestUrHarnessPickerCombination(t *testing.T) {
 	}
 }
 
+// The person may name a pair that can't do the task type, which the picker hides, once they read that it can't. A pair
+// with a member out of reach stays refused.
+func TestUrHarnessCombinationPickerHides(t *testing.T) {
+	const cant = "Can't do big builds"
+	listing := testUrModelsListing()
+	worker, mentor := *listing.Entries[0], *listing.Entries[1]
+	worker.Unavailable, mentor.Unavailable = "", ""
+	id := worker.Name + "+mentor:" + mentor.Name
+	row := &sidecar.InferPickerRow{Id: id, Name: id, Worker: &worker, Mentor: &mentor, Role: "mentor", Disabled: cant,
+		Tag: sidecar.PickerTag{Task: sidecar.PickerBuild, Combination: id, Disabled: true, Status: cant}}
+	listing.Picker = &sidecar.InferPicker{Task: sidecar.PickerBuild, Rows: []*sidecar.InferPickerRow{row}}
+	stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {listing}}}
+	cli, _, tty := testUrModelsCli(t, stand, "yes")
+	if choice, err := cli.harnessCombination(t.Context(), "", "build", id); err != nil || choice.pair.Mentor != mentor.Name ||
+		!strings.Contains(tty.written.String(), cant) {
+		t.Fatalf("the named pair: %+v, %v\n%s", choice, err, tty.written.String())
+	}
+	_, _, params := stand.recorded()
+	var request sidecar.DaemonModelsListParams
+	if len(params) != 1 || json.Unmarshal(params[0], &request) != nil || !request.All {
+		t.Fatalf("the hidden rows were not asked for: %s", params)
+	}
+	mentor.Unavailable = "Your team doesn't allow it"
+	if _, err := cli.harnessCombination(t.Context(), "", "build", id); err == nil {
+		t.Fatal("a pair with a refused mentor was used")
+	}
+}
+
 // A bare list requests Chat. A legacy daemon without picker data can
 // still answer the older catalog form.
 func TestUrModelsPickerStartsOnChat(t *testing.T) {
@@ -205,5 +233,24 @@ func TestUrModelsAttachedPickerOptIn(t *testing.T) {
 		} else if !strings.Contains(output.stdout.String(), session.Display()) {
 			t.Fatalf("%v lost the session display %s", args, output.stdout)
 		}
+	}
+}
+
+// Show all prints a greyed row's reason, and the command that lifts it where one does. A detail says how many of the
+// tasks each finishes, in words, and the day of its prices.
+func TestUrModelsPickerSaysTheFixAndTheShare(t *testing.T) {
+	row := &sidecar.InferPickerRow{Id: "chatgpt-gpt-6-luna-high", Name: "chatgpt-gpt-6-luna-high", Price: "On your ChatGPT plan", Privacy: "OpenAI sees it",
+		Worker: &sidecar.InferModelsEntry{Name: "chatgpt-gpt-6-luna-high", Signed: true}, Disabled: "Sign in to ChatGPT to use it", Connect: sidecar.PlanIdChatGpt,
+		Tag: sidecar.PickerTag{Task: sidecar.PickerHardBug, Source: "fixture", Baseline: "Opus 5.5", PriceDate: "2026-12-08", Projected: true,
+			Worker: sidecar.PickerMetrics{Success: 0.26}, Reference: sidecar.PickerMetrics{Success: 0.70}}}
+	if line := urPickerRowLine(row); !strings.HasSuffix(line, " · Sign in to ChatGPT to use it · ur plan connect chatgpt") {
+		t.Errorf("the greyed row reads %q", line)
+	}
+	if lines := strings.Join(urPickerDetail(row), "\n"); !strings.Contains(lines, "Prices of Dec 8 · Source fixture\nFinishes 26% of hard bugs, against 70% for Opus 5.5 alone · ") {
+		t.Errorf("the detail reads %q", lines)
+	}
+	row.Disabled, row.Connect = "", ""
+	if line := urPickerRowLine(row); strings.Contains(line, "ur plan connect") {
+		t.Errorf("a usable row reads %q", line)
 	}
 }

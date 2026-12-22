@@ -71,13 +71,10 @@ func printUrStatusTelemetry(ctx context.Context, cli *urCli) {
 	if err := cli.callDaemon(ctx, urMethodStatusTelemetry, struct{}{}, false, status); err != nil {
 		return
 	}
-	if !status.Serving && status.Reason != "" {
-		cli.statusNeedsDoctor = true
-	}
 	printUrTelemetryStatus(cli, status)
 }
 
-// One status as a person reads it.
+// One status as a person reads it. A line that says it doesn't serve is ur doctor's to look at, and no line is none.
 func printUrTelemetryStatus(cli *urCli, status *mcp.IngestTelemetryStatus) {
 	switch {
 	case !status.ModelCalls && status.Port == 0:
@@ -85,8 +82,10 @@ func printUrTelemetryStatus(cli *urCli, status *mcp.IngestTelemetryStatus) {
 	case status.Serving:
 		fmt.Fprintf(cli.stdout, "telemetry:  serving on %s, model calls alone%s\n", status.Address, urTelemetryCountsText(status.Counts))
 	case status.Port != 0:
+		cli.statusNeedsDoctor = true
 		fmt.Fprintf(cli.stdout, "telemetry:  port %d not serving: %s\n", status.Port, status.Reason)
 	default:
+		cli.statusNeedsDoctor = true
 		fmt.Fprintf(cli.stdout, "telemetry:  not serving: %s\n", status.Reason)
 	}
 }

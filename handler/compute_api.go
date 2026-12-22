@@ -199,7 +199,7 @@ var (
 		return computeApiPaygoRead(caller)
 	}
 	computeApiPaygoRead = func(caller *ComputeApiCaller) *ComputeApiRefusal {
-		if caller.personSurface() || caller.Community && caller.Credential == ComputeApiCredentialSidecar && caller.SidecarId != nil && !caller.Tagged && !caller.Enclave && !caller.DelegationAdmitted {
+		if caller.personSurface() || (caller.Community || caller.LocalLog) && caller.Credential == ComputeApiCredentialSidecar && caller.SidecarId != nil && !caller.Tagged && !caller.Enclave && !caller.DelegationAdmitted {
 			return nil
 		}
 		return computeApiRefusal(http.StatusForbidden, ComputeApiRefusalCredentialRefused)

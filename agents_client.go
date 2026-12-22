@@ -108,6 +108,8 @@ type AgentsClient struct {
 	managementDeposits map[*agentsManagementDeposit]bool
 	// held across a taken record's read and rewrite in the sealed store (agents_deliver.go), never with stateLock
 	takenLock sync.Mutex
+	// The inbox messages handed to open runs and not taken yet (agents_inbox_receipt.go). Protected by takenLock.
+	inboxReceipts map[agentInboxReceiptKey]*agentInboxReceipt
 	// The person's callbacks in flight and the accepted messages whose seen records need a retry. Protected by takenLock.
 	personMessageClaims map[agentsPersonMessageKey]*agentsPersonMessageClaim
 	// Serializes Team inbox provision and resume on this device, and protects teamInboxReady.
@@ -339,7 +341,7 @@ func (self *AgentsClient) alarm(repoId Id, version *EvsHistoryVersion) {
 
 // A card as a reader takes it, at place.
 func (self *AgentsClient) readCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
-	return agentsReaderCheck(ctx, place.agentsRepo, place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
+	return agentsReaderCheck(ctx, evsLooked(ctx, place.agentsRepo), place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
 		self.alarm(place.agentsRepoId, version)
 	})
 }
