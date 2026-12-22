@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -35,7 +36,19 @@ func TestCloudEnclaveLabelIsThePolicys(t *testing.T) {
 			t.Errorf("a %s on %s under %s is labeled %q by %q: %q", test.kind, test.machine, test.label, label, holder, line)
 		}
 	}
+	// one policy row holds both of Google's machines under its best label, which an SEV-SNP machine never takes
 	provider.Label = ComputeLabelA1
+	cpus, profiles := provider.Cpus, provider.Profiles
+	snp := *world.verify.profile
+	snp.Id, snp.Cpu = "a synthetic snp profile", ComputePolicyCpuSnp
+	provider.Cpus, provider.Profiles = append(slices.Clone(cpus), ComputePolicyCpuSnp), append(slices.Clone(profiles), &snp)
+	for machine, want := range map[string]ComputeLabel{"c3-standard-4": ComputeLabelA1, "n2d-standard-2": ComputeLabelAp} {
+		label, _, line := world.wizard.enclaveLabel(CloudKindAgentsEnclave, CloudGcp, machine)
+		if label != want || line == "" || cloudMachineLabel(provider.Label, CloudGcp, machine) != want {
+			t.Errorf("%s is labeled %q, wanted %q: %q", machine, label, want, line)
+		}
+	}
+	provider.Cpus, provider.Profiles = cpus, profiles
 	record := &CloudStackRecord{Cloud: CloudGcp, Kind: CloudKindAgentsEnclave, MachineType: "c3-standard-4"}
 	for _, step := range cloudSteps {
 		record.Step = step
