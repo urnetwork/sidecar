@@ -56,6 +56,11 @@ func (self *MailClient) scanBlockMessages(ctx context.Context, only Id) ([]*mail
 	}
 	cutoff := self.clock.Now().AddDate(0, 0, -self.settings.Vault.blockSettings().ScanDays)
 	protected := map[string]bool{}
+	for _, contact := range self.heldContactAddresses() {
+		if address, _ := mailBlockAddress(contact); address != "" {
+			protected[address] = true
+		}
+	}
 	binding, _, err := self.bound()
 	if err != nil {
 		return nil, nil, "", err
@@ -161,6 +166,22 @@ func (self *MailClient) scanBlockMessages(ctx context.Context, only Id) ([]*mail
 		}
 	}
 	return messages, own, selected, nil
+}
+
+// Takes the email addresses in the contacts of the device's person, which an app reads where they allow it: Block Wizard
+// offers none of them (§15.9.2, D-BW-12). Each call replaces the last, and none, as once they no longer allow it, leaves
+// the wizard's other rules. The addresses stay in this process's memory: nothing writes, logs or sends one.
+func (self *MailClient) SetContactAddresses(addresses []string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.contactAddresses = slices.Clone(addresses)
+}
+
+// The contacts' addresses an app handed over last.
+func (self *MailClient) heldContactAddresses() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.contactAddresses
 }
 
 // Resumes unfinished work before scanning the inbox for eligible senders.
@@ -271,11 +292,19 @@ func (self *MailClient) finishBlockBatch(ctx context.Context, review string) (*M
 	if review != "" && review != mailBlockReview(book.open()) {
 		return nil, ErrMailBlockChoice
 	}
+	// a block changed to Keep is undone in the history, as an unblock is (D-BW-11)
+	undone := 0
+	for _, record := range book.open() {
+		if record.Prior != nil && record.Prior.blocked() && record.Card.Decision == "keep" {
+			undone++
+		}
+	}
 	batch, err := book.finish(ctx, self.clock.Now())
 	if err != nil {
 		return nil, err
 	}
 	if mailbox, err := self.mailboxId(); err == nil {
+		self.blockCounts(mailbox, self.clock.Now(), undone, 0)
 		for _, card := range batch.Cards {
 			record := book.decisions[card.Key]
 			if record.FromMessage && record.blocked() {

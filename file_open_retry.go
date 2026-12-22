@@ -63,6 +63,9 @@ func (self *fileEditors) retryActive(ctx context.Context, vault *filePersonDraft
 			}
 			if session.waiting && handle.store.reconnectSave(ctx, vault) == nil {
 				result, err := session.commit(ctx, session.mine, "")
+				if err == nil {
+					handle.store.sessionAgent().emitFile(result.File())
+				}
 				if err == nil && result.State == "conflict" {
 					// An unresolved conflict is never an instruction to retry on restart.
 					_ = handle.store.draft(ctx, session.base, session.mine, false)
@@ -118,6 +121,7 @@ func (self *Sidecar) retryFileThread(ctx context.Context, vault *filePersonDraft
 	if err != nil {
 		return err
 	}
+	store.sessionAgent().emitFile(result.File())
 	if result.State == "conflict" {
 		// A subsequent explicit save must resolve the crossing changes.
 		return store.draft(ctx, base, edit, false)

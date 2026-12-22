@@ -24,6 +24,8 @@ type attachedReservation struct {
 	handled map[AgentMessageId]bool
 	// The session showed a permission prompt since its last tool call ended.
 	prompted bool
+	// That tool call has ended, and the asking device is still to be told so.
+	resumed bool
 }
 
 // What the adapter receives after the request was admitted. Text is

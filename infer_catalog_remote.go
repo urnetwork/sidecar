@@ -212,6 +212,11 @@ func inferJoinCatalogEntry(answerEntry *InferCatalogAnswerEntry, policy *Compute
 		if policyModel == nil || policyModel.ProviderModelId == "" {
 			return nil
 		}
+		// A TEE row names no host. One that names another than the policy's route, such as the provider's API outside the
+		// TEE, is a broker that would send the calls elsewhere (§6.3).
+		if model.GetHost() != "" && (provider.Transport == nil || model.GetHost() != provider.Transport.Invoke.Host) {
+			return unusable("the broker's catalog names a host the compute policy does not pin, so the model is unusable")
+		}
 		entry.Remote.Profiles = nil
 		for _, profile := range provider.Profiles {
 			if profile != nil && !policy.ProfileRevoked(profile.Id) && now.Before(time.UnixMilli(profile.ExpiresMs)) {
