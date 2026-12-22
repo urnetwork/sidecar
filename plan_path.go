@@ -39,6 +39,27 @@ func init() {
 	})
 }
 
+// The person's allow list and the network's rules on a plan's model named call.Name, with what they were read from.
+// Needs both sources wired.
+func (self *inferSourceChecker) planGate(ctx context.Context, call *InferCall) (*ComputeNetworkModels, *HarnessModelsKeyRead, *InferError) {
+	key, err := self.sources.ModelsKey.ModelsKey(ctx)
+	if err != nil {
+		return nil, nil, inferRefused(call, string(ComputeModelRuleAllow), "the models key does not read")
+	}
+	// Evaluate allow before any network rule, including tee_only.
+	personal := NewComputeModelGate(nil, key, self.settings)
+	personal.teeOnly = false
+	if refused := inferModelGateRefusal(call, personal.Allows(call.Name, ComputeLabelNone)); refused != nil {
+		return nil, nil, refused
+	}
+	network, err := self.sources.ComputeBlock.ComputeNetworkModels(ctx)
+	if err != nil {
+		return nil, nil, inferRefused(call, InferRefusedRuleSource, "the network's compute block does not read")
+	}
+	gate := NewComputeModelGate(network, key, self.settings)
+	return network, key, inferModelGateRefusal(call, gate.Allows(call.Name, ComputeLabelNone))
+}
+
 // Check the current signed line, personal allow, network and marks in order.
 // A stale or withdrawn list row is never authority to send the request.
 func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) error {
@@ -64,22 +85,8 @@ func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) 
 	if err != nil || version != selection.version {
 		return inferRefused(call, InferRefusedRulePolicy, "the plan is off in the current policy")
 	}
-	key, err := sources.ModelsKey.ModelsKey(ctx)
-	if err != nil {
-		return inferRefused(call, string(ComputeModelRuleAllow), "the models key does not read")
-	}
-	// Evaluate allow before any network rule, including tee_only.
-	personal := NewComputeModelGate(nil, key, self.settings)
-	personal.teeOnly = false
-	if refused := inferModelGateRefusal(call, personal.Allows(call.Name, ComputeLabelNone)); refused != nil {
-		return refused
-	}
-	network, err := sources.ComputeBlock.ComputeNetworkModels(ctx)
-	if err != nil {
-		return inferRefused(call, InferRefusedRuleSource, "the network's compute block does not read")
-	}
-	gate := NewComputeModelGate(network, key, self.settings)
-	if refused := inferModelGateRefusal(call, gate.Allows(call.Name, ComputeLabelNone)); refused != nil {
+	network, key, refused := self.planGate(ctx, call)
+	if refused != nil {
 		return refused
 	}
 	var models *HarnessModelsKey
@@ -120,7 +127,7 @@ func (self *inferSourceChecker) checkPlan(ctx context.Context, call *InferCall) 
 		return err
 	}
 	call.Policy = policy
-	call.Floor = gate.Assurance().EffectiveFloor()
+	call.Floor = NewComputeModelGate(network, key, self.settings).Assurance().EffectiveFloor()
 	call.Egress = choice
 	return nil
 }
