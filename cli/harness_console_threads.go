@@ -253,7 +253,7 @@ func (self *urHarnessLiveScreen) threadOpen(ctx context.Context) error {
 				prefix += age + " · "
 			}
 			label := prefix + row.Title
-			for _, detail := range []string{row.Next, row.Repository, row.Branch, row.Worktree, row.Source} {
+			for _, detail := range []string{row.Next, row.Repository, row.Branch, row.Worktree, strings.Join(row.Marks(), " · "), row.Source} {
 				if detail != "" {
 					label += " · " + detail
 				}
@@ -290,7 +290,7 @@ func (self *urHarnessLiveScreen) threadRow(row *sidecar.ThreadReviewRow) {
 	if row.Untrusted {
 		self.threadDetail("Untrusted report")
 	}
-	self.threadDetail(row.Why, row.Next, row.Repository, row.Worktree, row.Branch, row.Source)
+	self.threadDetail(row.Why, row.Next, row.Repository, row.Worktree, row.Branch, strings.Join(row.Marks(), " · "), row.Source)
 	for _, id := range row.ProblemRunIds {
 		self.threadDetail("Reported in " + id)
 	}
