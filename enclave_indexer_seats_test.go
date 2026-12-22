@@ -140,3 +140,78 @@ func TestIndexerGrantReplacementReaders(t *testing.T) {
 		t.Fatal("remaining reader", err)
 	}
 }
+
+// api answers a seat's statement before this device's own log holds it. A
+// share and a withdrawal each wait for that log, so the grant that reads the
+// readers right after finds the change instead of calling it pending.
+func TestIndexerSeatsAnswerOnceThisDevicesLogHoldsThem(t *testing.T) {
+	device, net, client, transport := newTestSshRegistration(t)
+	mailbox, enclaveId, host := testConfigId("member mailbox"), NewEnclaveId(), net.incarnation("search indexer")
+	net.withAclRows(func(rows *protocol.AclRows) {
+		rows.Repos = append(rows.Repos, &protocol.AclRepo{
+			RepoId: mailbox.Bytes(), Kind: protocol.RepoKind_REPO_KIND_MAILBOX, OwnerMemberId: net.member.Bytes(),
+			ConsentedSidecarIds: [][]byte{net.sponsorDevice.sidecarId.Bytes()},
+		})
+	})
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_ADMIN, &protocol.RepoAdmin{
+		Header: net.header(), RepoId: mailbox.Bytes(), SidecarId: net.sponsorDevice.sidecarId.Bytes(),
+		Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD,
+	})
+	admission := net.indexerEnclaveAdmission(host, enclaveId)
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_ADMIT, admission)
+	if err := transport.publish(); err != nil {
+		t.Fatal(err)
+	}
+	transport.followsLater = true
+	client.wake = make(chan struct{}, 1)
+	client.stopped = NewMonitorValue[*ConfigForkError](nil)
+	client.position = NewMonitorValue(client.Pin().GetVersion())
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// Run act, which must wait for the follower, bring its entry, and tell
+	// whether the device's own state then gives the indexer the mailbox.
+	readsAfter := func(what string, act func() error) bool {
+		t.Helper()
+		acted := make(chan error, 1)
+		go func() { acted <- act() }()
+		select {
+		case <-client.wake:
+		case err := <-acted:
+			t.Fatalf("%s answered before this device's log held it: %v", what, err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		if err := transport.publish(); err != nil {
+			t.Fatal(err)
+		}
+		client.position.Set(net.log.Pin().GetVersion())
+		select {
+		case err := <-acted:
+			if err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		state, err := device.verifiedConfigState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		acl, err := state.Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state.evsShareSubjectAt(acl, host.sidecarId, mailbox, net.timeMs)
+	}
+	seats := device.enclaveIndexerSeats()
+	if !readsAfter("the share", func() error {
+		return seats.Share(ctx, &protocol.EvsShare{RepoId: mailbox.Bytes(), Subject: host.sidecarId.Bytes(), Expires: admission.GetNotAfter()})
+	}) {
+		t.Fatal("the indexer does not read the mailbox after its share")
+	}
+	if readsAfter("the withdrawal", func() error {
+		return seats.Revoke(ctx, &protocol.RepoRevoke{RepoId: mailbox.Bytes(), Subject: host.sidecarId.Bytes()})
+	}) {
+		t.Fatal("the indexer still reads the mailbox after its withdrawal")
+	}
+}
