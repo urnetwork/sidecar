@@ -56,9 +56,9 @@
 // (EvsMirror's segments). Cache-only objects count for no coverage: coverage reads the families and the mirror's
 // state alone (evs_mirror_coverage.go).
 //
-// The cap: EvsSettings.CacheByteCount at first, D-CORE-24's 2 GiB on phones and browsers and none on desktops, then
-// the person's choice once the composition sets it from storage.state (SetCacheCap). 0 is none. A lower cap evicts at
-// once.
+// The cap: the person's choice in storage.state, which the cache reads as it opens (EvsClientArgs.CacheCap) and takes at
+// once when it changes (SetCacheCap), else EvsSettings.CacheByteCount, D-CORE-24's 2 GiB on phones and browsers and none
+// on desktops. 0 is none. A lower cap evicts at once.
 //
 // Memory: a page at a time, every file streamed to or from a blob (§11.15's working set; owner decision 814). Safe for
 // concurrent use.
@@ -340,6 +340,8 @@ type evsMirrorCache struct {
 	// the evs component's sealed directory
 	component SidecarStore
 	settings  *EvsSettings
+	// the cap storage.state keeps (EvsClientArgs.CacheCap), nil for none kept
+	chosenCap func() (int64, error)
 
 	lock         sync.Mutex
 	loaded       bool
@@ -371,7 +373,7 @@ func (self *EvsClient) mirrorCache() *evsMirrorCache {
 	if cache := evsMirrorCaches.caches[key]; cache != nil {
 		return cache
 	}
-	cache := &evsMirrorCache{component: self.args.Store, settings: self.settings, capByteCount: self.settings.CacheByteCount}
+	cache := &evsMirrorCache{component: self.args.Store, settings: self.settings, chosenCap: self.args.CacheCap, capByteCount: self.settings.CacheByteCount}
 	evsMirrorCaches.caches[key] = cache
 	runtime.AddCleanup(self, func(key weak.Pointer[EvsClient]) {
 		evsMirrorCaches.lock.Lock()
@@ -645,6 +647,12 @@ func (self *evsMirrorCache) loadWithLock() error {
 			return err
 		}
 		self.setSummaryWithLock(page, evsCachePageSummaryOf(entries))
+	}
+	if self.chosenCap != nil {
+		// a choice that cannot be read leaves the cap as it was
+		if byteCount, err := self.chosenCap(); err == nil {
+			self.capByteCount = byteCount
+		}
 	}
 	self.loaded = true
 	return nil

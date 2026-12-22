@@ -66,6 +66,29 @@ type gitConfigRead struct {
 	extensions []string
 	// every key, section.subsection.key lowercased but the subsection, for TestConfigHoldsNoCommand
 	keys []string
+	// each remote's first url, by the remote's name
+	remoteUrls map[string]string
+	// each branch's upstream as written, by the branch's name
+	upstreams map[string]*gitConfigUpstream
+}
+
+// The branch a local one follows: its remote, and the ref there.
+type gitConfigUpstream struct {
+	remote string
+	merge  string
+}
+
+// The subsection of a section.subsection.key full key names, "" for another section or key.
+func gitConfigSubsection(full string, section string, key string) string {
+	rest, found := strings.CutPrefix(full, section+".")
+	if !found {
+		return ""
+	}
+	name, found := strings.CutSuffix(rest, "."+key)
+	if !found {
+		return ""
+	}
+	return name
 }
 
 // The keys a config this git writes may hold, by pattern: * stands for a branch's name.
@@ -179,7 +202,13 @@ func gitParseConfig(content []byte) (*gitConfigRead, error) {
 	refused := func(what string) error {
 		return fmt.Errorf("%w: %s", ErrGitConfigInvalid, what)
 	}
-	read := &gitConfigRead{}
+	read := &gitConfigRead{remoteUrls: map[string]string{}, upstreams: map[string]*gitConfigUpstream{}}
+	upstream := func(branch string) *gitConfigUpstream {
+		if read.upstreams[branch] == nil {
+			read.upstreams[branch] = &gitConfigUpstream{}
+		}
+		return read.upstreams[branch]
+	}
 	text := strings.TrimPrefix(string(content), "\ufeff")
 	section := ""
 	at := 0
@@ -281,6 +310,14 @@ func gitParseConfig(content []byte) (*gitConfigRead, error) {
 				read.formatVersion = value
 			case strings.HasPrefix(full, "extensions."):
 				read.extensions = append(read.extensions, full)
+			case gitConfigSubsection(full, "remote", "url") != "":
+				if name := gitConfigSubsection(full, "remote", "url"); read.remoteUrls[name] == "" {
+					read.remoteUrls[name] = value
+				}
+			case gitConfigSubsection(full, "branch", "remote") != "":
+				upstream(gitConfigSubsection(full, "branch", "remote")).remote = value
+			case gitConfigSubsection(full, "branch", "merge") != "":
+				upstream(gitConfigSubsection(full, "branch", "merge")).merge = value
 			}
 		default:
 			return nil, refused("a line that is no section, key or comment")

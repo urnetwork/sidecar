@@ -71,6 +71,52 @@ func TestComputeUpsellFromOneTable(t *testing.T) {
 	}
 }
 
+// §48.7's list, whole: the build and its storefront decide what a device may buy at the top plan, over anything the
+// app says of itself (TIER-3).
+func TestComputeBuildDecidesCredits(t *testing.T) {
+	facts := &ComputeTiers{
+		MayBuy: true, Period: &ComputePeriod{Tier: "ultra", EndMs: 1797600000000}, Plans: []*ComputePlan{{Tier: "ultra", ComputeCredits: 70}},
+		Paygo: &ComputePaygo{State: "on", CapNanoUsd: 5, PeriodBlocksNanoUsd: 5, BlockNanoUsd: 5},
+	}
+	for _, test := range []struct {
+		distribution string
+		storefront   string
+		sells        bool
+	}{
+		{distribution: "web", sells: true},
+		{distribution: "mac_direct", sells: true},
+		{distribution: "windows", sells: true},
+		{distribution: "linux", sells: true},
+		{distribution: "linux_appimage", sells: true},
+		{distribution: "linux_flatpak", sells: true},
+		{distribution: "android_direct", sells: true},
+		{distribution: "solana_dapp", sells: true},
+		{distribution: "ethos_dapp", sells: true},
+		{distribution: "app_store", storefront: "USA", sells: true},
+		{distribution: "app_store", storefront: "US", sells: true},
+		{distribution: "app_store", storefront: "DEU"},
+		{distribution: "app_store"},
+		{distribution: "play", storefront: "US"},
+		{distribution: "play"},
+		{distribution: "extension_chrome"},
+		{distribution: "extension_firefox"},
+		{distribution: "a later build's", storefront: "USA"},
+	} {
+		// what the app says of itself is the opposite each time, and changes nothing
+		got := facts.Upsell(ComputeAction{
+			Action: ComputeActionModel, Reason: "balance", CanBuyCredits: !test.sells, CanLink: !test.sells,
+			Distribution: test.distribution, Storefront: test.storefront,
+		})
+		sheet := "renewal"
+		if test.sells {
+			sheet = "credits"
+		}
+		if got.Sheet != sheet || got.RaiseCap != test.sells {
+			t.Errorf("%s in %q opened %+v, want %s", test.distribution, test.storefront, got, sheet)
+		}
+	}
+}
+
 // Not now suppresses only the same action for exactly a day.
 func TestComputeNeededDismissalPerAction(t *testing.T) {
 	host := newTestComputeHost(t, testComputeApi(nil))

@@ -79,7 +79,7 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 		}
 	}
 	rowIndex := slices.IndexFunc(list.Harnesses, func(row *RemoteHarnessListEntry) bool { return row.Id == name })
-	if rowIndex < 0 || !list.Harnesses[rowIndex].openable() {
+	if rowIndex < 0 || !list.Harnesses[rowIndex].openable(targets[name]) {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	opened, err := self.openRemoteHarnessTarget(ctx, host, targets[name], sessionId)
@@ -94,9 +94,10 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 	return opened, nil
 }
 
-// Read the list to open one of its targets. A configuration that arrives
-// meanwhile refuses the whole list, which is then read under the new one. So
-// does a lock other work holds for a moment, which is waited for.
+// Read the list for a person or an agent that asks for it, or for one of its
+// targets. A configuration that arrives meanwhile refuses the whole list, which
+// is then read under the new one. So does a lock other work holds for a moment,
+// which is waited for.
 func (self *Sidecar) remoteHarnessTargets(ctx context.Context, name string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
 	for {
 		var client *ConfigClient
@@ -125,13 +126,15 @@ func (self *RemoteHarnessListEntry) available() bool {
 	return self.Reach == "allowed" && (self.State == "reachable" || self.State == "running")
 }
 
-// Whether opening may dial the target. The roster asks a host at most once
-// an interval (QD-1416), so its row can say for up to a minute what a probe
-// met before the host woke, or nothing where the configuration moved since.
-// The opening's own handshake decides then, under the same policy.
-func (self *RemoteHarnessListEntry) openable() bool {
+// Whether opening may dial target, the row's own. The roster asks a host at
+// most once an interval (QD-1416), so its row can say for up to a minute what
+// a probe met before the host woke, or nothing where the configuration moved
+// since. The opening's own handshake decides then, under the same policy. An
+// enclave names a writer only while it runs and is admitted, so one that is
+// stopped or on its way is not dialed.
+func (self *RemoteHarnessListEntry) openable(target RemoteHarnessTarget) bool {
 	return self.available() || self.Reach == "allowed" && self.State == "not answering" ||
-		self.Kind == "device" && self.Reach == RemoteHarnessReachUnknown
+		self.Reach == RemoteHarnessReachUnknown && target.writer != (Id{})
 }
 
 // Pin discovery and opening to the same member, caller and target. The
@@ -274,7 +277,7 @@ func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, 
 
 // Apply a verified filter before any observation or live read.
 func (self *Sidecar) remoteHarnessSnapshot(ctx context.Context, selected string, live bool) (*RemoteHarnessList, error) {
-	list, targets, host, err := self.remoteHarnessList(ctx, selected)
+	list, targets, host, err := self.remoteHarnessTargets(ctx, selected)
 	if err != nil {
 		return nil, err
 	}
