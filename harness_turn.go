@@ -1066,6 +1066,10 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 		request.Reasoning = string(resolution.Effort)
 	}
 	self.bindRequest(request)
+	deferred := self.deferLoadedTools(request, resolution)
+	self.stateLock.Lock()
+	self.toolsLoad.deferred = deferred
+	self.stateLock.Unlock()
 	return &harnessTurnCall{request: request, selection: resolution, receipt: receipt}, nil, nil
 }
 

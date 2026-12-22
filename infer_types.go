@@ -296,6 +296,12 @@ func (self InferApiForm) changesSettingsInBand() bool {
 	return self == InferApiMessages || self == InferApiResponses
 }
 
+// Whether form takes a tool's definition deferred: left out of the prefix, and read where a tool result refers to it, so
+// a load moves no byte that came before it (entry 25 §50.4 rules 1 and 9, D-CACHE-31).
+func (self InferApiForm) defersTools() bool {
+	return self == InferApiMessages
+}
+
 // A tool call the model makes: its id, the tool's name, and its arguments as JSON text, whole on tool_call_end and a
 // delta on tool_call_args.
 type InferToolCall struct {
