@@ -771,6 +771,27 @@ func TestCloudDeleteRefusesStoreHolder(t *testing.T) {
 	}
 }
 
+// The network keeps a revoked sidecar's row, and admits it no more: a delete goes on once the VM's device is revoked.
+func TestCloudAdmittedEndsAtTheRevocation(t *testing.T) {
+	world := newRevokeTestWorld(t)
+	for _, step := range []struct {
+		sidecarId Id
+		revokedAt uint64
+		admitted  bool
+	}{
+		{sidecarId: world.otherId, admitted: true},
+		{sidecarId: world.otherId, revokedAt: world.n + 1},
+		{sidecarId: NewId()},
+	} {
+		if step.revokedAt != 0 {
+			world.editRow(step.sidecarId, func(row *bridge.SidecarRow) { row.RevokedAt = step.revokedAt })
+		}
+		if admitted := world.sidecar.cloudAdmitted(step.sidecarId); admitted != step.admitted {
+			t.Errorf("a sidecar revoked at %d: admitted %t, want %t", step.revokedAt, admitted, step.admitted)
+		}
+	}
+}
+
 // The record the vault holds after a whole create names resources, steps and fingerprints, and none of the invite, the
 // device's key or a credential.
 func TestCloudStackRecordHoldsNoSecret(t *testing.T) {
