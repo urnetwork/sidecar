@@ -302,6 +302,21 @@ jobs:
 	return text
 }
 
+// The line that makes a template's notes hold a pull request, in the settings
+// it installed. An update keeps the file as the person has it (§41.13).
+const templateHoldLine = "UR_HOLD=1"
+
+// Where a template's settings are in the repository.
+func (preview *ProgramTemplatePreview) settingsPath() string {
+	return ".ur/" + preview.Template + "/env"
+}
+
+// Whether the person can make a check hold whose findings are notes. PIT's
+// stay notes: it mutates what Kotlin's compiler wrote (§41.16).
+func (self ProgramTemplateCheck) canHold() bool {
+	return !self.Holds && self.Tool != "PIT"
+}
+
 // One job of every check, with telemetry off and nothing fetched but what the
 // repository locked.
 func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
@@ -337,8 +352,13 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
 		pull, full := templateCiCommands(check)
 		if !check.Holds {
 			// what it finds is a note until the person makes it hold; a tool that is missing or was killed still fails
-			note := fmt.Sprintf(` || { code=$?; if [ "$code" -ge 126 ]; then exit "$code"; fi; echo "::notice title=%s::It found something. It holds nothing until you set it to."; }`, check.Tool)
-			pull, full = pull+note, full+note
+			held := ""
+			if check.canHold() {
+				held = ` || grep -qsx '` + templateHoldLine + `' ` + preview.settingsPath()
+			}
+			note := ` || { code=$?; if [ "$code" -ge 126 ]%s; then exit "$code"; fi; echo "::notice title=` + check.Tool + `::It found something. It holds nothing until you set it to."; }`
+			// a push has no change to hold: what the whole repository has stays a note
+			pull, full = pull+fmt.Sprintf(note, held), full+fmt.Sprintf(note, "")
 		}
 		if pull == full {
 			result.WriteString("          " + full + "\n")

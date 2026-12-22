@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"cmp"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,7 +40,9 @@ func testTemplateStep(t *testing.T, job testTemplateJob, env []string, tools map
 	t.Helper()
 	dir := t.TempDir()
 	for name, text := range tools {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+text+"\n"), 0o755); err != nil {
+		// a name in a folder is a file of the repository, read as lines
+		file := filepath.Join(dir, name)
+		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte("#!/bin/sh\n"+text+"\n"), 0o755)); err != nil {
 			t.Fatal(err)
 		}
 	}
