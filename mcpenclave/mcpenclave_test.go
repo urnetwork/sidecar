@@ -48,11 +48,18 @@ func (self *fakeEvidence) Check(ctx context.Context, incarnation string) error {
 type memAudit struct {
 	lock    sync.Mutex
 	entries []*AuditEntry
+	// what the next append of a kind, and the next read of one, fail with
+	appendErrs map[string]error
+	readErrs   map[string]error
 }
 
 func (self *memAudit) Append(ctx context.Context, entry *AuditEntry) error {
 	self.lock.Lock()
 	defer self.lock.Unlock()
+	if err := self.appendErrs[entry.Kind]; err != nil {
+		delete(self.appendErrs, entry.Kind)
+		return err
+	}
 	self.entries = append(self.entries, entry)
 	return nil
 }
@@ -60,6 +67,10 @@ func (self *memAudit) Append(ctx context.Context, entry *AuditEntry) error {
 func (self *memAudit) Entries(ctx context.Context, kind string) ([]*AuditEntry, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
+	if err := self.readErrs[kind]; err != nil {
+		delete(self.readErrs, kind)
+		return nil, err
+	}
 	out := []*AuditEntry{}
 	for _, entry := range self.entries {
 		if entry.Kind == kind {
@@ -248,6 +259,38 @@ func TestAPersonAttaches(t *testing.T) {
 	}
 	if err := authority.PersonRemovesAgentOwner(); err != nil || authority.AgentIsOwner() {
 		t.Fatal("the person could not remove the agent's Owner role")
+	}
+}
+
+var errTestAudit = errors.New("the vault is offline")
+
+// An answer the audit did not take allows nothing, and the agent answers again.
+func TestAnAnswerHoldsOnceItIsAudited(t *testing.T) {
+	authority, _, _, audit := newTestAuthority()
+	if _, err := authority.Birth(context.Background(), testAgentSession, "inc-1"); err != nil {
+		t.Fatal(err)
+	}
+	acks := &AgentAcks{Authority: authority, Disclosures: fakeTexts{}, Audit: audit, Now: authority.Now}
+	args := []string{"--to", "a@example.com", "hello"}
+	id, err := acks.Request(context.Background(), testAgentSession, "mail_send", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit.appendErrs = map[string]error{AuditApprovalAnswer: errTestAudit}
+	if _, err := acks.ApprovalAnswer(context.Background(), testAgentSession, id, true); !errors.Is(err, errTestAudit) {
+		t.Fatalf("an answer the audit did not take: %v", err)
+	}
+	if err := acks.Consume(id, "mail_send", args); !errors.Is(err, ErrNoApproval) {
+		t.Fatalf("the action ran under an answer the audit lacks: %v", err)
+	}
+	if answer, err := acks.ApprovalAnswer(context.Background(), testAgentSession, id, true); err != nil || answer != AckAnswerAllowed {
+		t.Fatalf("answering again: %q, %v", answer, err)
+	}
+	if entries, _ := audit.Entries(context.Background(), AuditApprovalAnswer); len(entries) != 1 {
+		t.Fatalf("%d answers in the audit", len(entries))
+	}
+	if err := acks.Consume(id, "mail_send", args); err != nil {
+		t.Fatal(err)
 	}
 }
 
