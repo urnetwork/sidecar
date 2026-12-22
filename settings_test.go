@@ -136,6 +136,9 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				// §7.12: the end-of-turn hook's wait for the task it hands over
 				HookTaskTimeout:    20 * time.Second,
 				HookTaskAskTimeout: 150 * time.Millisecond,
+				// §36.14: the wait for a session's open threads at its start, and the most of them
+				HookContextTimeout:   8 * time.Second,
+				HookContextByteCount: 10000,
 				// §16.6's taint row: 60 s either side of a call, and a config check every 5 min
 				HookLapseTimeout:    60 * time.Second,
 				ConfigCheckInterval: 5 * time.Minute,
