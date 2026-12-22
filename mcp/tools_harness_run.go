@@ -33,6 +33,7 @@
 package mcp
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -417,7 +418,14 @@ type mcpHarnessRun struct {
 	local       mcpLocalSubagent
 	target      McpSubagentTarget
 	targetRunId string
-	finished    bool
+	// the order the run started in, and whether its asker read or asked for its end
+	order    uint64
+	finished bool
+}
+
+// Whether the run holds its place for its result alone.
+func (self *mcpHarnessRun) ended() bool {
+	return self.finished || self.local != nil && self.local.Ended()
 }
 
 func (self *mcpHarnessRun) wait(ctx context.Context, timeout time.Duration) (*mcpHarnessRunWaitOut, error) {
@@ -474,25 +482,60 @@ type mcpHarnessRuns struct {
 	maxCount int
 
 	stateLock sync.Mutex
-	runs      map[string]*mcpHarnessRun
+	// places taken by runs that start now
+	startingCount int
+	nextOrder     uint64
+	runs          map[string]*mcpHarnessRun
 }
 
-// Keeps run under runId, taking a finished run's place where the daemon holds its most.
-func (self *mcpHarnessRuns) add(runId string, run *mcpHarnessRun) error {
+// Takes a place for a run before it starts, which start then starts: its id, and the run, kept under it. A daemon that
+// holds its most drops ended runs, those whose end was read first and then the oldest, since an asker that went away
+// never reads one; full of runs still at work, it refuses, and nothing starts.
+func (self *mcpHarnessRuns) add(start func() (string, *mcpHarnessRun, error)) (string, error) {
+	if err := self.place(); err != nil {
+		return "", err
+	}
+	runId, run, err := start()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.maxCount <= len(self.runs) {
-		for id, held := range self.runs {
-			if held.finished {
-				delete(self.runs, id)
+	self.startingCount -= 1
+	if err != nil {
+		return "", err
+	}
+	run.runs, run.order = self, self.nextOrder
+	self.nextOrder += 1
+	self.runs[runId] = run
+	return runId, nil
+}
+
+func (self *mcpHarnessRuns) place() error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if over := len(self.runs) + self.startingCount + 1 - self.maxCount; 0 < over {
+		ended := []string{}
+		for runId, run := range self.runs {
+			if run.ended() {
+				ended = append(ended, runId)
 			}
 		}
+		slices.SortFunc(ended, func(a string, b string) int {
+			runA, runB := self.runs[a], self.runs[b]
+			if runA.finished != runB.finished {
+				if runA.finished {
+					return -1
+				}
+				return 1
+			}
+			return cmp.Compare(runA.order, runB.order)
+		})
+		if len(ended) < over {
+			return errMcpHarnessRunFull
+		}
+		for _, runId := range ended[:over] {
+			delete(self.runs, runId)
+		}
 	}
-	if self.maxCount <= len(self.runs) {
-		return errMcpHarnessRunFull
-	}
-	run.runs = self
-	self.runs[runId] = run
+	self.startingCount += 1
 	return nil
 }
 
@@ -853,14 +896,15 @@ func (self *mcpHarnessRunTools) runSubagent(ctx context.Context, call *McpCall, 
 			return nil, mcpHarnessNotAvailableYet(mcpToolHarnessRun, mcpHarnessRunGrantedMilestone)
 		}
 		asker.Depth = admitted.Depth
-		subagent, err := harness.startSubagent(ctx, &sidecar.HarnessSubagentStart{Asker: asker, Model: in.Model, Task: in.Task})
+		runId, err := self.runs.add(func() (string, *mcpHarnessRun, error) {
+			subagent, err := harness.startSubagent(ctx, &sidecar.HarnessSubagentStart{Asker: asker, Model: in.Model, Task: in.Task})
+			if err != nil {
+				return "", nil, mcpHarnessAdmitError(ctx, call, err)
+			}
+			return subagent.RunId().String(), &mcpHarnessRun{networkId: call.NetworkId, agent: asker.Agent, agentId: asker.AgentId,
+				local: subagent}, nil
+		})
 		if err != nil {
-			return nil, mcpHarnessAdmitError(ctx, call, err)
-		}
-		runId := subagent.RunId().String()
-		if err := self.runs.add(runId, &mcpHarnessRun{networkId: call.NetworkId, agent: asker.Agent, agentId: asker.AgentId,
-			local: subagent}); err != nil {
-			subagent.Stop()
 			return nil, err
 		}
 		return &mcpHarnessRunOut{Run: runId, On: "device", Outcome: mcpHarnessRunStarted, Tainted: admitted.Tainted}, nil
@@ -887,21 +931,22 @@ func (self *mcpHarnessRunTools) runSubagent(ctx context.Context, call *McpCall, 
 		return nil, mcpHarnessNotAvailableYet(mcpToolHarnessRun, mcpHarnessRunRemoteMilestone)
 	}
 	asker.Depth = admitted.Depth
-	targetRunId, err := target.Start(ctx, &McpSubagentStart{Request: admitted.Request, Asker: admitted.Asker, Tainted: true,
-		Depth: admitted.Depth, Tier: admitted.Tier, OutwardKind: admitted.OutwardKind, Record: asker,
-		Authorize: mcpHarnessAuthorize(call)})
+	runId, err := self.runs.add(func() (string, *mcpHarnessRun, error) {
+		targetRunId, err := target.Start(ctx, &McpSubagentStart{Request: admitted.Request, Asker: admitted.Asker, Tainted: true,
+			Depth: admitted.Depth, Tier: admitted.Tier, OutwardKind: admitted.OutwardKind, Record: asker,
+			Authorize: mcpHarnessAuthorize(call)})
+		if err != nil {
+			return "", nil, err
+		}
+		return fmt.Sprintf("%s:%s", in.On, targetRunId), &mcpHarnessRun{networkId: call.NetworkId, agent: asker.Agent,
+			agentId: asker.AgentId, target: target, targetRunId: targetRunId}, nil
+	})
 	if pending, ok := errors.AsType[*sidecar.ApprovalPendingError](err); ok {
 		return &mcpHarnessRunOut{On: in.On, Outcome: mcpHarnessRunApprovalPending, Tainted: true,
 			ApprovalId: pending.ApprovalId.String()}, nil
 	}
 	if err != nil {
 		return nil, mcpHarnessAdmitError(ctx, call, err)
-	}
-	runId := fmt.Sprintf("%s:%s", in.On, targetRunId)
-	if err := self.runs.add(runId, &mcpHarnessRun{networkId: call.NetworkId, agent: asker.Agent, agentId: asker.AgentId,
-		target: target, targetRunId: targetRunId}); err != nil {
-		target.Stop(ctx, targetRunId)
-		return nil, err
 	}
 	return &mcpHarnessRunOut{Run: runId, On: in.On, Outcome: mcpHarnessRunStarted, Tainted: true}, nil
 }

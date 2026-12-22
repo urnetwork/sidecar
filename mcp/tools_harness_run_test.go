@@ -344,6 +344,50 @@ func TestHarnessRunWaitCarriesTheRunsMarks(t *testing.T) {
 	}
 }
 
+// A daemon full of runs drops the ended ones, those read first and then the oldest, and refuses a run before it starts
+// only while every place is a run's at work.
+func TestHarnessRunsKeepTheirPlacesForWork(t *testing.T) {
+	runs := &mcpHarnessRuns{maxCount: 3, runs: map[string]*mcpHarnessRun{}}
+	started := 0
+	add := func(runId string, subagent *testLocalSubagent) error {
+		_, err := runs.add(func() (string, *mcpHarnessRun, error) {
+			started += 1
+			return runId, &mcpHarnessRun{local: subagent}, nil
+		})
+		return err
+	}
+	working, endedFirst, endedRead := &testLocalSubagent{}, &testLocalSubagent{ended: true}, &testLocalSubagent{ended: true}
+	for _, run := range []struct {
+		runId    string
+		subagent *testLocalSubagent
+	}{{"working", working}, {"ended-first", endedFirst}, {"ended-read", endedRead}} {
+		if err := add(run.runId, run.subagent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs.finish(runs.runs["ended-read"])
+	for _, step := range []struct {
+		runId string
+		gone  string
+	}{{"second", "ended-read"}, {"third", "ended-first"}} {
+		if err := add(step.runId, &testLocalSubagent{}); err != nil || runs.runs[step.gone] != nil || runs.runs["working"] == nil || len(runs.runs) != 3 {
+			t.Fatalf("%s took the place of none of the ended runs, want %s's: %v, %v", step.runId, step.gone, runs.runs, err)
+		}
+	}
+	if err := add("fourth", &testLocalSubagent{}); err != errMcpHarnessRunFull || started != 5 {
+		t.Fatalf("a run past a daemon full of work: %v, %d started", err, started)
+	}
+	// a start that failed gives its place back
+	runs.finish(runs.runs["working"])
+	refused := sidecar.ErrHarnessSubagentInvalid
+	if _, err := runs.add(func() (string, *mcpHarnessRun, error) { return "", nil, refused }); err != refused {
+		t.Fatal(err)
+	}
+	if err := add("fifth", &testLocalSubagent{}); err != nil {
+		t.Fatalf("the place of a start that failed: %v", err)
+	}
+}
+
 // A model whose provider's disclosure nobody acknowledged: the refusal names the disclosure and the command that shows
 // it, with its summary line where the network's check reads one, and nothing starts (DESIGN-COMPUTE §15.2, SAFE-2).
 func TestHarnessRunNamesTheDisclosureToAcknowledge(t *testing.T) {
