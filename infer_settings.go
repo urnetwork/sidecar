@@ -18,6 +18,8 @@ import (
 
 // DESIGN-COMPUTE §6, inference: the catalog, the router, the local engine and the remote path.
 type InferSettings struct {
+	// A test's clock for the device's model calls alone (SetClockForTest); nil for the device's.
+	clock Clock
 	// Worked examples required in an admitted pack. Non-positive permits none.
 	TeacherMinimumExamples int
 	// Maximum worked examples. Non-positive admits none.
