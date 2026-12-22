@@ -13,8 +13,8 @@
 //	Pair       attest_policy_root.go's RSA line, cmd_release_verify.go's ML-DSA-87 line and cmd_update_keys.go's number
 //	Featured   program_import_featured.go's embedded list and its reserved names (featured.go)
 //	Models     infer_manifest.json, the engines and local models the release offers
-//	Goos       the system it takes itself to be on where it finds its state, its socket and its unit, for a computer laid
-//	           out as another system's (package computer's Macos)
+//	Goos       the system it takes itself to be on where it finds its state, its socket and its unit, and where it asks
+//	           who updates it, for a computer laid out as another system's (package computer's Macos)
 //	Harnesses  settings_mcp.go's InstallHarnesses, the harnesses ur install offers
 //	GrokTui    cmd_install_find.go's switch for the entries of Grok Build's TUI
 //
@@ -179,6 +179,7 @@ var fakeReleaseReplacements = []*fakeReleaseReplacement{
 		"var inferManifestJsonShipped []byte\n\nvar inferManifestJson = computetestModels(inferManifestJsonShipped)"},
 	{"state_dir.go", regexp.MustCompile(`(?m)^(\treturn sidecarStateDirectoryFor\(instance, )runtime\.GOOS,`), `${1}ComputetestGoos(runtime.GOOS),`},
 	{"daemon_socket_unix.go", regexp.MustCompile(`(?m)^(\treturn daemonSocketPathFor\(instance, )runtime\.GOOS,`), `${1}ComputetestGoos(runtime.GOOS),`},
+	{"cli/cmd_update.go", regexp.MustCompile(`(?m)^(\t\tgoos: +)runtime\.GOOS,$`), `${1}sidecar.ComputetestGoos(runtime.GOOS),`},
 	{"cli/unit_linux.go", regexp.MustCompile(`(?m)^(\t\tgoos: +)"linux",$`), `${1}sidecar.ComputetestGoos("linux"),`},
 	{"settings_mcp.go", regexp.MustCompile(`(?m)^(\t+InstallHarnesses:\s+)(\[\]string\{.*\}),$`), `${1}computetestHarnesses(${2}),`},
 	{"cli/cmd_install_find.go", regexp.MustCompile(`(?m)^(\tsettings := &urInstallSettings\{)`), `${1}grokTui: sidecar.ComputetestRelease().GrokTui, `},
