@@ -55,8 +55,8 @@ func (self *templateRunResult) markFixed(checks []ProgramTemplateCheck, base, ca
 	return nil
 }
 
-// The regular scheduler, its exact current origin and matching release
-// are all required. A copied approval or an installation command alone
+// The regular scheduler, its exact current origin and the untouched
+// installed version are all required. A copied approval or an installation command alone
 // cannot enter this path, including when a generic launcher is available.
 func (self *ProgramScheduler) checkTemplateStart(ctx context.Context, start *ProgramScheduledStart) (*Program, error) {
 	origin, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
@@ -72,7 +72,7 @@ func (self *ProgramScheduler) checkTemplateStart(ctx context.Context, start *Pro
 	}
 	program := start.Version.Program
 	if program.Kind != ProgramKindTemplate || !program.Trusted || program.Source != "" || program.Template == nil || program.Template.Selection == nil ||
-		program.Template.Selection.ScheduleId != origin.schedule || !program.matchesTemplateRelease(releaseTemplate(program.Template.Id)) ||
+		program.Template.Selection.ScheduleId != origin.schedule || !program.matchesTemplateInstall() ||
 		!program.matchesTemplateApproval(start.Approval.Template) {
 		return nil, ErrProgramStandingNotCovered
 	}

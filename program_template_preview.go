@@ -60,6 +60,9 @@ type ProgramTemplateRepository struct {
 	RunnerId           Id
 	Runner             string
 	CreatePriceNanoUsd uint64
+	// How Model is served here, as the bench names a measured pair (§41.20). Zero is
+	// unmeasured, and the template and manifest are always the release's own.
+	Cell ProgramTemplateCell
 	// Host policy verified by the reader. False keeps all work in the member's repository.
 	Hosted  bool
 	Actions bool
@@ -104,6 +107,8 @@ type ProgramTemplatePreview struct {
 	// What Guardrails' job looks for on a pull request beside its own checks (addFinders).
 	finders            []ProgramTemplateCheck
 	Instructions       string                  `json:"instructions"`
+	Tests              *ProgramTemplateTests   `json:"tests,omitempty"`
+	Line               *ProgramTemplateLine    `json:"line,omitempty"`
 	Prefix             string                  `json:"prefix"`
 	Trigger            string                  `json:"trigger"`
 	Zone               string                  `json:"zone"`
@@ -137,21 +142,70 @@ type ProgramTemplateHost interface {
 	TemplateWorkspace(ctx context.Context, runner Id, repository, base string, entry Id) (ProgramTemplateWorkspace, error)
 }
 
+// The parts of a template program a person reviews: its files, its agents' instructions and its checks.
+func (self *Program) templateFiles() map[string]string {
+	values := map[string]string{}
+	for _, file := range self.Template.Install {
+		values[file.Path] = file.Content
+	}
+	for _, agent := range self.Agents {
+		values["agents/"+agent.Spec.Name+".md"] = agent.Spec.Instructions
+	}
+	// a line a field, so a moved pin reads as one changed line and merges beside a person's own change
+	data, _ := json.MarshalIndent(self.Template.Checks, "", "  ")
+	values["checks.json"] = string(data) + "\n"
+	return values
+}
+
+// The version of a changed program its person installed, still in the vault behind their edits, or nil.
+func (self *programStandingView) installedTemplate(changed *ProgramVersion) *Program {
+	version := changed
+	for range len(self.versions) {
+		if version == nil || version.Program == nil || version.Program.Template == nil || version.Program.Template.Version != changed.Program.Template.Version {
+			return nil
+		}
+		if version.Program.matchesTemplateOrigin() {
+			return version.Program
+		}
+		if version.Replaces == nil {
+			return nil
+		}
+		version = self.versions[*version.Replaces]
+	}
+	return nil
+}
+
+// The release's update of a program its person changed (§41.22). What only the release changed is an update, what only
+// the person changed stays out of the diff, and what both changed is merged line by line, or where it can't be, the
+// release's text stands beside theirs. installed is the version they started from, nil where the vault holds none.
+func templateProposal(installed, changed, latest *Program) []ProgramTemplateChange {
+	base := map[string]string{}
+	if installed != nil {
+		base = installed.templateFiles()
+	}
+	mine := changed.templateFiles()
+	var proposal []ProgramTemplateChange
+	for _, change := range templateChanges(changed, latest) {
+		original, known := base[change.Path]
+		switch {
+		case known && original == change.After:
+			continue
+		case known && original == change.Before:
+		default:
+			merged := gitMergeText(&gitMergeTextArgs{Base: []byte(original), Ours: []byte(mine[change.Path]), Theirs: []byte(change.After), Settings: DefaultGitSettings()})
+			change.Action = "beside"
+			if known && len(merged.Regions) == 0 && (change.Path != "checks.json" || json.Valid(merged.Content)) {
+				change.Action, change.After = "merge", string(merged.Content)
+			}
+		}
+		proposal = append(proposal, change)
+	}
+	return proposal
+}
+
 // Describes a reviewed update without clobbering a person's modifications.
 func templateChanges(before, after *Program) []ProgramTemplateChange {
-	files := func(program *Program) map[string]string {
-		values := map[string]string{}
-		for _, file := range program.Template.Install {
-			values[file.Path] = file.Content
-		}
-		for _, agent := range program.Agents {
-			values["agents/"+agent.Spec.Name+".md"] = agent.Spec.Instructions
-		}
-		data, _ := json.Marshal(program.Template.Checks)
-		values["checks.json"] = string(data)
-		return values
-	}
-	oldFiles, newFiles := files(before), files(after)
+	oldFiles, newFiles := before.templateFiles(), after.templateFiles()
 	paths := maps.Clone(oldFiles)
 	maps.Copy(paths, newFiles)
 	var changes []ProgramTemplateChange
@@ -298,6 +352,33 @@ func templateOptions(files map[string]string) map[string]bool {
 	return selected
 }
 
+// The measured line at the end of the repository's AGENTS.md, a new file where it has none. The reader gives the text of
+// every file it knows an install may change, so one that exists with no text was not read, and gets no line.
+func templateLineChange(files map[string]string, line string) *ProgramTemplateChange {
+	change := &ProgramTemplateChange{Path: "AGENTS.md", Action: "new", After: line + "\n"}
+	for name, before := range files {
+		if !strings.EqualFold(name, change.Path) {
+			continue
+		}
+		if before == "" {
+			return nil
+		}
+		change.Path, change.Before = name, before
+		if slices.Contains(strings.Split(strings.ReplaceAll(before, "\r\n", "\n"), "\n"), line) {
+			change.Action, change.After = "adopt", before
+			break
+		}
+		change.Action = "merge"
+		change.After = before
+		if !strings.HasSuffix(before, "\n") {
+			change.After += "\n"
+		}
+		change.After += line + "\n"
+		break
+	}
+	return change
+}
+
 // Whether a manifest can have lints of its own: cargo refuses them in a workspace's virtual manifest, and beside the
 // ones a package takes from its workspace.
 func templateCargoLints(manifest string) bool {
@@ -340,6 +421,7 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 	}
 	repository := request.Repository
 	var previous *ProgramVersion
+	var installed *Program
 	if request.Update {
 		_, store, err := self.open()
 		if err != nil {
@@ -378,6 +460,13 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 				return nil, nil, nil, ErrProgramVersionConflict
 			}
 		}
+		if !previous.Program.matchesTemplateOrigin() {
+			view, err := store.standingView(ctx, previous.Program.Id)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			installed = view.installedTemplate(previous)
+		}
 	}
 	if request.EntryId != nil && (previous == nil || previous.EntryId != *request.EntryId) {
 		return nil, nil, nil, ErrProgramVersionConflict
@@ -398,6 +487,10 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 	preview, err := self.detectTemplate(request, program, snapshot, repository, previous)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	if preview.Proposal && !previous.Program.matchesTemplateOrigin() {
+		kept := slices.DeleteFunc(preview.Changes, func(change ProgramTemplateChange) bool { return change.Action == "update" })
+		preview.Changes = append(templateProposal(installed, previous.Program, program), kept...)
 	}
 	if err := self.templateReviewers(ctx, request, preview, program, previous, start); err != nil {
 		return nil, nil, nil, err
@@ -460,6 +553,24 @@ func (preview *ProgramTemplatePreview) detectChecks(template *ProgramTemplate, s
 	return options
 }
 
+// Every file template writes for the checks the preview detected: its own, the verified pins and the CI job.
+func (preview *ProgramTemplatePreview) writtenFiles(template *ProgramTemplate, files map[string]string, options map[string]bool) ([]ProgramTemplateFile, error) {
+	written := slices.DeleteFunc(slices.Clone(template.Install), func(file ProgramTemplateFile) bool {
+		return !options[file.When] || file.Language != "Any" && !slices.Contains(preview.Languages, file.Language)
+	})
+	if len(preview.MissingPins) == 0 {
+		manifest, err := programCanonicalJson(preview.ToolPins)
+		if err != nil {
+			return nil, err
+		}
+		written = append(written, ProgramTemplateFile{Path: ".ur/" + template.Id + "/manifest.json", Language: "Any", Strategy: "beside", Content: string(manifest) + "\n"})
+	}
+	if preview.Actions {
+		written = append(written, templateWorkflowFile(preview, files))
+	}
+	return written, nil
+}
+
 // Determines the exact install output and the budget the standing gate will accept.
 func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, program *Program, snapshot *ProgramTemplateRepository, repository string, previous *ProgramVersion) (*ProgramTemplatePreview, error) {
 	template := program.Template
@@ -469,7 +580,7 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 		Trigger: cmp.Or(request.Trigger, template.Trigger), Zone: cmp.Or(request.Zone, snapshot.Zone), Model: snapshot.Model, RunnerId: snapshot.RunnerId, Runner: snapshot.Runner,
 		RunNanoUsd: min(template.RunNanoUsd, ceilings.RunNanoUsd), MonthNanoUsd: min(template.MonthNanoUsd, ceilings.MonthNanoUsd),
 		CreatePriceNanoUsd: snapshot.CreatePriceNanoUsd, Hosted: snapshot.Hosted, Actions: snapshot.Hosted && snapshot.Actions, Prefix: template.Prefix,
-		Instructions: program.Agents[0].Spec.Instructions, Baseline: ".ur/" + template.Id + "/baseline.json",
+		Instructions: "Goal\n" + template.Goal + "\nWhy\n" + template.Why + "\nDone\n" + template.Done + "\n", Baseline: ".ur/" + template.Id + "/baseline.json",
 	}
 	if previous != nil {
 		prior := previous.Program.Template
@@ -484,28 +595,48 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 	if _, err := ParseProgramTrigger(preview.Trigger, preview.Zone, &self.program); err != nil {
 		return nil, err
 	}
+	// The rest of the instructions, and a line for the repository, go only to a model the bench measured them helping.
+	cell := snapshot.Cell
+	cell.Template, cell.Manifest = template.Id, template.Sha256
+	var measured *ProgramTemplateMeasurement
+	if cell.Model == preview.Model {
+		measured = cell.Measurement()
+	}
+	if measured != nil {
+		preview.Tests = measured.tests()
+		if measured.InstructionsAllowed() {
+			preview.Instructions = program.Agents[0].Spec.Instructions
+		}
+	}
 	options := preview.detectChecks(template, snapshot)
 	if len(preview.Checks) != 0 {
 		preview.addFinders(snapshot)
-		files := slices.Clone(template.Install)
-		if len(preview.MissingPins) == 0 {
-			manifest, err := programCanonicalJson(preview.ToolPins)
+		files, err := preview.writtenFiles(template, snapshot.Files, options)
+		if err != nil {
+			return nil, err
+		}
+		// what the version it updates wrote, which this one replaces where nobody changed it since
+		written := map[string]string{}
+		if previous != nil {
+			prior := &ProgramTemplatePreview{Template: template.Id, Name: previous.Program.Name, Actions: preview.Actions, Baseline: preview.Baseline}
+			priorOptions := prior.detectChecks(previous.Program.Template, snapshot)
+			prior.addFinders(snapshot)
+			priorFiles, err := prior.writtenFiles(previous.Program.Template, snapshot.Files, priorOptions)
 			if err != nil {
 				return nil, err
 			}
-			files = append(files, ProgramTemplateFile{Path: ".ur/" + template.Id + "/manifest.json", Language: "Any", Strategy: "beside", Content: string(manifest) + "\n"})
-		}
-		if preview.Actions {
-			files = append(files, templateWorkflowFile(preview, snapshot.Files))
+			for _, file := range priorFiles {
+				written[file.Path] = file.Content
+			}
 		}
 		for _, file := range files {
-			if !options[file.When] || file.Language != "Any" && !slices.Contains(preview.Languages, file.Language) {
-				continue
-			}
 			change := ProgramTemplateChange{Path: file.Path, After: file.Content, Action: "new"}
+			original, known := written[file.Path]
 			if before, ok := snapshot.Files[file.Path]; ok {
 				change.Before = before
-				if before == file.Content || file.Strategy == "adopt" {
+				if known && before == original && before != file.Content {
+					change.Action = "update"
+				} else if before == file.Content || file.Strategy == "adopt" {
 					change.Action = "adopt"
 					change.After = before
 				} else {
@@ -522,13 +653,28 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 					}
 					if change.Action == "beside" {
 						change.Path = ".ur/" + template.Id + "/proposals/" + file.Path
-						if _, exists := snapshot.Files[change.Path]; exists {
-							return nil, fmt.Errorf("%w: proposal already exists", ErrProgramInvalid)
+						if proposed, exists := snapshot.Files[change.Path]; exists {
+							if !known {
+								return nil, fmt.Errorf("%w: proposal already exists", ErrProgramInvalid)
+							}
+							// the proposal the installed version left, or what its person made of it
+							change.Before = proposed
+							if proposed == original && proposed != file.Content {
+								change.Action = "update"
+							} else {
+								change.Action, change.After = "adopt", proposed
+							}
 						}
 					}
 				}
 			}
 			preview.Files = append(preview.Files, change)
+		}
+		if measured != nil {
+			if change := templateLineChange(snapshot.Files, measured.Line); change != nil && measured.LineAllowed() {
+				preview.Line = measured.line(change.Path)
+				preview.Files = append(preview.Files, *change)
+			}
 		}
 	}
 	// Never overwrite an unreviewed baseline or an alias on a case-insensitive checkout.
