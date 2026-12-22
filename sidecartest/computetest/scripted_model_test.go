@@ -259,6 +259,20 @@ func TestScriptedModelCutsTheStreamWhereTold(t *testing.T) {
 			code:  sidecar.InferErrorCapacity,
 		},
 		{
+			// an answer that goes on around its calls, its deltas counted where they go out
+			turn: &ScriptedTurn{
+				Text: []string{"first"},
+				ToolCalls: []*ScriptedToolCall{
+					{Id: "call_x", Name: "lookup", Arguments: `{}`, Text: []string{"and", "then"}},
+					{Id: "call_y", Name: "lookup", Arguments: `{}`, Text: []string{"done"}},
+				},
+				Cut: &ScriptedCut{AfterDeltas: 5},
+			},
+			trace: []string{"start", "text:first", "tool_call_start:call_x lookup", "tool_call_args:{}", "tool_call_end:call_x {}", "text:and", "text:then",
+				"tool_call_start:call_y lookup", "tool_call_args:{}", "tool_call_end:call_y {}"},
+			code: sidecar.InferErrorEngineFailed,
+		},
+		{
 			turn:  &ScriptedTurn{Text: []string{"a"}, Cut: &ScriptedCut{AfterDeltas: 0}},
 			trace: []string{"start"},
 			code:  sidecar.InferErrorEngineFailed,
@@ -480,6 +494,7 @@ func TestScriptedModelRefusesATurnItCannotPlay(t *testing.T) {
 		{ToolCalls: []*ScriptedToolCall{{Id: "call_1", Arguments: "{}"}}},
 		{ToolCalls: []*ScriptedToolCall{{Name: "lookup", Arguments: `{"q":1}`, ArgumentDeltas: []string{`{"q":`}}}},
 		{ToolCalls: []*ScriptedToolCall{{Name: "lookup", Arguments: `{}`, ArgumentDeltas: []string{"", `{}`}}}},
+		{ToolCalls: []*ScriptedToolCall{{Name: "lookup", Arguments: `{}`, Text: []string{""}}}},
 		{Text: []string{"a"}, Cut: &ScriptedCut{AfterDeltas: 2}},
 		{Text: []string{"a"}, Cut: &ScriptedCut{AfterDeltas: -1}},
 		{Text: []string{"a"}, Stall: NewScriptedStall(2)},

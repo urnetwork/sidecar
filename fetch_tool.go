@@ -102,8 +102,7 @@ type WebFetchToolArgs struct {
 	Cache   *FetchRunCache
 	RunUrls *FetchRunUrls
 	Entries FetchEffectEntries
-	// A call's run as the rule reads it; nil reads the run's own (fetchHarnessRunView), which lists none of the
-	// person's input until HARN hands a tool it.
+	// A call's run as the rule reads it; nil reads the run's own (fetchHarnessRunView).
 	View func(call *HarnessCall) FetchRunView
 	// The daemon's credentials, which kind 23's field 70 reads; nil, or an error, holds its secret rule.
 	Secrets func() (SafetySecretMatcher, error)
