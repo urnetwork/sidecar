@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"slices"
 	"time"
@@ -21,6 +22,8 @@ type HarnessItemDeadline struct {
 	GraceEnd time.Time `json:"grace_end,omitzero"`
 	Checked  time.Time `json:"checked,omitzero"`
 	Phase    string    `json:"phase,omitempty"`
+	// Whole minutes until Due, or past it while Overdue, at the reading.
+	Minutes int `json:"minutes,omitempty"`
 }
 
 // A reading never changes a clock or grants another grace.
@@ -29,13 +32,27 @@ func (self HarnessItemDeadline) at(now time.Time) HarnessItemDeadline {
 	case !self.Checked.IsZero():
 		self.Phase = "delivered"
 	case now.Before(self.Due):
-		self.Phase = "first pass"
+		self.Phase, self.Minutes = "first pass", harnessDueMinutes(self.Due.Sub(now))
 	case now.Before(self.GraceEnd):
-		self.Phase = "Overdue"
+		self.Phase, self.Minutes = "Overdue", harnessDueMinutes(now.Sub(self.Due))
 	default:
 		self.Phase = "stop"
 	}
 	return self
+}
+
+// The words beside the item on its program's page, "35 min left · due 11:40 am".
+func (self HarnessItemDeadline) CardLine() string {
+	due := "due " + self.Due.Local().Format("3:04 pm")
+	switch self.Phase {
+	case "delivered":
+		return "Delivered " + self.Checked.Local().Format("3:04 pm") + " · " + due
+	case "Overdue":
+		return fmt.Sprintf("Overdue %d min · %s", self.Minutes, due)
+	case "stop":
+		return "Stopped · " + due
+	}
+	return fmt.Sprintf("%d min left · %s", self.Minutes, due)
 }
 
 // Observe arrival metadata from the native mail tools alone. Header

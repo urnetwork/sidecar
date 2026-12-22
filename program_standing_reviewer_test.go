@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -104,5 +105,19 @@ func TestProgramStandingReviewScopedStore(t *testing.T) {
 	}
 	if _, err := standing.resolvedReviewers(t.Context(), version, reviewed, programReviewRun, store); err != nil || !called {
 		t.Fatal("scoped review", err)
+	}
+}
+
+// The device's own model sends nothing to a provider, so its label waits for no policy. Any other model still does.
+func TestProgramStandingModelLocal(t *testing.T) {
+	models := &programStandingRegistryModels{infer: DefaultInferSettings(), registry: func() (*ComputeDisclosureRegistry, error) {
+		return nil, errors.New("no verified policy")
+	}}
+	local, err := models.StandingModel("local-worker-off")
+	if err != nil || local.Label != ComputeLabelLocal || local.DisclosureId != "" {
+		t.Fatalf("local model %+v %v", local, err)
+	}
+	if remote, err := models.StandingModel("example-worker-off"); err == nil {
+		t.Fatalf("a provider's label came from no policy: %+v", remote)
 	}
 }

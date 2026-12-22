@@ -93,6 +93,8 @@ type EnclaveLauncher struct {
 	host      EnclaveLaunchHost
 	lifecycle *EnclaveLifecycle
 	egress    *EnclaveEgressChoices
+	// Raises compute_needed for a start the balance can't cover; nil raises nothing.
+	needed func(action string)
 }
 
 var (
@@ -124,7 +126,7 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 	}
 	launch := &EnclaveLauncher{
 		device: self, store: store, state: self.verifiedConfigState, check: check.Check,
-		seal: self.SealActionDetail5, host: host,
+		seal: self.SealActionDetail5, host: host, needed: sidecarComputeNeeded(self),
 	}
 	if controls, ok := host.(EnclaveLifecycleHost); ok {
 		lifecycle := controls.DeviceLifecycle()
@@ -568,9 +570,20 @@ func (self *EnclaveLauncher) Launch(ctx context.Context, spec EnclaveLaunchSpec,
 		return err
 	}
 	if action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone {
+		if action.Outcome != nil && action.Outcome.State == ApprovalOutcomeNotDone && action.Outcome.Err != nil {
+			// nothing started, so there is nothing to wait for: the refusal says what stopped it
+			return action.Outcome.Err
+		}
 		return ErrEnclaveLaunchPending
 	}
 	return nil
+}
+
+// The broker refused the start's month or first interval because the balance can't cover it. The refusal is final and
+// left nothing behind.
+func enclaveBalanceRefused(err error) bool {
+	var refused *ComputeServiceError
+	return errors.As(err, &refused) && refused.Code == "insufficient_quota" && refused.Reason == InferQuotaReasonBalance
 }
 
 // The exact review and action that reached the approval gate.
@@ -601,5 +614,13 @@ func (self *enclaveLaunchEffect) Run(ctx context.Context, effectKey []byte) ([]b
 	if err != nil || reserve != self.review.ReserveMonth || fields.GetReserveNanoUsd() != self.review.ReserveNanoUsd {
 		return nil, errors.Join(ErrSidecarEffectNotDone, ErrEnclaveLaunchChanged)
 	}
-	return self.launch.host.Run(ctx, self.review, bytes.Clone(self.canonical), bytes.Clone(effectKey))
+	ref, err := self.launch.host.Run(ctx, self.review, bytes.Clone(self.canonical), bytes.Clone(effectKey))
+	if enclaveBalanceRefused(err) {
+		// the person's devices offer a plan (DESIGN-COMPUTE.md §48.15)
+		if self.launch.needed != nil {
+			self.launch.needed(ComputeActionEnclave)
+		}
+		return nil, errors.Join(ErrSidecarEffectNotDone, err)
+	}
+	return ref, err
 }

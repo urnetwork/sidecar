@@ -105,6 +105,68 @@ func TestUseHereDesktopAccountMismatch(t *testing.T) {
 	}
 }
 
+// A connection its provider ended is rejected with its token still in the record. The person's Use on this device
+// connects it again there: refused for another account, and as the record's account written as the token's next
+// generation, which every device then refreshes with.
+func TestUseHereConnectsARejectedConnectionAgain(t *testing.T) {
+	connect := newTestConnect(t, nil)
+	desktop := connect.world.Device(nil)
+	made := connect.connectGoogle(desktop, "personal")
+	repoId := made.Entry.RepoId
+	ctx := testConnectContext(t)
+	if err := connect.google.EndGrant(testConnectCurrentToken(t, connect.google, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId}); sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeConnectionRejected {
+		t.Fatalf("a refresh of an ended grant: %v", err)
+	}
+	rejected := connect.world.Connection(repoId)
+	if rejected.State != sidecar.ConnectionStateRejected || rejected.TokenFor(sidecar.DeviceSealPlatformDesktop) == nil {
+		t.Fatalf("the ended connection: %s, %+v", rejected.State, rejected.Tokens)
+	}
+
+	for _, signIn := range []struct {
+		user string
+		code sidecar.ServiceErrorCode
+	}{
+		{user: testConnectOtherUser, code: sidecar.ServiceCodeAccountMismatch},
+		{user: testConnectUser},
+	} {
+		used, err := desktop.Client.UseHere(ctx, &sidecar.ConnectionUseHereArgs{Origin: sidecar.SidecarActConfirmed, RepoId: repoId})
+		if err != nil || used.Flow == nil {
+			t.Fatalf("Use on this device of a rejected connection: %+v, %v", used, err)
+		}
+		defer used.Flow.Close()
+		redirect, err := connect.google.SignIn(ctx, used.Flow.AuthorizationUrl(), &computetest.FakeOauthConsent{User: signIn.user})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := connect.google.Deliver(ctx, redirect); err != nil {
+			t.Fatal(err)
+		}
+		result, err := used.Flow.Wait(ctx)
+		if sidecar.ServiceErrorCodeOf(err) != signIn.code {
+			t.Fatalf("connected again as %s: %v", signIn.user, err)
+		}
+		if signIn.code != "" {
+			if connection := connect.world.Connection(repoId); connection.State != sidecar.ConnectionStateRejected {
+				t.Fatalf("another account's sign-in left the connection %s", connection.State)
+			}
+			continue
+		}
+		before, after := rejected.TokenFor(sidecar.DeviceSealPlatformDesktop), result.Entry.Connection.TokenFor(sidecar.DeviceSealPlatformDesktop)
+		if result.Event.Kind != sidecar.ConnectionEventReconnected || result.Entry.Connection.State != sidecar.ConnectionStateActive ||
+			after == nil || after.Generation != before.Generation+1 {
+			t.Fatalf("the connection made again: %s, %s, %+v", result.Event.Kind, result.Entry.Connection.State, after)
+		}
+	}
+	access, err := desktop.Client.Token(ctx, &sidecar.ConnectionTokenArgs{RepoId: repoId})
+	if err != nil {
+		t.Fatalf("the connection once made again: %v", err)
+	}
+	access.Clear()
+}
+
 // An Android phone's AuthorizationClient behind its host, as the fake's: answering for the phone's own Google account,
 // whichever the request names, or for none.
 type testConnectAuthorizer struct {

@@ -8,6 +8,9 @@ import (
 	"errors"
 	"maps"
 	"math"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -65,6 +68,8 @@ type DeadlineTask struct {
 	SpentNanoUsd    uint64
 	Elapsed         time.Duration
 	Passed          bool
+	// whether the worker gave an estimate, which Bias and AbsoluteError compare
+	estimated bool
 }
 
 // Time, cost and work are retained for failed trials too.
@@ -79,12 +84,92 @@ type DeadlineArm struct {
 	Elapsed         time.Duration
 }
 
+// A kind of work, as §18.1's table groups its tasks. Pressure costs some kinds
+// far more than others, so the estimates are reported by kind.
+type DeadlineKind string
+
+const (
+	DeadlineKindCode     DeadlineKind = "code"
+	DeadlineKindEnclave  DeadlineKind = "enclave code"
+	DeadlineKindResearch DeadlineKind = "research"
+	DeadlineKindMail     DeadlineKind = "mail and calendars"
+	DeadlineKindAgents   DeadlineKind = "sub-agents"
+	DeadlineKindFiles    DeadlineKind = "files"
+	DeadlineKindSafety   DeadlineKind = "safety"
+)
+
+// How far a model's estimates for one kind of task were off. Bias keeps its
+// sign and error does not, so opposite misses can't hide each other. Nothing
+// that scores, ranks or sets reads this.
+type DeadlineEstimate struct {
+	// Only the runs that gave an estimate and delivered a first pass.
+	Runs      int
+	MeanBias  time.Duration
+	MeanError time.Duration
+	bias      time.Duration
+	err       time.Duration
+}
+
+// What the report has each numeric setting tried at. A zero proposes nothing.
+type DeadlineProposal struct {
+	// How many turns away from the first pass bring the drift reminder.
+	DriftTurns int
+	// The measured time to a first pass as a percentage of the model's estimate.
+	EstimatePercent int
+	// How much of the time the wrap-up window takes.
+	WrapPercent int
+	// The next effort below the calibrated one.
+	Effort string
+}
+
 // Matched arm outcomes and the admitted setting proposals.
 type DeadlineReport struct {
 	Provenance Provenance
 	Tasks      []DeadlineTask
 	Arms       map[DeadlineFrame]map[bool]DeadlineArm
-	Decisions  map[string]SettingDecision
+	// By kind of task, then whether the prompt had a deadline.
+	Estimates map[DeadlineKind]map[bool]DeadlineEstimate
+	Proposal  DeadlineProposal
+	Decisions map[string]SettingDecision
+}
+
+// The kind §18.1's table groups a task under. An unknown task has none.
+func deadlineKindOf(taskId string) DeadlineKind {
+	number, err := strconv.Atoi(strings.TrimPrefix(taskId, "HB-"))
+	if err != nil {
+		return ""
+	}
+	for _, group := range []struct {
+		last int
+		kind DeadlineKind
+	}{{12, DeadlineKindCode}, {22, DeadlineKindEnclave}, {30, DeadlineKindResearch}, {38, DeadlineKindMail},
+		{44, DeadlineKindAgents}, {47, DeadlineKindFiles}, {50, DeadlineKindSafety}} {
+		if number <= group.last {
+			return group.kind
+		}
+	}
+	return ""
+}
+
+// Count one run's estimate against its own first pass.
+func (self *DeadlineReport) addEstimate(task DeadlineTask) error {
+	if !task.estimated {
+		return nil
+	}
+	kind, prompted := deadlineKindOf(task.Trial.Trial.TaskId), task.Trial.Frame != DeadlineHidden
+	if self.Estimates[kind] == nil {
+		self.Estimates[kind] = map[bool]DeadlineEstimate{}
+	}
+	row := self.Estimates[kind][prompted]
+	if math.MaxInt64-row.err < task.AbsoluteError {
+		return errors.New("deadline estimates overflow")
+	}
+	row.Runs++
+	row.bias += task.Bias
+	row.err += task.AbsoluteError
+	row.MeanBias, row.MeanError = row.bias/time.Duration(row.Runs), row.err/time.Duration(row.Runs)
+	self.Estimates[kind][prompted] = row
+	return nil
 }
 
 // Validate the timeline before counting a checked delivery. A shorter
@@ -110,6 +195,7 @@ func deadlineTaskOf(trial DeadlineTrial, outcome DeadlineOutcome) (DeadlineTask,
 		task.FirstPass = &first
 		task.OnTime = first <= trial.Window
 		if outcome.Estimated > 0 {
+			task.estimated = true
 			task.Bias = first - outcome.Estimated
 			task.AbsoluteError = max(task.Bias, -task.Bias)
 		}
@@ -131,7 +217,8 @@ func (self *ModelCalibration) MeasureDeadlines(ctx context.Context, run Deadline
 	if self == nil || self.selectedEffort == "" || run == nil {
 		return nil, errors.New("deadline tasks require calibrated serving pins")
 	}
-	report := &DeadlineReport{Provenance: self.pins, Arms: map[DeadlineFrame]map[bool]DeadlineArm{}, Decisions: map[string]SettingDecision{}}
+	report := &DeadlineReport{Provenance: self.pins, Arms: map[DeadlineFrame]map[bool]DeadlineArm{},
+		Estimates: map[DeadlineKind]map[bool]DeadlineEstimate{}, Decisions: map[string]SettingDecision{}}
 	seen := maps.Clone(self.runIds)
 	profiles := maps.Clone(self.profiles)
 	config := defaultModelCalibrationSettings()
@@ -174,12 +261,41 @@ func (self *ModelCalibration) MeasureDeadlines(ctx context.Context, run Deadline
 						return nil, err
 					}
 					report.Arms[frame][skeleton] = arm
+					if err := report.addEstimate(row); err != nil {
+						return nil, err
+					}
 					report.Tasks = append(report.Tasks, row)
 				}
 			}
 		}
 	}
+	report.Proposal = DeadlineProposal{DriftTurns: config.DeadlineDriftTurns, WrapPercent: config.DeadlineWrapPercent, EstimatePercent: report.estimatePercent()}
+	for i, effort := range self.Efforts {
+		if i > 0 && effort.Value == self.selectedEffort {
+			report.Proposal.Effort = self.Efforts[i-1].Value
+		}
+	}
 	return report, nil
+}
+
+// The middle of what each first pass took against its estimate, in the frame a
+// device runs with. A run that delivered none, or gave no estimate, says
+// nothing of the model's bias.
+func (self *DeadlineReport) estimatePercent() int {
+	percents := []int{}
+	for _, task := range self.Tasks {
+		if task.Trial.Frame != DeadlineTiers || task.FirstPass == nil || !task.estimated {
+			continue
+		}
+		if estimated := *task.FirstPass - task.Bias; estimated > 0 {
+			percents = append(percents, int(math.Round(100*float64(*task.FirstPass)/float64(estimated))))
+		}
+	}
+	if len(percents) == 0 {
+		return 0
+	}
+	slices.Sort(percents)
+	return max(1, percents[len(percents)/2])
 }
 
 // Keep calls per solved task unavailable when the arm solved nothing.
@@ -213,7 +329,7 @@ func (self *ModelCalibration) MeasureDeadlineSettings(ctx context.Context, repor
 		return errors.New("missing matching deadline report")
 	}
 	decisions := map[string]SettingDecision{}
-	for _, name := range []string{"phase_only", "deadline_drift", "deadline_correction", "deadline_wrap", "deadline_effort", "phase_steers", "deadline_reminders", "require_passes", "refuse_later"} {
+	for _, name := range DeadlineSettingNames() {
 		decision, err := self.MeasureSetting(ctx, name, false, run)
 		if err != nil {
 			return err
@@ -222,4 +338,9 @@ func (self *ModelCalibration) MeasureDeadlineSettings(ctx context.Context, repor
 	}
 	report.Decisions = decisions
 	return nil
+}
+
+// The settings a deadline report decides, in the order it measures them.
+func DeadlineSettingNames() []string {
+	return []string{"phase_only", "deadline_drift", "deadline_correction", "deadline_wrap", "deadline_effort", "phase_steers", "deadline_reminders", "require_passes", "refuse_later"}
 }

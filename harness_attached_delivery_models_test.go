@@ -61,3 +61,28 @@ func TestAttachedClaudeFirstWords(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// The picker, the CLI and the run's card show the name people say (§7.12), and
+// an id with no known form is shown as it is.
+func TestAttachedModelNames(t *testing.T) {
+	for _, row := range []struct{ binary, id, name string }{
+		{"claude", "claude-opus-5-5", "Opus 5.5"},
+		{"claude", "claude-sonnet-5", "Sonnet 5"},
+		{"claude", "claude-haiku-4-5-20251001", "Haiku 4.5"},
+		{"claude", "opus", "opus"},
+		{"claude", "claude-opus-5-5-preview", "claude-opus-5-5-preview"},
+		{"codex", "gpt-5.5-codex", "gpt-5.5-codex"},
+		{"codex", "claude-opus-5-5", "claude-opus-5-5"},
+	} {
+		relay := &AttachedHarnessRelay{Binary: row.binary, Version: "2.1.334"}
+		models := attachedDeliveryModels(relay, &AttachedHarnessHook{Model: row.id}, "hook")
+		if len(models) != 1 || models[0].Id != row.id || models[0].Name != row.name {
+			t.Errorf("%s's %s is named %+v, want %q", row.binary, row.id, models, row.name)
+		}
+	}
+	relay := &AttachedHarnessRelay{Binary: "claude", Version: "2.1.334"}
+	hook := &AttachedHarnessHook{Model: "opus", Models: []AttachedHarnessModel{{Id: "claude-opus-5-5", Name: "claude-opus-5-5", Efforts: []string{"low", "max"}}}}
+	if models := attachedDeliveryModels(relay, hook, "mod"); len(models) != 1 || models[0].Name != "Opus 5.5" {
+		t.Errorf("a subagent's model is named %+v", models)
+	}
+}

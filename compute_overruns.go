@@ -342,8 +342,23 @@ func (self *ComputeClient) postOverrun(ctx context.Context, decision ComputeProv
 	if reply.Revision != decision.Revision+1 {
 		return computeReplyError(route, "unexpected revision")
 	}
+	self.answeredOverrun(decision.Provider, reply.Revision)
 	self.ask()
 	return nil
+}
+
+// Every accepted answer ends the provider's pause, so this device's next call goes out without waiting for the read
+// ask starts; revision keeps a read taken before the answer from bringing the pause back.
+func (self *ComputeClient) answeredOverrun(provider string, revision int64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	last, ok := self.overrunNotices[provider]
+	if !ok || revision < last.revision {
+		return
+	}
+	last.revision = revision
+	self.overrunNotices[provider] = last
+	self.pausedProviders = slices.DeleteFunc(slices.Clone(self.pausedProviders), func(paused string) bool { return paused == provider })
 }
 
 // One small cursor per provider, never a list of the network's calls.

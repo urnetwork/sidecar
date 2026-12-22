@@ -11,10 +11,10 @@
 //	grant     a host's front reads its grant from the host's own policy (programShareHostPolicy): http, the host's
 //	          audience, open routes, no visitor pays and no expiry, and none once the host serves nothing; the device's
 //	          config policy answers membership, identity keys and consent
-//	audience  each share serves under ProgramShareAudience(programs.share, its audience). Kind 60 holds no audience of
-//	          its own yet (.stack/questions/prog-m13-16-kind60-share-audience.md), so each share reads as one that asked
-//	          the team, members, which is never wider than any share asked. A host takes accounts only where each of
-//	          its shares serves accounts, else members, and the page refuses a visitor signed in under another
+//	audience  each share serves under ProgramShareAudience(programs.share, its audience), the audience kind 60 keeps
+//	          from the approval (QD-1876); a share that names none reads as one that asked the team, members. A host
+//	          takes accounts only where each of its shares serves accounts, else members, and the page refuses a visitor
+//	          signed in under another
 //	routes    the host's built-in table (programShareRoutes): "/" public, and each served share's /<id>/graph and
 //	          /<id>/program.agentx required. The policy answers it (TlsFrontRulesPolicy) rather than the front's static
 //	          TlsFrontTarget.Routes, since shares come and go while the front runs
@@ -388,11 +388,15 @@ func programShareServedOf(mode protocol.ProgramsShareMode, share *protocol.Progr
 	return &programShareServed{id: programShareIdText(share.GetShareId()), body: share, audience: audience}, nil
 }
 
-// The audience share's graph and file serve under mode (program_team.go's ProgramShareAudience). Kind 60 names no
-// audience of its own yet, so every share reads as one that asked the team: members, never wider than a share asked
-// (the file header's audience row).
+// The audience share's graph and file serve under mode (program_team.go's ProgramShareAudience): the audience its
+// approval named, and the team's for a share that names none, which is never wider than the person approved. An audience
+// this build does not know is not served.
 func programShareServedAudience(mode protocol.ProgramsShareMode, share *protocol.ProgramShareBody) (protocol.AclAudience, error) {
-	return ProgramShareAudience(mode, ProgramShareAudienceTeam)
+	audience := share.GetAudience()
+	if audience == 0 {
+		audience = ProgramShareAudienceTeam
+	}
+	return ProgramShareAudience(mode, audience)
 }
 
 // One host's view of served, the newest ProgramSettings.ShareServeMaxCount by creation, ties by id.

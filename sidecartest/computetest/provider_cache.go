@@ -114,10 +114,12 @@ func DefaultFakePrefixCacheSettings(form FakePrefixCacheForm) *FakePrefixCacheSe
 	}
 }
 
-// Where a call landed: the instance that served it and the account it was made from. The scope picks one.
+// Where a call landed: the instance that served it and the account it was made from. The scope picks one, and Model,
+// where a provider serves several, splits it, as no model reads another's cache.
 type FakePrefixCacheKey struct {
 	Instance string
 	Account  string
+	Model    string
 }
 
 // What one call read and wrote, in tokens. InputTokenCount is all the call's input, the others parts of it.
@@ -228,6 +230,9 @@ func (self *FakePrefixCache) scopeKey(key FakePrefixCacheKey, routingKey string)
 	scope := "account:" + key.Account
 	if self.settings.Scope == FakePrefixCacheScopeInstance {
 		scope = "instance:" + key.Instance
+	}
+	if key.Model != "" {
+		scope += "|model:" + key.Model
 	}
 	if self.settings.RoutingKeyScoped && routingKey != "" {
 		scope += "|key:" + routingKey
@@ -376,7 +381,8 @@ func (self *FakePrefixCache) observeExplicitWithLock(request *fakePrefixCacheReq
 	return entries
 }
 
-// Drops every entry key's scope holds, as load evicts them; a routing key's split scopes go with it.
+// Drops every entry key's scope holds, as load evicts them; the scopes a model or a routing key splits it into go with
+// it.
 func (self *FakePrefixCache) Evict(key FakePrefixCacheKey) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -456,9 +462,9 @@ type fakePrefixCacheMessage struct {
 // The member a Messages block's marker is, a name of the format.
 const fakePrefixCacheMarkerMember = "cache_control"
 
-// object's bytes as sent without its top-level member name, the rest byte for byte; anything not an object, or that does
-// not read, as it is. Only a prefix's hash reads the result, so a comma left before the next member does no harm.
-func fakeWithoutMember(object []byte, name string) []byte {
+// object's bytes as sent without its top-level members names, the rest byte for byte; anything not an object, or that
+// does not read, as it is. Only a prefix's hash reads the result, so a comma left before the next member does no harm.
+func fakeWithoutMember(object []byte, names ...string) []byte {
 	decoder := json.NewDecoder(bytes.NewReader(object))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
 		return object
@@ -474,7 +480,7 @@ func fakeWithoutMember(object []byte, name string) []byte {
 		if err := decoder.Decode(&value); err != nil {
 			return object
 		}
-		if key != name {
+		if name, ok := key.(string); !ok || !slices.Contains(names, name) {
 			out = append(out, object[start:decoder.InputOffset()]...)
 		}
 	}
@@ -487,6 +493,31 @@ type fakePrefixCacheBlockMarker struct {
 		Type string `json:"type"`
 		Ttl  string `json:"ttl"`
 	} `json:"cache_control"`
+}
+
+// A Messages block's inner blocks, a tool result's content, which take markers too; none where it is text.
+func fakePrefixCacheInnerBlocks(block []byte) []json.RawMessage {
+	parsed := struct {
+		Content json.RawMessage `json:"content"`
+	}{}
+	inner := []json.RawMessage{}
+	if json.Unmarshal(block, &parsed) != nil || json.Unmarshal(parsed.Content, &inner) != nil {
+		return nil
+	}
+	return inner
+}
+
+// A Messages block's bytes without its marker and those of its inner blocks.
+func fakePrefixCacheWithoutMarkers(block []byte) []byte {
+	inner := fakePrefixCacheInnerBlocks(block)
+	if len(inner) == 0 {
+		return fakeWithoutMember(block, fakePrefixCacheMarkerMember)
+	}
+	bare := fakeWithoutMember(block, fakePrefixCacheMarkerMember, "content")
+	for _, part := range inner {
+		bare = append(bare, fakeWithoutMember(part, fakePrefixCacheMarkerMember)...)
+	}
+	return bare
 }
 
 // body read as form's request (see the file header's prefix row).
@@ -575,7 +606,12 @@ func fakePrefixCacheRead(form FakePrefixCacheForm, body []byte) (*fakePrefixCach
 				if i == 0 {
 					head = []byte(message.Role + ":")
 				}
-				mark(add(append(head, fakeWithoutMember(block, fakePrefixCacheMarkerMember)...)), block)
+				index := add(append(head, fakePrefixCacheWithoutMarkers(block)...))
+				// an inner block's marker is counted at the block that holds it
+				for _, part := range fakePrefixCacheInnerBlocks(block) {
+					mark(index, part)
+				}
+				mark(index, block)
 			}
 		}
 	}

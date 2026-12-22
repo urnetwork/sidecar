@@ -270,6 +270,21 @@ func (self *harnessParkedCalls) release(call *HarnessCall) {
 	delete(self.reservations, call)
 }
 
+// Whether a call of agent's run is parked on an approval its person has not decided.
+func (self *harnessParkedCalls) waitsForApproval(agent *harnessAgent) bool {
+	if self == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, entry := range self.agents[agent.id] {
+		if entry.view.Outcome == "" && entry.view.ApprovalId != (Id{}) && !entry.executing && harnessParkedCause(entry.view.Row) == HarnessWaitApproval {
+			return true
+		}
+	}
+	return false
+}
+
 // The run's parked calls still waiting, oldest first, for its card.
 func (self *Harness) ParkedCalls(runId Id) []*HarnessParkedCall {
 	self.parked.stateLock.Lock()
@@ -834,9 +849,10 @@ func renderHarnessParked(event *HarnessEvent) ([]string, error) {
 }
 
 // A late approval or answer uses the same wake as jobs and children.
-// The idle transition claims a queued result exactly once.
-func (self *harnessAgent) deliverLater(ctx context.Context, text string) error {
-	return self.deliverRunMessage(ctx, HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted()), text)
+// The idle transition claims a queued result exactly once. decisions are what text says was decided for the person.
+func (self *harnessAgent) deliverLater(ctx context.Context, text string, decisions ...HarnessQuestionDecision) error {
+	origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted())
+	return self.deliverWake(ctx, &harnessQueued{origin: origin, text: text, wake: true, decisions: decisions})
 }
 
 // A confirmation belongs to exactly one call, for the request the broker showed.
@@ -908,7 +924,12 @@ func (self *harnessParkedCalls) watchDialog(ctx context.Context, entry *harnessP
 	case ctx.Err() != nil:
 		return true
 	case !self.harness.clock.Now().Before(entry.view.Expires):
-		self.settle(ctx, entry, HarnessParkedExpired, "no decision came before the call expired")
+		why := "no decision came before the call expired"
+		if entry.dialog.Method == HarnessUiDisclosure {
+			// the code the call fails with wherever the acknowledgment is missing (K-1)
+			why = string(InferErrorDisclosureRequired) + ": nobody acknowledged it before the call expired, so it did not run"
+		}
+		self.settle(ctx, entry, HarnessParkedExpired, why)
 		return true
 	case err != nil:
 		self.settle(ctx, entry, HarnessParkedRefused, err.Error())

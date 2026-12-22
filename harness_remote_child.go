@@ -124,6 +124,28 @@ func (self *HarnessRemoteChild) parentAnswer(ctx context.Context) (*HarnessOrigi
 	return self.readAnswer(ctx, true)
 }
 
+// While the child runs, its host is one the run has work on, so the run reads
+// that host's resources. The link only reports. A plan's own steps still go
+// only to hosts the person's session is attached to.
+func (self *HarnessRemoteChild) reportHost(host *RemoteHarnessHost) func() {
+	pool := self.parent.harness.hostPool()
+	if pool == nil || host.scheduler == nil {
+		return func() {}
+	}
+	release, err := pool.attach(HarnessHostSource{
+		SidecarId: self.target.writer, Enclave: self.target.EnclaveId != (Id{}), Phone: self.target.EnclaveId == (Id{}),
+		run:     self.parent.run.Id(),
+		Allowed: self.current,
+		Sample: func(ctx context.Context) (*HarnessHostSample, error) {
+			return host.scheduler(ctx, self.target)
+		},
+	})
+	if err != nil {
+		return func() {}
+	}
+	return release
+}
+
 // Untrusted text never flows from the remote event stream. The caller
 // gets only the authenticated child identity and final bounded answer.
 func (self *HarnessRemoteChild) readAnswer(ctx context.Context, checked bool) (*HarnessOrigin, string, error) {
@@ -374,9 +396,11 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 	parent.remoteChildren[registered.Agent] = child
 	parent.stateLock.Unlock()
 	keep = true
+	unwatch := child.reportHost(host)
 	parent.emit(NewHarnessAgentSpawnedEvent(event))
 	go func() {
 		text, checked := child.follow(life, remote)
+		unwatch()
 		if life.Err() != nil {
 			text, checked = "", false
 		}

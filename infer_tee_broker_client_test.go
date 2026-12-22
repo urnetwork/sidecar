@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -266,6 +267,28 @@ func TestTeeBrokerClientRelaysAStreamedCallsFrames(t *testing.T) {
 	}
 }
 
+// A provider's refusal reaches the path as its status, with no answer and no charge, behind any keep-alives, for a
+// buffered call and a streamed one: a 429 there is what moves a call to its run's second instance.
+func TestTeeBrokerClientReadsTheProvidersRefusal(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
+			broker := newTestComputeBroker(t, func(index int, seen *testComputeRequest, writer http.ResponseWriter) {
+				testTeeWriteStream(writer, ":\n\n:\n\n"+testTeeSseEvent(inferTeeStatusEvent, strconv.Itoa(status))+":\n\n")
+			})
+			client := newTestTeeBrokerClient(t, broker, &testComputeCredentials{tokens: []string{"token-1"}}, nil, newTestEnvelopeClock())
+			relayed, err := client.Invoke(context.Background(), testTeeClientInvoke(stream))
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := io.ReadAll(relayed.Body)
+			relayed.Body.Close()
+			if relayed.StatusCode != status || err != nil || len(body) != 0 || relayed.Charge() != nil {
+				t.Fatalf("a refusal with %d read %d, %q, %v, %v", status, relayed.StatusCode, body, err, relayed.Charge())
+			}
+		}
+	}
+}
+
 // A stream that breaks the wire fails the body's read, never a clean end: data after the charge, a second answer event,
 // a provider frame in a buffered call, an answer event in a streamed one, a frame past RelayFrameMaxByteCount, an
 // answer past RelayAnswerMaxByteCount, a carriage return, a frame cut short, and an answer that does not decode.
@@ -299,6 +322,13 @@ func TestTeeBrokerClientFailsABrokenStream(t *testing.T) {
 		{name: "a frame cut short", body: func(usage string) string { return buffered("answer") + "event: ur_usage\ndata: " }},
 		{name: "an answer that does not decode", body: func(usage string) string { return testTeeSseEvent(inferTeeBufferedEvent, "not base64!") + usage }},
 		{name: "an empty answer", body: func(usage string) string { return testTeeSseEvent(inferTeeBufferedEvent, "") + usage }},
+		{name: "a status after an answer", body: func(usage string) string { return buffered("answer") + testTeeSseEvent(inferTeeStatusEvent, "429") }},
+		{name: "a status after a frame", stream: true, body: func(usage string) string { return "data: x\n\n" + testTeeSseEvent(inferTeeStatusEvent, "429") }},
+		{name: "a status before an answer", body: func(usage string) string { return testTeeSseEvent(inferTeeStatusEvent, "429") + buffered("answer") }},
+		{name: "a status before a charge", body: func(usage string) string { return testTeeSseEvent(inferTeeStatusEvent, "429") + usage }},
+		{name: "a status of 200", body: func(usage string) string { return testTeeSseEvent(inferTeeStatusEvent, "200") }},
+		{name: "a status that is no number", body: func(usage string) string { return testTeeSseEvent(inferTeeStatusEvent, "busy") }},
+		{name: "a status written another way", body: func(usage string) string { return testTeeSseEvent(inferTeeStatusEvent, "+429") }},
 	} {
 		request := testTeeClientInvoke(test.stream)
 		usage := testTeeUsageEvent(t, testTeeClientUsage(request))

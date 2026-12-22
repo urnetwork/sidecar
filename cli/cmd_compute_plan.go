@@ -156,7 +156,11 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		if review == nil {
 			return errors.New("the current tier price or network is unavailable")
 		}
-		prompt := fmt.Sprintf("Subscribe network %s to %s at $%s a month? A prorated invoice may be charged immediately.", review.NetworkId.String(), tier.Name(), urComputeCredits(review.MonthNanoUsd))
+		charge := "A prorated invoice may be charged immediately."
+		if line := review.RenewalLine(); line != "" {
+			charge = line + "; nothing is charged today."
+		}
+		prompt := fmt.Sprintf("Subscribe network %s to %s at $%s a month? %s", review.NetworkId.String(), tier.Name(), urComputeCredits(review.MonthNanoUsd), charge)
 		confirmed, err := confirmOnTty(cli, prompt)
 		if err != nil {
 			return err

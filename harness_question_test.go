@@ -156,6 +156,30 @@ func TestHarnessAskPersonTimeoutWinsAtDeadline(t *testing.T) {
 	}
 }
 
+// A question that holds its agent waits no longer than the run may: one wait, closed unanswered at the run's limit.
+func TestHarnessAskPersonEndsAtRunLimit(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Settings: settings})
+	agent := world.agent(t, nil)
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"held", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Stopped without an answer."))
+	harnessPromptIdle(t, agent, "Prepare the report.")
+	events := log.until(t, HarnessEventQuestion)
+	world.clock.Advance(3 * settings.Deadline.Default)
+	events = append(events, log.until(t, HarnessEventAgentSettled)...)
+	if openCount, closeCount := testHarnessQuestionWaits(events); openCount != 1 || closeCount != 1 {
+		t.Fatalf("the question's wait opened %d times and closed %d times", openCount, closeCount)
+	}
+	index := slices.IndexFunc(events, func(event *HarnessEvent) bool { return event.QuestionAnswered() != nil })
+	if index < 0 || events[index].QuestionAnswered().Source != HarnessQuestionCanceled || len(events[index].QuestionAnswered().Decisions) != 0 {
+		t.Fatal("the unanswered question was not closed undecided")
+	}
+	if pending := world.harness.PendingQuestions(agent.Id(), agent.Run().Id()); len(pending) != 0 {
+		t.Fatalf("the ended question still holds the agent: %+v", pending[0])
+	}
+}
+
 func TestHarnessAskPersonTaintedSelectionDoesNotBecomePersonText(t *testing.T) {
 	inputs := newTestSafetyInputs(t, DefaultSafetySettings(), false).inputs
 	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{QuestionSafetyInputs: func() (*SafetyInputs, error) {

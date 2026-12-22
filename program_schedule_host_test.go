@@ -121,3 +121,40 @@ func TestScheduledHostGenerationAndIdle(t *testing.T) {
 		t.Fatal("reopened closed component", err)
 	}
 }
+
+// A daemon whose schedules cannot be read yet looks again by itself, tells the person once, and stops with its
+// generation.
+func TestScheduledHostLooksAgainForItsSchedules(t *testing.T) {
+	core, _, _, _ := newTestDaemonMemberTeamScope(t)
+	clock := newHarnessTestClock()
+	core.settings.Clock = clock
+	interval := DefaultProgramSettings().ScheduleReadRetryInterval
+	notices := make(chan ProgramScheduleNotice, 4)
+	component := &programScheduleComponent{
+		lifetime: t.Context(), network: core.Identity().NetworkId, local: core, hosted: func() bool { return true },
+		host: ProgramScheduleHost{Report: func(notice ProgramScheduleNotice) { notices <- notice }},
+	}
+	generation, err := component.replace(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		component.watch(generation, core.Identity())
+	}()
+	if notice := <-notices; !errors.Is(notice.Err, ErrProgramScheduleRefused) {
+		t.Fatalf("the schedules' first read came to %+v", notice)
+	}
+	for range 4 {
+		if err := clock.AwaitTimers(t.Context(), 1); err != nil {
+			t.Fatal(err)
+		}
+		clock.Advance(interval)
+	}
+	if len(notices) != 0 {
+		t.Fatal("the person heard of the same failure again")
+	}
+	component.Close()
+	<-ended
+}

@@ -29,7 +29,7 @@ func newTestScheduleSheet(t *testing.T) (*testStandingWorld, *sidecar.ProgramSch
 		if id != w.gate.approvalId || len(w.gate.presented) == 0 {
 			return nil, sidecar.ErrProgramStandingHistoryUnproved
 		}
-		return bytes.Clone(w.gate.presented[0]), nil
+		return bytes.Clone(w.gate.presented[len(w.gate.presented)-1]), nil
 	})
 	draft := &sidecar.ProgramPageScheduleRequest{Trigger: request.Trigger, Zone: request.Zone, Runner: w.device.sidecarId.String(), RunnerName: request.RunnerName,
 		Tools: request.Tools, Scope: &request.Scope, RunBudgetNanoUsd: request.RunBudgetNanoUsd, MonthBudgetNanoUsd: request.MonthBudgetNanoUsd}
@@ -138,6 +138,41 @@ func TestProgramScheduleOffAndReplacement(t *testing.T) {
 	if len(w.gate.presented) != 1 {
 		t.Fatal("off or stale edit filed an approval")
 	}
+}
+
+// §29.10: a change to what the program does holds its next run until the person approves again, and the row says so. A
+// change outside the manifest does not.
+func TestProgramScheduleListShowsAChangedProgramHeld(t *testing.T) {
+	w, sheet, draft, _ := newTestScheduleSheet(t)
+	w.gate.approved = true
+	file := func(scheduleId string) string {
+		t.Helper()
+		draft.ScheduleId = scheduleId
+		preview, err := sheet.Review(t.Context(), w.program.Id, draft)
+		if err != nil {
+			t.Fatal(err)
+		}
+		filed, err := sheet.Schedule(t.Context(), preview.ReviewId)
+		if err != nil || filed.State != sidecar.ProgramPageStateFiled || filed.ScheduleId == nil {
+			t.Fatalf("filed = %+v, %v", filed, err)
+		}
+		return filed.ScheduleId.String()
+	}
+	requireRow := func(label, state, waitsOn string) {
+		t.Helper()
+		rows, err := sheet.List(t.Context())
+		if err != nil || len(rows) != 1 || rows[0].State != state || rows[0].WaitsOn != waitsOn || rows[0].Paused != (state == "paused") {
+			t.Fatalf("%s: %+v, %v", label, rows, err)
+		}
+	}
+	scheduleId := file("")
+	requireRow("as approved", "active", "")
+	w.edit(func(program *sidecar.Program) { program.Favorite = !program.Favorite })
+	requireRow("starred", "active", "")
+	w.edit(func(program *sidecar.Program) { program.Agents[0].Spec.Instructions += " Also mail the team." })
+	requireRow("changed", "paused", "approval")
+	file(scheduleId)
+	requireRow("approved again", "active", "")
 }
 
 // Selecting a program is insufficient when the vault holds two active
