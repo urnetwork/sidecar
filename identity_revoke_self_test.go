@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -134,6 +135,59 @@ func TestLogoutOfflineKeepsState(t *testing.T) {
 	}
 	if len(world.api.removed) != 1 || len(networkFiles(t, world.backend, identity.NetworkId)) != 0 {
 		t.Error("the retried logout did not remove and wipe")
+	}
+}
+
+// ur logout on an island: api removes the client on the signed sign-out and takes its token no more, so the logout asks
+// for no second removal and wipes, at once or on the retry of one whose log did not answer. A signed removal api refuses
+// leaves the client, which the logout then removes by its id.
+func TestLogoutOnAnIslandRemovesTheClientOnce(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		lost    bool
+		refused bool
+		removed int
+	}{
+		{name: "the signed removal lands"},
+		{name: "the log does not answer the first logout", lost: true},
+		{name: "api refuses the signed removal", refused: true, removed: 1},
+	} {
+		world := newTestEnrollWorld(t)
+		if err := world.enroll(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+		// the generation's own repost of what was pending at its start has run, so only the logouts post
+		for {
+			number, changed := world.sidecar.runningGenerationNumber.Get()
+			if number == 1 {
+				break
+			}
+			<-changed
+		}
+		<-world.sidecar.runningGeneration().pendingDone
+		identity := world.sidecar.currentIdentity()
+		world.installAuthority(t, testAdmissionRow(identity.SidecarId, 0))
+		islandPairTestIslandMode(t, world.sidecar)
+		world.api.signedRemovalRefused = c.refused
+		if c.lost {
+			world.api.deltaAnswers = []string{"lost"}
+			if err := world.sidecar.Logout(context.Background()); !errors.Is(err, ErrSidecarLogoutPending) || len(networkFiles(t, world.backend, identity.NetworkId)) == 0 {
+				t.Fatalf("%s: the first logout: %v", c.name, err)
+			}
+		}
+		if err := world.sidecar.Logout(context.Background()); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if len(world.api.signedRemovals) != 1 || !bytes.Equal(removeTestRevoke(t, world.api.signedRemovals[0]).GetSidecarId(), identity.SidecarId.Bytes()) {
+			t.Errorf("%s: %d signed removals", c.name, len(world.api.signedRemovals))
+		}
+		if len(world.api.removed) != c.removed || c.removed == 1 && world.api.removed[0] != identity.ClientId {
+			t.Errorf("%s: removed by id %v", c.name, world.api.removed)
+		}
+		if files := networkFiles(t, world.backend, identity.NetworkId); len(files) != 0 || world.sidecar.currentIdentity() != nil {
+			t.Errorf("%s: the logout left %d network files", c.name, len(files))
+		}
 	}
 }
 
