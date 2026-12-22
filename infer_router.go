@@ -256,7 +256,7 @@ func (self *inferRouter) local(ctx context.Context) *InferCatalog {
 }
 
 // The catalog before the checks: the local view, joined with the remote catalog's entries where there is one. A remote
-// catalog that fails or is refused leaves the local view, saying why no remote entry is offered.
+// catalog that fails, is refused or lists no model leaves the local view, saying why no remote entry is offered.
 func (self *inferRouter) brokerCatalog(ctx context.Context) *InferCatalog {
 	local := self.local(ctx)
 	switch {
@@ -272,6 +272,9 @@ func (self *inferRouter) brokerCatalog(ctx context.Context) *InferCatalog {
 	joined, err := local.Join(entries)
 	if err != nil {
 		return inferCatalogWithRemoteUnavailable(local, "the remote catalog was refused: "+err.Error())
+	}
+	if !slices.ContainsFunc(entries, (*InferCatalogEntry).remote) {
+		return inferCatalogWithRemoteUnavailable(joined, "the remote catalog lists no model")
 	}
 	return joined
 }
