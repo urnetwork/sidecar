@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 
@@ -21,7 +22,8 @@ type testUrRedactTty struct {
 }
 
 // A no-echo read, separate from echoed lines.
-func (self *testUrRedactTty) readSecretLine() ([]byte, error) {
+func (self *testUrRedactTty) readSecretLine(prompt string) ([]byte, error) {
+	io.WriteString(self, prompt)
 	self.reads++
 	return self.secret, nil
 }
