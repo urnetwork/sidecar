@@ -55,19 +55,21 @@ type EnclaveKeeperCard struct {
 	Target EnclaveLifecycleTarget
 	Stop   EnclaveStopRecord
 	// Person-facing controls. Unattended restarts use the narrower rules below.
-	Indexer         bool
-	CanStop         bool
-	CanStart        bool
-	CanRemove       bool
-	Running         bool
-	Unreachable     bool
-	CatalogOut      bool
-	Expiring        bool
-	Expired         bool
-	Expires         time.Time
-	RevokeLost      bool
-	Restart         bool
-	Replace         bool
+	Indexer     bool
+	CanStop     bool
+	CanStart    bool
+	CanRemove   bool
+	Running     bool
+	Unreachable bool
+	CatalogOut  bool
+	Expiring    bool
+	Expired     bool
+	Expires     time.Time
+	RevokeLost  bool
+	Restart     bool
+	Replace     bool
+	// A lost enclave that nobody restarts, whose reserved month its sponsor gets back.
+	ReleaseMonth    bool
 	AskPerson       bool
 	MakeBeforeBreak bool
 	replacement     EnclaveProfileReplacement
@@ -83,7 +85,10 @@ type EnclaveKeeper struct {
 	RevokeLost func(context.Context, EnclaveLifecycleTarget) error
 	// Only the installed provisioning host supplies the sponsor's recorder.
 	recordLoss func(context.Context, EnclaveLifecycleTarget, EnclaveStopRecord) error
-	StartNext  func(ctx context.Context, target EnclaveLifecycleTarget, makeBeforeBreak bool) error
+	// Returns the reserved month of a lost enclave that no keeper restarts. The broker never learns who keeps an
+	// enclave, so it holds the month for the next incarnation until the sponsor's device ends it (§48.13).
+	releaseMonth func(context.Context, EnclaveLifecycleTarget) error
+	StartNext    func(ctx context.Context, target EnclaveLifecycleTarget, makeBeforeBreak bool) error
 	// A trusted replacement host must verify the fresh image and placement,
 	// unchanged authority, rates and reserve, normal limits and notifications.
 	// Reserve one independent effect for this profile. StartNext must compare
@@ -186,6 +191,7 @@ func (self *EnclaveKeeper) Card(ctx context.Context, enclaveId Id) (*EnclaveKeep
 		}
 		card.Stop = EnclaveStopRecord{Cause: EnclaveStopLoss}
 		card.RevokeLost = authority && !facts.Revoked
+		card.ReleaseMonth = !indexer && file.Keeper == nil && !EnclaveCloudKnown(file.Provider)
 	case protocol.EnclaveState_ENCLAVE_STATE_STOPPED:
 		if facts.Stop.Cause != EnclaveStopBalance || !facts.BalanceReady {
 			return card, nil
@@ -234,6 +240,9 @@ func (self *EnclaveKeeper) Housekeep(ctx context.Context, enclaveId Id) (*Enclav
 		if card.Target != original || !enclaveHousekeepCurrent(ctx) {
 			return nil, ErrEnclaveSettingsConflict
 		}
+	}
+	if card.ReleaseMonth && self.releaseMonth != nil {
+		return card, self.releaseMonth(ctx, card.Target)
 	}
 	if card.Replace {
 		return card, self.replaceProfile(ctx, card.replacement)
