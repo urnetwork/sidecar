@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -29,10 +30,31 @@ type HarnessDeadlineFit struct {
 }
 
 // A cut moves a low-ranked deliverable to later. It never weakens done.
+// BehindMinutes is how far the forecast missed the deadline when the agent
+// cut it. Back marks the person's own return of the step to the first pass.
 type HarnessPlanCut struct {
-	Step string    `json:"step"`
-	Why  string    `json:"why"`
-	At   time.Time `json:"at"`
+	Step          string    `json:"step"`
+	Title         string    `json:"title,omitempty"`
+	Why           string    `json:"why"`
+	BehindMinutes int       `json:"behind_minutes,omitempty"`
+	Back          bool      `json:"back,omitempty"`
+	At            time.Time `json:"at"`
+}
+
+// The one line every surface shows. The step's own words stay display text.
+func (self HarnessPlanCut) Line() string {
+	name := HarnessSanitizeLine(cmp.Or(strings.TrimSpace(self.Title), self.Step))
+	if self.Back {
+		return "Moved back: " + name + " → first pass"
+	}
+	line := "Cut: " + name + " → later"
+	if self.BehindMinutes > 0 {
+		line += fmt.Sprintf("; %d min behind", self.BehindMinutes)
+	}
+	if why := HarnessSanitizeLine(self.Why); why != "" {
+		line += " · " + why
+	}
+	return line
 }
 
 // A device keeps separate samples by model, host and kind.
@@ -235,7 +257,7 @@ func (self *harnessAgent) correctedPath(plan *AgentWorkPlan) time.Duration {
 		percent := self.harness.durations.correction(self.durationKey(step), self.harness.settings.Deadline.HistoryCount, self.controls.DeadlineEstimatePercent)
 		fitted.Steps[i].Estimate = harnessDueMinutes(harnessCorrectedMinutes(step.Estimate, percent))
 	}
-	if self.harness.hosts != nil {
+	if self.harness.hostPool() != nil {
 		return self.fittedMinutes(fitted)
 	}
 	graph, err := fitted.Graph()
@@ -320,24 +342,8 @@ func (self *harnessAgent) permittedCuts(current, next *AgentWorkPlan, at time.Ti
 }
 
 // Publish the reason for each cut after the receipt, and once only.
-func (self *harnessAgent) planCuts(before, after *AgentWorkPlan, at time.Time) {
-	if before == nil || after == nil {
-		return
-	}
-	previous := map[string]AgentWorkStep{}
-	for _, step := range before.Steps {
-		previous[step.Id] = step
-	}
-	for _, step := range after.Steps {
-		old, present := previous[step.Id]
-		if !present || old.Pass == AgentWorkLater || step.Pass != AgentWorkLater {
-			continue
-		}
-		reason := strings.TrimSpace(step.Note)
-		if reason == "" {
-			reason = "The remaining first pass would miss the deadline."
-		}
-		cut := HarnessPlanCut{Step: step.Id, Why: reason, At: at}
+func (self *harnessAgent) planCuts(before *AgentWorkPlan) {
+	for _, cut := range self.run.work.newCuts(before) {
 		self.deadline.lock.Lock()
 		self.deadline.cuts = append(self.deadline.cuts, cut)
 		self.deadline.lock.Unlock()
@@ -365,7 +371,7 @@ func (self *harnessAgent) reviewFit(at time.Time) string {
 	for id, item := range state.started {
 		estimate := self.correctedDuration(item.Estimate)
 		elapsed := at.Sub(item.Start)
-		if !state.overruns[id] && elapsed > estimate && elapsed-estimate > estimate/2 {
+		if !state.overruns[id] && elapsed > estimate && elapsed-estimate >= estimate/2 {
 			if state.overruns == nil {
 				state.overruns = map[string]bool{}
 			}
