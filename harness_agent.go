@@ -34,6 +34,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -200,6 +201,9 @@ type harnessAgent struct {
 	workspaceRef      *harnessWorkspaceRef
 	branches          []harnessChildBranch
 	lastBranches      []harnessChildReport
+	// The files of a reviewed prompt from before the run changed them, which its write tools add to. Nil where the
+	// prompt has no delivery reviewer.
+	reviewBase atomic.Pointer[harnessReviewBase]
 	// the end check's state for the prompt in progress (harness_thread_check.go), touched only on the run's goroutine
 	threadCheck harnessThreadCheck
 	toolSet     *harnessToolSet
@@ -1096,8 +1100,12 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 
 // Marks the agent idle once its run settled.
 func (self *harnessAgent) endRun() {
+	waiting := self.harness.parked.waitsForApproval(self)
 	self.stateLock.Lock()
-	self.clearCacheHeadWithLock()
+	if head := self.keepParkedHeadWithLock(waiting); head != nil {
+		// before idle closes, which a close of the agent waits for ahead of these workers
+		self.parkedWorkers.Go(func() { self.harness.renewWhileParked(self, head) })
+	}
 	if self.cancelRun != nil {
 		self.cancelRun()
 		self.cancelRun = nil

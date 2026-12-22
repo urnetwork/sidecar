@@ -270,6 +270,21 @@ func (self *harnessParkedCalls) release(call *HarnessCall) {
 	delete(self.reservations, call)
 }
 
+// Whether a call of agent's run is parked on an approval its person has not decided.
+func (self *harnessParkedCalls) waitsForApproval(agent *harnessAgent) bool {
+	if self == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, entry := range self.agents[agent.id] {
+		if entry.view.Outcome == "" && entry.view.ApprovalId != (Id{}) && !entry.executing && harnessParkedCause(entry.view.Row) == HarnessWaitApproval {
+			return true
+		}
+	}
+	return false
+}
+
 // The run's parked calls still waiting, oldest first, for its card.
 func (self *Harness) ParkedCalls(runId Id) []*HarnessParkedCall {
 	self.parked.stateLock.Lock()

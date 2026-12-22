@@ -50,6 +50,15 @@ func TestCacheBenchMeasuresCeilingAndHoldsTheRelease(t *testing.T) {
 	if _, err := report.PolicyChange(""); err == nil || !strings.Contains(err.Error(), "unplanned_change") {
 		t.Fatalf("missing release hold or explanation %v", err)
 	}
+	// a label that says where the byte moved names the part in the alarm
+	run.Calls[7].CacheMiss = &sidecar.InferCacheMiss{Kind: sidecar.InferCacheMissUnplannedChange, Part: sidecar.InferCachePartTools}
+	named, err := MeasureCache(nil, "test", "model", "pin", cache, []CacheRun{run}, previous)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := named.PolicyChange(""); err == nil || !strings.Contains(err.Error(), "unplanned_change in tools:1") {
+		t.Fatalf("a held release that does not name the tools: %v", err)
+	}
 	change, err := report.PolicyChange("The tool order changed in this build.")
 	if err != nil || len(change.BenchCache) != 1 || change.BenchCache[0].InputTokens != 10000 || change.BenchCache[0].CachedTokens != 6400 || change.BenchCache[0].CeilingTokens != 8*896 {
 		t.Fatalf("policy change %+v %v", change, err)

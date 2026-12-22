@@ -6,7 +6,6 @@ package sidecar
 
 import (
 	"context"
-	"fmt"
 	"math"
 	"sync/atomic"
 )
@@ -203,9 +202,5 @@ func (self *harnessReviewCharge) finish() {
 
 // Separate line beside the turn meter. A malformed answer costs a call.
 func (self *harnessReviewBudget) line() string {
-	unit := "checks"
-	if self.checks == 1 {
-		unit = "check"
-	}
-	return fmt.Sprintf("reviewer %d %s, %s", self.checks, unit, harnessMeterMoney(self.cost))
+	return harnessReviewMeterLine(self.checks, self.cost)
 }

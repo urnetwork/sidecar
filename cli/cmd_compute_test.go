@@ -384,6 +384,37 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 	}
 }
 
+// A statement shows an inference row's cache writes on a line of their own, as the spend does, and no other kind's
+// (DESIGN-COMPUTE §50.11).
+func TestUrComputeStatementShowsCacheWritesOnTheirOwnLine(t *testing.T) {
+	stand := newTestUrComputeStand()
+	row := func(kind sidecar.ComputeChargeKind, model string, units sidecar.ComputeUnits) *sidecar.ComputeStatementViewRow {
+		none := &sidecar.ComputeDisplayName{}
+		return &sidecar.ComputeStatementViewRow{
+			Names: &sidecar.ComputeRowNames{Sidecar: none, Member: none, Agent: none, Enclave: none, Provider: none,
+				Model: &sidecar.ComputeDisplayName{Text: model, Trust: sidecar.ComputeNamePlain}},
+			Row: &sidecar.ComputeStatementRow{Day: "2026-11-24", Kind: kind, AmountNanoUsd: 2 * urComputeNanoUsdPerUsd, Count: 10, Units: units},
+		}
+	}
+	stand.replies[sidecar.DaemonMethodComputeStatement] = []any{&sidecar.ComputeStatementView{Month: "2026-11", Rows: []*sidecar.ComputeStatementViewRow{
+		row(sidecar.ComputeChargeKindInference, "engy-fixture-off", sidecar.ComputeUnits{InputTokens: 1000, CachedTokens: 810, CacheWriteTokens: 110}),
+		row(sidecar.ComputeChargeKindEnclaveRun, "", sidecar.ComputeUnits{}),
+	}}}
+	cli, output := testUrComputeCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "compute", "statement", "--month=2026-11"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, output.stderr.String())
+	}
+	writes := []string{}
+	for _, line := range strings.Split(output.stdout.String(), "\n") {
+		if strings.Contains(line, "Cache writes") {
+			writes = append(writes, line)
+		}
+	}
+	if !slices.Equal(writes, []string{"    Cache writes  110 tokens"}) {
+		t.Errorf("the statement printed:\n%s", output.stdout.String())
+	}
+}
+
 func TestUrComputeSpendShowsTheThirtyDayResult(t *testing.T) {
 	stand := newTestUrComputeStand()
 	start := time.Date(2026, 10, 26, 0, 0, 0, 0, time.UTC)
