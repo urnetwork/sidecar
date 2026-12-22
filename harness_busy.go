@@ -31,7 +31,7 @@ const harnessQueuedNoStart = "queued: this harness can't start another session"
 
 var (
 	ErrHarnessBusyChoice       = errors.New("when_busy must be auto, new_session or queue")
-	ErrHarnessSessionQueueFull = errors.New("the attached session's queue is full")
+	ErrHarnessSessionQueueFull = errors.New("the connected harness's queue is full")
 	ErrHarnessBusyRequest      = errors.New("this run is unknown, already started or already offered")
 )
 
@@ -147,7 +147,7 @@ func harnessSeparateFolders(current, requested string) bool {
 func (self *HarnessSessionQueue) decide(facts HarnessSessionFacts, request HarnessSessionRequest, separate bool) HarnessSessionDecision {
 	decision := HarnessSessionDecision{Id: request.Id, ReadOnly: request.ReadOnly}
 	if !facts.Busy && self.active[facts.Session] == (Id{}) && len(self.waiting[facts.Session]) == 0 {
-		decision.Reason = "started in the attached session"
+		decision.Reason = "started in the open session"
 		return decision
 	}
 	queueAs := func(reason string) HarnessSessionDecision {
@@ -330,7 +330,7 @@ func (self *HarnessSessionQueue) Idle(session string) (HarnessSessionDecision, b
 	held := self.reservations[ids[0]]
 	self.remove(held)
 	held.decision.Queued = false
-	held.decision.Reason = "started in the attached session"
+	held.decision.Reason = "started in the open session"
 	self.active[session] = held.request.Id
 	self.reservations[held.request.Id] = held
 	return held.decision, true
