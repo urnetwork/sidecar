@@ -256,7 +256,7 @@ The Hippius launch target is superseded by entry 28 item 4 (QD-1632, QD-1633, QD
 
 > UI-85 (2026-12-16): for Gemma 4, "Quick research (Recommended)"; for Qwen4 35B A3B, "Sales operations" (DESIGN-SECOND-PASS.md, entry 23)
 
-> UI-86 (2026-12-22): on when the five tabs, with Burner and Bot, appear in the apps: "Same rule everywhere (Recommended)"
+> UI-86 (2026-12-22): on when the five tabs, with Burner and Bot, appear in the apps: "Same rule everywhere (Recommended)"; when the app then can't reach the server: "Keep the tabs (Recommended)"
 
 ## How to read
 
@@ -336,7 +336,7 @@ Keep the current item by its stable identity, the scroll anchor, the query and k
 
 ### Tabs
 
-**App gate (UI-86, Q-UI-112; QD-1707, QD-1720).** One rule for every app, Android, Apple, Windows, Linux and the web app at ur.io/app. The gate is closed by default: each app keeps the tabs it has today, with Feedback as Support, and creates no app Sidecar. It opens once the server says the signed-in person’s network has the sidecar service (AN-2), in any build. Only debug builds show the Developer switch, which opens it too. A test channel’s build follows QD-2136. Preserve all server and preview-network checks. The rule is in the SDK, `SidecarShellViewController`, which gives each app its tabs, and no app has one of its own.
+**App gate (UI-86, Q-UI-112; QD-1707, QD-1720).** One rule for every app, Android, Apple, Windows, Linux and the web app at ur.io/app. The gate is closed by default: each app keeps the tabs it has today, with Feedback as Support, and creates no app Sidecar. It opens once the server says the signed-in person’s network has the sidecar service (AN-2), in any build. The app remembers the last yes for that account, over a restart too: while the server can’t be reached the five tabs stay and each section says that it is offline. An answer of no hides them at once, and signing out forgets the yes. Only debug builds show the Developer switch, which opens it too. A test channel’s build follows QD-2136. Preserve all server and preview-network checks. The rule is in the SDK, `SidecarShellViewController`, which gives each app its tabs, and no app has one of its own.
 
 An open gate shows Connect, Burner, Bot, Support and Account with titles. Keep the Leaderboard under Account and the survey under Settings. Until the service is ready, say what is coming or unavailable. The app switch governs the screens and entry into setup. It never enables forwarding.
 
