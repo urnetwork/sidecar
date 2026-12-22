@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // The person's acts on this device's migrations, each run as a job that outlives its call (§5.8's storage.migrate;
 // §18.5's Migrations(); §11.13.1's driver, resume and bar rows; D-CORE-22, D-SDK-33): one set of rules, which ur
