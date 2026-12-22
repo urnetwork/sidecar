@@ -130,7 +130,7 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 	defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
 	log = harnessCollect(t, agent)
 	router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorInsufficientQuota, Reason: InferQuotaReasonBudget,
-		Budget: budget.Id.String(), Period: "day", Model: harnessTestModel, Message: "the day's budget ran out"}},
+		Budget: ComputeBudgetNameAgent, Period: "day", Model: harnessTestModel, Message: "the day's budget ran out"}},
 		harnessTextCall("raised and done"))
 	agent.Prompt(context.Background(), "go", nil)
 	request = asked(world, agent, log)
@@ -149,6 +149,22 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 	if events := log.until(t, HarnessEventAgentSettled); harnessStopReason(events[len(events)-1]) != HarnessStopEnded {
 		t.Fatalf("after the raise: %q", harnessStopReason(events[len(events)-1]))
 	}
+
+	// a budget that is not the agent's: raising the agent's would leave it standing, so no raise is offered
+	router = newHarnessScriptedRouter(t)
+	world = newHarnessTestWorld(t, router, nil, &HarnessArgs{BudgetRaiser: raiser})
+	agent = world.agent(t, &HarnessAgentSpec{Budget: budget})
+	defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
+	log = harnessCollect(t, agent)
+	router.script(&harnessScriptedCall{refuse: &InferError{Code: InferErrorInsufficientQuota, Reason: InferQuotaReasonBudget,
+		Budget: ComputeBudgetNameCeiling, Period: "day", Model: harnessTestModel, Message: "the ceiling budget for the day ran out"}})
+	agent.Prompt(context.Background(), "go", nil)
+	request = asked(world, agent, log)
+	if slices.Contains(request.Options, HarnessFailureRaiseBudget) || !strings.Contains(request.Message, "the ceiling budget for the day") {
+		t.Fatalf("the device ceiling's choice: %+v", request)
+	}
+	world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Cancelled: true})
+	log.until(t, HarnessEventAgentSettled)
 
 	// held: retried at the broker's time, HeldRetryCount times, offering nothing, then reported
 	router = newHarnessScriptedRouter(t)

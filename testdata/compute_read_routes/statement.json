@@ -60,5 +60,21 @@
       "expire_time_ms": 1795132800000,
       "lapsed_nano_usd": 400000000
     }
+  ],
+  "reserves": [
+    {
+      "reserve_id": "01935f00-0000-7000-8000-000000000071",
+      "enclave_id": "01935f00-0000-7000-8000-00000000002e",
+      "period_start_ms": 1793836800000,
+      "period_end_ms": 1796428800000,
+      "amount_nano_usd": 4000000000,
+      "drawn_nano_usd": 1500000000,
+      "returned_nano_usd": 2500000000,
+      "left_nano_usd": 0,
+      "end_time_ms": 1794787200000,
+      "source": "person",
+      "renew": true,
+      "open": false
+    }
   ]
 }
