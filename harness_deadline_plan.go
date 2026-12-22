@@ -93,25 +93,37 @@ func (self *harnessAgent) canStartStep(step AgentWorkStep, reading HarnessDeadli
 	if reading.Phase == "Overdue" || reading.Phase == "finalize" {
 		return errors.New("leave later work for the next run")
 	}
-	weak := self.weakHarness()
-	if reading.FirstReady.IsZero() && weak && reading.BehindMinutes > 0 {
-		return errors.New("the first pass is due: deliver it before later work")
-	}
-	if reading.FirstReady.IsZero() && (!weak || self.controls.RefuseLater.enabled(false)) {
-		open := self.remainingPass()
-		ids := make([]string, 0, len(open.Steps))
-		for _, pending := range open.Steps {
-			ids = append(ids, pending.Id)
-		}
-		if len(ids) == 0 {
-			return errors.New("finish the first pass first: the checks are open")
-		}
-		return fmt.Errorf("finish the first pass first: %s open", harnessOpenSteps(ids))
+	if err := self.firstPassOpen(reading); err != nil {
+		return err
 	}
 	if !reading.Due.IsZero() && (step.Estimate <= 0 || now.Add(self.correctedDuration(step.Estimate)).After(reading.FinalizeAt)) {
 		return errors.New("this later item would not finish before finalize")
 	}
 	return nil
+}
+
+// Why later work can't start in the first pass's place, nil where it may: once the first pass is delivered, and in a
+// weak harness while it is still on time, unless the bench turned the refusal on for the model (§35.6).
+func (self *harnessAgent) firstPassOpen(reading HarnessDeadline) error {
+	if !reading.FirstReady.IsZero() {
+		return nil
+	}
+	weak := self.weakHarness()
+	if weak && reading.BehindMinutes > 0 {
+		return errors.New("the first pass is due: deliver it before later work")
+	}
+	if weak && !self.controls.RefuseLater.enabled(false) {
+		return nil
+	}
+	open := self.remainingPass()
+	ids := make([]string, 0, len(open.Steps))
+	for _, pending := range open.Steps {
+		ids = append(ids, pending.Id)
+	}
+	if len(ids) == 0 {
+		return errors.New("finish the first pass first: the checks are open")
+	}
+	return fmt.Errorf("finish the first pass first: %s open", harnessOpenSteps(ids))
 }
 
 // The open steps as a sentence names them: "step 1 is", or "steps 1, 2 and 3 are" (§35.6).
