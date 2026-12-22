@@ -23,8 +23,8 @@ const machineMark = "/.machine!"
 type view struct {
 	// The computer's / on the machine.
 	root string
-	// The person's home folder in the computer.
-	home string
+	// Who has an account, the computer's person first.
+	accounts []*account
 	// A folder of the machine, on the root's file system, where a folder is put together before it takes its place.
 	scratch   string
 	linkCount int
@@ -177,14 +177,62 @@ func (self *view) guestOf(host string) string {
 	return host
 }
 
-// Whether the person may write at a path: in the home folder, the temporary folders and the session's.
-func (self *view) personal(guest string) bool {
-	for _, folder := range []string{self.home, "/tmp", "/var/tmp", fmt.Sprintf("/run/user/%d", personId)} {
-		if strings.HasPrefix(guest, folder+"/") || guest == folder && folder != "/tmp" && folder != "/var/tmp" {
-			return true
+// Whether a path is a folder or in it.
+func within(guest string, folder string) bool {
+	return guest == folder || strings.HasPrefix(guest, folder+"/")
+}
+
+// Whether somebody may write at a path: in their home folder, the temporary folders and their session's.
+func (self *view) personal(guest string, asker *account) bool {
+	return within(guest, asker.home) || within(guest, asker.session()) || strings.HasPrefix(guest, "/tmp/") || strings.HasPrefix(guest, "/var/tmp/")
+}
+
+// The owner somebody sees of a file of the computer's own, by its place. What is in a temporary folder they see as
+// their own.
+func (self *view) owner(guest string, asker *account) uint32 {
+	for _, account := range self.accounts {
+		if within(guest, account.home) || within(guest, account.session()) {
+			return account.id
 		}
 	}
+	if self.personal(guest, asker) {
+		return asker.id
+	}
+	return 0
+}
+
+// The folder of another person's that a path is in, their home or their session's; empty for none.
+func (self *view) anothers(guest string, asker *account) string {
+	for _, account := range self.accounts {
+		for _, folder := range []string{account.home, account.session()} {
+			if account != asker && within(guest, folder) {
+				return folder
+			}
+		}
+	}
+	return ""
+}
+
+// Whether another person keeps a folder above a path closed to everybody else.
+func (self *view) closed(found *place, asker *account) bool {
+	folder := self.anothers(found.guest, asker)
+	for folder != "" && found.guest != folder {
+		info, err := os.Stat(filepath.Join(self.root, folder))
+		if err != nil || info.Mode()&0o001 == 0 {
+			return true
+		}
+		name, rest, more := strings.Cut(strings.TrimPrefix(found.guest, folder+"/"), "/")
+		if !more || rest == "" {
+			return false
+		}
+		folder += "/" + name
+	}
 	return false
+}
+
+// Whether another person keeps what is at a path from being read.
+func (self *view) secret(found *place, asker *account) bool {
+	return self.anothers(found.guest, asker) != "" && found.info.Mode()&0o004 == 0
 }
 
 // Whether a path is the running machine's, not a file: its processes and devices.

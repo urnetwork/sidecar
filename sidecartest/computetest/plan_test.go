@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -496,7 +497,7 @@ func TestFakePlanApiStreamsBothKinds(t *testing.T) {
 		var catalog struct {
 			Data []FakePlanModel `json:"data"`
 		}
-		if err := json.Unmarshal(testFakePlanRead(t, list, http.StatusOK), &catalog); err != nil || !slices.Equal(catalog.Data, models) {
+		if err := json.Unmarshal(testFakePlanRead(t, list, http.StatusOK), &catalog); err != nil || !reflect.DeepEqual(catalog.Data, models) {
 			t.Fatalf("%s omitted a catalog row: %v %v", test.issuer.kind, catalog.Data, err)
 		}
 		if err := api.Script(FakePlanTurn{
