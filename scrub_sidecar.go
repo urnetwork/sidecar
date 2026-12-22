@@ -200,6 +200,7 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 		return nil, err
 	}
 	preview.PlacesCounted = preview.PlacesCounted && readErr == nil
+	preview.NeverLeft = preview.NeverLeft && preview.PlacesCounted
 	if len(preview.fileNames) != 0 {
 		current := record.writer.auth()
 		config, ok := current.(*configRecordAuth)
