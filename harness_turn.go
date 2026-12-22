@@ -450,6 +450,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	}
 	reviews := newHarnessStepReviews(ctx, self.harness.settings.MentorConsultCount)
 	defer func() { reviews.close() }()
+	defer self.closePlanCard()
 	first := paused == nil
 	if first {
 		self.progress = harnessProgress{}
@@ -1020,7 +1021,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	self.clearCacheHeadWithLock()
 	self.stateLock.Unlock()
 	var engine *harnessHostLease
-	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hosts != nil {
+	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hostPool() != nil {
 		var err error
 		engine, err = self.localLease(ctx, harnessHostWork{kind: "model/" + resolution.Name, model: true, localEngine: true, waiting: self.parent == nil,
 			on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "local model host"}})

@@ -459,8 +459,14 @@ func (self *harnessSubscribers) close() {
 
 // One sidecar host's Harness.
 type Harness struct {
-	tokens        harnessJobTokens
-	hosts         *HarnessHostPool
+	tokens harnessJobTokens
+	// The scheduler of a Harness that names its hosts itself. A daemon's is
+	// opened from its identity by openHosts. Read both through hostPool.
+	hostsLock sync.Mutex
+	hosts     *HarnessHostPool
+	openHosts func(current *HarnessHostPool) *HarnessHostPool
+	// Writes of this device's status to the vault, joined at Close.
+	hostSaves     sync.WaitGroup
 	workspaceRate harnessVolumeRate
 	firstPassWake func()
 	deadlineZone  *time.Location
@@ -608,6 +614,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	harness.liveCheck = liveCheck
 	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{harness: harness, Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
 	harness.questions = newHarnessQuestions(harness, args.OpenRuns, args.QuestionSafetyInputs)
+	harness.durations.log = newHarnessDurationLog(args.OpenRuns, settings.Deadline.HistoryByteCount, log)
 	harness.parked = newHarnessParkedCalls(harness)
 	if member, ok := harness.network.(*harnessSidecarNetwork); ok && member != nil && member.sidecar != nil {
 		harness.reviewSettings = member.sidecar.deliveryReviewSettings
@@ -828,6 +835,7 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.hostSaves.Wait()
 	self.tokens.close()
 	self.subscribers.close()
 }

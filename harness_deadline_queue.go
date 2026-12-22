@@ -118,6 +118,18 @@ func (self *harnessAgent) waitForWork(ctx context.Context, observed bool) error 
 			observed = false
 		}
 		wait := &HarnessWait{Row: "K-33", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: self.run.Id(), AgentId: self.id, On: "a free agent slot"}
+		// Each slot given back wakes every waiting agent, and one takes it.
+		wait.again = func() <-chan struct{} {
+			harness.stateLock.Lock()
+			defer harness.stateLock.Unlock()
+			if ctx.Err() != nil || harness.workQueue[slots][0] == rank && len(slots) < cap(slots) {
+				return nil
+			}
+			if harness.workSlotChanged == nil {
+				harness.workSlotChanged = make(chan struct{})
+			}
+			return harness.workSlotChanged
+		}
 		err := harness.Wait(ctx, wait, changed, nil)
 		harness.stateLock.Lock()
 		if err != nil {

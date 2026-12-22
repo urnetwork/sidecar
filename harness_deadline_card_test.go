@@ -122,12 +122,12 @@ func TestHarnessDeadlineCardLines(t *testing.T) {
 	at := time.Date(2026, time.April, 1, 14, 3, 0, 0, time.Local)
 	clock := HarnessDeadline{Due: at.Add(-3 * time.Minute), Phase: "Overdue", FirstChecked: 3, FirstCount: 5}
 	card := HarnessRunCard{Clock: clock, At: at,
-		Fit:     HarnessDeadlineFit{SkeletonWorking: true, Cuts: []HarnessPlanCut{{Step: "OAuth", Why: "40 min behind"}}},
+		Fit:     HarnessDeadlineFit{SkeletonWorking: true, Cuts: []HarnessPlanCut{{Step: "oauth", Title: "OAuth", BehindMinutes: 40, Why: "optional\n\x1b[2Jlogin"}}},
 		Steps:   []HarnessCardStep{{Title: "Login", Estimate: 3}, {Title: "OAuth", Later: true, Estimate: 10}},
 		Results: []HarnessPassResult{{Stage: "tried, not kept", Index: 1, Checks: "failed", Detail: "broken\n\x1b[31merror", At: at}},
 	}
 	lines := strings.Join(card.Lines(), "\n")
-	for _, need := range []string{"Overdue 3 min · first pass 3 of 5 · due 2:00 pm", "Skeleton working", "First pass\nLogin · about 3 min", "Later\nOAuth · about 10 min", "Cut OAuth → later · 40 min behind", "tried, not kept", "failed"} {
+	for _, need := range []string{"Overdue 3 min · first pass 3 of 5 · due 2:00 pm", "Skeleton working", "First pass\nLogin · about 3 min", "Later\nOAuth · about 10 min", "Cut: OAuth → later; 40 min behind · optional", "tried, not kept", "failed"} {
 		if !strings.Contains(lines, need) {
 			t.Fatalf("no %q in %q", need, lines)
 		}
