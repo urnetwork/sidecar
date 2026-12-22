@@ -116,6 +116,9 @@ func TestEnclaveFirstIntervalClosesNeverReadyReservation(t *testing.T) {
 	fixture := newTestEnclaveFirstInterval(t)
 	fixture.projection.holdRefused = true
 	failed, err := fixture.orchestrator.Create(t.Context(), fixture.request)
+	if refusal := enclaveFundsRefusal(err); refusal == nil || refusal.Code != ComputeRefusalHeld || refusal.RetryAfter <= 0 {
+		t.Fatalf("the ledger's held answer was lost: %+v, %v", refusal, err)
+	}
 	if !errors.Is(err, ErrEnclaveFirstHold) || failed == nil || failed.State != enclaveFailed || fixture.provider.createCount != 0 {
 		t.Fatalf("unconfirmed first hold authorized dispatch: %+v, %v", failed, err)
 	}

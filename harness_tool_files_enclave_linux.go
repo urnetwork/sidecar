@@ -55,7 +55,7 @@ func (self *Harness) agentWorkspace(ctx context.Context) (*harnessWorkspace, err
 	}
 	role, ok := self.container.(*enclaveHarnessRole)
 	if !ok || role == nil {
-		return nil, ErrHarnessContainerUnavailable
+		return harnessRolelessWorkspace(args)
 	}
 	role.stateLock.Lock()
 	service := role.active

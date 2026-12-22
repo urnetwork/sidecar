@@ -38,6 +38,21 @@ func NewEnclaveFirstIntervalAccounting(env operator.Env, settings *model.Compute
 	}, nil
 }
 
+// The ledger's own refusal of a first interval, kept so the broker answers the device with its reason.
+type enclaveHoldRefusedError struct {
+	refusal *controller.ComputeRefusal
+}
+
+// The reason alone, one of the ledger's closed set.
+func (self *enclaveHoldRefusedError) Error() string {
+	return fmt.Sprintf("%v: %s", ErrEnclaveFirstHold, self.refusal.Reason)
+}
+
+// A refused hold is a failed first hold.
+func (self *enclaveHoldRefusedError) Unwrap() error {
+	return ErrEnclaveFirstHold
+}
+
 // Hold reserves the entire first interval before the orchestrator can dispatch the provider call.
 func (self *EnclaveFirstIntervalAccounting) Hold(ctx context.Context, record *EnclaveRecord) error {
 	window, err := self.readRecordWindow(ctx, record)
@@ -60,6 +75,9 @@ func (self *EnclaveFirstIntervalAccounting) Hold(ctx context.Context, record *En
 	})
 	if err != nil {
 		return err
+	}
+	if answer != nil && answer.ComputeHoldAnswer != nil && !answer.Admitted && answer.Refusal != nil {
+		return &enclaveHoldRefusedError{refusal: answer.Refusal}
 	}
 	if answer == nil || answer.ComputeHoldAnswer == nil || !answer.Admitted || answer.Finished ||
 		answer.IntervalRowPending || answer.AffordableSeconds != int64(self.settings.EnclaveInterval/time.Second) {

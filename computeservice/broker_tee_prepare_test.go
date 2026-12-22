@@ -34,7 +34,10 @@ type testTeeOperations struct {
 	finished   bool
 	failFinish bool
 	fault      string
-	onBegin    func()
+	// the ledger's refusal of the claimed grant's hold, whose grant stays spent
+	refusal *ComputeRefusal
+	claimed bool
+	onBegin func()
 }
 
 // Refuse the whole batch if any nonce is already assigned, including under another caller.
@@ -64,12 +67,16 @@ func (self *testTeeOperations) consumeAndHold(ctx context.Context, pick computeT
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	var empty computeTeeOperation
-	if ctx.Err() != nil || self.op != empty || self.fault == "hold" {
+	if ctx.Err() != nil || self.op != empty || self.claimed || self.fault == "hold" {
 		return empty, errTestTeeUnavailable
 	}
 	for _, grant := range self.grants {
 		if grant.pick != pick || !check(grant, self.now()) {
 			continue
+		}
+		if self.refusal != nil {
+			self.claimed = true
+			return empty, &computeTeeHoldRefused{refusal: self.refusal}
 		}
 		self.op = computeTeeOperation{grant: grant, opKey: sidecar.Id{5}, lookupId: "recovery", holdNanoUsd: hold}
 		if self.fault == "lost-claim" {
@@ -224,6 +231,8 @@ type testTeeRelay struct {
 	editRecord   func(*computeTeeRecord)
 	onAuthorize  func()
 	fault        string
+	// what the last run's admission told the caller
+	refusal *ComputeRefusal
 }
 
 // The synthetic authority grants this one exact selection.
@@ -366,7 +375,8 @@ func (self *testTeeRelay) run(t *testing.T) (*computeTeeCharge, error) {
 	if downstream == nil {
 		t.Fatal("could not read the sealed request")
 	}
-	admitted, _, err := self.broker.admitInvocation(ctx, self.terms.request, self.header, []byte{255, 0, 1}, guarded)
+	admitted, refusal, err := self.broker.admitInvocation(ctx, self.terms.request, self.header, []byte{255, 0, 1}, guarded)
+	self.refusal = refusal
 	if err != nil {
 		return nil, err
 	}

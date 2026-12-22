@@ -650,14 +650,20 @@ func (self *sidecarBudgetGate) Admit(ctx context.Context, call *InferCall) error
 		return nil
 	}
 	if err := ledger.Check(budgets, worstCase); err != nil {
-		refused := &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: InferQuotaReasonBudget, Message: err.Error()}
-		var exceeded *ComputeBudgetExceededError
-		if errors.As(err, &exceeded) {
-			refused.Budget, refused.Period = exceeded.Budget, exceeded.Period.String()
-		}
-		return refused
+		return computeBudgetRefusal(call.Name, err)
 	}
 	return nil
+}
+
+// The router's refusal of a call to model by err, a budget check's. It names the budget and the period that ran out,
+// which raising the budget asks about (§7.4).
+func computeBudgetRefusal(model string, err error) *InferError {
+	refusal := &InferError{Code: InferErrorInsufficientQuota, Model: model, Reason: InferQuotaReasonBudget, Message: err.Error()}
+	var exceeded *ComputeBudgetExceededError
+	if errors.As(err, &exceeded) {
+		refusal.Budget, refusal.Period = exceeded.Budget, exceeded.Period.String()
+	}
+	return refusal
 }
 
 // What is left of an agent's day and month budgets on this device, for compute_balance (BAL's ComputeBudgetLeftSource):

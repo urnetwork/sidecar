@@ -1,0 +1,222 @@
+//go:build !ios_extension && !sidecar_http && !js
+
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+// DUE-17. A daemon reads its identity after its Harness is built, and a new
+// enrollment replaces it. The scheduler follows, and an old one grants
+// nothing.
+func TestHarnessHostsFollowIdentity(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	device := &Sidecar{}
+	open := device.harnessHostsOpener(world.harness)
+	if pool := open(nil); pool != nil {
+		t.Fatal("a device with no identity has a scheduler")
+	}
+	device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: Id{1}})
+	first := open(nil)
+	if first == nil || open(first) != first {
+		t.Fatal("the enrolled device has no lasting scheduler")
+	}
+	source := first.sources[Id{1}]
+	if _, err := first.refresh(t.Context(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	device.setIdentity(nil, nil)
+	if open(first) != first || source.Allowed(t.Context()) {
+		t.Fatal("a locked device replaced its scheduler or still grants")
+	}
+	device.setIdentity(nil, &SidecarIdentity{NetworkId: testNetworkId, SidecarId: Id{2}})
+	second := open(first)
+	if second == nil || second == first || source.Allowed(t.Context()) || !second.sources[Id{2}].Allowed(t.Context()) {
+		t.Fatal("the new enrollment did not get a scheduler of its own")
+	}
+}
+
+// DUE-17. The first call after a sleep reads this machine again instead of
+// failing. A machine whose counters never answered runs its own work as the
+// fixed counts allow, and one that stops answering takes none.
+func TestHarnessHostsStaleLocalSample(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "sleeper"}).(*harnessAgent)
+	sample := testHarnessHostSample(world.clock, Id{1})
+	failed := errors.New("no counters")
+	var failure error
+	source := HarnessHostSource{SidecarId: sample.SidecarId, Local: true, Allowed: func(context.Context) bool { return true },
+		Sample: func(context.Context) (*HarnessHostSample, error) {
+			fresh := sample.clone()
+			fresh.At = world.clock.Now()
+			return &fresh, failure
+		}}
+	pool, err := NewHarnessHostPool(world.harness.settings.Hosts, world.clock, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.harness.hosts = pool
+	work := harnessHostWork{kind: "read", short: true, bounded: true}
+	failure = failed
+	if lease, err := agent.localLease(t.Context(), work); lease != nil || err != nil {
+		t.Fatalf("an unmeasured machine refused its own work: %+v, %v", lease, err)
+	}
+	failure = nil
+	for range 2 {
+		lease, err := agent.localLease(t.Context(), work)
+		if err != nil || lease == nil {
+			t.Fatalf("lease %+v, %v", lease, err)
+		}
+		lease.completed(false)
+		world.clock.Advance(time.Hour)
+	}
+	failure = failed
+	if lease, err := agent.localLease(t.Context(), work); err == nil {
+		t.Fatalf("a machine that stopped answering took work: %+v", lease)
+	}
+}
+
+// DUE-18, DUE-23. Reads never wait for a measured peak. A kind never
+// measured runs alone for one sample interval, then admits its like.
+func TestHarnessHostsMeasureRunningKind(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	source := h.hosts.sources[sample.SidecarId]
+	shard := testHarnessHostWork(sample.SidecarId, "bash make test")
+	shard.shell, shard.threads = true, 1
+	first, err := h.reserveHost(t.Context(), shard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.close()
+	first.startObservation()
+	room := func(work harnessHostWork) string {
+		h.hosts.stateLock.Lock()
+		defer h.hosts.stateLock.Unlock()
+		return h.hosts.fitWithLock(h.hosts.hosts[sample.SidecarId], work, work.targets[0], clock.Now()).resource
+	}
+	read := testHarnessHostWork(sample.SidecarId, "read")
+	read.bounded = true
+	if room(shard) != "memory" || room(read) != "" {
+		t.Fatalf("beside an unmeasured command: shard %q, read %q", room(shard), room(read))
+	}
+	clock.Advance(h.hosts.settings.SampleInterval)
+	sample.At, sample.Available = clock.Now(), sample.Available-2<<30
+	if _, err := h.hosts.refresh(t.Context(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	if room(shard) != "" || first.memory != harnessHostIncrease(2<<30, h.hosts.settings.PeakMargin) {
+		t.Fatalf("after its first sample: %q, peak %d", room(shard), first.memory)
+	}
+}
+
+// DUE-18. Shards that started together beside a measured link each count by
+// what they take, and a full host shows each queued shard one wait however
+// often others start, end and are measured.
+func TestHarnessHostsMeasureSharedKind(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	sample.Physical, sample.Logical = 32, 32
+	sample.Total, sample.Available = 256<<30, 240<<30
+	h := testHarnessHostPool(t, clock, &sample)
+	source := h.hosts.sources[sample.SidecarId]
+	if err := h.hosts.measure(sample.SidecarId, "bash make link", 40<<30, 1, false); err != nil {
+		t.Fatal(err)
+	}
+	reserve := func(kind string) *harnessHostLease {
+		t.Helper()
+		work := testHarnessHostWork(sample.SidecarId, kind)
+		work.shell, work.threads = true, 1
+		lease, err := h.reserveHost(t.Context(), work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lease.startObservation()
+		return lease
+	}
+	link := reserve("bash make link")
+	defer link.close()
+	var shards []*harnessHostLease
+	for range 3 {
+		shard := reserve("bash make test")
+		defer shard.close()
+		if shard.memory != link.memory {
+			t.Fatalf("an unmeasured shard counts as %d, want its like work's %d", shard.memory, link.memory)
+		}
+		shards = append(shards, shard)
+	}
+	clock.Advance(h.hosts.settings.SampleInterval)
+	sample.At, sample.Available = clock.Now(), sample.Available-43<<30
+	if _, err := h.hosts.refresh(t.Context(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, shard := range shards {
+		if shard.memory != harnessHostIncrease(1<<30, h.hosts.settings.PeakMargin) {
+			t.Fatalf("a measured shard counts as %d", shard.memory)
+		}
+	}
+}
+
+// DUE-18. A queued call shows one wait while its reason stands, however many
+// starts, ends and samples wake the queue, and a new one for a new reason.
+func TestHarnessHostsWaitShownOnce(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "queued"}).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	sample := testHarnessHostSample(world.clock, Id{1})
+	sample.Load = .95
+	source := HarnessHostSource{SidecarId: sample.SidecarId, Local: true, Allowed: func(context.Context) bool { return true },
+		Sample: func(context.Context) (*HarnessHostSample, error) {
+			fresh := sample.clone()
+			fresh.At = world.clock.Now()
+			return &fresh, nil
+		}}
+	pool, err := NewHarnessHostPool(world.harness.settings.Hosts, world.clock, source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.harness.hosts = pool
+	refresh := func() {
+		t.Helper()
+		if _, err := pool.refresh(ctx, source, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh()
+	done := make(chan error, 1)
+	go func() {
+		lease, err := agent.localLease(ctx, harnessHostWork{kind: "read", short: true, bounded: true})
+		lease.close()
+		done <- err
+	}()
+	wait := func(phase, on string) {
+		t.Helper()
+		events := log.until(t, HarnessEventWait)
+		record := events[len(events)-1].Wait()
+		if record == nil || record.Phase != phase || record.Row != "K-97" || record.Cause != HarnessWaitHost || record.On != "host "+sample.SidecarId.String()+": "+on {
+			t.Fatalf("wait %+v, want the %s of one for %s", record, phase, on)
+		}
+	}
+	wait(HarnessWaitPhaseStart, "CPU")
+	for range 5 {
+		world.clock.Advance(time.Second)
+		refresh()
+	}
+	sample.Available = 0
+	sample.Load = .1
+	refresh()
+	wait(HarnessWaitPhaseEnd, "CPU")
+	wait(HarnessWaitPhaseStart, "memory")
+	sample.Available = sample.Total
+	refresh()
+	wait(HarnessWaitPhaseEnd, "memory")
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

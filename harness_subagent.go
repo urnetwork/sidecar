@@ -60,11 +60,12 @@ const (
 
 // An outward step of a subagent's run that waits for a decision.
 type HarnessSubagentPrompt struct {
-	ApprovalId string `json:"approval_id"`
+	// "" for a prompt of a connected harness's own, which no approval of sidecar's answers
+	ApprovalId string `json:"approval_id,omitempty"`
 	// record.proto's name for the action's kind
-	Kind string `json:"kind"`
+	Kind string `json:"kind,omitempty"`
 	// the action's canonical text, as an approver's device renders it
-	Text string `json:"text"`
+	Text string `json:"text,omitempty"`
 	At   string `json:"at"`
 }
 
@@ -227,11 +228,13 @@ func (self *HarnessSubagent) Wait(ctx context.Context, timeout time.Duration) (*
 	}
 	changed := self.changed
 	self.stateLock.Unlock()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-changed:
-	case <-clockOrReal(self.clock).After(timeout):
+	// Appendix K's K-40, whose default at the timeout is the progress so far. The asker is a connected harness's session,
+	// whose waits no run of this Harness meters, so the wait has no run's meter either (waitAttached).
+	clock := clockOrReal(self.clock)
+	wait := &HarnessWait{Row: "K-40", Cause: HarnessWaitSession, Holds: HarnessWaitHoldsAgent, On: "the subagent's progress",
+		Deadline: clock.Now().Add(timeout)}
+	if err := (&Harness{clock: clock}).Wait(ctx, wait, changed, func() error { return nil }); err != nil {
+		return nil, err
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -246,9 +249,10 @@ func (self *HarnessSubagent) Steer(ctx context.Context, text string, followUp bo
 	if func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return self.stopped
+		// text queued on a settled agent is read by no turn
+		return self.stopped || self.settled
 	}() {
-		return fmt.Errorf("%w: the run was stopped", ErrHarnessSubagentInvalid)
+		return fmt.Errorf("%w: the run was stopped or has ended", ErrHarnessSubagentInvalid)
 	}
 	if followUp {
 		return self.agent.FollowUpAs(ctx, self.origin, text)
@@ -325,9 +329,16 @@ func (self *Harness) SubagentDepthMax() int {
 const DefaultHarnessSubagentDepthMax = 2
 
 // Whether harness_models may answer in a session on this sidecar (§15.2: only on one of the person's own untagged
-// devices): this sidecar is a member's consented, untagged device under its verified config, as compute_spend asks
-// (compute_tools.go). An enclave's MCP serves it through its own wiring.
+// devices, or in their own enclave): this sidecar is a member's consented, untagged device under its verified config, as
+// compute_spend asks (compute_tools.go), or the live enclave of the member whose offers it reads
+// (agentsPlace.attachedWriter), which compute_spend refuses.
 func (self *Sidecar) HarnessModelsDevice() error {
 	_, err := self.captureComputeSpendPermission()
+	if err == nil || self == nil {
+		return err
+	}
+	if _, vaultErr := self.attachedVault(); vaultErr == nil {
+		return nil
+	}
 	return err
 }

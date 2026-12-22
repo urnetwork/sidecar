@@ -232,20 +232,25 @@ func NewGatewayGrantStore(args *GatewayGrantStoreArgs) *GatewayGrantStore {
 // memory for the Sidecar's life.
 func init() {
 	registerComputeComponent(gatewayGrantsComponent, func(sidecar *Sidecar) (*GatewayGrantStore, error) {
-		settings := sidecar.settings.Gateway
-		if settings == nil {
-			settings = DefaultGatewaySettings()
-		}
-		grants := NewGatewayGrantStore(&GatewayGrantStoreArgs{
-			Store: func() (SidecarStore, error) {
-				return sidecar.LocalStore().Directory(gatewayGrantDirectoryName, gatewayGrantClass)
-			},
-			Settings: settings,
-			Clock:    sidecar.settings.Clock,
-		})
-		grants.planDevice = sidecar.gatewayPlanDevice
-		return grants, nil
+		return newSidecarGatewayGrants(sidecar, sidecar.settings.Clock), nil
 	}, nil)
+}
+
+// A Sidecar's grant store over its own sealed file, its tokens aged by clock.
+func newSidecarGatewayGrants(sidecar *Sidecar, clock Clock) *GatewayGrantStore {
+	settings := sidecar.settings.Gateway
+	if settings == nil {
+		settings = DefaultGatewaySettings()
+	}
+	grants := NewGatewayGrantStore(&GatewayGrantStoreArgs{
+		Store: func() (SidecarStore, error) {
+			return sidecar.LocalStore().Directory(gatewayGrantDirectoryName, gatewayGrantClass)
+		},
+		Settings: settings,
+		Clock:    clock,
+	})
+	grants.planDevice = sidecar.gatewayPlanDevice
+	return grants
 }
 
 // This Sidecar's grant store, or why it has none.

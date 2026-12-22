@@ -290,6 +290,22 @@ func TestUrComputeRedeemRefusedUnderAHarness(t *testing.T) {
 	}
 }
 
+// Nor does one refund a purchase, though it confirms the call: the daemon refuses it before the refund runs.
+func TestUrComputeRefundRefusedUnderAHarness(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.underHarness = true
+	cli, output := testUrComputeCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "compute", "refund", sidecar.NewId().String()}); code == urExitOk {
+		t.Fatal("refunded under a harness")
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != 0 {
+		t.Errorf("the refund method ran: %v", calls)
+	}
+	if !strings.Contains(output.stderr.String(), "a purchase is refunded by a person") {
+		t.Errorf("stderr: %s", output.stderr.String())
+	}
+}
+
 // Redemption asks on /dev/tty: with no terminal or on a no nothing is sent; on a yes one confirmed call. The code taken
 // from the terminal with - never stands in argv, and the question shows only its last characters.
 func TestUrComputeRedeemNeedsTheTerminal(t *testing.T) {
@@ -630,6 +646,32 @@ func TestUrComputePrintsRefusalCodes(t *testing.T) {
 		}
 		if !strings.Contains(output.stderr.String(), "refused: "+c.code) || len(output.opened) != 0 {
 			t.Errorf("%s printed %q, opened %v", c.code, output.stderr.String(), output.opened)
+		}
+	}
+}
+
+// An amount credits are not sold in is refused naming the $5 steps and the $500 limit, $0 among them, before the balance
+// is read or a checkout opens (TIER-5).
+func TestUrComputeBuyRefusesAmountsNotSold(t *testing.T) {
+	for _, c := range []struct {
+		usd  string
+		want string
+	}{
+		{usd: "12", want: "$12: credits are bought in $5 steps, from $5 to $500"},
+		{usd: "0", want: "$0: credits are bought in $5 steps, from $5 to $500"},
+		{usd: "505", want: "$505: credits are bought in $5 steps, from $5 to $500"},
+		{usd: "five", want: `"five" is no count of credits`},
+	} {
+		stand := newTestUrComputeStand()
+		cli, output := testUrComputeCli(t, stand)
+		if code := cli.main(context.Background(), []string{"ur", "compute", "buy", c.usd}); code == urExitOk {
+			t.Errorf("bought %s", c.usd)
+		}
+		if calls, _, _ := stand.recorded(); len(calls) != 0 || len(output.opened) != 0 {
+			t.Errorf("%s: called %v, opened %v", c.usd, calls, output.opened)
+		}
+		if text := output.stderr.String(); !strings.Contains(text, c.want) {
+			t.Errorf("%s printed %q, want %q", c.usd, text, c.want)
 		}
 	}
 }

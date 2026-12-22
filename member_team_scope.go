@@ -8,7 +8,8 @@
 // Team member device's). Current checks every pin again
 // without waiting on a busy owner: a lock it cannot take at once, a later head, a fork, a new authority, a closed
 // replica, follower or client, an ended generation, a locked instance or a changed identity record each answer false,
-// and the caller publishes nothing.
+// and the caller publishes nothing. A network ur daemon hosts has no replica: its running generation stands in the
+// replica's place there, with the config component that follows for it.
 //
 // The one wait is the first capture's. A caller whose ctx has a deadline waits for the keychain's persistence gate
 // (keys_keychain.go's persistLock), so a write in flight on the same keychain delays the capture rather than refusing
@@ -34,9 +35,11 @@ const memberTeamIdentityRecord = sidecarCoreSecretsNamespace + "/" + sidecarIden
 
 // The local enrollment and immutable verified config state pinned for a Team read.
 type MemberTeamScope struct {
-	host            *Sidecar
-	owner           connectionStatusOwner
-	generation      *sidecarGeneration
+	host       *Sidecar
+	owner      connectionStatusOwner
+	generation *sidecarGeneration
+	// ends with the replica, or with the generation where there is none
+	sourceCtx       context.Context
 	instanceChanged <-chan struct{}
 	network         SidecarNetworkRecord
 	keychain        *keychain
@@ -50,7 +53,20 @@ type MemberTeamScope struct {
 	authorityEpoch  uint64
 }
 
-// Verifies that the expected member owns the active local replica.
+// The follower behind owner's verified reads, with the ctx its source ends by: the member replica's own, or the
+// config component of a generation no replica stands in front of, as ur daemon runs one.
+func (self *Sidecar) memberTeamFollower(owner connectionStatusOwner) (*SidecarConfigFollower, context.Context) {
+	switch {
+	case owner.replica != nil:
+		return owner.replica.follower, owner.replica.ctx
+	case owner.generation != nil:
+		return self.ConfigFollower(), owner.generation.ctx
+	}
+	return nil, nil
+}
+
+// Verifies that the expected member owns this device's enrollment, through its active local replica or the generation
+// a daemon runs.
 func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -59,7 +75,11 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 		return nil, ErrMemberTeamScopeRefused
 	}
 	owner, err := self.connectionStatusOwner()
-	if err != nil || owner.replica == nil || owner.replica.follower == nil {
+	if err != nil {
+		return nil, ErrMemberTeamScopeRefused
+	}
+	follower, sourceCtx := self.memberTeamFollower(owner)
+	if follower == nil {
 		return nil, ErrMemberTeamScopeRefused
 	}
 	identity := owner.identity
@@ -91,7 +111,6 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 		return nil, ErrMemberTeamScopeRefused
 	}
 
-	follower := owner.replica.follower
 	client, followerChanged := memberTeamFollowerClient(follower)
 	if client == nil || client.Fork() != nil {
 		return nil, ErrMemberTeamScopeRefused
@@ -126,7 +145,7 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 		return nil, ErrMemberTeamScopeRefused
 	}
 	scope := &MemberTeamScope{
-		host: self, owner: owner, generation: self.runningGeneration(), instanceChanged: instanceChanged,
+		host: self, owner: owner, generation: self.runningGeneration(), sourceCtx: sourceCtx, instanceChanged: instanceChanged,
 		network: network, keychain: opened, identityHash: identityHash,
 		follower: follower, followerChanged: followerChanged, client: client, log: log, state: state,
 		authority: authority, authorityEpoch: epoch,
@@ -157,7 +176,7 @@ func (self *MemberTeamScope) waitForKeychainIdle(ctx context.Context) error {
 	case <-self.host.ctx.Done():
 	case <-self.host.instance.ctx.Done():
 	case <-self.instanceChanged:
-	case <-self.owner.replica.ctx.Done():
+	case <-self.sourceCtx.Done():
 	case <-self.follower.ctx.Done():
 	case <-self.followerChanged:
 	case <-self.client.ctx.Done():
@@ -284,11 +303,17 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 	}
 	defer host.stateLock.Unlock()
 	replica := self.owner.replica
-	if host.closed || host.networkId == nil || *host.networkId != identity.NetworkId || host.memberReplica != replica ||
+	installed, _ := host.memberReplica.(*MemberReplica)
+	if host.closed || host.networkId == nil || *host.networkId != identity.NetworkId || installed != replica ||
 		!connectionStatusIdentityMatches(host.identity, identity) || host.endedGeneration >= identity.Generation ||
-		host.generation != self.generation || replica.ctx.Err() != nil ||
-		replica.identity.NetworkId != identity.NetworkId || replica.identity.SidecarId != identity.SidecarId ||
-		!bytes.Equal(replica.identity.IdentityPublicKey, identity.IdentityPublicKey) {
+		host.generation != self.generation || self.sourceCtx.Err() != nil {
+		return ErrMemberTeamScopeRefused
+	}
+	if replica == nil && self.generation != self.owner.generation {
+		return ErrMemberTeamScopeRefused
+	}
+	if replica != nil && (replica.identity.NetworkId != identity.NetworkId || replica.identity.SidecarId != identity.SidecarId ||
+		!bytes.Equal(replica.identity.IdentityPublicKey, identity.IdentityPublicKey)) {
 		return ErrMemberTeamScopeRefused
 	}
 	if generation := self.generation; generation != nil && (generation.ctx.Err() != nil ||
@@ -314,7 +339,7 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 		return ErrMemberTeamScopeRefused
 	default:
 	}
-	if host.ctx.Err() != nil || replica.ctx.Err() != nil || instance.ctx.Err() != nil ||
+	if host.ctx.Err() != nil || self.sourceCtx.Err() != nil || instance.ctx.Err() != nil ||
 		self.follower.ctx.Err() != nil || client.ctx.Err() != nil || client.startFork.Load() != nil ||
 		client.unconfirmed.Load() != nil || client.configLog.Load() != self.log || self.log.fork != nil ||
 		self.log.rederive != nil || self.log.State() != self.state {

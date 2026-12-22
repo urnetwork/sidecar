@@ -89,6 +89,12 @@ const AclTlsEndpointsLimitKey = "tls_endpoints"
 // A tls/ socket name, tls/<port>/<host>, names one endpoint: a (host, port).
 const aclTlsEndpointPrefix = "tls/"
 
+// The endpoint a custom host is served at, given the host of the network's zone it maps to (§12.8): port 443's. The two
+// are one endpoint reached by two names, so the custom host's unit pays for both (CO-130).
+func AclCustomHostEndpoint(ownerHost string) string {
+	return aclTlsEndpointPrefix + "443/" + ownerHost
+}
+
 // The (host, port) endpoints with a publish grant active at state at timeMs (§13.9's endpoint): each tls/<port>/<host>
 // target of a rule that allows publish and has not expired, an activated grant's and a standing publish's alike.
 // Custom-domain aliases are tls/ names like any other, so they count; listeners and certificates are no rule, and
@@ -124,15 +130,19 @@ func AclGrantActivateAsk(activate *protocol.GrantActivate) (*AclGrantAsk, error)
 // grant publishes that no active grant holds takes a unit, and past limit the activation is refused with a
 // QuotaRefusal whose Used is the endpoints active. A grant that publishes nothing, or only endpoints already active,
 // takes no unit. A negative limit has none, and zero refuses any new endpoint. Only the activation is judged: a grant
-// already active keeps running through a downgrade until it expires, and an expired one frees its unit.
-func AclCheckTlsEndpoints(state *AclState, ask *AclGrantAsk, timeMs int64, limit int64, upgrade bool) *QuotaRefusal {
+// already active keeps running through a downgrade until it expires, and an expired one frees its unit. paidNames are
+// the endpoints whose unit the caller counts elsewhere, a custom host's for the one it maps to: they take none here.
+func AclCheckTlsEndpoints(state *AclState, ask *AclGrantAsk, timeMs int64, limit int64, upgrade bool, paidNames ...string) *QuotaRefusal {
 	if !slices.Contains(ask.Allow, protocol.AclAction_ACL_ACTION_PUBLISH) {
 		return nil
 	}
 	active := aclActiveTlsEndpoints(state, timeMs)
+	for _, name := range paidNames {
+		delete(active, name)
+	}
 	added := map[string]bool{}
 	for _, target := range ask.Dst {
-		if name := target.GetPublicName(); strings.HasPrefix(name, aclTlsEndpointPrefix) && !active[name] {
+		if name := target.GetPublicName(); strings.HasPrefix(name, aclTlsEndpointPrefix) && !active[name] && !slices.Contains(paidNames, name) {
 			added[name] = true
 		}
 	}
