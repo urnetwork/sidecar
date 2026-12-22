@@ -22,7 +22,6 @@ func attachedPolicyRefusal(binary string, cause error) bool {
 // reason naming the policy. Any other cause ends the binding, and nothing is
 // answered from a revoked registration or an unverified identity.
 func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *attachedVault, row *attachedHostSession, cause error) error {
-	refusal, _ := errors.AsType[*AttachedModelRefusal](cause)
 	if !attachedPolicyRefusal(row.session.Harness, cause) || !vault.place.attachedWriter(vault.place.sidecarId, false) ||
 		!self.holdsRegistration(ctx, vault, row) {
 		self.forget(row.session.Session)
@@ -33,13 +32,9 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 		return err
 	}
 	var failed error
-	for id, held := range row.tasks {
-		// A started run keeps its turn in the harness. End its thread and forget
-		// it here, so that its asker waits on nothing and no later turn, begun
-		// under another policy, can answer for it.
+	for _, held := range row.tasks {
 		if held.started {
-			failed = errors.Join(failed, held.end(ctx, vault, refusal.Error()))
-			self.release(row, id)
+			failed = errors.Join(failed, self.endRefused(ctx, vault, row, held, cause))
 		}
 	}
 	for _, card := range cards {
@@ -65,6 +60,18 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 		}
 		failed = errors.Join(failed, self.refuse(ctx, vault, row, card, cause))
 	}
+	return failed
+}
+
+// A run already started keeps its turn in the harness. End its thread, where a
+// policy is the cause, and forget it here, so that its asker waits on nothing
+// and no later turn, begun under another policy, can answer for it.
+func (self *AttachedHarnessHost) endRefused(ctx context.Context, vault *attachedVault, row *attachedHostSession, held *attachedReservation, cause error) error {
+	var failed error
+	if refusal, blocked := errors.AsType[*AttachedModelRefusal](cause); blocked {
+		failed = held.end(ctx, vault, refusal.Error())
+	}
+	self.release(row, held.opening.Message.Thread)
 	return failed
 }
 

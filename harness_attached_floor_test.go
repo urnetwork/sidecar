@@ -253,6 +253,25 @@ func TestAttachedStartedFloorChange(t *testing.T) {
 	}
 }
 
+// A policy can also turn on while the start receipt is written. No task text
+// leaves, and the card, which already reads started, says why the run ended.
+func TestAttachedPolicyChangesDuringStart(t *testing.T) {
+	d := newTestAttachedDispatch(t)
+	key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}
+	d.host.eligible = func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error {
+		if d.card(t).started {
+			key.Key.TeeOnly = true
+		}
+		return NewComputeModelGate(nil, key, nil).allowsAttached(relay.Binary)
+	}
+	if task := d.next(t, true); task != nil || !key.Key.TeeOnly || len(d.session.tasks) != 0 {
+		t.Fatalf("the floor let a task through or kept its reservation: %+v", task)
+	}
+	if card := d.card(t); card.State != "stopped" || !strings.HasPrefix(card.Stopped, "model_refused: TEE only is on") {
+		t.Fatalf("the run that never left reads %+v", card)
+	}
+}
+
 // Every rule's refusal fits a run's stop reason and reads as a stop.
 func TestAttachedPolicyStopReason(t *testing.T) {
 	settings := DefaultSkillSettings()
