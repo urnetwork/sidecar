@@ -206,3 +206,40 @@ func TestHarnessUrHarnessListTrust(t *testing.T) {
 		t.Fatal("unknown trust option was accepted")
 	}
 }
+
+// A find takes one glob or the words of a description, however many it is given, as the terminal's does.
+func TestHarnessUrFindGlobOrWords(t *testing.T) {
+	var find harnessUrCommand
+	for _, command := range harnessUrCommands() {
+		if command.name == "find" {
+			find = command
+		}
+	}
+	shape, ok := readHarnessToolSchemaJSON([]byte(harnessFindSchema))
+	if !ok {
+		t.Fatal("find's own schema does not read")
+	}
+	schema := compileHarnessToolSchema(shape)
+	for line, want := range map[string]string{
+		`ur find 'src/**/*.go'`:                        `{"pattern":"src/**/*.go"}`,
+		`ur find the tide table --path docs`:           `{"path":"docs","query":"the tide table"}`,
+		`ur find "the tide table" --everywhere`:        `{"everywhere":true,"query":"the tide table"}`,
+		`ur find tide table --pattern '*.md'`:          `{"pattern":"*.md","query":"tide table"}`,
+		`ur find --query "tide table" --sort=time`:     `{"query":"tide table","sort":"time"}`,
+		`ur find --limit 5 -- --odd name`:              `{"limit":5,"query":"--odd name"}`,
+		`ur find notes/week\ 1.md --untrusted=exclude`: `{"query":"notes/week 1.md","untrusted":"exclude"}`,
+	} {
+		words, err := harnessUrWords(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if args, err := find.arguments(t.Context(), nil, words[1:], nil, schema, 256); err != nil || string(args) != want {
+			t.Errorf("%s: %s, %v, want %s", line, args, err, want)
+		}
+	}
+	for _, words := range [][]string{{"tide", "--query", "table"}, {"*.md", "--query", "a", "--pattern", "b", "c"}} {
+		if args, err := find.arguments(t.Context(), nil, words, nil, schema, 256); err == nil {
+			t.Errorf("%q read as %s", words, args)
+		}
+	}
+}

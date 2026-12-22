@@ -31,7 +31,7 @@ func harnessUrCommands() []harnessUrCommand {
 	return []harnessUrCommand{
 		{name: "rg", usage: "[options] <pattern> [path]", tool: "rg"},
 		{name: "grep", usage: "[-inF] <pattern> [path]", tool: "grep", positionals: "pattern path"},
-		{name: "find", usage: "<pattern> [--path <path>]", tool: "find", positionals: "pattern"},
+		{name: "find", usage: "<glob or words> [--path <path>]", tool: "find", positionals: "query"},
 		{name: "ls", usage: "[path]", tool: "ls", positionals: "path"},
 		{name: "open", usage: "<path or words>", tool: "find", positionals: "pattern"},
 		{name: "search", usage: "<words>", tool: "search", positionals: "query"},
@@ -212,6 +212,7 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 		}
 	default:
 		positionals := strings.Fields(self.positionals)
+		described := []string{}
 		flags := true
 		for len(words) > 0 {
 			word := words[0]
@@ -282,6 +283,10 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 					fields["queries"] = append(queries, word)
 					continue
 				}
+				if self.name == "find" && (!flags || !strings.HasPrefix(word, "-")) {
+					described = append(described, word)
+					continue
+				}
 				if len(positionals) == 0 || flags && strings.HasPrefix(word, "-") {
 					return nil, invalid
 				}
@@ -295,6 +300,17 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 				return nil, invalid
 			}
 			fields[key] = value
+		}
+		if len(described) != 0 {
+			// one glob or the words of a description, as the terminal's ur find tells them apart
+			key, text := "query", strings.Join(described, " ")
+			if fields["pattern"] == nil && strings.ContainsAny(text, "*?[") {
+				key = "pattern"
+			}
+			if _, supplied := fields[key]; supplied || schema.properties[key] == nil {
+				return nil, invalid
+			}
+			fields[key] = text
 		}
 		if self.input != "" {
 			if stdin == nil || schema.properties[self.input] == nil {
