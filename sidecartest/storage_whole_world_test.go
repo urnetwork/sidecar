@@ -24,7 +24,9 @@ import (
 // product's.
 type wholeWorld struct {
 	*migrateWorld
-	handOver   func() error
+	handOver func() error
+	// every repo the source's log names as each list finds it, the last one again after
+	listed     [][]*sidecar.SidecarMigrationRepo
 	handed     int
 	switched   int
 	arrivals   int
@@ -94,7 +96,18 @@ func (self *wholeWorldSnapshot) Open(ctx context.Context, object *sidecar.Storag
 
 func newWholeWorld(t *testing.T) *wholeWorld {
 	t.Helper()
-	return &wholeWorld{migrateWorld: newMigrateWorld(t), handOver: func() error { return nil }}
+	world := &wholeWorld{migrateWorld: newMigrateWorld(t), handOver: func() error { return nil }}
+	world.listed = [][]*sidecar.SidecarMigrationRepo{{{RepoId: world.repoId, Admin: true}}}
+	return world
+}
+
+// The next list of the source's repos.
+func (self *wholeWorld) list() []*sidecar.SidecarMigrationRepo {
+	repos := self.listed[0]
+	if 1 < len(self.listed) {
+		self.listed = self.listed[1:]
+	}
+	return repos
 }
 
 // A mover's engine as a restarted device opens it, with fresh clients over the same records.
@@ -120,7 +133,11 @@ func (self *wholeWorld) wholeEngine(barrier func(sidecar.StorageMigrateBarrier, 
 			}
 			self.sourceOpen += 1
 			access.Source, access.Destination = source, destination
-			access.HandOver = func(ctx context.Context, migrationId sidecar.Id) error {
+			access.Repos = func(ctx context.Context) ([]*sidecar.SidecarMigrationRepo, error) { return self.list(), nil }
+			access.HandOver = func(ctx context.Context, migrationId sidecar.Id, check func([]*sidecar.SidecarMigrationRepo) error) error {
+				if err := check(self.list()); err != nil {
+					return err
+				}
 				if err := self.handOver(); err != nil {
 					return err
 				}
@@ -256,6 +273,38 @@ func TestStorageWholeMoveRefusedByItsDestinationGoesBackWhole(t *testing.T) {
 		t.Fatal(err)
 	}
 	world.checkMoved(migration, paths)
+}
+
+// A repo this device does not administer stops the move before the log leaves, and one made while the log was stopping
+// pauses it, so no repo is ever left in a store whose log is gone without the person's word.
+func TestStorageWholeMoveListsItsReposBeforeItsLogLeaves(t *testing.T) {
+	world := newWholeWorld(t)
+	adminId, lateId := sidecar.NewId(), sidecar.NewId()
+	mine := &sidecar.SidecarMigrationRepo{RepoId: world.repoId, Admin: true}
+	late := &sidecar.SidecarMigrationRepo{RepoId: lateId, AdminDeviceId: &adminId}
+	world.listed = [][]*sidecar.SidecarMigrationRepo{{mine}, {mine, late}}
+	engine := world.wholeEngine(nil)
+	world.proposeWhole(engine)
+	migration, err := engine.Start(world.ctx, world.migrationId, sidecar.Id{}, sidecar.SidecarActConfirmed)
+	if err == nil || migration.State != sidecar.SidecarMigrationPaused || world.handed != 0 || world.arrivals != 0 {
+		t.Fatalf("a repo made as the log stopped: %v, %+v after %d handovers", err, migration, world.handed)
+	}
+	migration, err = engine.Resume(world.ctx, world.migrationId, sidecar.SidecarActConfirmed)
+	if !errors.Is(err, sidecar.ErrStorageClashOpen) || world.handed != 0 || world.arrivals != 0 {
+		t.Fatalf("a repo of another device's: %v after %d handovers", err, world.handed)
+	}
+	if migration.State != sidecar.SidecarMigrationClashed || len(migration.Clashes) != 1 || migration.Clashes[0].RepoId != lateId ||
+		migration.Clashes[0].Reason != sidecar.SidecarMigrationClashNoAdmin {
+		t.Fatalf("the repo this device does not administer: %+v", migration)
+	}
+	migration, err = engine.Resolve(world.ctx, world.migrationId, lateId, sidecar.SidecarMigrationSkip, sidecar.SidecarActConfirmed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.checkMoved(migration, migrateWorldPaths())
+	if len(migration.Repos) != 2 || migration.Repos[1].Step != sidecar.SidecarMigrationStepSkipped {
+		t.Fatalf("the repo left behind: %+v", migration.Repos)
+	}
 }
 
 // Any other direction is refused with its reason before a destination or a state is recorded.

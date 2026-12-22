@@ -7,8 +7,11 @@
 //	          island or the network's, it founded that store's log, as api adopts a log from its founder alone, and api
 //	          holds no log of the network yet. The move is recorded pending once, so the bar shows it, and nothing
 //	          moves until the person starts it
-//	repos     every repo the store's verified config names, the config repo first. One this device does not administer
-//	          waits as a clash naming a device that does
+//	repos     every repo the store's verified config names, the config repo first, listed again at the start and once
+//	          the log stopped, so none made meanwhile is left behind. One this device does not administer stops the
+//	          move before its log leaves, as a clash naming a device that does
+//	follow    another device of a store that moved up takes the hosted store once the holder it used no longer answers
+//	          and api serves the log of the same Genesis; the holder's own moved answer switches it sooner
 //	withdraw  a tier that falls again before the log was handed over takes the pending proposal back: the store is
 //	          where the network's content belongs
 //
@@ -20,6 +23,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -84,7 +88,8 @@ func storageMoveUpgradeProposal(thisId Id, inUse StorageStoreRef, initialized bo
 	}
 }
 
-// A whole move's repos: the config repo, then every other repo state names.
+// A whole move's repos: the config repo, then every other repo state names, each this device's to move where it may
+// read and administer it at that state.
 func storageMigrationWholeReposFrom(state *ConfigState, sidecarId Id, now time.Time) ([]*SidecarMigrationRepo, error) {
 	repos, err := storageMigrationReposFrom(state, sidecarId, now)
 	if err != nil {
@@ -94,15 +99,44 @@ func storageMigrationWholeReposFrom(state *ConfigState, sidecarId Id, now time.T
 	if err != nil {
 		return nil, err
 	}
-	configRepoId, ok := acl.ConfigRepoId()
-	if !ok {
-		return repos, nil
+	if configRepoId, ok := acl.ConfigRepoId(); ok {
+		repos = append([]*SidecarMigrationRepo{{RepoId: configRepoId, Kind: protocol.RepoKind_REPO_KIND_CONFIG}}, repos...)
 	}
-	access := acl.EvsAccess(AclSidecarSubject(sidecarId), configRepoId, AclTokenAudienceEvs, now)
-	config := &SidecarMigrationRepo{
-		RepoId: configRepoId, Kind: protocol.RepoKind_REPO_KIND_CONFIG, Admin: access.Rights.Has(AclEvsAdmin),
+	for _, repo := range repos {
+		access := acl.EvsAccess(AclSidecarSubject(sidecarId), repo.RepoId, AclTokenAudienceEvs, now)
+		repo.Admin = access.Rights.Has(AclEvsAdmin | AclEvsRead)
+		if repo.Admin {
+			repo.AdminDeviceId = nil
+		}
 	}
-	return append([]*SidecarMigrationRepo{config}, repos...), nil
+	return repos, nil
+}
+
+// Has this device follow a store another device held up to the hosted store (the file header's follow row): the tier
+// names the hosted store, the holder does not answer, and api serves the log this device's store was in use under.
+func (self *Sidecar) followStoreUpgrade(ctx context.Context) error {
+	if !self.storageModeKnown() || !storageRefHosted(self.currentStoreRef()) || self.sidecarApi == nil {
+		return nil
+	}
+	inUse, initialized := self.storageJoinInUse()
+	identity := self.currentIdentity()
+	if !initialized || identity == nil || inUse.Mode != StorageModeNetwork || inUse.HolderId == nil ||
+		*inUse.HolderId == identity.SidecarId || len(inUse.GenesisSha256) != sha256.Size {
+		return nil
+	}
+	if remote := self.storageRemoteInUse(); remote == nil || remote.reachable() {
+		return nil
+	}
+	held, err := self.sidecarApi.ReadConfigProjection(ctx, 0)
+	if err != nil {
+		return err
+	}
+	genesis := sha256.Sum256(held.SignedGenesis)
+	if held.Tip == nil || len(held.SignedGenesis) == 0 || !bytes.Equal(genesis[:], inUse.GenesisSha256) {
+		return nil
+	}
+	_, err = self.FollowStoreMoved(StorageMoveClaim{Mode: StorageModeHosted})
+	return err
 }
 
 // Takes back each upgrade no one started, its tier having fallen again.

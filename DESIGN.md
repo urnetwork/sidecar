@@ -15114,6 +15114,29 @@ jobs      an app and the daemon run moves through one job layer: one move at a t
           Sidecar is open and joined by its close, so a kill or a lock leaves the record to resume
 ```
 
+**A held store's whole move up** (D-EVS-80, D-TEAM-36; the narrowest readings of §7.9's upgrade and handoff rows):
+
+```text
+who       the device that holds the store and founded its log, since api adopts a log from the device its Genesis
+          names alone (§7.9). It proposes the move at the limits answer that names the hosted store, while api holds
+          no log of the network. A tier that falls again before anyone starts it takes the proposal back
+repos     every repo the held log names is listed again at the start and once more where the log stopped, so none
+          made meanwhile is left behind. One the mover may not read and administer is a clash before the log leaves:
+          its admin grants the right, or the person leaves it behind by name
+log       the held log stops first, durably, at its tip, and every later append answers 409 local_store_moved naming
+          no holder. Its whole run then goes to api with the config repo's pushes from version 1. An answer that is
+          lost leaves it stopped, and the same run goes again: two sequencers never append to one log
+back      an adoption api refuses while it holds none of the run gives the log back at the tip it stopped at, and the
+          migration waits as it did before its start. Once api holds the run, the move only goes on
+order     a repo's history is read to the mover's mirror while the store still takes pushes. Then the repo is cut,
+          its arrival reserved and bound to the frozen source's generation floor and group forms, its key objects
+          copied, its last history copied, and it is verified by its objects' hashes, activated and freed. Its
+          writes wait in each device's queue from the cut until that device uses the hosted store
+switch    the mover's clients take the hosted store once every repo is freed or left behind. Another device takes it
+          at the held store's moved answer, or once its holder no longer answers and api serves the log of the
+          Genesis that device already trusts, never on the holder's silence alone
+```
+
 **Upgrade, downgrade and the hosted deletion** (D-EVS-80):
 
 ```text

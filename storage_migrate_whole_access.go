@@ -87,12 +87,25 @@ func openStorageWholeAccess(ctx context.Context, sidecar *Sidecar, source Storag
 		return nil, err
 	}
 	access.Source, access.Destination = whole.from, whole.to
-	access.HandOver, access.Arrive = whole.handOver, whole.arrive
+	access.Repos, access.HandOver, access.Arrive = whole.repos, whole.handOver, whole.arrive
 	return access, nil
 }
 
+// Every repo the held log names, as this device has verified it to its newest entry.
+func (self *storageWholeAccess) repos(ctx context.Context) ([]*SidecarMigrationRepo, error) {
+	client := self.sidecar.ConfigFollower().Client()
+	if err := client.CatchUp(ctx); err != nil {
+		return nil, err
+	}
+	identity, state := self.sidecar.currentIdentity(), client.State()
+	if identity == nil || state == nil {
+		return nil, ErrSidecarActNoAuthority
+	}
+	return storageMigrationWholeReposFrom(state, identity.SidecarId, self.sidecar.clock.Now())
+}
+
 // Hands the held log to api (the file header's log, back and unclear rows). Safe to run again at any point.
-func (self *storageWholeAccess) handOver(ctx context.Context, migrationId Id) error {
+func (self *storageWholeAccess) handOver(ctx context.Context, migrationId Id, check func(repos []*SidecarMigrationRepo) error) error {
 	networkId := self.service.networkId
 	sequencer := self.service.ConfigSequencer()
 	if err := self.sidecar.BeginStoreMoveDurably(); err != nil {
@@ -106,6 +119,17 @@ func (self *storageWholeAccess) handOver(ctx context.Context, migrationId Id) er
 		}
 		// the log did not stop here: it is another holder's, waits for its restore, or has no run
 		return errors.Join(ErrStorageMigrationHandoverRefused, err, self.sidecar.abandonStoreMove())
+	}
+	repos, err := self.repos(ctx)
+	if err != nil {
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
+	if err := check(repos); err != nil {
+		// the same stop judged the same repos before any run was sent, so nothing of the log left the store
+		if backErr := self.sequenceOn(ctx); backErr != nil {
+			return errors.Join(errStorageMigrateRetryPending, err, backErr)
+		}
+		return err
 	}
 	adoption, err := self.readRun(ctx, migrationId, tip)
 	if err != nil {
@@ -193,13 +217,18 @@ func configHandoffPushes(ctx context.Context, mirror *EvsMirror, configRepoId Id
 
 // Has the log sequence on where it stopped and closes the move, nothing having left the store.
 func (self *storageWholeAccess) giveBack(ctx context.Context, cause error) error {
-	if err := self.service.ConfigSequencer().ContinueMoved(ctx, self.service.networkId); err != nil {
-		return errors.Join(errStorageMigrateRetryPending, cause, err)
-	}
-	if err := self.sidecar.abandonStoreMove(); err != nil {
+	if err := self.sequenceOn(ctx); err != nil {
 		return errors.Join(errStorageMigrateRetryPending, cause, err)
 	}
 	return errors.Join(ErrStorageMigrationHandoverRefused, cause)
+}
+
+// The held log sequences on at the tip it stopped at, and the move closes.
+func (self *storageWholeAccess) sequenceOn(ctx context.Context) error {
+	if err := self.service.ConfigSequencer().ContinueMoved(ctx, self.service.networkId); err != nil {
+		return err
+	}
+	return self.sidecar.abandonStoreMove()
 }
 
 // The repo's arrival after its cut: placed, bound to the frozen source, its key objects copied (the header's repo row).

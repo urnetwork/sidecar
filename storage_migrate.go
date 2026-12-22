@@ -1539,6 +1539,11 @@ func (self *storageMigrationRun) steps(ctx context.Context) error {
 			return errors.Join(waitingForStore, errStorageMigrateRetryPending)
 		}
 	}
+	if self.whole != nil {
+		if err := self.takeWholeRepos(ctx); err != nil {
+			return err
+		}
+	}
 	if !storageMigrationInventoried(migration) {
 		if err := self.inventory(ctx); err != nil {
 			if (self.mergeAccess != nil || self.whole != nil) && storageMigrateRetryableRepoError(err) {

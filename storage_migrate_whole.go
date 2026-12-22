@@ -17,6 +17,8 @@
 //	         verification, its activation and its free. A repo waits in the device's write queue from its cut until the
 //	         switch, since the arrival opens its intake only on a frozen source. Once every repo is freed or left
 //	         behind, this device's clients switch
+//	repos    listed from the source's log at the start and again where it stopped. One this device does not administer
+//	         is a clash before the log leaves: its admin grants this device the right, or the person leaves it behind
 //	back     a handover its destination refuses leaves the store as it was: the migration is pending again, its
 //	         destination unchosen, naming why
 //	others   every other direction is refused (errStorageMigrateWholeIncomplete) before anything moves or is recorded,
@@ -46,6 +48,8 @@ var (
 	errStorageWholeNotFounder = fmt.Errorf("%w: only the device that started this store's log can hand it over", ErrStorageMigrationIncomplete)
 	// The destination holds another log: this store joins it by a merge.
 	errStorageWholeOtherLog = fmt.Errorf("%w: the hosted store already holds another log of this network", ErrStorageMigrationIncomplete)
+	// A repo was made, or its rights changed, while the log was stopping: it goes on, and the move lists them again.
+	errStorageWholeReposChanged = fmt.Errorf("%w: the store's repos changed as its log stopped", errStorageMigrateRetryPending)
 	// The destination refused the log and nothing moved: the migration waits as it did before its start.
 	ErrStorageMigrationHandoverRefused = errors.New("storage: the destination did not take the store's log")
 )
@@ -54,9 +58,12 @@ var (
 type StorageMigrationWholeAccess struct {
 	Source      *EvsClient
 	Destination *EvsClient
-	// Hands the source's log over whole, once and again to the same end: nil once the destination sequences it. An
+	// Every repo the source's log names at its newest entry, the config repo first.
+	Repos func(ctx context.Context) ([]*SidecarMigrationRepo, error)
+	// Hands the source's log over whole, once and again to the same end: nil once the destination sequences it. check
+	// judges the repos the log names where it stopped, and its error gives the log back before anything is sent. An
 	// ErrStorageMigrationHandoverRefused leaves the source sequencing as before.
-	HandOver func(ctx context.Context, migrationId Id) error
+	HandOver func(ctx context.Context, migrationId Id, check func(repos []*SidecarMigrationRepo) error) error
 	// Places a repo the source has cut at the destination and copies its key objects there, idempotently.
 	Arrive func(ctx context.Context, migrationId Id, repoId Id) error
 	// Has this device's clients use the destination, idempotently.
@@ -112,7 +119,7 @@ func (self *StorageMigrationEngine) newWholeRun(ctx context.Context, migration *
 		return nil, err
 	}
 	if access == nil || access.Switch == nil ||
-		sourceNeeded && (access.Source == nil || access.Destination == nil || access.HandOver == nil || access.Arrive == nil) {
+		sourceNeeded && (access.Source == nil || access.Destination == nil || access.Repos == nil || access.HandOver == nil || access.Arrive == nil) {
 		if access != nil && access.Close != nil {
 			access.Close()
 		}
@@ -137,15 +144,67 @@ func (self *StorageMigrationEngine) wholeUnopened(migration *SidecarMigration, c
 	return migration.clone(), errors.Join(cause, err)
 }
 
+// Lists a whole move's repos again before its log is handed over: one made since the proposal joins it, one gone
+// leaves it, and each's rights are read afresh. One this device does not administer is a clash that waits for its
+// answer before anything moves, since a log handed over leaves no way to grant the right in the source.
+func (self *storageMigrationRun) takeWholeRepos(ctx context.Context) error {
+	migration := self.migration
+	if migration.LogHandedOver {
+		return nil
+	}
+	listed, err := self.whole.Repos(ctx)
+	if err != nil {
+		return errors.Join(errStorageMigrateRetryPending, err)
+	}
+	repos := make([]*SidecarMigrationRepo, 0, len(listed))
+	for _, repo := range listed {
+		held := migration.repo(repo.RepoId)
+		if held == nil {
+			held = repo.clone()
+			held.Step = SidecarMigrationStepNone
+		}
+		held.Kind, held.Vault, held.Mail = repo.Kind, repo.Vault, repo.Mail
+		held.Admin, held.AdminDeviceId = repo.Admin, repo.AdminDeviceId
+		repos = append(repos, held)
+	}
+	migration.Repos = repos
+	migration.Clashes = nil
+	for _, repo := range repos {
+		repo.Error = ""
+		if repo.Admin || repo.Finished() {
+			continue
+		}
+		clash := &storageMigrateClashError{reason: SidecarMigrationClashNoAdmin, err: errors.New("this device is no admin of the repo")}
+		repo.Error = clash.Error()
+		migration.Clashes = append(migration.Clashes, &SidecarMigrationClash{RepoId: repo.RepoId, Reason: clash.reason})
+	}
+	if len(migration.Clashes) == 0 {
+		return self.save()
+	}
+	migration.State = SidecarMigrationClashed
+	if err := self.save(); err != nil {
+		return err
+	}
+	return errStorageMigrateClashOpen
+}
+
+// Judges the repos the stopped log names against the move's: one it does not hold, or holds no longer by right, came
+// in since they were listed, so the next run lists them again.
+func (self *storageMigrationRun) checkWholeRepos(repos []*SidecarMigrationRepo) error {
+	for _, repo := range repos {
+		if held := self.migration.repo(repo.RepoId); held == nil || !repo.Admin && !held.Finished() {
+			return errStorageWholeReposChanged
+		}
+	}
+	return nil
+}
+
 // Hands the log over before the first repo moves, recorded before the first cut.
 func (self *storageMigrationRun) handOverLog(ctx context.Context) error {
 	if self.migration.LogHandedOver {
 		return nil
 	}
-	if self.whole.HandOver == nil {
-		return errStorageMigrateWholeIncomplete
-	}
-	if err := self.whole.HandOver(ctx, self.migration.MigrationId); err != nil {
+	if err := self.whole.HandOver(ctx, self.migration.MigrationId, self.checkWholeRepos); err != nil {
 		return err
 	}
 	if err := self.barrier(ctx, StorageMigrateBarrierHandedOver, Id{}); err != nil {
