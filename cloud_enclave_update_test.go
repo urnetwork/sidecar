@@ -56,7 +56,15 @@ func TestCloudEnclaveUpdateMovesToTheNewestImage(t *testing.T) {
 	for _, kind := range []string{CloudKindIndexerEnclave, CloudKindAgentsEnclave} {
 		world := newTestCloudEnclaveDaemonWorld(t, cloudEnclaveRole(kind))
 		first := world.finished(t, kind)
+		offered := func(want bool) {
+			t.Helper()
+			if status, err := world.currentWizard().Status(t.Context(), first.StackId); err != nil || status.Update != want {
+				t.Fatalf("%s: the status offers an update: %+v, %v, want %t", kind, status, err, want)
+			}
+		}
+		offered(false)
 		newer := world.releaseImage()
+		offered(true)
 		posted := len(world.posted(t))
 
 		// the kept credential makes nothing: no sign-in, no update
@@ -120,6 +128,7 @@ func TestCloudEnclaveUpdateMovesToTheNewestImage(t *testing.T) {
 			}
 		}
 		// what runs is the newest now
+		offered(false)
 		world.adapter.signIn()
 		if _, err := world.currentWizard().Update(t.Context(), first.StackId); CloudErrorCode(err) != CloudCodeInvalid || !strings.Contains(err.Error(), "newest image already") {
 			t.Fatalf("%s: a second update: %v", kind, err)

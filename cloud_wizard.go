@@ -872,13 +872,15 @@ type CloudStackStatus struct {
 	Vm      *CloudVmStatus    `json:"vm,omitempty"`
 	// An enclave's label (CL10) and who holds its machine, once this member's device verified its evidence; empty before
 	// that and for an indexer.
-	Label   ComputeLabel `json:"label,omitempty"`
-	Holder  string       `json:"holder,omitempty"`
-	Running bool         `json:"running,omitempty"`
-	Pending string       `json:"pending,omitempty"`
-	Deleted bool         `json:"deleted,omitempty"`
-	Code    string       `json:"code,omitempty"`
-	Message string       `json:"message,omitempty"`
+	Label  ComputeLabel `json:"label,omitempty"`
+	Holder string       `json:"holder,omitempty"`
+	// Whether the person may move the enclave to a newer image from this device (cloud.update).
+	Update  bool   `json:"update,omitempty"`
+	Running bool   `json:"running,omitempty"`
+	Pending string `json:"pending,omitempty"`
+	Deleted bool   `json:"deleted,omitempty"`
+	Code    string `json:"code,omitempty"`
+	Message string `json:"message,omitempty"`
 }
 
 // The stack's record and the VM's state.

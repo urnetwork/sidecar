@@ -99,23 +99,23 @@ func (self *CloudWizard) prepareUpdate(ctx context.Context, read *CloudStackRead
 	if err := self.checkHoldsNoStore(record); err != nil {
 		return nil, err
 	}
-	bootstrap, nonce, err := self.args.Enclaves.NewBootstrap(&CloudEnclaveBootstrapArgs{
-		Cloud: record.Cloud, Role: cloudEnclaveRole(record.Kind), EnclaveId: *record.EnclaveId, Incarnation: record.incarnation() + 1,
-	})
-	if err != nil {
-		return nil, cloudBootstrapRefusal(err)
-	}
 	if record.Prior == nil {
-		same, err := self.args.Enclaves.sameImage(record.Bootstrap, bootstrap)
+		newest, err := self.args.Enclaves.onNewestImage(record.Bootstrap)
 		if err != nil {
-			return nil, err
+			return nil, cloudBootstrapRefusal(err)
 		}
-		if same {
+		if newest {
 			return nil, cloudRefusal(CloudCodeInvalid, "the enclave runs the newest image already")
 		}
 	}
 	if err := mover.MoveReady(record.Resources); err != nil {
 		return nil, err
+	}
+	bootstrap, nonce, err := self.args.Enclaves.NewBootstrap(&CloudEnclaveBootstrapArgs{
+		Cloud: record.Cloud, Role: cloudEnclaveRole(record.Kind), EnclaveId: *record.EnclaveId, Incarnation: record.incarnation() + 1,
+	})
+	if err != nil {
+		return nil, cloudBootstrapRefusal(err)
 	}
 	next := nextCloudIncarnation(record, bootstrap, nonce)
 	if record.Prior == nil {
@@ -124,17 +124,39 @@ func (self *CloudWizard) prepareUpdate(ctx context.Context, read *CloudStackRead
 	return self.writeNext(ctx, read, next)
 }
 
-// Whether two Bs name the same image.
-func (self *CloudEnclaveProvider) sameImage(a []byte, b []byte) (bool, error) {
-	first, err := ParseEnclaveBootstrap(a, self.settings.Formats)
+// Whether B names the newest image the policy pins for its cloud.
+func (self *CloudEnclaveProvider) onNewestImage(bootstrapBytes []byte) (bool, error) {
+	bootstrap, err := ParseEnclaveBootstrap(bootstrapBytes, self.settings.Formats)
 	if err != nil {
 		return false, fmt.Errorf("%w: B: %w", ErrCloudEnclaveInvalid, err)
 	}
-	second, err := ParseEnclaveBootstrap(b, self.settings.Formats)
+	policy, err := self.args.Policy()
 	if err != nil {
-		return false, fmt.Errorf("%w: B: %w", ErrCloudEnclaveInvalid, err)
+		return false, fmt.Errorf("%w: the policy: %w", ErrCloudEnclaveEvidence, err)
 	}
-	return first.GetImageVersion() == second.GetImageVersion() && bytes.Equal(first.GetPayloadRootSha256(), second.GetPayloadRootSha256()), nil
+	rules, err := NewEnclaveProviderRules(policy, bootstrap.GetCloud(), self.clock.Now())
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrCloudEnclaveEvidence, err)
+	}
+	if len(rules.Images) == 0 {
+		return false, fmt.Errorf("%w: the policy pins no ur-enclave image for %s", ErrCloudEnclaveEvidence, bootstrap.GetCloud())
+	}
+	newest := rules.Images[0]
+	return newest.Version == bootstrap.GetImageVersion() && bytes.Equal(newest.PayloadRootSha256, bootstrap.GetPayloadRootSha256()), nil
+}
+
+// Whether this device may offer the person the move of record's enclave: one it made and finished, on a cloud whose
+// adapter moves VMs, that runs an older image than the policy's newest. What it cannot tell it does not offer.
+func (self *CloudWizard) updateOffered(record *CloudStackRecord, adapter CloudAdapter) bool {
+	if _, ok := adapter.(CloudVmMover); !ok || !self.enclaveSteps(record) || record.Prior != nil || record.Step != CloudStepDesignate {
+		return false
+	}
+	selfId, err := self.network.cloudWizardSidecarId()
+	if err != nil || selfId != record.CreatorSidecarId {
+		return false
+	}
+	newest, err := self.args.Enclaves.onNewestImage(record.Bootstrap)
+	return err == nil && !newest
 }
 
 // The adapter as the stack's update needs it.

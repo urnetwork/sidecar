@@ -149,6 +149,7 @@ func (self *CloudWizard) stackStatus(ctx context.Context, stackId Id, listing bo
 	if err != nil {
 		return status, err
 	}
+	status.Update = self.updateOffered(read.Record, adapter)
 	if read.Record.Resources != nil {
 		status.Vm, err = adapter.Status(ctx, read.Record.Resources)
 	}
