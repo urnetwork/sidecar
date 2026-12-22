@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/mcp"
 )
 
 // The filer's args over a network's standing follower and its client. ur daemon's follower runs no general config
@@ -43,8 +44,35 @@ func urBridgeAutoApprover(running *sidecar.Sidecar) sidecar.ApprovalAutoEvidence
 	return approver
 }
 
+// What the harness's own prompt may approve on the network (§16.6's harness_ok; MCP-M3-10): the calls store kept a
+// prompt for, judged on the states the network's gate asks. Nil where the daemon keeps no prompts, so its gate asks a
+// person about every request.
+func urHarnessEvidence(store *mcp.HarnessEvidenceStore, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient) (sidecar.ApprovalHarnessEvidence, error) {
+	if store == nil {
+		return nil, nil
+	}
+	record, err := running.Record()
+	if err != nil {
+		return nil, err
+	}
+	return mcp.NewHarnessEvidence(&mcp.HarnessEvidenceArgs{
+		Store: store, NetworkId: client.NetworkId(), Signer: running, Runs: running, Record: record.Writer(),
+		States: func() (sidecar.HarnessStates, error) {
+			states, err := follower.ApprovalStates(client)
+			if err != nil {
+				return nil, err
+			}
+			harness, ok := states.(sidecar.HarnessStates)
+			if !ok {
+				return nil, sidecar.ErrApprovalNoState
+			}
+			return harness, nil
+		},
+	}), nil
+}
+
 // Both control and MCP reach this network's own signer and verified log. The effect lookups retire with the wire.
-func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient) (*urBridgeNetwork, error) {
+func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient, harness *mcp.HarnessEvidenceStore) (*urBridgeNetwork, error) {
 	identity := running.Identity()
 	engine := follower.AclEngine()
 	acl := follower.AclFollower()
@@ -93,6 +121,11 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 			return names
 		},
 	}
+	evidence, err := urHarnessEvidence(harness, running, follower, client)
+	if err != nil {
+		wire.close()
+		return nil, err
+	}
 	removeForward := running.RegisterEffectLookup(sidecar.SidecarActionForward, grants.Lookup)
 	removeRules := filer.Register()
 	gate, removeGate, err := running.InstallApprovalGateIfAbsent(&sidecar.ApprovalGateSources{
@@ -100,6 +133,7 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 		States: func() (sidecar.ApprovalStates, error) {
 			return follower.ApprovalStates(client)
 		},
+		Harness: evidence,
 		// DESIGN-COMPUTE §27.9: the device's classifier decides a taint-driven request first; with none, the person
 		Auto: urBridgeAutoApprover(running),
 	})

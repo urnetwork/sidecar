@@ -26,6 +26,7 @@ import (
 	"fmt"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/mcp"
 )
 
 // The config repo's head reader over evs for a hosted network's Sidecar: the daemon's composition's
@@ -179,6 +180,9 @@ type urBridgeBuildArgs struct {
 	Forwards func(networkId sidecar.Id) []*sidecar.DaemonBridgeForwardStatus
 	// The shared bridge backends for device attachment, never a separate listener.
 	DaemonBridges func() *sidecar.DaemonBridges
+	// The prompts the daemon's hooks reported, which each network's gate may take for the person's yes
+	// (bridge_filing_config.go's urHarnessEvidence). Nil on a daemon that takes no hooks.
+	Harness *mcp.HarnessEvidenceStore
 }
 
 // A builder of a network's bridge over the daemon's config follower for it (urBridgeDaemonArgs.Build): the follower's
@@ -230,7 +234,7 @@ func newUrBridgeBuild(args *urBridgeBuildArgs) urBridgeBuildFunction {
 		if err != nil {
 			return nil, err
 		}
-		network, err := newUrBridgeFilingNetwork(wire, running, follower, client)
+		network, err := newUrBridgeFilingNetwork(wire, running, follower, client, args.Harness)
 		if err != nil {
 			return nil, err
 		}
