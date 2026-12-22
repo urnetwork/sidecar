@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -260,8 +261,9 @@ func TestHarnessStrongReceiptRecordsAdvisoryCalls(t *testing.T) {
 	testHarnessStrongParts(t, "advisory calls")
 }
 
-// A step review the run's end cuts was sent and wrote nothing: its call is signed with its context and no output, and
-// counts in the run's cost, with no gap. A gap would leave every run a mentor was still reading unmeasured (D-PAR-12).
+// A consult whose stream ends before its answer, as the run's end cuts a step review, was sent and wrote nothing: its
+// call is signed with its context and no output, and counts in the run's cost, with no gap. A gap would leave every run a
+// mentor was still reading unmeasured (D-PAR-12).
 func TestHarnessStrongReceiptRecordsACutConsult(t *testing.T) {
 	testHarnessStrongParts(t, "cut consult")
 }
@@ -327,9 +329,8 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	settings.RetryCount = 0
 	tools := map[string]*HarnessToolSpec{}
 	if scenario == "advisory calls" {
-		tools["count"] = harnessLoopTool("count", "", HarnessToolTierRead, nil)
-		// a weak model's turn is offered the small set only
-		settings.SmallToolNames = []string{"count"}
+		// a weak model's turn is offered the profile's own names only, whatever stands behind them
+		tools["read"] = harnessLoopTool("read", "", HarnessToolTierRead, nil)
 	}
 	harness, err := NewHarness(&HarnessArgs{Settings: settings, Router: &harnessSidecarRouter{sidecar: host}, Journal: journal,
 		Observer: observe, Runs: runs, Skill: &harnessTestSkill{text: "Answer briefly."}, Clock: clock,
@@ -356,8 +357,6 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	if scenario == "advisory calls" {
 		prompts, answers = []string{"List the deliveries."}, []string{"Two deliveries came.", "PASS", "[]", "The run listed two deliveries."}
 	}
-	consulted, cut := context.WithCancel(ctx)
-	defer cut()
 	if scenario == "cut consult" {
 		prompts, answers = []string{"List the deliveries."}, []string{"Two deliveries came.", ""}
 	}
@@ -366,9 +365,7 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		answer := answers[turn.Add(1)-1]
 		emit(&InferEvent{Kind: InferEventStart})
 		if answer == "" {
-			cut()
-			<-ctx.Done()
-			return ctx.Err()
+			return errors.New("the provider's stream broke")
 		}
 		emit(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{InputTokens: 12, OutputTokens: 7, ChargeNanoUsd: 4250}})
 		emit(&InferEvent{Kind: InferEventText, Text: answer})
@@ -387,7 +384,7 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	}
 	if scenario == "cut consult" {
 		model := testInferHarnessStrengthResolution(t, infer, testHarnessResponseModel)
-		if answer, err := agent.advisoryCall(consulted, "Review the list.", model, harnessAdvisoryMentor); err == nil || answer != "" {
+		if answer, err := agent.advisoryCall(ctx, "Review the list.", model, harnessAdvisoryMentor); err == nil || answer != "" {
 			t.Fatalf("a cut consult answered %q: %v", answer, err)
 		}
 	}

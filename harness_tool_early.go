@@ -195,6 +195,7 @@ func (self *harnessEarlyRead) routeJob(job *harnessJob, decision uint8) {
 	delete(jobs.idJobs, job.id)
 	jobs.changedWithLock()
 	jobs.stateLock.Unlock()
+	defer job.agent.workEnded()
 	if err := self.journalAside(context.Background(), job.agent, job.result); err != nil {
 		job.agent.harness.log.Warningf("[harness]discarded job result was not recorded: %v", err)
 	}

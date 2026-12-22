@@ -144,6 +144,16 @@ func TestHarnessRunBudgetWeakTurnCap(t *testing.T) {
 		t.Fatalf("a spec's cap past the backstop took the weak cap to %d", past.turnCap())
 	}
 
+	// a plan's model and a local one spend nothing, so the backstop alone caps their weak runs, and a named lower cap
+	// still binds
+	for _, kind := range []InferCatalogKind{InferCatalogKindPlan, InferCatalogKindLocal} {
+		entry := &InferCatalogEntry{Kind: kind}
+		unbudgeted.spends, named.spends = harnessRunBudgetBinds(entry), harnessRunBudgetBinds(entry)
+		if unbudgeted.turnCap() != harnessRunBudgetWeakTestBackstop || named.turnCap() != 3 {
+			t.Fatalf("a weak run on a %s model has cap %d, and one naming 3 turns %d", kind, unbudgeted.turnCap(), named.turnCap())
+		}
+	}
+
 	// with no ledger no budget is enforced, so a weak run keeps strong's cap (and its priced calls are refused)
 	world.harness.runBudgets = nil
 	if roomy.turnCap() != harnessRunBudgetWeakTestStrongCap {

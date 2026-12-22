@@ -321,7 +321,9 @@ type testAgentCardsWorld struct {
 	agentRepoLabels map[Id][]byte
 	labelKey        *AgentRepoLabelKey
 	writeRefused    map[Id]bool
-	writeCount      int
+	// why the network's log refuses a sidecar's RepoCreate, for each it refuses
+	createRefusals map[Id]error
+	writeCount     int
 	// how many of the next writes land and lose their answers
 	loseAnswers int
 	beforeWrite func()
@@ -466,6 +468,9 @@ func (self *testAgentCardsWorld) client(sidecarId Id) *AgentsClient {
 			defer self.stateLock.Unlock()
 			if !aclRepoLabelMacFits(args.Kind, args.LabelMac) {
 				return Id{}, fmt.Errorf("%w: a label of %d bytes on a %s repo", errInvalidSettings, len(args.LabelMac), args.Kind)
+			}
+			if err := self.createRefusals[sidecarId]; err != nil {
+				return Id{}, err
 			}
 			repoId := NewId()
 			memberId := self.members[sidecarId]

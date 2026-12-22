@@ -118,7 +118,8 @@ func (self *testTty) next() (string, error) {
 	return line, nil
 }
 
-func (self *testTty) readSecretLine() ([]byte, error) {
+func (self *testTty) readSecretLine(prompt string) ([]byte, error) {
+	io.WriteString(self, prompt)
 	line, err := self.next()
 	return []byte(line), err
 }

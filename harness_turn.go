@@ -18,8 +18,8 @@
 // A prompt, and each follow-up taken up once no work remained, is counted on the run (HarnessRun.PromptCount), and
 // opens with the situation note, journaled before the person's words (harness_situation_prompt.go).
 //
-// MaxTurnCount turns per prompt end the run with stop reason max_turns; a weak run whose run budget is enforced takes
-// that budget and WeakMaxTurnCount's backstop instead (harness_run_budget.go's turnCap). On a phone the loop starts no
+// MaxTurnCount turns per prompt end the run with stop reason max_turns; a weak run whose run budget is enforced, or
+// that spends nothing, takes WeakMaxTurnCount's backstop instead (harness_run_budget.go's turnCap). On a phone the loop starts no
 // model call and no tool call while the app is in the background, settling with stop reason backgrounded at the item
 // boundary, and Resume takes it up again from what it left.
 
@@ -502,6 +502,12 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				}
 			}
 			first = false
+			if !resuming {
+				// before the messages that wait for this turn, which a fresh session would otherwise leave behind
+				if err := self.rotateIfDue(ctx, newMessages); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
+			}
 			if err := self.deliver(ctx, pending, newMessages, followUp); err != nil {
 				return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 			}
@@ -529,9 +535,6 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				turnCount += 1
 				if end := self.beforeDeadlineCall(ctx, newMessages); end != nil {
 					return end
-				}
-				if err := self.rotateIfDue(ctx, newMessages); err != nil {
-					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
 				if err := self.startReadySteps(ctx); err != nil {
 					if ctx.Err() != nil {

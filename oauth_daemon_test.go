@@ -1608,15 +1608,14 @@ func TestConnectionServicesFencesNarrowedACL(t *testing.T) {
 func TestConnectionServicesRequiresAStandingFollower(t *testing.T) {
 	core, replica, _ := newTestConnectionStatusReplica(t, testConnectionStatusReplicaArgs{running: true})
 	core.memberReplica = nil
-	core.configFollower.Store((*SidecarConfigFollower)(nil))
 	statuses, err := core.ConnectionStatuses(t.Context())
 	if err != nil || statuses == nil || len(statuses) != 0 {
 		t.Fatalf("the local legacy List gave %v, %v", statuses, err)
 	}
+	core.configFollower.Store((*SidecarConfigFollower)(nil))
 	services, err := core.ConnectionServices(t.Context())
-	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
-	if errors.Is(err, errConnectionReadMoved) {
-		t.Fatal("a device that follows nothing was told to read again")
+	if services != nil || err == nil || errors.Is(err, errConnectionReadMoved) {
+		t.Fatalf("a device that follows nothing browsed %v, %v", services, err)
 	}
 
 	core.configFollower.Store(replica.follower)

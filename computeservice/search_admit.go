@@ -51,6 +51,7 @@ package computeservice
 import (
 	"bytes"
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -567,6 +568,9 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 	// the day's count rebuilt first where it was lost, so no search held beside this one is in it
 	if err := self.limits.rebuild(ctx, caller.NetworkId, clock); err != nil {
 		dropClaim()
+		if errors.Is(err, errComputeSearchLedgerUnread) {
+			return nil, self.capacity(ComputeSearchCapacityReasonLedger)
+		}
 		return nil, self.capacity(ComputeSearchCapacityReasonAdmissions)
 	}
 	testHookBarrier(BarrierComputeSearchHoldBefore, sidecar.EvsKeyId(opKey))

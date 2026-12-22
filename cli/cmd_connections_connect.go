@@ -368,8 +368,7 @@ func urConnectClientSecret(cli *urCli) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
-	fmt.Fprint(tty, "The client's secret, where the provider issued one (empty for none): ")
-	secret, err := tty.readSecretLine()
+	secret, err := tty.readSecretLine("The client's secret, where the provider issued one (empty for none): ")
 	fmt.Fprint(tty, "\n")
 	if err != nil {
 		return nil, err

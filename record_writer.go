@@ -339,7 +339,7 @@ func (self *SidecarRecord) takeIngestDue() bool {
 // it writes its stream, as a log admin's device or a designated indexer (RECORD.md section 5.4's ingester row).
 func (self *SidecarRecord) ingestedLogs(auth RecordAuthView) []Id {
 	logIds := []Id{}
-	if route, err := recordVaultRoute(auth, self.writer.sidecarId); err == nil && !route.deposit {
+	if route, err := recordVaultRoute(auth, self.writer.sidecarId); err == nil && recordIngests(auth, self.writer.sidecarId, route.logId) {
 		logIds = append(logIds, route.logId)
 	}
 	if teamRecordId, _ := recordTeamLogs(auth); teamRecordId != nil && recordIngests(auth, self.writer.sidecarId, *teamRecordId) {

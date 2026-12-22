@@ -60,7 +60,16 @@ func TestProgramRunStartsFromDeclaredWork(t *testing.T) {
 		if !planFirst {
 			inputs = nil
 		}
-		result := world.start(t, inputs)
+		result, err := world.run.Start(t.Context(), &ProgramRunArgs{Program: program.Id, Inputs: inputs, Confirmed: true,
+			started: func(harness *Harness, agentId Id) {
+				// the plan's card shows only where the person watches the run
+				if agent, ok := harness.Agent(agentId); planFirst && ok {
+					t.Cleanup(harness.UiBroker().AttachPerson(agent.Run().Id()))
+				}
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
 		if planFirst {
 			guard := time.After(testScaled(30 * time.Second))
 			var request *HarnessUiRequest

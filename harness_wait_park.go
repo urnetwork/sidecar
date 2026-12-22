@@ -389,7 +389,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 			self.withdrawLater(entry)
 		}
 	}
-	agent.parkedWorkers.Go(func() { self.watch(entry) })
+	agent.goWaking(func() { self.watch(entry) })
 
 	answer := struct {
 		Parked    Id     `json:"parked"`

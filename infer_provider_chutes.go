@@ -44,7 +44,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
 )
 
 // Chutes' slug (§6.3), its envelope's format id as a signed TEE transport pins it, and the route its half writes the
@@ -293,10 +292,10 @@ func (self *inferProviderChutes) ReadStream(ctx context.Context, answer *InferPr
 	if text != "" {
 		emit(&InferEvent{Kind: InferEventText, Text: text})
 	}
-	for i, toolCall := range choice.Message.ToolCalls {
+	for _, toolCall := range choice.Message.ToolCalls {
 		id := toolCall.Id
 		if id == "" {
-			id = inferOpenAiToolCallIdPrefix + strconv.Itoa(i)
+			id = inferFreshToolCallId()
 		}
 		emit(&InferEvent{Kind: InferEventToolCallStart, ToolCall: &InferToolCall{Id: id, Name: toolCall.Function.Name}})
 		if toolCall.Function.Arguments != "" {
