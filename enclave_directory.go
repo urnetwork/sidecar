@@ -50,29 +50,48 @@ type enclaveDirectoryVault interface {
 }
 
 // Visits the member's current files at one directory head. Callers discard all results on error.
-// A removed file, an unrelated filename or an enclave's own write cannot add a name.
+// A removed file, an unrelated filename or an enclave's own write cannot add a name. Any push to the member's vault
+// moves the head, so files read across one are dropped unvisited and the directory is read again.
 func (self *EnclaveSettingsStore) walk(ctx context.Context, visit func(file *EnclaveSettingsFile) error) error {
-	place, err := self.place()
+	files, err := self.readDirectory(ctx)
+	for reads := 1; errors.Is(err, ErrEnclaveSettingsConflict) && reads < self.settings.SettingsWalkMaxCount; reads++ {
+		files, err = self.readDirectory(ctx)
+	}
 	if err != nil {
 		return err
 	}
+	for _, file := range files {
+		if err := visit(file); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// The member's current files, all at the head its listing has: ErrEnclaveSettingsConflict where a push moved it.
+func (self *EnclaveSettingsStore) readDirectory(ctx context.Context) ([]*EnclaveSettingsFile, error) {
+	place, err := self.place()
+	if err != nil {
+		return nil, err
+	}
 	if !place.authority.ConfigWriter(place.sidecarId, place.memberId) {
-		return ErrEnclaveSettingsWriter
+		return nil, ErrEnclaveSettingsWriter
 	}
 	vault, ok := place.vault.(enclaveDirectoryVault)
 	if !ok {
-		return ErrEnclaveSettingsUnavailable
+		return nil, ErrEnclaveSettingsUnavailable
 	}
 	listing, err := vault.List(ctx, &EvsReadArgs{Path: strings.TrimSuffix(enclaveSettingsDirectory, "/"), Fresh: true})
 	if errors.Is(err, ErrEvsPathAbsent) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if listing == nil || listing.Offline != nil {
-		return ErrEnclaveSettingsUnavailable
+		return nil, ErrEnclaveSettingsUnavailable
 	}
+	files := []*EnclaveSettingsFile{}
 	for _, entry := range listing.Entries {
 		if entry.Kind != protocol.EvsEntryKind_EVS_ENTRY_FILE {
 			continue
@@ -84,18 +103,16 @@ func (self *EnclaveSettingsStore) walk(ctx context.Context, visit func(file *Enc
 		}
 		read, err := self.readAt(ctx, place, id)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if read.head != listing.HeadVersion {
-			return ErrEnclaveSettingsConflict
+			return nil, ErrEnclaveSettingsConflict
 		}
 		if read.File != nil {
-			if err := visit(read.File); err != nil {
-				return err
-			}
+			files = append(files, read.File)
 		}
 	}
-	return nil
+	return files, nil
 }
 
 // The member's file of the enclave a reader knows by its tags, as readAt reads it. ErrEnclaveNameMissing where none of
