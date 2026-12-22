@@ -40,9 +40,9 @@ import (
 )
 
 // What web_fetch and the list read of a run (§22.5): its taint, and the texts the rule lists URLs from that only the
-// run holds. HARN's run fills it (DESIGN-COMPUTE §7.8: the person's input) and SKILL's inboxes (§20.7: trusted
-// messages); until they do, a run's view answers neither, listing none of it, and a tainted run's count never starts
-// again: closed. Implementations are safe for concurrent use.
+// run holds. HARN's run fills the person's input (DESIGN-COMPUTE §7.8) and SKILL's inboxes the trusted messages
+// (§20.7); a view that cannot say answers false, which lists none of it: closed. Implementations are safe for
+// concurrent use.
 type FetchRunView interface {
 	// The run.
 	RunId() Id
@@ -58,8 +58,8 @@ type FetchRunView interface {
 	TrustedTexts() ([]string, bool)
 }
 
-// A run's view as HARN's run gives it to a tool today: its taint and reasons, but neither the person's input nor what
-// it read of trusted provenance, which no tool can read of a HarnessRun yet (HARN C§7.8, SKILL C§20.7).
+// A run's view as HARN's run gives it to a tool: its taint and reasons and the person's own messages to it, but not
+// what it read of trusted provenance, which no tool can read of a HarnessRun yet (SKILL C§20.7).
 type fetchHarnessRunView struct {
 	run *HarnessRun
 }
@@ -79,9 +79,10 @@ func (self *fetchHarnessRunView) TaintReasons() []RunTaintReason {
 	return self.run.TaintReasons()
 }
 
-// None yet: the run does not hand a tool the person's input (HARN C§7.8).
+// The person's messages as the run took them, each as the URLs it holds, which are all the list reads of one. The
+// harness stamps who wrote a message as it is delivered, so no page, inbox message or other agent's prompt is here.
 func (self *fetchHarnessRunView) PersonInputs() ([]string, bool) {
-	return nil, false
+	return self.run.personInputUrls(), true
 }
 
 // None yet: the run does not hand a tool what it read of trusted provenance (SKILL C§20.7).

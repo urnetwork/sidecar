@@ -612,6 +612,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	harness.liveCheck = liveCheck
 	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{harness: harness, Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
 	harness.questions = newHarnessQuestions(harness, args.OpenRuns, args.QuestionSafetyInputs)
+	harness.durations.log = newHarnessDurationLog(args.OpenRuns, settings.Deadline.HistoryByteCount, log)
 	harness.parked = newHarnessParkedCalls(harness)
 	if member, ok := harness.network.(*harnessSidecarNetwork); ok && member != nil && member.sidecar != nil {
 		harness.reviewSettings = member.sidecar.deliveryReviewSettings
