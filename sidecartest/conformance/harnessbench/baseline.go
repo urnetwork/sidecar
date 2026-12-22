@@ -80,6 +80,8 @@ type BaselineReply struct {
 	StopReason string
 	Category   string
 	Usage      BaselineUsage
+	// How many old tool results the API cleared for this answer.
+	ClearedToolUses int
 }
 
 // The bench supplies a deterministic fixture with no device or broker connection.
@@ -109,12 +111,13 @@ type BaselineSession struct {
 }
 
 // Build one baseline request from a calibration trial or a measured run. Pin the model revision explicitly,
-// including the output limit from its fixture. system is the prompt the trial's strength renders. The adapter always
-// chooses automatic, strict tool use.
+// including the output limit from its fixture. system is the prompt the trial's strength renders. The task is one of the
+// milestone's or, for a tag's baseline, one of the private tag set's: calibration, a paired round and a tag cell each
+// hold its id against their own committed list. The adapter always chooses automatic, strict tool use.
 func NewBaselineSession(trial CalibrationRequest, measuredOn string, maxOutputTokens int, system string, tools []BaselineTool, run BaselineFixture) (*BaselineSession, error) {
 	pins := trial.Provenance
 	if run == nil || pins.Billing != BillingMetered || !hasPin(pins.Model) || !hasPin(pins.ModelVersion) || !hasPin(pins.HarnessVersion) || !hasPin(pins.FixtureVersion) ||
-		!slices.Contains(TaskIds(pins.Milestone), trial.TaskId) || trial.Limit.BudgetNanoUsd == 0 || trial.Limit.Duration != 0 || maxOutputTokens <= 0 ||
+		len(TaskIds(pins.Milestone)) == 0 || !hasPin(trial.TaskId) || trial.Limit.BudgetNanoUsd == 0 || trial.Limit.Duration != 0 || maxOutputTokens <= 0 ||
 		(trial.Strength != StrengthStrong && trial.Strength != StrengthWeak) {
 		return nil, errors.New("missing or invalid baseline trial")
 	}
@@ -248,9 +251,11 @@ func (self *BaselineSession) Report() BaselineReport {
 
 // §31.4's check that reasoning sent back is accepted, on the baseline's own route: the reasoning of a turn that calls a
 // tool goes back with the call's result, and once more after a server-side clearing (Q-HSTR-19). result answers a turn's
-// calls. An error says which turn the API didn't take, and the route measures nothing then.
+// calls. An error says which turn the API didn't take, and the route measures nothing then. The session is the probe's
+// own: its clearing starts at once and leaves one result, since so short a history never reaches the API's own trigger.
 func (self *BaselineSession) ProbeReasoning(ctx context.Context, opening json.RawMessage, result func(reply BaselineReply) (json.RawMessage, error)) error {
 	content := opening
+	self.request.Api.ClearTriggerTokens, self.request.Api.ClearKeepToolUses = 1, 1
 	for _, turn := range []struct {
 		name     string
 		clearing bool
@@ -259,6 +264,9 @@ func (self *BaselineSession) ProbeReasoning(ctx context.Context, opening json.Ra
 		reply, err := self.Next(ctx, content, turn.clearing)
 		if err != nil {
 			return fmt.Errorf("the baseline's reasoning check at %s: %w", turn.name, err)
+		}
+		if turn.clearing && reply.ClearedToolUses == 0 {
+			return fmt.Errorf("the baseline's reasoning check at %s: the API cleared nothing", turn.name)
 		}
 		if turn.last && (reply.StopReason == "tool_use" || reply.StopReason == "end_turn") {
 			return nil
