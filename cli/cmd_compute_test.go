@@ -35,7 +35,7 @@ var testUrComputeConfirmMethods = []string{sidecar.DaemonMethodComputeRedeem, si
 func (self *testUrComputeStand) methods() []*sidecar.DaemonMethod {
 	methods := []*sidecar.DaemonMethod{}
 	for _, name := range []string{
-		"compute.auto_renew.set", urEnclaveReserveResolve, sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeInvoice, sidecar.DaemonMethodComputeCheckout,
+		"compute.auto_renew.set", urEnclaveReserveResolve, urEnclaveSummaryMethod, sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeInvoice, sidecar.DaemonMethodComputeCheckout,
 		sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputePaygo, sidecar.DaemonMethodComputeReserve, sidecar.DaemonMethodComputeRequest, sidecar.DaemonMethodComputeNotNow, sidecar.DaemonMethodComputeNeeded,
 		sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeSpend,
 		sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun,

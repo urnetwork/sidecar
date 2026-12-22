@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -80,6 +81,68 @@ func TestComputeNeededDismissalPerAction(t *testing.T) {
 	case <-host.events:
 		t.Fatal("another prompt")
 	default:
+	}
+}
+
+// A host whose member named some of the network's enclaves.
+type testComputeMonthHost struct {
+	*testComputeHost
+	names map[Id]string
+	err   error
+}
+
+// The member's own name, or the vault's error.
+func (self *testComputeMonthHost) computeEnclaveName(ctx context.Context, enclaveId Id) (string, error) {
+	return self.names[enclaveId], self.err
+}
+
+// A month the balance can't renew asks for compute once, on a device of the enclave's sponsor alone, and again only
+// for the enclave's next month (TIER-10).
+func TestComputeMonthDueRaisedOnceToItsSponsor(t *testing.T) {
+	own, others := NewId(), NewId()
+	month := func(enclaveId Id, periodEndMs int64) string {
+		return fmt.Sprintf(`{"enclave_id":%q,"need_nano_usd":4320000000,"period_end_ms":%d}`, enclaveId, periodEndMs)
+	}
+	const firstEndMs, secondEndMs = 1795786200000, 1798378200000
+	first := `,"months_due":[` + month(others, firstEndMs) + `,` + month(own, firstEndMs) + `]`
+	second := `,"months_due":[` + month(own, secondEndMs) + `]`
+	extra := ""
+	scripted := newTestComputeHost(t, testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+		"GET /compute/balance": func(request *http.Request, body []byte) (int, string) {
+			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateActive, 1, extra)
+		},
+	}))
+	host := &testComputeMonthHost{testComputeHost: scripted, names: map[Id]string{own: "mail-indexer"}, err: ErrEnclaveSettingsUnavailable}
+	client := newTestComputeClient(t, host, nil)
+	for _, step := range []struct {
+		extra  string
+		err    error
+		raised int
+	}{
+		{},
+		// the vault does not read yet, so the read after it raises the prompt
+		{extra: first, err: ErrEnclaveSettingsUnavailable},
+		{extra: first, raised: 1},
+		{extra: first},
+		{},
+		{extra: first},
+		{extra: second, raised: 1},
+		{extra: second},
+	} {
+		extra, host.err = step.extra, step.err
+		if err := client.readBalance(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for range step.raised {
+			if event := host.nextEvent(t); event.Kind != SidecarEventComputeNeeded || event.Outcome != ComputeActionEnclave {
+				t.Fatalf("a month due raised %+v", event)
+			}
+		}
+		select {
+		case event := <-host.events:
+			t.Fatalf("%q raised %+v too", step.extra, event)
+		default:
+		}
 	}
 }
 

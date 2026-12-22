@@ -307,6 +307,8 @@ type ComputeBalance struct {
 	AtRiskEnclaveIds []Id `json:"at_risk_enclave_ids"`
 	// From low on, whole days the network's indexer enclave's reserve and grace leave; nil where it has none.
 	IndexerDaysLeft *int64 `json:"indexer_days_left"`
+	// The enclaves whose reserved month ends within 3 days and whose next month available can't cover (§48.13).
+	MonthsDue []*ComputeMonthDue `json:"months_due,omitempty"`
 	// The settlement time the figures are exact to.
 	UpdateTime time.Time `json:"update_time"`
 	// When the free balance expires, a year after the last credit added (DESIGN-SECOND-PASS.md §48.7, D-TIER-39): T7's
@@ -314,6 +316,14 @@ type ComputeBalance struct {
 	CreditExpireTime *time.Time `json:"credit_expire_time,omitempty"`
 	// The hosted content deadline, only on a suspended billing contact's device (§48.11).
 	StorageDeleteTime *time.Time `json:"storage_delete_time,omitempty"`
+}
+
+// One enclave's next month that the balance can't reserve yet: "mail-indexer's next month needs $4.32".
+type ComputeMonthDue struct {
+	EnclaveId   Id    `json:"enclave_id"`
+	NeedNanoUsd int64 `json:"need_nano_usd"`
+	// When the month it has now ends.
+	PeriodEndMs int64 `json:"period_end_ms"`
 }
 
 // §9.8's two modes, as the balance and auto-renew routes answer them.
@@ -646,6 +656,7 @@ type computeBalanceAnswer struct {
 	SalesOpen        *bool                   `json:"sales_open"`
 	AtRiskEnclaveIds []Id                    `json:"at_risk_enclave_ids"`
 	IndexerDaysLeft  *int64                  `json:"indexer_days_left"`
+	MonthsDue        []*ComputeMonthDue      `json:"months_due"`
 	UpdateTimeMs     *int64                  `json:"update_time_ms"`
 	// Absent while the rule is not in force (§48.7).
 	CreditExpireTimeMs *int64 `json:"credit_expire_time_ms"`
@@ -779,6 +790,14 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 	if self.computeSettings().AnswerMaxRowCount < len(answer.AtRiskEnclaveIds) {
 		return nil, computeReplyError(computeBalanceRoute, "past %d enclaves", self.computeSettings().AnswerMaxRowCount)
 	}
+	if self.computeSettings().AnswerMaxRowCount < len(answer.MonthsDue) {
+		return nil, computeReplyError(computeBalanceRoute, "past %d months due", self.computeSettings().AnswerMaxRowCount)
+	}
+	for _, month := range answer.MonthsDue {
+		if month == nil || month.EnclaveId == (Id{}) || month.NeedNanoUsd <= 0 || month.PeriodEndMs <= 0 {
+			return nil, computeReplyError(computeBalanceRoute, "a month due with no enclave, price or end")
+		}
+	}
 	if row := answer.StorageReserve; row != nil && (row.AmountNanoUsd < 0 || row.HeldBytes < 0 || row.TargetNanoUsd < 0) {
 		return nil, computeReplyError(computeBalanceRoute, "a negative storage reserve")
 	}
@@ -799,6 +818,7 @@ func (self *SidecarApi) ComputeBalance(ctx context.Context) (*ComputeBalance, er
 		SalesOpen:        *answer.SalesOpen,
 		AtRiskEnclaveIds: slices.Clone(answer.AtRiskEnclaveIds),
 		IndexerDaysLeft:  answer.IndexerDaysLeft,
+		MonthsDue:        answer.MonthsDue,
 		UpdateTime:       computeTimeOf(*answer.UpdateTimeMs),
 	}
 	if balance.AtRiskEnclaveIds == nil {

@@ -353,6 +353,16 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 			cli.printf("Enclave %s  %s credits reserved through %s\n", row.EnclaveId, urComputeCredits(row.LeftNanoUsd), time.UnixMilli(row.PeriodEndMs).UTC().Format("Jan 2, 2006"))
 		}
 	}
+	if 0 < len(balance.MonthsDue) {
+		names := urComputeEnclaveNames(ctx, cli, urOptionString(options, "--network"))
+		for _, month := range balance.MonthsDue {
+			name := names[month.EnclaveId]
+			if name == "" {
+				name = "Enclave " + month.EnclaveId.String()
+			}
+			cli.printf("%s's next month needs %s. Add compute to keep it reserved.\n", name, sidecar.ComputeMoneyText(month.NeedNanoUsd))
+		}
+	}
 	switch {
 	case !balance.MayBuy:
 		cli.printf("buy        not this person: %s\n", urComputeRefusalFix("may_not_buy"))
@@ -379,6 +389,21 @@ func runUrComputeStatus(ctx context.Context, cli *urCli, options docopt.Opts) er
 		cli.printf("as of      %s, the last settlement\n", balance.UpdateTime.UTC().Format(time.RFC3339))
 	}
 	return nil
+}
+
+// The names this person gave their enclaves. Another member's enclave, or a list that does not read, keeps its id.
+func urComputeEnclaveNames(ctx context.Context, cli *urCli, network string) map[sidecar.Id]string {
+	names := map[sidecar.Id]string{}
+	cards := &urEnclaveSummaryReply{}
+	if err := cli.callDaemon(ctx, urEnclaveSummaryMethod, &urEnclaveSummaryParams{Network: network}, false, cards); err != nil {
+		return names
+	}
+	for _, card := range cards.Cards {
+		if card != nil {
+			names[card.EnclaveId] = sidecar.HarnessSanitizeLine(card.Name)
+		}
+	}
+	return names
 }
 
 // Credits in §48.7's $5 steps, or a compute tier, through Checkout: the url printed and opened. Credits off the steps
