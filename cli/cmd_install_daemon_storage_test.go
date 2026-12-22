@@ -285,14 +285,19 @@ func TestUrUninstallDaemonPurgeDeletesTheKeyStoreItem(t *testing.T) {
 
 // --purge on an instance that signed an agent up names its wallet, whose network the daemon does not know, and asks
 // about it by itself: a no, or a key store that is locked, keeps the wallet and its key; a yes deletes both. A wallet
-// that does not read is asked about too.
+// that does not read is asked about too. A key no purge can delete, its key store not answering or its item no longer
+// named, is said to stay before the question.
 func TestUrUninstallDaemonPurgeNamesTheAgentWallet(t *testing.T) {
 	for _, c := range []struct {
 		name    string
 		lines   []string
 		locked  bool
 		damaged bool
-		purged  bool
+		// the host has no key store now
+		absent bool
+		purged bool
+		// the key outlives the purge, in words the person reads first
+		stays string
 		// the unit is gone though the state is kept
 		stopped bool
 	}{
@@ -301,7 +306,8 @@ func TestUrUninstallDaemonPurgeNamesTheAgentWallet(t *testing.T) {
 		{name: "a yes to both", lines: []string{"y", "y"}, purged: true},
 		{name: "locked", lines: []string{"y", "y"}, locked: true, stopped: true},
 		{name: "a no to a damaged wallet", lines: []string{"n"}, damaged: true},
-		{name: "a yes to a damaged wallet", lines: []string{"y", "y"}, damaged: true, purged: true},
+		{name: "a yes to a damaged wallet", lines: []string{"y", "y"}, damaged: true, purged: true, stays: "may stay there, under a name that starts with " + urAgentWalletItemPrefix},
+		{name: "no key store", lines: []string{"y", "y"}, absent: true, purged: true, stays: "--purge leaves it there, as " + urAgentWalletItemPrefix},
 	} {
 		runner := &testUnitRunner{}
 		target := &testStoreUrDaemonTarget{testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner}}
@@ -326,11 +332,17 @@ func TestUrUninstallDaemonPurgeNamesTheAgentWallet(t *testing.T) {
 			if c.locked {
 				return &testLockedKeyStore{SidecarKeyStore: store}, nil
 			}
+			if c.absent {
+				return nil, nil
+			}
 			return store, nil
 		}
 		stdout, stderr := &strings.Builder{}, &strings.Builder{}
 		cli.stdout, cli.stderr = stdout, stderr
 		code := cli.main(context.Background(), []string{"ur", "--instance", "work", "uninstall-daemon", "--purge"})
+		if strings.Contains(stdout.String(), "its key is kept nowhere else") == (c.stays != "" || c.damaged) || !strings.Contains(stdout.String(), c.stays) {
+			t.Errorf("%s: what becomes of the key reads %q", c.name, stdout.String())
+		}
 		if !strings.Contains(stdout.String(), named) || !strings.Contains(tty.written.String(), "Delete the agent's wallet") || !strings.Contains(tty.written.String(), named) {
 			t.Errorf("%s: %s is not named: %q, %q", c.name, named, stdout.String(), tty.written.String())
 		}
@@ -338,8 +350,7 @@ func TestUrUninstallDaemonPurgeNamesTheAgentWallet(t *testing.T) {
 		_, unitErr := os.Stat(unitPath)
 		_, status := store.GetSecret(wallet.KeyStoreItem)
 		if c.purged {
-			// a damaged wallet no longer names its item
-			if code != urExitOk || !errors.Is(walletErr, os.ErrNotExist) || !errors.Is(unitErr, os.ErrNotExist) || !c.damaged && status != sidecar.SidecarKeyStoreAbsent {
+			if code != urExitOk || !errors.Is(walletErr, os.ErrNotExist) || !errors.Is(unitErr, os.ErrNotExist) || (status == sidecar.SidecarKeyStoreAbsent) != (c.stays == "") {
 				t.Errorf("%s: exit %d %q, the wallet %v, the unit %v, the key %v", c.name, code, stderr.String(), walletErr, unitErr, status)
 			}
 			continue

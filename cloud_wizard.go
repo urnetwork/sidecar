@@ -265,6 +265,7 @@ func (self *CloudWizard) Plan(ctx context.Context, args *CloudPlanArgs) (*CloudP
 	if err := plan.Price.check(); err != nil {
 		return nil, err
 	}
+	plan.Label, plan.Holder, plan.Disclosure = self.enclaveLabel(plan.Kind, plan.Cloud, plan.MachineType)
 	return plan, nil
 }
 
@@ -287,6 +288,9 @@ const CloudPendingSignIn = "sign_in"
 // Where a create stands.
 type CloudCreateResult struct {
 	Record *CloudStackRecord `json:"record"`
+	// The enclave's label and holder, as CloudStackStatus holds them.
+	Label  ComputeLabel `json:"label,omitempty"`
+	Holder string       `json:"holder,omitempty"`
 	// A background create is running. Read Status for progress (QD-1858).
 	Running bool `json:"running,omitempty"`
 	// What the next step waits for: "" when every step is done, "approval" for kind 19, "admission" for admission,
@@ -306,7 +310,7 @@ var cloudIndexerServices = map[string]protocol.IndexerService{
 
 // Runs create's steps from where the stack record stands (the file's comment).
 func (self *CloudWizard) Create(ctx context.Context, params *CloudCreateParams) (*CloudCreateResult, error) {
-	return self.create(ctx, params, nil)
+	return self.labeled(self.create(ctx, params, nil))
 }
 
 // Validates the device and plan and writes a new stack before the wizard starts any step.
@@ -779,11 +783,15 @@ type CloudStackStatus struct {
 	StackId Id                `json:"stack_id"`
 	Record  *CloudStackRecord `json:"record,omitempty"`
 	Vm      *CloudVmStatus    `json:"vm,omitempty"`
-	Running bool              `json:"running,omitempty"`
-	Pending string            `json:"pending,omitempty"`
-	Deleted bool              `json:"deleted,omitempty"`
-	Code    string            `json:"code,omitempty"`
-	Message string            `json:"message,omitempty"`
+	// An enclave's label (CL10) and who holds its machine, once this member's device verified its evidence; empty before
+	// that and for an indexer.
+	Label   ComputeLabel `json:"label,omitempty"`
+	Holder  string       `json:"holder,omitempty"`
+	Running bool         `json:"running,omitempty"`
+	Pending string       `json:"pending,omitempty"`
+	Deleted bool         `json:"deleted,omitempty"`
+	Code    string       `json:"code,omitempty"`
+	Message string       `json:"message,omitempty"`
 }
 
 // The stack's record and the VM's state.

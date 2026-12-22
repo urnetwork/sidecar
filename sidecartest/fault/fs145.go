@@ -247,6 +247,8 @@ type fs145World struct {
 	restoreFeatures func()
 	approvals       *sidecartest.ApprovalWorld
 	removeGate      func()
+	// what the clouds offer past FS-145's own, on the policy and the settings the world is made with; nil for nothing
+	offer func(policy *sidecar.ComputePolicy, settings *sidecartest.CloudWorldSettings)
 
 	stateLock sync.Mutex
 	refused   map[sidecar.Id]bool
@@ -518,6 +520,13 @@ func fs145Setup(world *fs145World) *Step {
 			world.tee = tee
 			world.settings = sidecartest.DefaultCloudWorldSettings()
 			world.settings.Enclaves = enclaves
+			if world.offer != nil {
+				policy, err := enclaves.Policy()
+				if err != nil {
+					return err
+				}
+				world.offer(policy, world.settings)
+			}
 			world.world = sidecartest.NewCloudWorld(fsTeamFailer{}, net, world.settings)
 			if !world.world.Enclaves() {
 				return errors.New("the cloud world makes no enclave")
