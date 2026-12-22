@@ -305,8 +305,8 @@ func TestEnclaveToolsWaitForAKeychainWrite(t *testing.T) {
 	gate.Unlock()
 }
 
-// An agent's own repo, which its start makes, moves the signed configuration under a call that has begun. It takes no
-// right from the member, so the call goes on. A device's revoked key ends it.
+// A new repo moves the signed configuration under a call that has begun, as an agent's own does when it starts. It takes
+// no right from the member, so the call goes on. A device's revoked key ends it.
 func TestEnclaveToolsStandWhenARepoIsMade(t *testing.T) {
 	core, net := testRemoteHarnessController(t)
 	core.settings = DefaultSidecarSettings()
@@ -318,9 +318,9 @@ func TestEnclaveToolsStandWhenARepoIsMade(t *testing.T) {
 	}
 	tools := &EnclaveTools{core: core, scope: scope}
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(),
-		RepoId: testConfigId("an agent's repo").Bytes(), Kind: protocol.RepoKind_REPO_KIND_AGENT, OwnerMemberId: net.member.Bytes()})
+		RepoId: testConfigId("a later repo").Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT})
 	if scope.Current() || !tools.stands(t.Context(), scope) {
-		t.Fatal("an agent's own repo refused its call, or did not move the configuration")
+		t.Fatal("a new repo refused the agent's call, or did not move the configuration")
 	}
 	net.mustPost(first, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{Header: net.header(), KeyId: key.KeyId})
 	if tools.stands(t.Context(), scope) {

@@ -1240,12 +1240,16 @@ func (self *harnessAgent) endRun() {
 	if self.spec != nil && self.spec.attemptDir != "" {
 		self.attemptIdleAt = self.harness.clock.Now()
 	}
-	close(self.idle)
+	idle := self.idle
 	stopped, failed := self.lastStopReason, self.failedDelivery
 	paused := self.paused != nil && stopped == HarnessStopBackgrounded
 	self.providerChoice = nil
 	next, input := self.claimRunMessageWithLock()
 	self.stateLock.Unlock()
+	// The app came back while the run was still settling, when Resume finds it running and nobody asks again. Asked
+	// before the agent reads idle: whoever waited for that finds it paused, and only a later return's report resumes it.
+	returned := paused && self.foreground()
+	close(idle)
 	if input != nil {
 		steering, followUps := self.queues()
 		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
@@ -1266,8 +1270,7 @@ func (self *harnessAgent) endRun() {
 	self.refreshEntryWorkProgress()
 	self.workActivityChanged()
 	self.workEnded()
-	if paused && self.foreground() {
-		// the app came back while the run was still settling, when Resume finds it running and nobody asks again
+	if returned {
 		if err := self.Resume(self.lifeCtx); err != nil && !errors.Is(err, ErrHarnessAgentRunning) && self.lifeCtx.Err() == nil {
 			self.harness.log.Warningf("[harness]an agent did not resume in the foreground: %v", err)
 		}

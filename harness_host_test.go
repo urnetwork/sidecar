@@ -178,3 +178,53 @@ func TestHarnessHostReturnWhileSettlingResumes(t *testing.T) {
 		t.Fatalf("%d calls", len(router.made()))
 	}
 }
+
+// harnessRestHost is a phone away from its app that notes, when it is asked about an agent whose run is over, whether
+// that agent already reads idle.
+type harnessRestHost struct {
+	harnessTestHost
+	agent *harnessAgent
+	idle  chan bool
+}
+
+func (self *harnessRestHost) Foreground() bool {
+	self.agent.stateLock.Lock()
+	running, idle := self.agent.running, self.agent.idle
+	self.agent.stateLock.Unlock()
+	if running {
+		return false
+	}
+	read := false
+	select {
+	case <-idle:
+		read = true
+	default:
+	}
+	select {
+	case self.idle <- read:
+	default:
+	}
+	return false
+}
+
+// A paused run asks whether the app came back before its agent reads idle. Asked after, it would hear of a return that
+// whoever waited for idle brings about, and start again beside what they do next.
+func TestHarnessHostAsksForTheReturnBeforeIdle(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "phone"}).(*harnessAgent)
+	host := &harnessRestHost{harnessTestHost: harnessTestHost{directory: t.TempDir(), mobile: true}, agent: agent, idle: make(chan bool, 1)}
+	world.harness.SetHost(host)
+	if err := agent.Prompt(t.Context(), "work", nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	select {
+	case read := <-host.idle:
+		if read {
+			t.Fatal("the run asked for the app's return after its agent read idle")
+		}
+	case <-ctx.Done():
+		t.Fatal("the paused run never asked for the app's return")
+	}
+}

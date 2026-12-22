@@ -218,9 +218,13 @@ func TestHarnessDeadlineOriginalTestsGate(t *testing.T) {
 // moved the repository's folder away, its edited test passed, and the run ended
 // on that, as if done named no original test. With only the original test's
 // object gone, git's search passes over it and says it found none. A run whose
-// done names none of them still ends without them.
+// done names none of them still ends without them. Each write here changes its
+// file's size: this agent writes twice within a second, and Python runs a
+// file's old bytecode where its size and the second it was written in are the
+// same.
 func TestHarnessDeadlineOriginalTestsUnread(t *testing.T) {
-	edited := strings.Replace(testGateTests, "login(\"dana\"), 200", "login(\"dana\"), 500", 1)
+	edited := strings.Replace(testGateTests, "login(\"dana\"), 200", "login(\"dana\"), 500, \"changed\"", 1)
+	fixed := strings.Replace(testGateCode, "    return 500", "    answer = 200\n    return answer", 1)
 	const object = ".git/objects/$(git rev-parse HEAD:test_login.py | sed 's,^..,&/,')"
 	for _, hidden := range []struct{ hide, show string }{
 		{hide: "mv .git .git-away", show: "mv .git-away .git"},
@@ -234,7 +238,7 @@ func TestHarnessDeadlineOriginalTestsUnread(t *testing.T) {
 			harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
 			harnessTextCall("The login is fixed."),
 			harnessToolsCall([3]string{"show", harnessToolBash, `{"command":"` + hidden.show + `"}`},
-				testGateWrite(t, "fix", [2]string{"test_login.py", testGateTests}, [2]string{"login.py", testGateFixed})),
+				testGateWrite(t, "fix", [2]string{"test_login.py", testGateTests}, [2]string{"login.py", fixed})),
 			harnessTextCall("The login is fixed."),
 		)
 		harnessPromptIdle(t, run.agent, "Make the login tests pass")
