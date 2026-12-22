@@ -16,6 +16,7 @@ import (
 // and another session's are in neither, and the vault keeps its one version (MERGE-13; QD-1647).
 func TestProgramExportNamesLaunchedAgents(t *testing.T) {
 	host := newTestProgramHost(t)
+	sidecar.UnreviewedLaunchesForTest(host.harness)
 	lead, _ := host.newSession("lead")
 	id := *sidecar.HarnessAgentProgramForTest(lead)
 	host.prompt(lead, testProgramPersonPid, true, sidecar.HarnessPromptModePrompt, "Plan the quarterly report")
