@@ -22,6 +22,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/urnetwork/connect"
 )
 
 // What a list of models shows: `ur models`' --local, --tee and --provider, and the picker's TEE switch (§6.3, §15.1).
@@ -329,8 +331,20 @@ func (self *Sidecar) inferCurrentPolicy() *ComputePolicy {
 
 // This Sidecar's list of models (§6.3, §15.1, §15.3): its router's catalog, as the checks list it, filtered, with the
 // newest verified policy's disclosure lines and, where pull is not nil, each local model's file state. TEE rows
-// must still have their signed selection and a current profile after projection.
+// must still have their signed selection and a current profile after projection. A list for a task type is a person's
+// look at the picker, which no service learns of (§40.17): it reads their repos as this device holds them (evs_look.go).
 func (self *Sidecar) InferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
+	if filter != nil && filter.Task != "" {
+		again := *filter
+		ctx = withEvsLook(ctx, func(ctx context.Context) {
+			connect.HandleError(func() { self.reviewedInferModels(ctx, &again, nil) })
+		})
+	}
+	return self.reviewedInferModels(ctx, filter, pull)
+}
+
+// inferModels with the reviewer beside its picker.
+func (self *Sidecar) reviewedInferModels(ctx context.Context, filter *InferModelsFilter, pull *InferPull) (*InferModelsListing, error) {
 	listing, err := self.inferModels(ctx, filter, pull)
 	if err == nil && listing.Picker != nil {
 		listing.Picker.Reviewer = self.pickerReviewer(ctx, listing.Picker)

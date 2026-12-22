@@ -5,7 +5,8 @@
 //
 //	agents    the member's agents repo, which the member's first device that runs the skill creates: an untagged
 //	          consented device of the member, since the kind is owner-bound to its creator's member; any other sidecar
-//	          answers ErrAgentsRepoAbsent until one has (§20.4)
+//	          answers ErrAgentsRepoAbsent until one has (§20.4), once it has read the newest configuration for it. A
+//	          device that starts an agent in an enclave of the member's makes it first (OpenRepo)
 //	1 name    the launch's (ur harness --agent, an app, the parent's agent_launch), else the harness config's default,
 //	          else derived from the task's first words (DeriveAgentName); the person's me is never an agent's, so a
 //	          registration asking for it takes me-2 (agents_me.go registers the person's)
@@ -31,6 +32,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -56,6 +58,9 @@ type AgentRegisterArgs struct {
 	// The session's program (DESIGN-COMPUTE §29.5), which the card names; zero for none, as an external harness's
 	// agent through the gateway or MCP has.
 	Program Id
+	// Files the RepoCreates of the member's agents repo and the agent's own (EvsCreateRepoArgs.FileStatement): what a
+	// person's confirmed command brings. Nil leaves them to the evs client's poster, which a daemon's has none of.
+	FileStatement EvsFileStatementFunction
 }
 
 // What a registration got.
@@ -87,7 +92,7 @@ func (self *AgentsClient) registerBaseName(args *AgentRegisterArgs) (AgentName, 
 
 // The member's agents repo, created where none stands by this sidecar when it is an untagged consented device of the
 // member (§20.4), the state's first one in log order taken where another device's creation landed first.
-func (self *AgentsClient) ensureAgentsRepo(ctx context.Context, place *agentsPlace) error {
+func (self *AgentsClient) ensureAgentsRepo(ctx context.Context, place *agentsPlace, statements EvsFileStatementFunction) error {
 	if place.agentsRepo != nil {
 		return nil
 	}
@@ -95,7 +100,7 @@ func (self *AgentsClient) ensureAgentsRepo(ctx context.Context, place *agentsPla
 		return ErrAgentsRepoAbsent
 	}
 	memberId := place.memberId
-	createdId, err := self.args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENTS, OwnerMemberId: &memberId})
+	createdId, err := self.args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENTS, OwnerMemberId: &memberId, FileStatement: statements})
 	if err != nil {
 		return fmt.Errorf("agents: the member's agents repo: %w", err)
 	}
@@ -110,6 +115,16 @@ func (self *AgentsClient) ensureAgentsRepo(ctx context.Context, place *agentsPla
 		return ErrAgentsUnavailable
 	}
 	return nil
+}
+
+// Makes the member's agents repo where none stands yet: what a device does before it starts an agent in an enclave of the
+// member's, which reads and writes the repo and can't make it (§20.4).
+func (self *AgentsClient) OpenRepo(ctx context.Context) error {
+	place, err := self.place()
+	if err != nil {
+		return err
+	}
+	return self.ensureAgentsRepo(ctx, place, nil)
 }
 
 // §20.5's steps 1 to 3: see the file header. Writes nothing while the feature is off (ErrAgentReposOff).
@@ -131,7 +146,14 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 			return nil, err
 		}
 	}
-	if err := self.ensureAgentsRepo(ctx, place); err != nil {
+	err = self.ensureAgentsRepo(ctx, place, args.FileStatement)
+	if errors.Is(err, ErrAgentsRepoAbsent) && self.args.teamCatchUp != nil && self.args.teamCatchUp(ctx) == nil {
+		// a device of the member may have made it a moment ago, to start this very agent
+		if place, err = self.place(); err == nil {
+			err = self.ensureAgentsRepo(ctx, place, args.FileStatement)
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	registration, err := self.claimName(ctx, place, base, func(name AgentName, agentId Id) *AgentCard {
@@ -144,7 +166,7 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 		return nil, err
 	}
 	if registration.Card.AgentRepo == (Id{}) && !args.ChildOfHarness {
-		if err := self.ensureAgentRepo(ctx, place, registration); err != nil {
+		if err := self.ensureAgentRepo(ctx, place, registration, args.FileStatement); err != nil {
 			return nil, err
 		}
 	}
@@ -230,7 +252,8 @@ func (self *AgentsClient) claimOne(ctx context.Context, place *agentsPlace, name
 // device of the member, or an incarnation of the member's own agents' enclave, which makes its agents' repos as the
 // member's device it is (§11.4, CO-43; agents_enclave.go), its agent left with none while the network's log refuses the
 // create. Any other tagged sidecar's agent is left with none.
-func (self *AgentsClient) ensureAgentRepo(ctx context.Context, place *agentsPlace, registration *AgentRegistration) error {
+func (self *AgentsClient) ensureAgentRepo(ctx context.Context, place *agentsPlace, registration *AgentRegistration,
+	statements EvsFileStatementFunction) error {
 	if self.args.CreateRepo == nil || (!place.authority.UntaggedConsented(place.sidecarId, place.memberId) &&
 		!agentsOwnEnclave(place.authority, place.memberId, place.sidecarId)) {
 		return nil
@@ -240,7 +263,7 @@ func (self *AgentsClient) ensureAgentRepo(ctx context.Context, place *agentsPlac
 		return fmt.Errorf("agents: %s's agent repo label: %w", registration.Name, err)
 	}
 	memberId := place.memberId
-	repoId, err := self.args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENT, OwnerMemberId: &memberId, LabelMac: labelMac})
+	repoId, err := self.args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENT, OwnerMemberId: &memberId, LabelMac: labelMac, FileStatement: statements})
 	if configStatementRefused(err) && !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
 		// the network's log takes no agent repo from an enclave yet (AclState.checkRepoCreate), so its agent works
 		// without one, as any other tagged sidecar's does, and asks again at its next registration or send

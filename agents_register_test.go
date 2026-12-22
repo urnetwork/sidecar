@@ -8,11 +8,16 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func TestRegisterSuffixOnCollision(t *testing.T) {
@@ -163,6 +168,31 @@ func TestRegisterTaggedSidecarWaitsForTheAgentsRepo(t *testing.T) {
 	}
 }
 
+// PICK-17. The person's first agent of all starts in their enclave: their device makes the agents repo first, once, and the
+// enclave, which hadn't heard of it, reads the newest configuration before it says there is none.
+func TestRegisterTaggedSidecarFollowsTheRepoItsMemberJustMade(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	phone, cloud := world.client(world.phone), world.client(world.cloud)
+	if err := cloud.OpenRepo(world.ctx); !errors.Is(err, ErrAgentsRepoAbsent) || len(world.created) != 0 {
+		t.Fatalf("a tagged sidecar made its member's agents repo: %v, %v", err, world.created)
+	}
+	followCount := 0
+	cloud.args.teamCatchUp = func(ctx context.Context) error {
+		followCount++
+		return phone.OpenRepo(ctx)
+	}
+	registration, err := cloud.Register(world.ctx, &AgentRegisterArgs{Name: "counter", Harness: "ur 1.0"})
+	if err != nil || registration.Name != "counter" || followCount != 1 {
+		t.Fatalf("the first agent of all, in an enclave: %+v after %d reads of the configuration, %v", registration, followCount, err)
+	}
+	if err := phone.OpenRepo(world.ctx); err != nil || len(world.created) != 1 {
+		t.Errorf("the repo was made %d times: %v", len(world.created), err)
+	}
+	if _, err := cloud.Register(world.ctx, &AgentRegisterArgs{Name: "second", Harness: "ur 1.0"}); err != nil || followCount != 1 {
+		t.Errorf("a later agent read the configuration %d times: %v", followCount, err)
+	}
+}
+
 func TestRegisterRefusedWhileAgentReposOff(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	world.featureOn = false
@@ -185,6 +215,31 @@ func TestRegisterRefusedWhileAgentReposOff(t *testing.T) {
 	world.featureOn = true
 	if _, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "Fix_It"}); !errors.Is(err, ErrAgentNameInvalid) {
 		t.Fatalf("a name out of the grammar: %v", err)
+	}
+}
+
+// A registration's own poster files both creates, the member's agents repo's and the agent's, and one without leaves them
+// to the evs client's.
+func TestRegisterFilesItsReposByItsOwnPoster(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		world := newTestAgentCardsWorld(t)
+		client := world.client(world.laptop)
+		create := client.args.CreateRepo
+		filed := map[protocol.RepoKind]bool{}
+		client.args.CreateRepo = func(ctx context.Context, args *EvsCreateRepoArgs) (Id, error) {
+			filed[args.Kind] = args.FileStatement != nil
+			return create(ctx, args)
+		}
+		args := &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0"}
+		if own {
+			args.FileStatement = func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error { return nil }
+		}
+		if _, err := client.Register(world.ctx, args); err != nil {
+			t.Fatal(err)
+		}
+		if want := map[protocol.RepoKind]bool{protocol.RepoKind_REPO_KIND_AGENTS: own, protocol.RepoKind_REPO_KIND_AGENT: own}; !maps.Equal(filed, want) {
+			t.Errorf("filed by the registration's own poster %v, want %v", filed, want)
+		}
 	}
 }
 

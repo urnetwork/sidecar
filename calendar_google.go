@@ -16,7 +16,10 @@
 //	          again answers 409 duplicate, read as conflict; Google makes its own iCalUID, so an event whose id is
 //	          the daemon's digits reads back under the daemon's uid
 //	Update    events.patch at the etag expected (If-Match): 412 conflict, 410 deleted; an occurrence is its instance,
-//	          <series id>_<start in UTC>, Google's own form
+//	          <series id>_<start in UTC>, Google's own form, an all-day one's by its date
+//	occurrence  events.get of that instance, for a write of it alone at its own etag, which its series' does not follow
+//	          once it was moved: a change is the instance's patch and a removal the instance's delete, its series and
+//	          its other instances left as they stand
 //	Delete    events.delete at the etag expected: 412 conflict, 410 deleted
 //	settle    after a lost answer (§23.9's Google row): an addition is found by events.get at its id, a cancelled one
 //	          too, as applied; a change or removal reads as CalDAV's does, a cancelled event gone
@@ -26,8 +29,10 @@
 // already); a 403 or 429 for a usage limit rate_limited with its Retry-After, never link_rejected;
 // forbiddenForNonOrganizer not_organizer; requiredAccessLevel read_only_link; 404 not_found; 409 and 412 conflict; 410
 // deleted; any other 4xx a refusal that wrote nothing (unreachable); a 5xx or a lost answer unreachable, which a
-// write's dispatch keeps sending. RDATEs, and an override's own fields when a series is read whole, are not read yet:
-// a series reads with its rule and EXDATEs alone. Not safe for concurrent use: each call opens its own.
+// write's dispatch keeps sending. A write to a series sets its recurrence whole, so a series reads with every date its
+// EXDATE and RDATE lines give, in whatever zone each names, and one with a date that does not read does not read. An
+// override's own fields when a series is read whole are not read yet, so a moved occurrence is named by the start it
+// had, as a listing's occurrence gives it. Not safe for concurrent use: each call opens its own.
 
 package sidecar
 
@@ -44,6 +49,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/emersion/go-ical"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -58,10 +65,12 @@ type CalendarOauthDoer interface {
 const (
 	calendarGoogleDateLayout     = "2006-01-02"
 	calendarGoogleInstanceLayout = "20060102T150405Z"
-	calendarGoogleCancelled      = "cancelled"
-	calendarGoogleSendAll        = "all"
-	calendarGoogleSendNone       = "none"
-	calendarGoogleUsageLimits    = "usageLimits"
+	// an all-day occurrence's
+	calendarGoogleInstanceDateLayout = "20060102"
+	calendarGoogleCancelled          = "cancelled"
+	calendarGoogleSendAll            = "all"
+	calendarGoogleSendNone           = "none"
+	calendarGoogleUsageLimits        = "usageLimits"
 )
 
 // What a Google client is built on.
@@ -413,6 +422,34 @@ func calendarGoogleAnswer(status string) string {
 	return ""
 }
 
+// One line of an event's recurrence as the iCalendar property it is, its name and its parameters' names uppercase.
+func calendarGoogleRecurrenceProp(line string) *ical.Prop {
+	name, value, _ := strings.Cut(line, ":")
+	params := strings.Split(name, ";")
+	prop := &ical.Prop{Name: strings.ToUpper(strings.TrimSpace(params[0])), Params: ical.Params{}, Value: strings.TrimSpace(value)}
+	for _, param := range params[1:] {
+		key, text, _ := strings.Cut(param, "=")
+		prop.Params.Set(strings.ToUpper(key), strings.Trim(text, `"`))
+	}
+	return prop
+}
+
+// The line of event's recurrence that name's dates make, each a date for an all-day event, else in UTC.
+func calendarGoogleRecurrenceLine(name string, event *CalendarEvent, dates []time.Time) string {
+	texts := []string{}
+	for _, at := range dates {
+		if event.AllDay {
+			texts = append(texts, at.Format(calendarGoogleInstanceDateLayout))
+		} else {
+			texts = append(texts, at.UTC().Format(calendarGoogleInstanceLayout))
+		}
+	}
+	if event.AllDay {
+		name += ";VALUE=DATE"
+	}
+	return name + ":" + strings.Join(texts, ",")
+}
+
 // An event of Google's as the tools read one, false where it does not read.
 func (self *CalendarGoogleClient) eventOf(google *calendarGoogleEvent) (*CalendarEvent, bool) {
 	if google == nil || google.Id == "" {
@@ -432,17 +469,24 @@ func (self *CalendarGoogleClient) eventOf(google *calendarGoogleEvent) (*Calenda
 	if event.Uid == "" {
 		return nil, false
 	}
+	// a time with no zone of its own is the event's, a date its calendar's
+	dates := &calendarIcsTimeReader{calendarZone: start.Location()}
 	for _, line := range google.Recurrence {
-		name, value, _ := strings.Cut(line, ":")
-		switch {
-		case strings.EqualFold(name, "RRULE"):
-			event.Recurrence = value
-		case strings.HasPrefix(strings.ToUpper(name), "EXDATE"):
-			for _, text := range strings.Split(value, ",") {
-				if at, err := time.Parse(calendarGoogleInstanceLayout, text); err == nil {
-					event.ExceptionDates = append(event.ExceptionDates, at)
-				}
-			}
+		prop := calendarGoogleRecurrenceProp(line)
+		var err error
+		var read []time.Time
+		switch prop.Name {
+		case ical.PropRecurrenceRule:
+			event.Recurrence = prop.Value
+		case ical.PropExceptionDates:
+			read, err = dates.readList([]ical.Prop{*prop})
+			event.ExceptionDates = append(event.ExceptionDates, read...)
+		case ical.PropRecurrenceDates:
+			read, err = dates.readList([]ical.Prop{*prop})
+			event.RecurrenceDates = append(event.RecurrenceDates, read...)
+		}
+		if err != nil {
+			return nil, false
 		}
 	}
 	if google.OriginalStartTime != nil {
@@ -523,7 +567,15 @@ func (self *CalendarGoogleClient) List(ctx context.Context, args *CalendarListAr
 // counting as gone.
 func (self *CalendarGoogleClient) settleRead(ctx context.Context, event *protocol.CalendarEventAction, zone *time.Location) (*CalendarEvent, error) {
 	if event.GetOperation() != approvalComputeEventOperationAdd {
-		return self.Get(ctx, event.GetUid())
+		read, err := self.Get(ctx, event.GetUid())
+		if err != nil || event.GetOccurrence() == "" {
+			return read, err
+		}
+		occurrence, ok := calendarOccurrenceAt(event.GetOccurrence(), zone)
+		if !ok {
+			return read, nil
+		}
+		return self.occurrence(ctx, read, occurrence)
 	}
 	digits, ok := CalendarEventUidDigits(event.GetUid())
 	if !ok {
@@ -577,6 +629,32 @@ func (self *CalendarGoogleClient) Get(ctx context.Context, uid string) (*Calenda
 	return event, nil
 }
 
+// See calendarOccurrenceClient.
+func (self *CalendarGoogleClient) occurrence(ctx context.Context, series *CalendarEvent, recurrenceId time.Time) (*CalendarEvent, error) {
+	id, err := self.idOf(ctx, &CalendarEvent{Uid: series.Uid, Ref: series.Ref, AllDay: series.AllDay, RecurrenceId: recurrenceId})
+	if err != nil {
+		return nil, err
+	}
+	google := &calendarGoogleEvent{}
+	if err := self.exchange(ctx, http.MethodGet, self.eventsPath(id), nil, nil, "", google); err != nil {
+		return nil, err
+	}
+	at := *series
+	at.Ref, at.Revision = google.Id, google.Etag
+	at.Overrides = calendarSeriesOtherOverrides(series, recurrenceId)
+	if google.Status == calendarGoogleCancelled {
+		at.ExceptionDates = append(slices.Clone(series.ExceptionDates), recurrenceId)
+		return &at, nil
+	}
+	instance, ok := self.eventOf(google)
+	if !ok || instance.Uid != series.Uid {
+		return nil, calendarRefusal(CalendarCodeNotFound, nil)
+	}
+	instance.RecurrenceId = recurrenceId
+	at.Overrides = append(at.Overrides, instance)
+	return &at, nil
+}
+
 // A time as Google takes it: a date for an all-day event, else the instant with its zone, UTC where it names none.
 func calendarGoogleTimeOf(at time.Time, allDay bool, zone string) *calendarGoogleTime {
 	if allDay {
@@ -605,24 +683,27 @@ func calendarGoogleBody(event *CalendarEvent) map[string]any {
 	}
 	recurrence := []string{}
 	if event.Recurrence != "" {
-		recurrence = append(recurrence, "RRULE:"+event.Recurrence)
-		if 0 < len(event.ExceptionDates) {
-			dates := []string{}
-			for _, at := range event.ExceptionDates {
-				dates = append(dates, at.UTC().Format(calendarGoogleInstanceLayout))
-			}
-			recurrence = append(recurrence, "EXDATE:"+strings.Join(dates, ","))
-		}
+		recurrence = append(recurrence, ical.PropRecurrenceRule+":"+event.Recurrence)
 	}
-	return map[string]any{
+	if 0 < len(event.RecurrenceDates) {
+		recurrence = append(recurrence, calendarGoogleRecurrenceLine(ical.PropRecurrenceDates, event, event.RecurrenceDates))
+	}
+	if 0 < len(recurrence) && 0 < len(event.ExceptionDates) {
+		recurrence = append(recurrence, calendarGoogleRecurrenceLine(ical.PropExceptionDates, event, event.ExceptionDates))
+	}
+	body := map[string]any{
 		"summary":     event.Title,
 		"description": event.Description,
 		"location":    event.Location,
 		"start":       calendarGoogleTimeOf(event.Start, event.AllDay, event.Zone),
 		"end":         calendarGoogleTimeOf(event.End, event.AllDay, event.Zone),
 		"attendees":   attendees,
-		"recurrence":  recurrence,
 	}
+	if event.RecurrenceId.IsZero() {
+		// an instance has no rule of its own, and Google leaves the field out of one
+		body["recurrence"] = recurrence
+	}
+	return body
 }
 
 // The query a write to event sends: sendUpdates all where it has attendees, else none (see the file header).
@@ -649,13 +730,17 @@ func (self *CalendarGoogleClient) idOf(ctx context.Context, event *CalendarEvent
 		}
 	}
 	if !event.RecurrenceId.IsZero() {
-		layout := calendarGoogleInstanceLayout
-		if event.AllDay {
-			layout = "20060102"
+		// the instance of its series, by the series' id, which may hold an underscore of its own, and the occurrence's
+		// original start, a date for an all-day series. An id that ends so already is the instance's, whatever the
+		// write makes of its day.
+		at, day := "_"+event.RecurrenceId.UTC().Format(calendarGoogleInstanceLayout), "_"+event.RecurrenceId.Format(calendarGoogleInstanceDateLayout)
+		switch {
+		case strings.HasSuffix(id, at), strings.HasSuffix(id, day):
+		case event.AllDay:
+			id += day
+		default:
+			id += at
 		}
-		// the instance of its series, by the series' id and the occurrence's original start
-		series, _, _ := strings.Cut(id, "_")
-		id = series + "_" + event.RecurrenceId.UTC().Format(layout)
 	}
 	return id, nil
 }

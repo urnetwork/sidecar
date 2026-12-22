@@ -35,6 +35,13 @@ type SidecarAuthorityProposals interface {
 	Settings() *bridge.ProjectionSettings
 }
 
+// Whether one device's signature alone admits another's, as the log will judge the statement (§7.9's SidecarAdmit row;
+// owner decision 110). Optional beside SidecarAuthority: with an authority that lacks it a device admits only its own
+// member's.
+type SidecarAdmissionAuthority interface {
+	AdmitsAlone(signerId Id, sidecarId Id, memberId Id) bool
+}
+
 // The Recovery values an authority's verifier judges activations by (ConfigRecoverySettings), which a device shows a
 // pending recovery's window from. Optional beside SidecarAuthority; one without it is read at the defaults.
 type SidecarAuthorityRecovery interface {
@@ -63,6 +70,7 @@ var (
 	_ SidecarIndexerAuthority   = (*ConfigAuthority)(nil)
 	_ SidecarAuthorityProposals = (*ConfigAuthority)(nil)
 	_ SidecarAuthorityRecovery  = (*ConfigAuthority)(nil)
+	_ SidecarAdmissionAuthority = (*ConfigAuthority)(nil)
 )
 
 // The authority over this client's verified state, which a host installs with Sidecar.InstallAuthority.
@@ -139,6 +147,12 @@ func (self *ConfigAuthority) Consented(sidecarId Id, memberId Id) bool {
 	}
 	acl, err := state.Acl()
 	return err == nil && acl.ConsentedFor(sidecarId, memberId)
+}
+
+// Whether signerId's one signature admits memberId's untagged device sidecarId, the state's own rule.
+func (self *ConfigAuthority) AdmitsAlone(signerId Id, sidecarId Id, memberId Id) bool {
+	state := self.client.State()
+	return state != nil && state.AdmitsAlone(signerId, sidecarId, memberId)
 }
 
 // The member's recovery binding in effect; nil for none.

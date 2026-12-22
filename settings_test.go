@@ -134,7 +134,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				// MCP.md's MCP-M3-15 readings: a PreToolUse's wait for its paths, and the ancestry walk's bound
 				HookPathTimeout: 10 * time.Second,
 				// §7.12: the end-of-turn hook's wait for the task it hands over
-				HookTaskTimeout:    10 * time.Second,
+				HookTaskTimeout:    20 * time.Second,
 				HookTaskAskTimeout: 150 * time.Millisecond,
 				// §16.6's taint row: 60 s either side of a call, and a config check every 5 min
 				HookLapseTimeout:    60 * time.Second,
@@ -206,6 +206,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				HarnessInstallRetryCount:    3,
 				HarnessEvidenceTimeout:      10 * time.Minute,
 				HarnessEvidenceEventCount:   1024,
+				ObservedCallCount:           64,
 				HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
 				// the release's harnesses (QD-1589): gemini joins with its live conformance run
 				InstallHarnesses: []string{"claude", "codex", "grok"},
@@ -475,6 +476,7 @@ func TestDefaultSettingsTheDesignLeavesOpen(t *testing.T) {
 		EventWaitTimeout:       25 * time.Second,
 		PresenceActTimeout:     2 * time.Minute,
 		PresenceActCount:       16,
+		ClockSkewThreshold:     5 * time.Minute,
 	}
 	if *settings.LocalSettings != wantLocal {
 		t.Errorf("local settings %+v, want %+v", *settings.LocalSettings, wantLocal)

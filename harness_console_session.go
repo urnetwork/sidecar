@@ -25,6 +25,7 @@ type HarnessConsoleSettings struct {
 	HistoryByteCount int
 }
 
+// Fresh settings: a draft of 64 KiB, and 256 KiB of prompts from the newest 32 runs.
 func DefaultHarnessConsoleSettings() *HarnessConsoleSettings {
 	return &HarnessConsoleSettings{
 		DraftByteCount:   64 * 1024,

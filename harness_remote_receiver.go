@@ -174,11 +174,11 @@ func (self *harnessAgent) remoteSessionCommand(ctx context.Context, command *Har
 		}
 		switch command.Type {
 		case HarnessRpcPrompt:
-			err = self.PromptAs(ctx, command.Origin, message, nil)
+			err = self.PromptAs(ctx, command.Origin.elsewhere(), message, nil)
 		case HarnessRpcSteer:
-			err = self.SteerAs(ctx, command.Origin, message)
+			err = self.SteerAs(ctx, command.Origin.elsewhere(), message)
 		case HarnessRpcFollowUp:
-			err = self.FollowUpAs(ctx, command.Origin, message)
+			err = self.FollowUpAs(ctx, command.Origin.elsewhere(), message)
 		}
 	case HarnessRpcAbort:
 		if len(command.fields) != 0 {

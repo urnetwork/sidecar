@@ -915,6 +915,29 @@ func TestLogoutKeepsEverythingWhenRemovalFails(t *testing.T) {
 	}
 }
 
+// A device its person signed out shows no reason, whatever ended its client on the way: api refuses the token of the
+// client the logout itself removes, and that refusal can reach the lifecycle before the logout is done.
+func TestLogoutLeavesNoReason(t *testing.T) {
+	for _, reason := range []SidecarStateReason{SidecarReasonParentLost, SidecarReasonRefused, SidecarReasonSessionEnded, SidecarReasonExpired} {
+		world := newTestEnrollWorld(t)
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.platform.connected.Set(true)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+		world.sidecar.runningGeneration().tokenManager.Load().end(reason)
+		awaitSidecarStatus(t, world.sidecar, func(status SidecarStatus) bool {
+			return status.State == SidecarStateUnenrolled && status.Reason == reason
+		})
+		if err := world.sidecar.Logout(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if status := world.sidecar.Status(); status.State != SidecarStateUnenrolled || status.Reason != "" {
+			t.Errorf("%s: a signed out device is %s, %q", reason, status.State, status.Reason)
+		}
+	}
+}
+
 // After a confirmed rejection there is no client to remove: logout wipes at once.
 func TestLogoutAfterRefusalWipesWithoutRemoving(t *testing.T) {
 	world := newTestEnrollWorld(t)

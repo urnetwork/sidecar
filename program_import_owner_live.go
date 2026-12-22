@@ -76,6 +76,15 @@ type programImportControl struct {
 	raise    *programImportRaiseReview
 }
 
+// A start this device undid, since what came up was not the import: its machine ran and stopped like any other, so the
+// broker's record alone would read as an import that only waits for a message.
+type programImportRefusedStart struct {
+	entryId     Id
+	incarnation uint64
+	// The importFailure code the import's page gives.
+	failure string
+}
+
 // The one turn to change an import on this device. Each change takes it at once or is refused; a new import alone waits
 // for it, since it gives its turn up while a person decides it (programImportTurn). The zero value is free.
 type programImportMutation struct {
@@ -83,11 +92,13 @@ type programImportMutation struct {
 	turn chan struct{}
 }
 
+// Holds one value while the turn is taken.
 func (self *programImportMutation) taken() chan struct{} {
 	self.once.Do(func() { self.turn = make(chan struct{}, 1) })
 	return self.turn
 }
 
+// Takes the turn if it is free, and answers whether it did.
 func (self *programImportMutation) TryLock() bool {
 	select {
 	case self.taken() <- struct{}{}:
@@ -97,6 +108,7 @@ func (self *programImportMutation) TryLock() bool {
 	}
 }
 
+// Waits for the turn until ctx ends, whose error it then answers.
 func (self *programImportMutation) Lock(ctx context.Context) error {
 	select {
 	case self.taken() <- struct{}{}:
@@ -106,6 +118,7 @@ func (self *programImportMutation) Lock(ctx context.Context) error {
 	}
 }
 
+// Gives the turn back. Only its holder may call it: with the turn free it waits for the next holder's.
 func (self *programImportMutation) Unlock() {
 	<-self.taken()
 }
@@ -116,8 +129,10 @@ type programImportTurn struct {
 	held     bool
 }
 
+// Names a new import's *programImportTurn in its context.
 type programImportTurnKey struct{}
 
+// Waits for the turn until ctx ends. Does nothing while this import holds it.
 func (self *programImportTurn) take(ctx context.Context) error {
 	if self.held {
 		return nil
@@ -129,6 +144,7 @@ func (self *programImportTurn) take(ctx context.Context) error {
 	return nil
 }
 
+// Gives the turn back. Does nothing while this import does not hold it.
 func (self *programImportTurn) release() {
 	if self.held {
 		self.held = false
@@ -154,13 +170,16 @@ type programImportLiveRegistry struct {
 	mutation          programImportMutation
 	stateLock         sync.Mutex
 	programIdControls map[Id]*programImportControl
-	removal           *programImportRemovalGrant
+	// Each import's newest refused start, until a later incarnation.
+	programIdRefusedStarts map[Id]*programImportRefusedStart
+	removal                *programImportRemovalGrant
 }
 
 // Build an empty registry even before the first signed installation.
 func init() {
 	registerComputeComponent(programImportLiveComponent, func(*Sidecar) (*programImportLiveRegistry, error) {
-		return &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}}, nil
+		return &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{},
+			programIdRefusedStarts: map[Id]*programImportRefusedStart{}}, nil
 	}, nil)
 }
 
@@ -299,6 +318,8 @@ func (self *programImportFacts) state(receipt *ProgramImportProgress) (*programI
 		b.Phase = "stopping"
 	case protocol.EnclaveState_ENCLAVE_STATE_STOPPED:
 		b.Phase = "stopped"
+		// offered where the start it stopped from was refused (attach)
+		state.canRetry = self.card.CanStart
 	case protocol.EnclaveState_ENCLAVE_STATE_FAILED:
 		b.Phase = "failed"
 		state.failure, _ = importFailure(observed.failure)
@@ -312,9 +333,13 @@ func (self *programImportFacts) state(receipt *ProgramImportProgress) (*programI
 
 // Merge a provider revision and a local proposal without exposing a
 // process credential. Any different incarnation discards the proposal.
+// A machine stopped because its start was refused is a failed import, with why.
 func (self *programImportLiveRegistry) attach(state *programImportState) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if refused := self.programIdRefusedStarts[state.binding.ProgramId]; refused.of(state.binding) && state.binding.Phase == "stopped" {
+		state.binding.Phase, state.failure = "failed", refused.failure
+	}
 	b := state.binding
 	control := self.programIdControls[b.ProgramId]
 	if control == nil || control.source != b {
@@ -332,6 +357,39 @@ func (self *programImportLiveRegistry) attach(state *programImportState) error {
 		state.pull, state.service = nil, nil
 	}
 	return nil
+}
+
+// Whether this is the start b's incarnation came from. False for nil.
+func (self *programImportRefusedStart) of(b programImportBinding) bool {
+	return self != nil && self.entryId == b.EntryId && self.incarnation == b.Incarnation
+}
+
+// Keeps why this device undid the start of one incarnation of b's import.
+func (self *programImportLiveRegistry) refuseStart(b programImportBinding, incarnation uint64, failure string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.programIdRefusedStarts[b.ProgramId] = &programImportRefusedStart{entryId: b.EntryId, incarnation: incarnation, failure: failure}
+}
+
+// Whether this device undid the start b's incarnation came from.
+func (self *programImportLiveRegistry) startRefused(b programImportBinding) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.programIdRefusedStarts[b.ProgramId].of(b)
+}
+
+// Gives back b's claimed start, which is known to have started nothing, so the person may ask again.
+func (self *programImportLiveRegistry) release(b programImportBinding) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	control := self.programIdControls[b.ProgramId]
+	if control == nil || !control.pending {
+		return
+	}
+	b.Revision = control.source.Revision
+	if control.source == b {
+		control.pending, control.revision = false, NewId()
+	}
 }
 
 // Rebuild one card. Read-only callers never register a runtime, stop
@@ -480,7 +538,7 @@ func (self *programImportOwner) retryImport(ctx context.Context, b programImport
 	if err != nil {
 		return err
 	}
-	if b.Phase != "failed" || facts.observation.failure != "start" {
+	if b.Phase != "failed" || facts.observation.failure != "start" && !self.live.startRefused(b) {
 		return ErrProgramImportChanged
 	}
 	return self.startImport(ctx, b, facts, receipt, &programImportWake{person: true})
@@ -627,6 +685,9 @@ func (self *programImportOwner) startImport(ctx context.Context, b programImport
 		}
 		next, err = facts.lifecycle.Start(ctx, facts.target, SidecarActConfirmed)
 		if err != nil {
+			if enclaveStartRefused(err) {
+				self.live.release(b)
+			}
 			return err
 		}
 	} else {
@@ -670,8 +731,11 @@ func (self *programImportOwner) startImport(ctx context.Context, b programImport
 			}
 			return err
 		}
-		if action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone {
-			return ErrEnclaveLaunchPending
+		if err := enclaveLaunchOutcome(action.Outcome); err != nil {
+			if action.Outcome != nil && action.Outcome.State == ApprovalOutcomeNotDone {
+				self.live.release(b)
+			}
+			return err
 		}
 		current, err := facts.lifecycle.Store.Read(ctx, b.EnclaveId)
 		if err != nil || current == nil || current.File == nil {
@@ -682,27 +746,36 @@ func (self *programImportOwner) startImport(ctx context.Context, b programImport
 			return ErrProgramImportChanged
 		}
 	}
-	fail := func(cause error) error {
+	fail := func(cause error, failure string) error {
+		if failure != "" {
+			self.live.refuseStart(b, next.Incarnation, failure)
+		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), self.member.settings.Enclave.JoiningTimeout)
 		defer cancel()
 		return errors.Join(cause, facts.lifecycle.Stop(cleanup, next, SidecarActConfirmed, EnclaveStopRecord{Cause: EnclaveStopPerson}))
 	}
 	if err := self.checkLiveEntry(ctx, receipt); err != nil {
-		return fail(err)
+		return fail(err, "")
 	}
 	restored, err := self.provider.importRestore(ctx, next, b.Snapshot)
-	if err != nil || restored != b.Snapshot {
-		return fail(ErrProgramImportChanged)
+	if err != nil {
+		return fail(ErrProgramImportChanged, "start")
+	}
+	if restored != b.Snapshot {
+		return fail(ErrProgramImportChanged, "snapshot")
 	}
 	guest, err := self.provider.importGuest(ctx, next, b.EntryId)
-	if err != nil || receipt.CheckInstall(ctx, guest) != nil {
-		return fail(ErrProgramImportChanged)
+	if err != nil {
+		return fail(ErrProgramImportChanged, "start")
+	}
+	if receipt.CheckInstall(ctx, guest) != nil {
+		return fail(ErrProgramImportChanged, "install")
 	}
 	if err := self.checkImportPayment(ctx, receipt); err != nil {
-		return fail(err)
+		return fail(err, "")
 	}
 	if err := self.bindImportRuntime(ctx, ref); err != nil {
-		return fail(err)
+		return fail(err, "start")
 	}
 	return nil
 }

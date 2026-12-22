@@ -16,6 +16,8 @@ import (
 type testAttachedVaultRepo struct {
 	AgentsRepoAccess
 	t *testing.T
+	// The writes of the device's offers so far.
+	writeCount int
 }
 
 // Inspect the actual write options before giving the test repo the change.
@@ -28,6 +30,7 @@ func (self *testAttachedVaultRepo) WritePaths(ctx context.Context, args *EvsWrit
 	if !ok || options.Versioning != EvsVersioningOff {
 		self.t.Fatal("device file retained old versions")
 	}
+	self.writeCount += 1
 	return self.AgentsRepoAccess.WritePaths(ctx, args)
 }
 

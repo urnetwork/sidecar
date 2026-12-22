@@ -14,7 +14,7 @@ func TestSessionEnclaveRunNeedsMeasuredBoot(t *testing.T) {
 	for _, test := range []struct {
 		hooked bool
 		want   error
-	}{{true, nil}, {false, ErrSessionClaimUnavailable}} {
+	}{{hooked: true, want: nil}, {hooked: false, want: ErrSessionClaimUnavailable}} {
 		settings := DefaultHarnessSettings()
 		if err := settings.SetContainerForTest(newTestHarnessBashContainer()); err != nil {
 			t.Fatal(err)

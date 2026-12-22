@@ -45,20 +45,30 @@ type harnessMentorSettings struct {
 	agents map[string]harnessMentorChoice
 }
 
-// Ignores malformed optional settings. A damaged key never opts a person in.
-func harnessMentorFromConfig(config *MemberHarnessConfigRead) *harnessMentorSettings {
+// The member's choices as their config has them, empty where they made none. A
+// file or a key that does not read is an error, not a person with no mentor.
+func readHarnessMentors(config *MemberHarnessConfigRead) (*harnessMentorSettings, error) {
+	if config == nil || config.Source == MemberHarnessConfigSourceUnreadable {
+		return nil, ErrHarnessConfigUnreadable
+	}
 	settings := &harnessMentorSettings{}
 	if raw, ok := config.Key(harnessDefaultMentorKey); ok {
 		if json.Unmarshal(raw, &settings.model) != nil {
-			return nil
+			return nil, ErrHarnessConfigUnreadable
 		}
 	}
 	if raw, ok := config.Key(harnessAgentMentorsKey); ok {
 		if json.Unmarshal(raw, &settings.agents) != nil {
-			return nil
+			return nil, ErrHarnessConfigUnreadable
 		}
 	}
-	if settings.model == "" && len(settings.agents) == 0 {
+	return settings, nil
+}
+
+// Ignores malformed optional settings. A damaged key never opts a person in.
+func harnessMentorFromConfig(config *MemberHarnessConfigRead) *harnessMentorSettings {
+	settings, err := readHarnessMentors(config)
+	if err != nil || settings.model == "" && len(settings.agents) == 0 {
 		return nil
 	}
 	return settings
@@ -214,12 +224,9 @@ func (self *Sidecar) HarnessMentors(ctx context.Context) (*HarnessMentors, error
 	if err != nil {
 		return nil, err
 	}
-	if read == nil || read.Source == MemberHarnessConfigSourceUnreadable {
-		return nil, ErrHarnessConfigUnreadable
-	}
-	settings := harnessMentorFromConfig(read)
-	if settings == nil {
-		return nil, ErrHarnessConfigUnreadable
+	settings, err := readHarnessMentors(read)
+	if err != nil {
+		return nil, err
 	}
 	view := &HarnessMentors{Default: settings.model, Agents: map[string]string{}}
 	for name, choice := range settings.agents {

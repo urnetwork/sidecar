@@ -202,6 +202,10 @@ func (self *harnessAgent) outputFiles() (map[string][]byte, error) {
 	var total int64
 	for name := range names {
 		data, held, err := w.ReadFile(name, w.CapByteCount()-total)
+		if errors.Is(err, fs.ErrNotExist) && self.laterCheckout() {
+			// pruned with the change that made it, or removed by the item, which its own checks judge
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -524,6 +528,14 @@ func (self *harnessAgent) openLaterWorkspace(ctx context.Context) error {
 
 // Close the private candidate on every outcome, including abort and deadline.
 func (self *harnessAgent) closeLaterWorkspace() {
+	self.closeSlice()
+	self.leaveLaterReview()
+	self.delivery.laterActive = 0
+}
+
+// End the later item's own files. In an agents' enclave they are the copy's,
+// which goes by itself (closeCheckout).
+func (self *harnessAgent) closeSlice() {
 	state := &self.deadline
 	state.lock.Lock()
 	w := state.slice
@@ -532,7 +544,6 @@ func (self *harnessAgent) closeLaterWorkspace() {
 	if w != nil {
 		w.Remove()
 	}
-	self.delivery.laterActive = 0
 }
 
 // Lock the complete observed slice in a stable order. New files may

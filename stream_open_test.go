@@ -249,6 +249,52 @@ func TestStreamOpenToAListenerRestartedUnderItsIdentity(t *testing.T) {
 	talk(fresh, freshAccepted)
 }
 
+// A listener restarted under its identity holds none of the streams it accepted before, while its answers to the
+// opener's other calls keep the pair's traffic coming, so no silence would ever end them at the opener. Connect's word
+// that it lost its session with this client ends the one opened to end with its session. Beside it a stream opened
+// without that, whose peer may have kept it, and one with another peer go on.
+func TestStreamEndsWithThePeersLostSession(t *testing.T) {
+	pair := newTestRpcPair(t)
+	listenerId, listenerIdentity := connect.NewId(), newTestRpcIdentity()
+	listener, other := pair.addClient(listenerId, listenerIdentity, nil), pair.add(nil, nil)
+	opener := pair.add(nil, nil)
+	incomings := testStreamAccepting(t, listener, testStreamTarget)
+	ending := &StreamOpenRequest{Target: testStreamTarget, EndsWithSession: true}
+	ended, _ := testStreamOpen(t, opener, listener, incomings, ending)
+	plain, _ := testStreamOpen(t, opener, listener, incomings, nil)
+	kept, keptAccepted := testStreamOpen(t, opener, other, testStreamAccepting(t, other, testStreamTarget), ending)
+
+	reads := make(chan error, 1)
+	go func() {
+		_, err := ended.Read(make([]byte, 8))
+		reads <- err
+	}()
+	listener.subprotocol.Close()
+	listener.cancel()
+	restarted := pair.addClient(listenerId, listenerIdentity, nil)
+	incomings = testStreamAccepting(t, restarted, testStreamTarget)
+	opener.losePeerSession(listenerId)
+	var resetErr *StreamResetError
+	if err := testAwait(t, reads, "the end of the stream the restarted peer lost"); !errors.As(err, &resetErr) ||
+		resetErr.Code != protocol.StreamResetCode_RST_PEER_TIMEOUT || !resetErr.Local {
+		t.Errorf("the stream the restarted peer lost reads %v", err)
+	}
+
+	if _, err := plain.Write([]byte("still")); err != nil {
+		t.Errorf("a stream that does not end with its session: %v", err)
+	}
+	if _, err := kept.Write([]byte("still")); err != nil {
+		t.Fatalf("a stream with another peer: %v", err)
+	}
+	if got := string(testStreamReadFull(t, keptAccepted, 5)); got != "still" {
+		t.Errorf("the other peer read %q", got)
+	}
+	fresh, freshAccepted := testStreamOpen(t, opener, restarted, incomings, ending)
+	for _, stream := range []*SubprotocolStream{plain, kept, keptAccepted, fresh, freshAccepted} {
+		stream.Close()
+	}
+}
+
 // An expired range reservation cannot publish an open to the listener.
 func TestStreamOpenDeadlineCoversRangeReservation(t *testing.T) {
 	pair := newTestRpcPair(t)

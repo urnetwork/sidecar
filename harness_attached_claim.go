@@ -135,6 +135,12 @@ func (self *AttachedHarnessHost) holdsRegistration(ctx context.Context, vault *a
 		claim.matches(vault, row.relay) && claim.lease.verify(ctx)
 }
 
+// Whether the row's registration is over. A check that ended with its caller,
+// at a hook's deadline or a closing pipe, proves nothing about the session.
+func (self *AttachedHarnessHost) lostRegistration(ctx context.Context, vault *attachedVault, row *attachedHostSession) bool {
+	return !self.holdsRegistration(ctx, vault, row) && ctx.Err() == nil
+}
+
 // Reading any task, reusing a checkout or issuing a delivery requires the
 // full current gate, even when the registration still permits a refusal.
 func (self *AttachedHarnessHost) holdsSession(ctx context.Context, vault *attachedVault, row *attachedHostSession) bool {

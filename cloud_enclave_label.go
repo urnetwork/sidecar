@@ -24,19 +24,20 @@ func (self *CloudWizard) enclaveLabel(kind string, cloud string, machineType str
 	return label, holder, line
 }
 
-// The label of record's machine once a device of the member's verified its evidence, which the record's step says.
-func (self *CloudWizard) verifiedLabel(record *CloudStackRecord) ComputeLabel {
+// The label of record's machine and who holds it, once a device of the member's verified its evidence, which the
+// record's step says. A surface that shows a label shows the holder with it (D-TEE-2).
+func (self *CloudWizard) verifiedLabel(record *CloudStackRecord) (ComputeLabel, string) {
 	if record == nil || cloudStepIndex(record.Step) < cloudStepIndex(CloudStepEvidence) {
-		return ""
+		return "", ""
 	}
-	label, _, _ := self.enclaveLabel(record.Kind, record.Cloud, record.MachineType)
-	return label
+	label, holder, _ := self.enclaveLabel(record.Kind, record.Cloud, record.MachineType)
+	return label, holder
 }
 
-// A create's answer with its machine's label.
+// A create's answer with its machine's label and holder.
 func (self *CloudWizard) labeled(result *CloudCreateResult, err error) (*CloudCreateResult, error) {
 	if result != nil {
-		result.Label = self.verifiedLabel(result.Record)
+		result.Label, result.Holder = self.verifiedLabel(result.Record)
 	}
 	return result, err
 }

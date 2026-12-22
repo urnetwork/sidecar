@@ -98,10 +98,13 @@ type sidecarGeneration struct {
 	binding []byte
 	ctx     context.Context
 	cancel  context.CancelFunc
-	// set once the refresher runs; connect's notifications before then are dropped, since the refresher's own
-	// schedule covers a token that close was about
+	// set once the refresher runs
 	tokenManager atomic.Pointer[sidecarTokenManager]
-	leg          sidecarLegGeneration
+	// connect reported a refused credential the refresher has not been asked about. The leg's client dials before the
+	// refresher runs, and connect then holds its dials for minutes and reports nothing more, so a report that came
+	// first waits here.
+	credentialRefused atomic.Bool
+	leg               sidecarLegGeneration
 	// closed once the start's post of pending statements has returned (identity_pending.go)
 	pendingDone chan struct{}
 	core        sidecarCoreSync
@@ -110,13 +113,23 @@ type sidecarGeneration struct {
 // connect's AuthorizationClosed for this generation's client: a close for unavailability is ignored, and anything
 // else asks the refresher for a refresh and nothing more (connect/transport.go:528).
 func (self *sidecarGeneration) authorizationClosed(unavailable bool) {
-	if manager := self.tokenManager.Load(); manager != nil {
-		manager.authorizationClosed(unavailable)
+	if unavailable {
+		return
+	}
+	self.credentialRefused.Store(true)
+	self.passCredentialRefusal()
+}
+
+// Asks the refresher about a refused credential, once. A report calls this after it is kept and the start after the
+// refresher is set, so whichever comes second asks.
+func (self *sidecarGeneration) passCredentialRefusal() {
+	if manager := self.tokenManager.Load(); manager != nil && self.credentialRefused.CompareAndSwap(true, false) {
+		manager.authorizationClosed(false)
 	}
 }
 
 // The client connected or lost its connection: Online or Offline at this generation, which the machine drops once a
-// newer generation runs.
+// newer generation runs or this one was refused.
 func (self *sidecarGeneration) connectionChanged(connected bool) {
 	if self.ctx.Err() != nil {
 		return
@@ -132,7 +145,7 @@ func (self *sidecarGeneration) connectionChanged(connected bool) {
 	if connected {
 		to = SidecarStateOnline
 	}
-	self.sidecar.applyTransition(sidecarTransition{to: to, generation: self.generation})
+	self.sidecar.applyTransition(sidecarTransition{to: to, generation: self.generation, clientReport: true})
 }
 
 // The generation the run loop is running, or nil.
@@ -239,15 +252,16 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	source := self.hostTokenSource()
 	hostRefreshes := self.handOffDpopSigner(source, signer, args.identity)
 	manager := newSidecarTokenManager(generationCtx, &sidecarTokenManagerArgs{
-		Api:           self.sidecarApi,
-		Settings:      self.settings.TokenRefreshSettings,
-		Clock:         self.clock,
-		Log:           self.log,
-		Generation:    generationNumber,
-		Child:         args.child,
-		HostRefreshes: hostRefreshes,
-		Persist:       persist,
-		Install:       install,
+		Api:                self.sidecarApi,
+		Settings:           self.settings.TokenRefreshSettings,
+		Clock:              self.clock,
+		Log:                self.log,
+		Generation:         generationNumber,
+		Child:              args.child,
+		HostRefreshes:      hostRefreshes,
+		Persist:            persist,
+		Install:            install,
+		RequestHostRefresh: hostRefreshRequest(source),
 		Refused: func(refusedGeneration int64, reason SidecarStateReason) {
 			self.tokenRefused(refusedGeneration, reason)
 			self.generationRefused(refusedGeneration)
@@ -260,10 +274,12 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 			return self.restoreRegistrations(ctx, restorers)
 		},
 	})
-	generation.tokenManager.Store(manager)
 	if hostRefreshes {
 		self.followTokenSource(generationCtx, source, generationNumber, args.identity, persist, install, manager.end)
 	}
+	// after the host's source is followed, so what comes of a refresh this asks the host for is heard
+	generation.tokenManager.Store(manager)
+	generation.passCredentialRefusal()
 	// made before the generation is published, so whoever reads the generation can wait on its repost below
 	generation.pendingDone = make(chan struct{})
 	func() {
@@ -307,9 +323,10 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 // on the sidecar_http leg's poll loop for a poll client it starts later in a generation (sidecar_generation_http.go).
 func (self *Sidecar) subprotocolStoreFailed(generation int64) {
 	entered := self.applyTransition(sidecarTransition{
-		to:         SidecarStateOffline,
-		reason:     SidecarReasonSubprotocolStoreFailed,
-		generation: generation,
+		to:           SidecarStateOffline,
+		reason:       SidecarReasonSubprotocolStoreFailed,
+		generation:   generation,
+		clientReport: true,
 	})
 	if !entered {
 		return

@@ -15,7 +15,7 @@ var fileMakeCopy func(*Sidecar, context.Context, string, int) (*FileEditorResult
 // coordinator. No hook, agent or MCP command can claim a handle.
 func DaemonFileEditorMethods(hosted func() []DaemonNetwork) []*DaemonMethod {
 	var methods []*DaemonMethod
-	for _, name := range []string{"files.card", "files.open", "files.status", "files.draft", "files.save", "files.discard", "files.leave", "files.external", "files.written", "files.export", "files.disclose", "files.copy"} {
+	for _, name := range []string{"files.card", "files.mentions", "files.open", "files.status", "files.draft", "files.save", "files.discard", "files.leave", "files.external", "files.written", "files.export", "files.disclose", "files.copy"} {
 		methods = append(methods, &DaemonMethod{Name: name, Network: true, Confirm: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
 			// Another same-user process can set the confirmation bit. Verify
 			// the actual peer against runs on every network this daemon hosts.

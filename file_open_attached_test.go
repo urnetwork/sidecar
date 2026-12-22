@@ -114,7 +114,7 @@ func TestFileEditorAttachedWorkspace(t *testing.T) {
 	}
 	activity := proto.CloneOf(start.link)
 	activity.Who, activity.Kind, activity.AgentId = 2, 2, agentId.Bytes()
-	workspace.names.remember([]fileWords{{text: "read the note"}}, []*protocol.FileLink{activity}, core.clock.Now(), false, false)
+	workspace.names.remember("", []fileWords{{text: "read the note"}}, []*protocol.FileLink{activity}, core.clock.Now(), false, false)
 	saved, err := target.save(ctx, start, []byte("after"))
 	if err != nil || saved.token == start.token || !bytes.Equal(start.link.FileId, saved.link.FileId) {
 		t.Fatalf("save %v, %v", saved, err)

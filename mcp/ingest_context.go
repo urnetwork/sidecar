@@ -5,8 +5,9 @@
 //	context   stage 1 at a run's SessionStart, with the harness, its version where the payload names one (Cursor's
 //	          cursor_version), model, permission_mode, the newest session ids, the project and branch (`.ur`'s
 //	          project, else the worktree's top-level name; git's branch), the title where known, and the
-//	          instruction files the harness loads by scope, name, hash and size, never their text; stage 2 at a
-//	          later event where the model or mode changed, and at Claude Code's InstructionsLoaded, with the file it
+//	          instruction files the harness loads by scope, name, hash and size, never their text, and the hash of
+//	          the entries `ur install` sealed for it (HarnessConfigHashes.ConfigSha256), none where it is not
+//	          installed; stage 2 at a later event where the model or mode changed, and at Claude Code's InstructionsLoaded, with the file it
 //	          names among them
 //	title     Claude Code's session_title at SessionStart or UserPromptSubmit when set, else the first user
 //	          prompt's first line, 120 B after redaction, for the run card and the context entry
@@ -180,6 +181,7 @@ func (self *Ingest) appendContextWithLock(ctx context.Context, run *ingestRun, r
 			Branch:           string(branch),
 			Title:            state.Title,
 			InstructionFiles: files,
+			ConfigSha256:     self.server.Binder().contextConfigSha256(event.Harness, event.Cwd),
 			Truncations:      truncations,
 			Prompts:          prompts,
 		},
@@ -614,6 +616,13 @@ type attachedRecordTarget struct {
 
 var errAttachedRecord = errors.New("no current session record for the attached task")
 
+// The assistant's captured text of the turn, a task's result once it ended.
+func (self *attachedRecordTarget) finalAnswer() string {
+	self.run.runLock.Lock()
+	defer self.run.runLock.Unlock()
+	return self.run.threadAssistant
+}
+
 // At dispatch write one stage-2 identity entry to the ordinary record
 // writer. Do not retain task text even as a title, prompt or instruction.
 // An uncertain write consumes this attempt without executing the task.
@@ -631,6 +640,9 @@ func (self *attachedRecordTarget) start(ctx context.Context, origin sidecar.Atta
 		}
 	}
 	run := self.run
+	if err := settleRunRecord(ctx, run); err != nil {
+		return fmt.Errorf("%w: %w", errAttachedRecord, err)
+	}
 	run.runLock.Lock()
 	defer run.runLock.Unlock()
 	state := run.state
@@ -657,4 +669,20 @@ func (self *attachedRecordTarget) start(ctx context.Context, origin sidecar.Atta
 		return fmt.Errorf("%w: the entry is not sealed yet", errAttachedRecord)
 	}
 	return nil
+}
+
+// A device's first entries wait in the spool until its record has read its own
+// stream's head, and a later one waits behind them. A task starts only on a
+// sealed entry, so the record gets ready first, and what waits seals ahead of
+// it. No run lock is held here: the record reads the network.
+func settleRunRecord(ctx context.Context, run *ingestRun) error {
+	network, ok := run.network.(McpRecordNetwork)
+	if !ok {
+		return nil
+	}
+	record, err := network.Record()
+	if err != nil {
+		return err
+	}
+	return record.DrainSpool(ctx)
 }

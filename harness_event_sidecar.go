@@ -98,7 +98,7 @@ func (self *HarnessEvent) WithholdWork() *HarnessEvent {
 		}
 		event.fields.set("withheld", true)
 		return event
-	case HarnessEventHosts, HarnessEventDeadline, HarnessEventFirstPass, HarnessEventLaterStep, HarnessEventPlanCut:
+	case HarnessEventHosts, HarnessEventDeadline, HarnessEventFirstPass, HarnessEventLaterStep, HarnessEventPlanCut, HarnessEventHumanInput:
 		event := newHarnessEventOf(self.Type, "withheld", true)
 		event.Agent = self.Agent
 		event.Seq = self.Seq
@@ -282,6 +282,8 @@ type HarnessUsage struct {
 	RunNanoUsd           uint64
 	// The call's cache miss, nil where it had none (D-CACHE-23): the latest a run's usage shows.
 	CacheMiss *InferCacheMiss
+	// What a direct call charged past a budget, or for another model than the one declared (§44.4); nil for neither.
+	DirectCharge *InferDirectChargeNote
 	// Present after a tool-using turn journals its last result, on the delivery consult, and on the answer that follows
 	// parallel attempts.
 	TurnMeter *HarnessTurnMeter
@@ -296,6 +298,9 @@ func NewHarnessUsageEvent(usage *HarnessUsage) *HarnessEvent {
 		"reasoningTokens", usage.ReasoningTokens, "chargeNanoUsd", usage.ChargeNanoUsd, "runNanoUsd", usage.RunNanoUsd)
 	if usage.CacheMiss != nil {
 		event.SetField(harnessCacheMissMember, usage.CacheMiss)
+	}
+	if usage.DirectCharge != nil {
+		event.SetField(harnessDirectChargeMember, usage.DirectCharge)
 	}
 	if usage.Parallel != nil {
 		event.SetField("parallel", usage.Parallel)
@@ -323,6 +328,25 @@ func (self *HarnessEvent) CacheMiss() *InferCacheMiss {
 		return nil
 	}
 	return miss
+}
+
+// The usage event's member for a charge past a budget or for another model.
+const harnessDirectChargeMember = "directCharge"
+
+// What a usage event says of a direct call's charge past a budget or for another model, nil for an ordinary one.
+func (self *HarnessEvent) DirectCharge() *InferDirectChargeNote {
+	if self.Type != HarnessEventUsage {
+		return nil
+	}
+	raw := self.Field(harnessDirectChargeMember)
+	if raw == nil {
+		return nil
+	}
+	note := &InferDirectChargeNote{}
+	if json.Unmarshal(raw, note) != nil || note.Provider == "" || note.OverrunNanoUsd == 0 && note.ServedModel == "" {
+		return nil
+	}
+	return note
 }
 
 // The settled snapshot on a usage event, or nil for calls without one.
@@ -406,4 +430,10 @@ func (self *HarnessEvent) UiRequest() *HarnessUiRequest {
 // A plan's reset time and the available choices, delivered to every view.
 func NewHarnessPlanLimitEvent(limit *PlanLimit) *HarnessEvent {
 	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "wait", limit.Wait, "options", []string{PlanLimitWait, PlanLimitLocal, PlanLimitPaid})
+}
+
+// The same for a limit that stopped only the run's mentor: the worker goes on. Once the person picked a model in the
+// mentor's place the event comes again, with it as standIn.
+func newHarnessMentorLimitEvent(limit *PlanLimit) *HarnessEvent {
+	return newHarnessEventOf(HarnessEventPlanLimit, "plan", limit.Plan, "resetAtMs", limit.ResetAtMs, "wait", limit.Wait, "options", planLimitMentorOptions(), "mentor", true)
 }

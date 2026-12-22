@@ -236,7 +236,7 @@ func (self *harnessAgent) recallMemory(ctx context.Context, origin *HarnessOrigi
 	if !ok || self.profile != HarnessProfileLocal || origin == nil || origin.Kind != HarnessOriginPerson || self.parent != nil {
 		return nil
 	}
-	memory, err := source.sidecar.HarnessMemory(ctx)
+	memory, err := source.sidecar.promptHarnessMemory(ctx)
 	if err != nil || memory.Disabled {
 		return nil
 	}

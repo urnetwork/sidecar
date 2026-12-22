@@ -5,6 +5,8 @@ package sidecar
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -14,8 +16,10 @@ import (
 // deadline puts back what it changed, and its step is not called done. One
 // that answers in time keeps its work. In an agents' enclave the files are the
 // container's, where the undo put back the edited ones and left the new one.
+// While the parent had its own later item's copy open there, the child's files
+// moved to that copy with it, and the undo found nothing to put back.
 func TestHarnessLaterChildUndoesUnfinishedWork(t *testing.T) {
-	for _, sample := range []struct{ late, enclave bool }{{late: true}, {}, {late: true, enclave: true}} {
+	for _, sample := range []struct{ late, enclave, copy bool }{{late: true}, {}, {late: true, enclave: true}, {late: true, enclave: true, copy: true}} {
 		late := sample.late
 		specs := harnessAgentTestSpecs()
 		specs["write"] = harnessToolSpecs["write"]
@@ -61,6 +65,19 @@ func TestHarnessLaterChildUndoesUnfinishedWork(t *testing.T) {
 		if _, err := parent.workspace.WriteFile("seats.json", []byte(`{"seats":6}`)); err != nil {
 			t.Fatal(err)
 		}
+		const stew = `{"menu":"stew"}`
+		if sample.copy {
+			folder := filepath.Join(parent.workspace.HostPath(), "copy")
+			if err := os.Mkdir(folder, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(folder, "menu.json"), []byte(stew), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := parent.enterCopy("/copy"); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if late {
 			world.clock.Advance(55 * time.Minute)
 		}
@@ -102,6 +119,15 @@ func TestHarnessLaterChildUndoesUnfinishedWork(t *testing.T) {
 		world.journal.stateLock.Unlock()
 		if want := "ur/" + child.run.Id().String() + "/tried/1"; late != slices.Equal(branches, []string{want}) {
 			t.Fatalf("late %t kept the branches %v", late, branches)
+		}
+		if sample.copy {
+			if data, _, err := parent.checkingWorkspace().ReadFile("menu.json", 1024); err != nil || string(data) != stew {
+				t.Fatalf("the parent's copy holds the menu %q, %v", data, err)
+			}
+			parent.closeSlice()
+			if held("menu.json") != menu {
+				t.Fatal("the end of the copy closed the parent's own files")
+			}
 		}
 		if late != child.cutShort([]*HarnessPiMessage{child.lastMessage}) {
 			t.Fatalf("late %t was read as cut %t", late, !late)

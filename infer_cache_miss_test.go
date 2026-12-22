@@ -331,17 +331,17 @@ func TestCacheMissNamesTheMovedPart(t *testing.T) {
 		last, next []byte
 		part       InferCachePart
 	}{
-		{chat(head, "", []string{"read", "write"}, "go"), chat(head, "", []string{"write", "read"}, "go"), InferCachePartTools},
-		{chat(head, "", []string{"read"}, "go"), chat(head+"!", "", []string{"read"}, "go"), InferCachePartSystem},
-		{chat(head, "", []string{"read"}, "go"), chat(head, "required", []string{"read"}, "go"), InferCachePartSettings},
-		{chat(head, "", []string{"read"}, "go"), chat(head, "", []string{"read"}, "stop"), InferCachePartMessages},
+		{last: chat(head, "", []string{"read", "write"}, "go"), next: chat(head, "", []string{"write", "read"}, "go"), part: InferCachePartTools},
+		{last: chat(head, "", []string{"read"}, "go"), next: chat(head+"!", "", []string{"read"}, "go"), part: InferCachePartSystem},
+		{last: chat(head, "", []string{"read"}, "go"), next: chat(head, "required", []string{"read"}, "go"), part: InferCachePartSettings},
+		{last: chat(head, "", []string{"read"}, "go"), next: chat(head, "", []string{"read"}, "stop"), part: InferCachePartMessages},
 		// a last turn dropped: the part it was of
-		{chat(head, "", []string{"read"}, "go", "done"), chat(head, "", []string{"read"}, "go"), InferCachePartMessages},
-		{responses(head, read+","+write, "go"), responses(head, write+","+read, "go"), InferCachePartTools},
-		{responses(head, read, "go"), responses(head+"!", read, "go"), InferCachePartSystem},
-		{responses(head, read, "go"), responses(head, read, "stop"), InferCachePartMessages},
-		{messages(head, read+","+write, "go"), messages(head, write+","+read, "go"), InferCachePartTools},
-		{messages(head, read, "go"), messages(head+"!", read, "go"), InferCachePartSystem},
+		{last: chat(head, "", []string{"read"}, "go", "done"), next: chat(head, "", []string{"read"}, "go"), part: InferCachePartMessages},
+		{last: responses(head, read+","+write, "go"), next: responses(head, write+","+read, "go"), part: InferCachePartTools},
+		{last: responses(head, read, "go"), next: responses(head+"!", read, "go"), part: InferCachePartSystem},
+		{last: responses(head, read, "go"), next: responses(head, read, "stop"), part: InferCachePartMessages},
+		{last: messages(head, read+","+write, "go"), next: messages(head, write+","+read, "go"), part: InferCachePartTools},
+		{last: messages(head, read, "go"), next: messages(head+"!", read, "go"), part: InferCachePartSystem},
 	} {
 		labeler := NewInferCacheMissLabeler(nil)
 		labeler.Observe(testCachePrefix(t, moved.last), nil, &InferUsage{InputTokens: 4000})

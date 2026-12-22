@@ -197,7 +197,16 @@ func (self *mcpEnclavePostgresStore) Remove(ctx context.Context, networkId sidec
 		return err
 	}
 	return db.Tx(ctx, func(tx operator.DbTx) error {
-		_, err := tx.Exec(ctx, `DELETE FROM compute_mcp_enclave WHERE network_id = $1 AND enclave_id = $2`, networkId, enclaveId)
+		removed, err := tx.Exec(ctx, `DELETE FROM compute_mcp_enclave WHERE network_id = $1 AND enclave_id = $2
+			AND successor_enclave_id IS NULL AND predecessor_enclave_id IS NULL`, networkId, enclaveId)
+		if err != nil || removed.RowsAffected == 1 {
+			return err
+		}
+		kept, err := mcpEnclaveRowQuery(ctx, tx, `SELECT `+mcpEnclaveColumns+` FROM compute_mcp_enclave WHERE network_id = $1`,
+			networkId)
+		if err == nil && kept != nil {
+			err = ErrEnclaveConflict
+		}
 		return err
 	}, operator.DbIsolationReadCommitted, operator.DbReadWrite, operator.DbRetryNone)
 }
@@ -214,8 +223,9 @@ func (self *mcpEnclavePostgresStore) Idle(ctx context.Context, before time.Time,
 			WHERE NOT agent_only AND last_session_time < $1 AND EXISTS (
 				SELECT 1 FROM compute_enclave
 				WHERE compute_enclave.enclave_id = compute_mcp_enclave.enclave_id
-					AND compute_enclave.incarnation = compute_mcp_enclave.incarnation
+					AND compute_mcp_enclave.incarnation <= compute_enclave.incarnation
 					AND compute_enclave.network_id = compute_mcp_enclave.network_id AND compute_enclave.state = $3
+					AND compute_enclave.create_time < $1
 			)
 			ORDER BY last_session_time LIMIT $2`, before, limit, int16(enclaveRunning))
 		return err

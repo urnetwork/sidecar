@@ -119,6 +119,9 @@ func (self *programImportRuntime) spend(ctx context.Context, action *SidecarActi
 		return ErrProgramImportHeld
 	}
 	expired := effect.clock.After(remaining)
+	// the request's not_after bounds this wait, never the time its caller gives a call
+	resume := programImportWait(ctx)
+	defer resume()
 	for {
 		status, err := gate.Inbox().Status(id)
 		if err != nil || status == nil || !status.Tainted || ctx.Err() != nil || !effect.clock.Now().Before(status.NotAfter) {
@@ -132,7 +135,7 @@ func (self *programImportRuntime) spend(ctx context.Context, action *SidecarActi
 			}
 			action.Effect = effect
 			action.mayReserve = func(approvalId Id) bool { return approvalId == id && ctx.Err() == nil }
-			if effect.current(ctx) != nil || member.Authorize(ctx, action, nil) != nil || action.Outcome == nil ||
+			if resume() != nil || effect.current(ctx) != nil || member.Authorize(ctx, action, nil) != nil || action.Outcome == nil ||
 				action.Outcome.State != ApprovalOutcomeDone || action.Outcome.Err != nil || !effect.consumed.Load() {
 				return ErrProgramImportHeld
 			}

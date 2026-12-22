@@ -522,15 +522,10 @@ func runUrComputeCharges(ctx context.Context, cli *urCli, options docopt.Opts) e
 		cli.printf("  model %s, provider %s, member %s, agent %s, sidecar %s\n", urComputeName(row.Names.Model), urComputeName(row.Names.Provider),
 			urComputeName(row.Names.Member), urComputeName(row.Names.Agent), urComputeName(row.Names.Sidecar))
 		// a direct call's amount is the provider's whole charge, URnetwork covering nothing (Q-BAL-16 by the owner,
-		// QD-1678): the part of it past the call's budget reservation is said under it (QD-1713)
-		if 0 < charge.OverrunNanoUsd {
-			cli.printf("  includes %s charged past the budget's room\n", sidecar.ComputeMoneyText(charge.OverrunNanoUsd))
-			printUrComputeBindingBudget(cli, charge.BindingBudget, row.Names.Agent, charge.OverrunNanoUsd)
-			declared := charge.DeclaredId
-			if declared == "" {
-				declared = charge.CatalogId
-			}
-			cli.printf("  %s reserved for %s, served %s, declared %s\n", sidecar.ComputeMoneyText(charge.AmountNanoUsd-charge.OverrunNanoUsd), urComputeName(row.Names.Agent), charge.CatalogId, declared)
+		// QD-1678): which budget it ran past, and the model that served in place of the one declared, are said under it
+		// (§44.4, §44.8)
+		if note := row.DirectCharge(); note != nil {
+			cli.printf("  %s\n", note.Text())
 		}
 	}
 	if view.NextCursor != "" {
@@ -798,11 +793,12 @@ func printUrComputeSpend(cli *urCli, view *sidecar.ComputeSpendView) {
 			cli.printf("  %s  %s in all, %s in the %d days\n", urComputeName(row.Name), urComputeFigureText(row.Row.Total),
 				sidecar.ComputeMoneyText(urComputeDaysSum(row.Row.Days)), dayCount)
 			if view.By == sidecar.ComputeSpendByModel && row.Row.Total != nil && line.Kind == sidecar.ComputeChargeKindInference {
-				units := row.Row.Total.Units
+				// the share is the window's (§50.13), the writes the total's, as the statement's are the month's
+				units := row.Row.WindowUnits()
 				if share := units.CacheUseBasisPoints(); share != nil {
-					cli.printf("    Cached %d.%02d%% (%d of %d input tokens)\n", *share/100, *share%100, units.CachedTokens, units.InputTokens)
+					cli.printf("    Cached %d.%02d%% (%d of %d input tokens) in the %d days\n", *share/100, *share%100, units.CachedTokens, units.InputTokens, dayCount)
 				}
-				cli.printf("    Cache writes  %d tokens\n", units.CacheWriteTokens)
+				cli.printf("    Cache writes  %d tokens\n", row.Row.Total.Units.CacheWriteTokens)
 			}
 		}
 	}

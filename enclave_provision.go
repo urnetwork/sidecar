@@ -41,6 +41,8 @@ type EnclaveRoomImage struct {
 	ProfileExpiresMs  int64
 }
 
+var _ EnclaveInspector = (*EnclaveProvisioner)(nil)
+
 // A local step runner. The shared compute client retains its normal
 // closed catalog. Only this installation has the approved offer source.
 type EnclaveProvisioner struct {
@@ -100,6 +102,26 @@ func (self *Sidecar) InstallEnclaveProvisioner(source EnclaveProvisionSource, co
 
 // The same target-bound device controls as the registered launcher.
 func (self *EnclaveProvisioner) DeviceLifecycle() *EnclaveLifecycle { return self.lifecycle }
+
+// What the cards show of this device's enclave beside its saved settings: the broker's view of the incarnation the
+// settings name (EnclaveInspector). A broker that doesn't answer, or holds another incarnation, leaves the card its
+// settings alone, so one enclave between two incarnations never hides the others.
+func (self *EnclaveProvisioner) InspectEnclave(ctx context.Context, enclaveId Id, incarnation uint64) (*EnclaveInspection, error) {
+	if source, ok := self.EnclaveProvisionSource.(EnclaveInspector); ok {
+		return source.InspectEnclave(ctx, enclaveId, incarnation)
+	}
+	view, err := self.client.Get(ctx, enclaveId)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		return nil, errors.Join(ErrEnclaveSettingsUnavailable, err)
+	}
+	if view.GetIncarnation() != incarnation {
+		return nil, ErrEnclaveSettingsUnavailable
+	}
+	return &EnclaveInspection{View: view}, nil
+}
 
 // One attempt. Keep credentials out of recoverable settings and receipts.
 type enclaveAttempt struct {
@@ -269,7 +291,7 @@ func (self *enclaveAttempt) run(ctx context.Context, request *protocol.EnclaveCr
 	request.BootstrapSha256 = self.hash[:]
 	view, err := p.client.launchRoom(ctx, request, self.state.EffectKey, v.Incarnation > 1)
 	if err != nil {
-		return err
+		return enclaveLimitRefused(err, p.device.clock.Now())
 	}
 	if !self.matches(view) || view.State != protocol.EnclaveState_ENCLAVE_STATE_CREATING && view.State != protocol.EnclaveState_ENCLAVE_STATE_ATTESTING {
 		return ErrEnclaveLaunchChanged

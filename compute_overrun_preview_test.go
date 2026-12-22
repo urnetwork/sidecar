@@ -277,9 +277,9 @@ func TestComputeOverrunStopLandsAThrottledBase(t *testing.T) {
 		refusals []*SidecarApiError
 		lands    bool
 	}{
-		{"twice", []*SidecarApiError{limited(sidecarApiConfigBaseRoute, time.Millisecond), limited(sidecarApiConfigBaseRoute, time.Millisecond)}, true},
-		{"for the day", []*SidecarApiError{limited(sidecarApiConfigBaseRoute, time.Hour)}, false},
-		{"another request", []*SidecarApiError{limited("POST /oauth/token", time.Millisecond)}, false},
+		{name: "twice", refusals: []*SidecarApiError{limited(sidecarApiConfigBaseRoute, time.Millisecond), limited(sidecarApiConfigBaseRoute, time.Millisecond)}, lands: true},
+		{name: "for the day", refusals: []*SidecarApiError{limited(sidecarApiConfigBaseRoute, time.Hour)}, lands: false},
+		{name: "another request", refusals: []*SidecarApiError{limited("POST /oauth/token", time.Millisecond)}, lands: false},
 	} {
 		world := newTestNetworkDisclosureReview(t, false)
 		core := world.core

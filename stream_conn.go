@@ -111,6 +111,8 @@ type SubprotocolStream struct {
 	// its open went on, set before the stream is in its table, and the epoch a Hello proved it at, which moves, under
 	// stateLock, only to one a later Hello proved. Unset for an edge.
 	session subprotocolSession
+	// StreamOpenRequest.EndsWithSession, an opener's
+	endsWithSession bool
 	// the frames that came at an epoch no Hello has proved yet, under stateLock
 	hold streamSessionHold
 	// what StreamOpen carried: an acceptor's from the opener, an opener's its own

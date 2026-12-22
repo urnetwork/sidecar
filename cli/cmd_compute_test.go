@@ -338,8 +338,8 @@ func TestUrComputeRedeemNeedsTheTerminal(t *testing.T) {
 }
 
 // By agent the view gives each agent's 7 days alone, since no lifetime total keeps an agent (Q-BAL-10); by model each
-// row's total since the first charge beside its 7 days. A name no signed source vouches for prints between the
-// untrusted-data markers.
+// row's total since the first charge beside its 7 days, and its cached share of the 7 days' input. A name no signed
+// source vouches for prints between the untrusted-data markers.
 func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 	stand := newTestUrComputeStand()
 	agentId := sidecar.NewId()
@@ -365,10 +365,11 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 		}
 	}
 	marked := &sidecar.ComputeDisplayName{Text: "nightly-builder", Trust: sidecar.ComputeNameMarked, Writer: "a member's laptop"}
-	stand.replies[sidecar.DaemonMethodComputeSpend] = []any{
-		view(sidecar.ComputeSpendByAgent, marked, nil),
-		view(sidecar.ComputeSpendByModel, &sidecar.ComputeDisplayName{Text: "chutes-qwen3.8-27b-tee-high", Trust: sidecar.ComputeNamePlain}, &sidecar.ComputeSpendFigures{AmountNanoUsd: 39 * urComputeNanoUsdPerUsd, Units: sidecar.ComputeUnits{InputTokens: 1000, CachedTokens: 810, CacheWriteTokens: 110}}),
-	}
+	byModelView := view(sidecar.ComputeSpendByModel, &sidecar.ComputeDisplayName{Text: "chutes-qwen3.8-27b-tee-high", Trust: sidecar.ComputeNamePlain}, &sidecar.ComputeSpendFigures{AmountNanoUsd: 39 * urComputeNanoUsdPerUsd, Units: sidecar.ComputeUnits{InputTokens: 9000, CachedTokens: 900, CacheWriteTokens: 110}})
+	byModelDays := byModelView.Lines[0].Rows[0].Row.Days
+	byModelDays[0].Units = sidecar.ComputeUnits{InputTokens: 400, CachedTokens: 210}
+	byModelDays[1].Units = sidecar.ComputeUnits{InputTokens: 600, CachedTokens: 600}
+	stand.replies[sidecar.DaemonMethodComputeSpend] = []any{view(sidecar.ComputeSpendByAgent, marked, nil), byModelView}
 	cli, output := testUrComputeCli(t, stand)
 	if code := cli.main(context.Background(), []string{"ur", "compute", "spend", "--by=agent"}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, output.stderr.String())
@@ -396,7 +397,7 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "compute", "spend", "--by=model"}); code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
-	if byModel := output.stdout.String()[before:]; !strings.Contains(byModel, "Cached 81.00% (810 of 1000 input tokens)") || !strings.Contains(byModel, "Cache writes  110 tokens") || !strings.Contains(byModel, "  chutes-qwen3.8-27b-tee-high  $39.00 in all, $1.50 in the 7 days") {
+	if byModel := output.stdout.String()[before:]; !strings.Contains(byModel, "Cached 81.00% (810 of 1000 input tokens) in the 7 days") || !strings.Contains(byModel, "Cache writes  110 tokens") || !strings.Contains(byModel, "  chutes-qwen3.8-27b-tee-high  $39.00 in all, $1.50 in the 7 days") {
 		t.Errorf("by model printed:\n%s", byModel)
 	}
 }
@@ -486,17 +487,24 @@ func TestUrComputeSpendShowsTheThirtyDayResult(t *testing.T) {
 	}
 }
 
-// A direct call's charge prints whole, the part past its budget reservation beside it as charged past the budget's
-// room (QD-1678, QD-1713), and no charge says URnetwork covered any of it; a charge within its reservation says
-// nothing more.
-func TestUrComputeChargesSayWhatRanPastTheBudgetsRoom(t *testing.T) {
+// A direct call's charge prints whole, with the budget it ran past, by how much, and the models served and declared
+// (QD-1678, §44.8), and no charge says URnetwork covered any of it. One within its reservation names only another model
+// that served, and an ordinary one says nothing more.
+func TestUrComputeChargesSayWhatRanPastTheBudget(t *testing.T) {
 	stand := newTestUrComputeStand()
 	start := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	name := &sidecar.ComputeDisplayName{Text: "engy-glm-5.2", Trust: sidecar.ComputeNamePlain}
 	names := &sidecar.ComputeRowNames{Model: name, Provider: name}
+	agentId := sidecar.NewId()
+	helped := &sidecar.ComputeRowNames{Model: name, Provider: name, Agent: &sidecar.ComputeDisplayName{Text: "build-helper", Trust: sidecar.ComputeNamePlain}}
 	stand.replies[sidecar.DaemonMethodComputeCharges] = []any{&sidecar.ComputeChargesView{Charges: []*sidecar.ComputeChargeViewRow{
+		{Names: helped, Charge: &sidecar.ComputeChargeRow{ChargeId: sidecar.NewId(), Kind: sidecar.ComputeChargeKindInference, SidecarId: sidecar.NewId(),
+			AgentId: &agentId, CatalogId: "saygm-deepseek-r2", DeclaredId: "saygm-deepseek-v4.1-flash", BindingBudget: "agent_day",
+			Provider: 3, AmountNanoUsd: 2_000_000_000, OverrunNanoUsd: 1_950_000_000, StartTime: start}},
 		{Names: names, Charge: &sidecar.ComputeChargeRow{ChargeId: sidecar.NewId(), Kind: sidecar.ComputeChargeKindInference, SidecarId: sidecar.NewId(),
 			CatalogId: "engy-glm-5.2", Provider: 2, AmountNanoUsd: 2_400_000_000, OverrunNanoUsd: 2_150_000_000, StartTime: start}},
+		{Names: names, Charge: &sidecar.ComputeChargeRow{ChargeId: sidecar.NewId(), Kind: sidecar.ComputeChargeKindInference, SidecarId: sidecar.NewId(),
+			CatalogId: "other", DeclaredId: "engy-glm-5.2", Provider: 2, AmountNanoUsd: 30_000_000, StartTime: start}},
 		{Names: names, Charge: &sidecar.ComputeChargeRow{ChargeId: sidecar.NewId(), Kind: sidecar.ComputeChargeKindInference, SidecarId: sidecar.NewId(),
 			CatalogId: "engy-glm-5.2", Provider: 2, AmountNanoUsd: 20_000_000, StartTime: start.Add(-time.Minute)}},
 	}}}
@@ -505,8 +513,16 @@ func TestUrComputeChargesSayWhatRanPastTheBudgetsRoom(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, output.stderr.String())
 	}
 	printed := output.stdout.String()
-	if !strings.Contains(printed, "$2.40\n") || strings.Count(printed, "  includes $2.15 charged past the budget's room\n") != 1 ||
-		strings.Count(printed, "charged past the budget's room") != 1 || strings.Contains(printed, "URnetwork covered") {
+	for _, line := range []string{
+		"  SayGM charged $2.00: $1.95 past build-helper's daily budget. It served deepseek-r2, not deepseek-v4.1-flash.\n",
+		"  Engy charged $2.40: $2.15 past its budget.\n",
+		"  Engy charged $0.03. It served another model, not glm-5.2.\n",
+	} {
+		if strings.Count(printed, line) != 1 {
+			t.Errorf("the charges lack %q", line)
+		}
+	}
+	if strings.Count(printed, " charged $") != 3 || strings.Contains(printed, "URnetwork covered") {
 		t.Errorf("charges printed:\n%s", printed)
 	}
 }

@@ -141,11 +141,11 @@ const (
 	SupportOutcomeApprovalPending = "approval_pending"
 )
 
-// What changed in the member's conversation, as every notice carries it: enumerated values only, never a reply's text,
-// so taking one taints nothing (§28.9, D-SUP-6).
 // The notice type of an item's one fix check, "did the fix work?", sent when support first marks it fixed (§51.24).
 const SupportUpdateFixCheck = "fix_check"
 
+// What changed in the member's conversation, as every notice carries it: enumerated values only, never a reply's text,
+// so taking one taints nothing (§28.9, D-SUP-6).
 type SupportUpdate struct {
 	Product string `json:"product"`
 	Entry   string `json:"entry"`

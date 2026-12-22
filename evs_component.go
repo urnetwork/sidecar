@@ -411,6 +411,7 @@ func (self *Sidecar) ConfirmedStatements(check SidecarPresenceCheck) EvsFileStat
 	}
 }
 
+// Files one statement as an act its person confirms, and waits until client has read the config that holds it.
 func (self *Sidecar) fileConfirmedStatement(ctx context.Context, client *ConfigClient, check SidecarPresenceCheck, kind bridge.SignedType, body proto.Message) error {
 	if client == nil {
 		return ErrEvsNoConfig
@@ -444,6 +445,13 @@ func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	args.QueueChanged = self.StorageChanged
 	args.QueueFirst = self.postQueuedRevocations
 	args.RegisterStatus = self.RegisterStorageStatusSource
+	args.CacheCap = func() (int64, error) {
+		record, err := self.storageStateRecord()
+		if err != nil {
+			return 0, err
+		}
+		return record.cacheByteCount(self.storageSettings()), nil
+	}
 }
 
 // What a prefix rule subject's text is read against: the verified state's members and rows, and the names the

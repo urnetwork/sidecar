@@ -34,6 +34,22 @@ func (self *SidecarRecord) exportRedactor(given *Redactor) *Redactor {
 	return nil
 }
 
+// Whether this device's list leaves body as it is. An opening is exact, so
+// one the list would mask cannot be sent. A host without a list has none to
+// apply, and one that cannot be read refuses.
+func (self *SidecarRecord) redactionAllows(kind RecordKind, body []byte) bool {
+	redactor := self.exportRedactor(nil)
+	if redactor == nil {
+		return true
+	}
+	list := redactor.activeList()
+	if list == nil {
+		return true
+	}
+	_, count, err := (scrubHistory{RedactionList: list}).projectHistoryFields(kind, body)
+	return err == nil && count == 0
+}
+
 // A preview uses a temporary list with only the supplied value. An export
 // also removes opaque reasoning and mandatory matches.
 type scrubHistory struct {
@@ -113,10 +129,19 @@ func (self *RedactionList) redactSurroundingsWithLock() {
 // Remove that entire field even on a host without a personal list.
 func scrubReasoningField(name string) bool {
 	switch strings.ToLower(name) {
-	case "encrypted_reasoning", "encrypted_content", "encryptedreasoning", "encryptedcontent", "sidecarplanreasoning":
+	case "encrypted_reasoning", "encrypted_content", "encryptedreasoning", "encryptedcontent",
+		// a chat's own form, then the gateway's (gateway_plan_reasoning.go)
+		"sidecarplanreasoning", "sidecar_plan_carry":
 		return true
 	}
 	return false
+}
+
+// A recorded item as its own person may see it: whole, but for a provider's
+// private reasoning, which goes back to that provider alone (§30.7).
+func sessionItemShown(item []byte) ([]byte, error) {
+	shown, _, err := scrubHistory{}.projectHistoryJson(item)
+	return shown, err
 }
 
 // A part at or beneath a removed field belongs to the same private item.

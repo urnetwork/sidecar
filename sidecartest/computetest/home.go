@@ -11,7 +11,8 @@
 //
 // A real `ur` reads it with the environment Environ gives: its PATH holds only what the test put there, so what an
 // installer placed off the PATH is found by its place alone. Linux's and macOS's layouts are read by a Linux or macOS
-// `ur`; Windows' are read by a Windows one alone, whose stand-ins are .cmd files, since no script passes for an .exe.
+// `ur`; Windows', whose stand-ins are .cmd files, since no script passes for an .exe, by a Windows one, or by a test
+// release's that takes itself to be on Windows (FakeReleaseUrArgs.Goos).
 //
 // Files answers every file's content and mode, so a test holds that nothing changed but what a preview named.
 

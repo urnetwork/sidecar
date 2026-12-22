@@ -63,6 +63,52 @@ func (self *harnessTestRunReader) Nodes(ctx context.Context, runId Id) ([]*Harne
 	return nodes, nil
 }
 
+// A Harness that closes with its host leaves its open runs registered, a launched child's too, and the next one takes
+// them up. A run its person closed is gone.
+func TestHarnessCloseLeavesItsOpenRuns(t *testing.T) {
+	openRuns := newHarnessTestOpenRuns()
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessLaunchTestWorld(t, router, &HarnessArgs{OpenRuns: openRuns})
+	keeper := world.agent(t, &HarnessAgentSpec{Name: "keeper"})
+	child, err := world.harness.Launch(t.Context(), keeper.Id(), &HarnessLaunchSpec{Name: "keeper-child", Model: harnessTestModel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := world.agent(t, &HarnessAgentSpec{Name: "closed"})
+	closed.Close()
+	world.harness.Close()
+
+	runs, err := openRuns.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	held := map[Id]bool{}
+	for _, run := range runs {
+		held[run.RunId] = true
+	}
+	if len(held) != 2 || !held[keeper.Run().Id()] || !held[child.Run().Id()] {
+		t.Fatalf("the stopped host left %d runs registered, not its two open ones", len(held))
+	}
+
+	restarted, err := NewHarness(&HarnessArgs{Router: router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Clock: world.clock, Tools: harnessAgentTestSpecs(), TurnHooks: map[string]HarnessTurnHook{},
+		WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: &harnessTestRunReader{journal: world.journal}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != 2 {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
+	}
+	for _, agent := range reopened {
+		agent.Close()
+	}
+	if runs, err := openRuns.List(); err != nil || len(runs) != 0 {
+		t.Fatalf("%d runs stayed registered after their person closed them: %v", len(runs), err)
+	}
+}
+
 // A daemon that stops with a run open takes it up at its restart: the same agent and run, its session tree restored,
 // its next call carrying the conversation before the restart, the run's downtime counted as its gap; a closed run is
 // not reopened.
