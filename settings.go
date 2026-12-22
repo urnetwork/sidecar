@@ -198,6 +198,10 @@ type SidecarSettings struct {
 	// kill or a lost answer leaves it pending, retried with the same bytes (§5.6's sign row, §5.9). 7 days, §7.9's
 	// most, a reading: §5.6 sets none shorter, and a cosign at k > 1 needs the whole of it.
 	StatementTimeout time.Duration
+	// How long a person's act on their keys waits, once it landed, for this device's own log to hold it, so the list
+	// they read next shows it: 10 s, a reading. A log that takes longer, its store out of reach say, follows on its
+	// own, and the act stands. Non-positive is the default.
+	ActFollowTimeout time.Duration
 	// How long a Community revocation's pending remove-client waits before it goes to api again, after a post api did
 	// not answer (§7.10's Community paragraph; identity_remove_api.go): 30 s. Non-positive is the default.
 	PendingRemoveRetryInterval time.Duration
@@ -1457,6 +1461,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		ApiClockMaxRoundTrip:       30 * time.Second,
 		ApiClockRetryShift:         5 * time.Second,
 		StatementTimeout:           7 * 24 * time.Hour,
+		ActFollowTimeout:           10 * time.Second,
 		PendingRemoveRetryInterval: 30 * time.Second,
 	}
 	switch sidecarSettingsLeg {
