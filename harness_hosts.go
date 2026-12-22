@@ -153,8 +153,10 @@ func (self HarnessHostSample) target(settings HarnessHostSettings) float64 {
 // Only the native transport supplies eligibility, profile and the current
 // sponsor check. Neither a command's arguments nor a status file can set them.
 type HarnessHostSource struct {
-	launch       harnessStepLauncher
-	attachment   *harnessHostAttachment
+	launch     harnessStepLauncher
+	attachment *harnessHostAttachment
+	// The run whose own child keeps this link, zero for a person's session.
+	run          Id
 	openPressure func(func()) *harnessPressureWatch
 	SidecarId    Id
 	Local        bool

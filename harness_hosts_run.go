@@ -246,6 +246,12 @@ func (self *harnessHostReporter) needsHost(source HarnessHostSource) bool {
 	if host == nil {
 		return false
 	}
+	// A child the agent launched there by name holds no lease here.
+	if slices.ContainsFunc(pool.links[source.SidecarId], func(link HarnessHostSource) bool {
+		return link.run == run && link.attachment.ctx.Err() == nil
+	}) {
+		return true
+	}
 	for lease := range host.active {
 		if lease.request.work.on.RunId == run {
 			return true

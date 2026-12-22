@@ -78,3 +78,63 @@ func TestHarnessHostsPollAttachedWork(t *testing.T) {
 		t.Fatal("attachment admission crossed a reconnect")
 	}
 }
+
+// DUE-17. A child the agent launched on another host by name holds no lease
+// there. The run reads that host for as long as the child runs, and a person's
+// own session with the host stays the one that work is placed over.
+func TestHarnessHostsReportRemoteChild(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	local, remote := testHarnessHostSample(world.clock, Id{1}), testHarnessHostSample(world.clock, Id{2})
+	pool := testHarnessHostPool(t, world.clock, &local).hosts
+	world.harness.hosts = pool
+	reporter := harnessHostReporter{agent: agent, pool: pool}
+	session := HarnessHostSource{
+		SidecarId: remote.SidecarId,
+		Allowed:   func(ctx context.Context) bool { return ctx.Err() == nil },
+		Sample:    func(context.Context) (*HarnessHostSample, error) { return &remote, nil },
+	}
+	child := session
+	child.run = agent.run.Id()
+	attach := func(source HarnessHostSource) func() {
+		t.Helper()
+		detach, err := pool.attach(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return detach
+	}
+	active := func() HarnessHostSource { return pool.sourceSnapshot()[remote.SidecarId] }
+	reads := func() bool { return reporter.needsHost(active()) && reporter.needsHost(active()) }
+
+	endChild := attach(child)
+	if !reads() || active().run != child.run {
+		t.Fatal("the run does not read the host its child works on")
+	}
+	endSession := attach(session)
+	if !reads() || active().run != (Id{}) {
+		t.Fatal("the person's newer session is not the host's active link")
+	}
+	endChild()
+	if reads() {
+		t.Fatal("the host is read after its child ended")
+	}
+	endChild = attach(child)
+	if !reads() || active().run != (Id{}) {
+		t.Fatal("a child's link took the place of the person's session")
+	}
+	endSession()
+	if !reads() || active().run != child.run {
+		t.Fatal("the child's link did not take over from the closed session")
+	}
+	other := child
+	other.run = NewId()
+	endChild()
+	defer attach(other)()
+	if reads() {
+		t.Fatal("another run's child has this run read the host")
+	}
+	if active().launch != nil {
+		t.Fatal("a child's link offers its host for other work")
+	}
+}
