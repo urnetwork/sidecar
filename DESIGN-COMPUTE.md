@@ -18940,6 +18940,32 @@ after      unanswered at its request's not_after, the branch stays in EVS as an 
            import never merges, closes, or pushes to a default or protected branch
 ```
 
+**How a branch reaches its host** (IMP-9, IMP-10, IMP-14, IMP-20). The person's own device does all of it, outside the container, whoever's machine the import runs on: neither the import nor its room sees the connection, its token or the host.
+
+```text
+own        the branch's every push in the store's signed history is the import's agent's, from the device its
+           enclave ran as, tainted, or this device's own rewrite of one; a branch with any other push in it, or
+           one an earlier enclave pushed, gives only the fetch
+commits    those the store's `main` doesn't reach, at most `BranchCommitMaxCount` (250), each with one parent
+text       the title is the first commit's subject; the body is that commit's text, or one line a commit where
+           there are several; the import has no other say in either
+host       the person's connection whose service's signed rules list the push, `POST /<owner>/<name>.git/git-receive-pack`,
+           as a send of a feature that is on: that rule is what "lists its git endpoints with write access"
+           means, and a person's own unsigned definition never counts. The repository is one the remotes of the
+           person's checkout name, else the binding's `owner/name`; the host's default branch must hold the commit
+           the branch starts from, so another repository of the same name is never written; the draft goes to that
+           default branch
+stage      commits that lost a trailer replace the branch in the store, from the person's device, tainted and in
+           the import's agent's name, only while it is where the review read it; their committer is that device,
+           as for any commit a device writes, and their author stays
+push       one ref, created only where the host has none of that name; no force, no delete; sent once. A lost answer
+           is read back from the host, never sent again
+draft      through a host whose API has GitHub's form, the one with a draft flag this version reads; another host
+           gives the fetch. One already open from this branch at this head is the delivery; one somebody closed,
+           or opened, from it waits for the person
+fetch      `git fetch ur://<network>/id:<repo id> refs/heads/<branch>`, with every branch, delivered or not
+```
+
 **Writes outside its branches** (Q-IMP-3, CO-101, item 4; D-IMP-10). In the first version, any other write an import makes, an EVS write outside `ur/<import>/`, a mail send, a calendar or service write, parks for the person whatever tier it would otherwise have, so its work lands only as its own branches and pull requests (K-126; IC-39).
 
 ### 43.13 Import values, and Get
