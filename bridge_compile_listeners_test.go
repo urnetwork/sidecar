@@ -80,6 +80,47 @@ func TestListenersCompileFillsListenerRows(t *testing.T) {
 	}
 }
 
+// A listeners rule alone gives S the way to each host whose entries it opens to S, as a dial rule does, so an entry the
+// badge says S reaches is one S can open: the peer's and the other member's address, each with its link. A document
+// without the rule gives no address, and neither does one whose rule names other sources.
+func TestListenersCompileRoutesToTheHostsTheRuleOpens(t *testing.T) {
+	net := newTestBridgeCompileNet(t)
+	ruleId := testConfigId("listeners document rule")
+	hosts := []struct {
+		device  testConfigDevice
+		address *bridge.BridgeIpv4Prefix
+	}{
+		{device: net.peer, address: testBridgePrefix(100, 80, 3, 9, 32)},
+		{device: net.other, address: testBridgePrefix(100, 80, 4, 10, 32)},
+	}
+	_, rules := testBridgeCompile(t, testListenersCompileView(t, net, ruleId, true, []AclPortRange{{Protocol: aclIpProtocolTcp, First: 3000, Last: 3000}}), net.local())
+	for _, host := range hosts {
+		entry := testBridgeCompileEntry(rules, host.address)
+		if entry == nil || len(entry.GetLinks()) != 1 || Id(entry.GetLinks()[0].GetTargetSidecarId()) != host.device.sidecarId {
+			t.Errorf("the entry of %v: %v", host.address, entry)
+		}
+	}
+	narrowed := testListenersCompileView(t, net, ruleId, true, nil)
+	acl, err := NewAclState(&protocol.AclRows{HasDocument: true, Rules: []*protocol.AclRule{{
+		RuleId:   ruleId.Bytes(),
+		SrcAtoms: [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_TAGGED).Bytes()},
+		Targets:  []*protocol.AclTarget{{Listener: AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_NETWORK).Bytes()}},
+		Actions:  []uint32{uint32(protocol.AclAction_ACL_ACTION_DIAL)},
+	}}}, narrowed.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	narrowed.acl = acl
+	for name, view := range map[string]*testBridgeCompileView{"no listeners rule": testListenersCompileView(t, net, Id{}, true, nil), "a rule for others": narrowed} {
+		_, rules := testBridgeCompile(t, view, net.local())
+		for _, host := range hosts {
+			if entry := testBridgeCompileEntry(rules, host.address); entry != nil {
+				t.Errorf("%s gave the entry %v", name, entry)
+			}
+		}
+	}
+}
+
 // The implicit document's listeners rule (Q-LSTN-8): in a network with no document it gives no row while the network's
 // acknowledgment of listeners:publish does not stand; rows with no expiry where it stands at the current version; rows
 // expiring at the grace's end where it stands only within a new version's; and a document's rule of another id is never

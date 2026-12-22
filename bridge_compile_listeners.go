@@ -5,6 +5,10 @@
 // hook admits a flow by them only to a port of the host's listed set (device/bridge_listeners.go), so the rows open
 // nothing the host has not listed.
 //
+// Toward the other hosts, a listeners rule that takes S gives S's table each such host's address and its private name, as
+// a dial rule does (entries, names): what the badge says S reaches, S routes. Which of the host's ports it opens stays
+// the host's hook's to say.
+//
 // The implicit document's listeners rule, autogroup:tagged to listener:* in a network with no document, compiles into
 // every reader's rows once the listeners feature is on (CONTRACTS C-33), and whether the network's acknowledgment of
 // listeners:publish stands is this host's check, here, where the host turns rows into the state its hook enforces: the
@@ -29,10 +33,10 @@ type BridgeListenersNetworkAck struct {
 	Until time.Time
 }
 
-// The listener rules by which subject reaches S at t (the file's comment), in rule id order, the implicit document's
-// held to the network's acknowledgment.
-func (self *bridgeCompiler) listenerRules(subject AclSubject) []AclReachRule {
-	rules := self.acl.ListenerReach(subject, self.selfSubject, self.now)
+// The listener rules by which source reaches host's listed entries at t (the file's comment), in rule id order, the
+// implicit document's held to the network's acknowledgment.
+func (self *bridgeCompiler) listenerRules(source AclSubject, host AclSubject) []AclReachRule {
+	rules := self.acl.ListenerReach(source, host, self.now)
 	if self.hasDocument {
 		return rules
 	}
