@@ -118,10 +118,12 @@ func (self *harnessAgent) checkoutHunks(ctx context.Context, from, to string) ([
 }
 
 // Put the candidate at the last checkpoint with the chosen hunks reverted. The
-// patch travels as base64, so no byte of it can reach the shell.
+// patch travels as base64, so no byte of it can reach the shell. What the last
+// try's checks built goes first: two tries a second apart can write a file of
+// one size, and Python would then run the earlier try's bytecode for the later.
 func (self *harnessAgent) buildPruned(ctx context.Context, hunks []harnessHunk, without map[int]bool) error {
 	c := self.delivery.checkout
-	command := "g read-tree --reset -u " + c.parent + "\n"
+	command := "g clean -ffdxq\ng read-tree --reset -u " + c.parent + "\n"
 	seen := map[string]bool{}
 	for _, hunk := range hunks {
 		if seen[hunk.path] {

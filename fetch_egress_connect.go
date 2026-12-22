@@ -215,7 +215,7 @@ func sidecarEgressMultiClientSettings(log Logger) *connect.MultiClientSettings {
 			return nil, errSidecarEgressNoLocalRoute
 		},
 	}
-	settings.Log = connectLogger(log)
+	settings.Log = sidecarEgressWindowLog(log)
 	return settings
 }
 

@@ -97,3 +97,21 @@ func TestComputeTiersSellerReservesAndAverageGrant(t *testing.T) {
 		t.Fatalf("private seller leaked: %s, %v", data, err)
 	}
 }
+
+// A network with no plan is marked Community wherever its log is kept, never Pro.
+func TestComputeNetworkPlanMarksNoPlanAsCommunity(t *testing.T) {
+	for _, c := range []struct {
+		caller *ComputeApiCaller
+		plan   string
+	}{
+		{caller: &ComputeApiCaller{NoPlan: true}, plan: "community"},
+		{caller: &ComputeApiCaller{NoPlan: true, Community: true}, plan: "community"},
+		{caller: &ComputeApiCaller{Community: true}, plan: "community"},
+		{caller: &ComputeApiCaller{}, plan: "network_pro"},
+		{caller: &ComputeApiCaller{Team: true}, plan: "team"},
+	} {
+		if plan := computeNetworkPlanOf(c.caller); plan != c.plan {
+			t.Errorf("%+v is marked %q, want %q", c.caller, plan, c.plan)
+		}
+	}
+}

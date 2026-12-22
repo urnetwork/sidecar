@@ -810,7 +810,7 @@ func newSidecarAttestCollateralClient(sidecar *Sidecar) (*AttestCollateralClient
 		Settings: sidecar.settings.Attest,
 		CacheUrl: inferSettings.ComputeServiceUrl,
 		Egress:   &sidecarServiceEgressDialer{sidecar: sidecar},
-		Clock:    sidecar.clock,
+		Clock:    sidecar.inferClock(),
 		Log:      sidecar.log,
 	})
 }

@@ -377,6 +377,61 @@ func TestSmtpConnectionSendsThroughTheStub(t *testing.T) {
 	}
 }
 
+// A custom domain's mail is signed under the name the domain answers, <sel>.ur where it delegates ur._domainkey and
+// <sel> where it delegated _domainkey before, and the preamble declares that name and the message's length under it:
+// the proof holds the header's s= to the one and the message to the other (Z5, Z6; TIER-22).
+func TestSmtpConnectionDeclaresTheSelectorItSignsUnder(t *testing.T) {
+	for _, suffix := range []string{".ur", ""} {
+		publisher := &testCustomDomainPublisher{}
+		answered := map[string]bool{}
+		world := newTestSenderWorld(t, &testSenderOptions{
+			dkim: func(zone *sidecartest.FakeMailZone, clock *sidecartest.FakeClock, settings *sidecar.SmtpSenderSettings) *sidecar.SmtpDkimKeys {
+				keys := sidecar.NewSmtpDkimKeys(newTestMemorySecrets(), publisher, settings, clock, nil)
+				keys.SetDelegatedAnswersForTest("root.example", testCustomDomainNetwork, zone, func(_ context.Context, name string, _ uint16) ([]string, error) {
+					// the row is written, so the domain answers it as its records lead there
+					selector, _, _ := strings.Cut(name, ".")
+					record := publisher.record(t, selector)
+					if !answered[selector] {
+						answered[selector] = true
+						zone.AddTxt(sidecartest.MailDkimKeyName(selector+suffix, testCustomDomainName), record)
+					}
+					return []string{record}, nil
+				})
+				return keys
+			},
+		})
+		message := world.message([]string{"bob@" + testTlsDomain}, nil, "")
+		args := world.connectionArgs(message, sidecartest.FakeSmtpProverKeySet())
+		wire, err := sidecar.AssembleSmtpMessage(&sidecar.SmtpAssembleArgs{
+			Message:          testCustomDomainDraft(),
+			HeaderFromDomain: testCustomDomainName,
+			MessageIdDomain:  testCustomDomainName,
+			Now:              world.tls.clock.Now(),
+			Settings:         world.settings,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		args.Wire = wire
+		result := world.sender.RunConnectionForTest(context.Background(), args)
+		if result.Err != nil || result.Proof == nil || !result.Proof.Accepted {
+			t.Fatalf("suffix %q: not sent: %+v %v", suffix, result.Proof, result.Err)
+		}
+		transactions := world.mx.Transactions()
+		if len(transactions) != 1 {
+			t.Fatalf("suffix %q: %d transactions", suffix, len(transactions))
+		}
+		preamble := world.edge.Preambles()[0]
+		selector := publisher.published[0].Selector + suffix
+		if preamble.GetDkimSelector() != selector || preamble.GetMessageByteCount() != uint64(len(transactions[0].Message)) {
+			t.Errorf("suffix %q: declared %s and %d octets, sent %d", suffix, preamble.GetDkimSelector(), preamble.GetMessageByteCount(), len(transactions[0].Message))
+		}
+		if count := bytes.Count(transactions[0].Message, []byte("d="+testCustomDomainName+"; s="+selector+";")); count != 2 {
+			t.Errorf("suffix %q: %d signatures under %s", suffix, count, selector)
+		}
+	}
+}
+
 // HALTED, QUOTA and TRY_LATER hold with retry_after_ms; NO_MX, NO_TLS and DENIED end; KEYS is a hold, KeysRefused;
 // none of them reaches the prover.
 func TestSmtpConnectionMapsEachPreambleCode(t *testing.T) {

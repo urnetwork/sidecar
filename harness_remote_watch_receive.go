@@ -115,6 +115,12 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 // newly launched root even when the initial roster was empty.
 func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, next map[Id]uint64, attached map[Id]func()) {
 	defer self.codec.Close()
+	// The other device sees only that its link ended, and this one's log why.
+	failed := func(why string, err error) {
+		if ctx.Err() == nil && self.codec.endedErr() == nil && self.harness.log != nil {
+			self.harness.log.Warningf("[harness]the events for another device's view end: %s: %v", why, err)
+		}
+	}
 	defer func() {
 		for _, detach := range attached {
 			detach()
@@ -126,6 +132,7 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 		view.stateLock.Unlock()
 		rows, err := self.harness.manageListAgents()
 		if err != nil {
+			failed("the agents could not be listed", err)
 			return
 		}
 		active := map[Id]bool{}
@@ -150,11 +157,13 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 		for id, after := range next {
 			read := view.read(id, after, max(1, self.codec.settings.DaemonViewReplyEventCount), self.codec.settings.DaemonViewReplyByteCount)
 			if read.gap {
+				failed("some were dropped before they were read", nil)
 				return
 			}
 			for _, raw := range read.events {
 				var event HarnessEvent
-				if json.Unmarshal(raw, &event) != nil || event.Agent != id.String() || event.Seq <= after {
+				if err := json.Unmarshal(raw, &event); err != nil || event.Agent != id.String() || event.Seq <= after {
+					failed("one was kept wrong", err)
 					return
 				}
 				if event.Type == HarnessEventWorkUpdate {
@@ -166,7 +175,12 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 				if send == nil || sshJoinedRun(self.codec.link) != (Id{}) && send.UiRequest() != nil {
 					continue
 				}
-				if !self.allowed(ctx) || self.codec.WriteEvent(send) != nil {
+				if !self.allowed(ctx) {
+					failed("it may not see them any more", ErrHarnessRpcRefused)
+					return
+				}
+				if err := self.codec.WriteEvent(send); err != nil {
+					failed("one could not be sent", err)
 					return
 				}
 			}
@@ -187,6 +201,7 @@ func (self *harnessWatchSender) tail(ctx context.Context, view *harnessViewLog, 
 		case <-changed:
 		}
 	}
+	failed("it may not see them any more", ErrHarnessRpcRefused)
 }
 
 // Check the same open agent and run before forwarding work state.

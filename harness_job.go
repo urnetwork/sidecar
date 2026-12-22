@@ -19,11 +19,12 @@ import (
 // Per-agent job ids and the ordered admission queue. The same lock protects every job in the set.
 type harnessJobs struct {
 	stateLock sync.Mutex
-	active    int
-	queued    []*harnessJob
-	idJobs    map[string]*harnessJob
-	changed   chan struct{}
-	workers   sync.WaitGroup
+	// jobs with a slot; a call still in the foreground is no job and is not counted
+	active  int
+	queued  []*harnessJob
+	idJobs  map[string]*harnessJob
+	changed chan struct{}
+	workers sync.WaitGroup
 }
 
 // A single execution, still tied to its originating tool call after promotion.
@@ -43,6 +44,7 @@ type harnessJob struct {
 	// All following fields are protected by agent.jobs.stateLock.
 	id           string
 	slot         bool
+	counted      bool
 	stopped      bool
 	partial      string
 	snapshot     func() string
@@ -105,12 +107,33 @@ func (self *harnessJobs) fillWithLock(limit int) {
 		next := self.queued[0]
 		self.queued = slices.Delete(self.queued, 0, 1)
 		if !next.stopped {
-			next.slot = true
-			next.started = next.agent.harness.clock.Now()
-			self.active += 1
-			close(next.ready)
+			next.startWithLock()
+			next.countWithLock()
 		}
 	}
+}
+
+// The call runs from now on.
+func (self *harnessJob) startWithLock() {
+	self.slot = true
+	self.started = self.agent.harness.clock.Now()
+	close(self.ready)
+}
+
+// The running call is one of the agent's jobs from now on.
+func (self *harnessJob) countWithLock() {
+	if self.slot && !self.counted {
+		self.counted = true
+		self.agent.jobs.active += 1
+	}
+}
+
+// The call runs no more, and gives back the slot a job held.
+func (self *harnessJob) leaveWithLock() {
+	if self.counted {
+		self.agent.jobs.active -= 1
+	}
+	self.slot, self.counted = false, false
 }
 
 // A queued or promoted call may outlive the reporting turn. Acquire its
@@ -155,8 +178,7 @@ func (self *harnessJob) requeue() {
 	limit := self.agent.harness.jobLimit()
 	jobs.stateLock.Lock()
 	if self.slot {
-		self.slot = false
-		jobs.active -= 1
+		self.leaveWithLock()
 		self.ready = make(chan struct{})
 		self.queuedAt, self.started = self.agent.harness.clock.Now(), time.Time{}
 		self.snapshot, self.partial = nil, ""
@@ -179,9 +201,17 @@ func (self *harnessJob) begin(ctx context.Context) error {
 	if self.queuedAt.IsZero() {
 		self.queuedAt = self.agent.harness.clock.Now()
 	}
-	limit := self.agent.harness.jobLimit()
-	preempt := jobs.enqueueWithLock(self, limit)
-	jobs.fillWithLock(limit)
+	var preempt context.CancelFunc
+	if self.background || self.id != "" {
+		limit := self.agent.harness.jobLimit()
+		preempt = jobs.enqueueWithLock(self, limit)
+		jobs.fillWithLock(limit)
+	} else {
+		// Only jobs are limited (§34.6). A response's calls start together,
+		// however many they are, and one that outlives its foreground limit
+		// is counted then.
+		self.startWithLock()
+	}
 	if !self.slot || self.background {
 		self.why = "background"
 		if !self.slot {
@@ -215,6 +245,7 @@ func (self *harnessJob) begin(ctx context.Context) error {
 				if self.result == nil && !self.stopped && ctx.Err() == nil {
 					self.why = "foreground_limit"
 					self.publishWithLock()
+					self.countWithLock()
 				}
 				event := self.eventWithLock()
 				jobs.stateLock.Unlock()
@@ -348,8 +379,7 @@ func (self *harnessJob) finish(result *harnessCallResult) {
 		close(self.done)
 		self.finished = self.agent.harness.clock.Now()
 		if self.slot {
-			self.slot = false
-			jobs.active -= 1
+			self.leaveWithLock()
 		} else if i := slices.Index(jobs.queued, self); i >= 0 {
 			jobs.queued = slices.Delete(jobs.queued, i, i+1)
 		}
@@ -422,7 +452,7 @@ func (self *harnessAgent) runJobCall(ctx context.Context, call *HarnessPiToolCal
 	// The inline result already has a persisted read on this exact job.
 	// A published view or independently constructed result has no witness.
 	if result.untrusted && result.taintJob != job {
-		if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+		if err := self.run.taintReading(ctx, result.text); err != nil {
 			return &harnessCallResult{toolCall: call, isError: true, keep: true, text: "The job's untrusted output could not be marked."}
 		}
 	}

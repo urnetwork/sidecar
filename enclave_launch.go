@@ -11,6 +11,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"unicode"
@@ -572,14 +573,24 @@ func (self *EnclaveLauncher) Launch(ctx context.Context, spec EnclaveLaunchSpec,
 	if err := self.device.Authorize(ctx, action, decision); err != nil {
 		return err
 	}
-	if action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone {
-		if action.Outcome != nil && action.Outcome.State == ApprovalOutcomeNotDone && action.Outcome.Err != nil {
-			// nothing started, so there is nothing to wait for: the refusal says what stopped it
-			return action.Outcome.Err
-		}
-		return ErrEnclaveLaunchPending
+	return enclaveLaunchOutcome(action.Outcome)
+}
+
+// What an approved launch answers. A refusal that started nothing leaves nothing to wait for, so it says what stopped
+// it; only a launch whose effect isn't known is pending, with what kept it from being known.
+func enclaveLaunchOutcome(outcome *SidecarOutcome) error {
+	switch {
+	case outcome == nil:
+	case outcome.State == ApprovalOutcomeDone:
+		return nil
+	case outcome.Err == nil:
+	case outcome.State == ApprovalOutcomeNotDone:
+		return outcome.Err
+	default:
+		// in words alone: the launch is pending, whatever kept its answer away
+		return fmt.Errorf("%w: %v", ErrEnclaveLaunchPending, outcome.Err)
 	}
-	return nil
+	return ErrEnclaveLaunchPending
 }
 
 // The broker refused the start's month or first interval because the balance can't cover it. The refusal is final and

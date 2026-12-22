@@ -269,12 +269,14 @@ type harnessAgent struct {
 	repositoryTest  string
 	enclaveDir      string
 	// Authenticated person messages, protected by stateLock.
-	memory            harnessMemoryPrompt
-	planning          harnessPlanning
-	planCard          *harnessPlanCard
-	personMessages    []harnessPersonMessage
-	personBytes       int
-	mentor            harnessMentor
+	memory         harnessMemoryPrompt
+	planning       harnessPlanning
+	planCard       *harnessPlanCard
+	personMessages []harnessPersonMessage
+	personBytes    int
+	mentor         harnessMentor
+	// The pairing follows the agent's card. A launched child's and a named program's run keep their definition's.
+	cardMentor        bool
 	lastGraphReminder string
 	// The journaled original prompt, updated by the turn loop and restored before the agent opens.
 	questionPrompt harnessQuestionPromptPosition
@@ -282,6 +284,9 @@ type harnessAgent struct {
 	reopenedQuestions []*harnessQuestionWait
 	// The run's aggregate usage and the meter's elapsed-time clock.
 	meter harnessMeterAccounting
+	// The worker's last response and its turn in the prompt, for a meter with no tool call after it. The turn loop's own.
+	lastResponse *harnessResponseUsage
+	lastTurn     int
 	// Owned by the prompt's turn worker.
 	progress harnessProgress
 	// The labeler of the agent's calls' cache misses and the planned breaks noted since its last call (entry 25 §50.5,
@@ -365,6 +370,9 @@ type HarnessContinuation struct {
 	// The cache salt's line the continued run's system text starts with, which the new run keeps (§6.6). Empty where the
 	// text taken over starts with none: the new run draws its own.
 	CacheSaltLine string
+	// The continued run is the person's own session, which only its first prompt made a program (promptSession). They
+	// have it open, so it stays an attended agent and takes no program's reviewer (§49.10).
+	attended bool
 }
 
 // Starts an agent's run on a context the journal rebuilt (CTXH's continue and fork): its first node hangs from the
@@ -566,7 +574,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	runArgs := &HarnessRunArgs{harness: self, RunId: runId, AgentId: agentId, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
+	runArgs := &HarnessRunArgs{harness: self, RunId: runId, AgentId: agentId, Program: program, AgentName: spec.Name, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
 		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
 		billingAgentId: registration.billingAgentId, AffinityRunId: self.affinityRunIdOf(start, start.parentHead)}
 	if spec.Asker != nil {
@@ -598,7 +606,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy := *spec
 	specCopy.Tools = toolCeiling
 	specCopy.Program = program
-	start.review.program = spec.Program != nil && spec.Parent == nil
+	start.review.program = spec.Program != nil && spec.Parent == nil && (continuation == nil || !continuation.attended)
 	lifeCtx, lifeCancel := lease.lifetime()
 	lifeCtx = scheduled.modelContext(lifeCtx, spec.Model)
 	agent := &harnessAgent{
@@ -611,6 +619,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		harness:      self,
 		id:           agentId,
 		statusCardId: registration.statusCardId,
+		cardMentor:   spec.Parent == nil && spec.Program == nil,
 		name:         name,
 		spec:         &specCopy,
 		programPlans: personal,
@@ -1036,26 +1045,44 @@ func (self *harnessAgent) Prompt(ctx context.Context, text string, images [][]by
 // Starts a run on text and images from origin, refused while running. Text from an origin that is not trusted taints
 // the run before the run starts, so a failed taint refuses the prompt.
 func (self *harnessAgent) PromptAs(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) error {
-	_, err := self.promptWithIdle(ctx, origin, text, images)
+	_, err := self.startPrompt(ctx, origin, text, images)
 	return err
 }
 
 // Bind a caller waiting for this particular prompt to its completion,
 // even if another prompt is admitted before the caller resumes.
 func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) (<-chan struct{}, error) {
+	start, err := self.startPrompt(ctx, origin, text, images)
+	if err != nil {
+		return nil, err
+	}
+	return start.idle, nil
+}
+
+// A prompt the agent took.
+type harnessPromptStart struct {
+	// closed once this prompt's run ended
+	idle <-chan struct{}
+	// the seq of the agent's last event before this prompt's own: every earlier prompt settled at or before it
+	after uint64
+}
+
+// Starts a run of turns on text and images from origin.
+func (self *harnessAgent) startPrompt(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) (*harnessPromptStart, error) {
 	runCtx, err := self.startRun()
 	if err != nil {
 		return nil, err
 	}
-	if err := self.admit(ctx, origin); err != nil {
+	if err := self.admit(ctx, origin, text, images); err != nil {
 		self.endRun()
 		return nil, err
 	}
 	requested := self.harness.clock.Now()
 	// No run can finish and replace this channel before its owner is launched.
 	self.stateLock.Lock()
-	idle := self.idle
+	start := &harnessPromptStart{idle: self.idle}
 	self.stateLock.Unlock()
+	start.after = self.harness.stamper.seqOf(self.id)
 	self.heardPerson(origin)
 	record := self.promptProgramStart(origin, text)
 	go func() {
@@ -1064,11 +1091,12 @@ func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOri
 		self.recordPromptProgram(runCtx, record)
 		self.runPrompt(runCtx, &harnessInput{requested: requested, text: text, images: images, origin: origin})
 	}()
-	return idle, nil
+	return start, nil
 }
 
-// Taints the run, write-ahead, for text from an origin that is not trusted, before the text can reach the model.
-func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin) error {
+// Taints the run, write-ahead, for text from an origin that is not trusted, before the text can reach the model. Images
+// are nothing the safety classifier reads, so a run given one asks the person from then on.
+func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) error {
 	if origin != nil && origin.Kind == HarnessOriginSchedule && (origin.schedule == nil || self.run == nil || self.run.schedule != origin.schedule) {
 		return ErrProgramScheduleRefused
 	}
@@ -1078,7 +1106,11 @@ func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin) erro
 	if origin.Trusted() {
 		return nil
 	}
-	if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+	taint := func() error { return self.run.taintReading(ctx, text) }
+	if 0 < len(images) {
+		taint = func() error { return self.run.Taint(ctx, RunTaintUntrustedData) }
+	}
+	if err := taint(); err != nil {
 		return fmt.Errorf("the run's taint did not persist, so the text is refused: %w", err)
 	}
 	return nil
@@ -1179,7 +1211,7 @@ func (self *harnessAgent) SteerAs(ctx context.Context, origin *HarnessOrigin, te
 	if !self.lease.admitsWork() {
 		return ErrSessionClaimUnavailable
 	}
-	if err := self.admit(ctx, origin); err != nil {
+	if err := self.admit(ctx, origin, text, nil); err != nil {
 		return err
 	}
 	func() {
@@ -1198,7 +1230,7 @@ func (self *harnessAgent) FollowUpAs(ctx context.Context, origin *HarnessOrigin,
 	if !self.lease.admitsWork() {
 		return ErrSessionClaimUnavailable
 	}
-	if err := self.admit(ctx, origin); err != nil {
+	if err := self.admit(ctx, origin, text, nil); err != nil {
 		return err
 	}
 	func() {
@@ -1309,6 +1341,16 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 	return nil
 }
 
+// The refusal of a call on model, which the catalog did not resolve for err. A model the catalog lists but this device
+// may not use says why, the rule or the missing piece, as the router's own refusal does (§6.6).
+func harnessModelUnresolved(model string, err error) *InferError {
+	refused := &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}
+	if errors.Is(err, ErrInferModelUnavailable) {
+		refused.Message = err.Error()
+	}
+	return refused
+}
+
 // Takes a pending model change before a call, journaling its model_change. Answers an *InferError where the catalog
 // stopped naming the model after SetModel took it or the run's tools and skill do not fit it, the call's failure for
 // the failure choice, and any other error where the model_change did not journal, which ends the run.
@@ -1325,7 +1367,7 @@ func (self *harnessAgent) applyPendingModel(ctx context.Context) error {
 	}
 	resolution, err := self.harness.modelEntry(ctx, model)
 	if err != nil {
-		return &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}
+		return harnessModelUnresolved(model, err)
 	}
 	// the run keeps the strength, prompt and tools it started with
 	return self.changeSelection(ctx, resolution, previous, changedBy)
@@ -1340,7 +1382,7 @@ func (self *harnessAgent) currentModel() string {
 
 // Compacts the context now, while idle.
 func (self *harnessAgent) Compact(ctx context.Context, instructions string) error {
-	if self.lease != nil && !self.lease.verify(ctx) {
+	if !self.lease.holds() {
 		return ErrSessionClaimUnavailable
 	}
 	runCtx, err := self.startRun()

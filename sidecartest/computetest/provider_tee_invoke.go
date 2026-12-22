@@ -12,6 +12,7 @@
 //	plaintext one gzip member of a JSON object; a request's also holds e2e_response_pk, the caller's ML-KEM-768 key in
 //	          standard base64
 //
+// A signed call is paid from its hotkey's balance (provider_tee.go), one under the API key from no balance held here.
 // A call takes the next FakeTeeTurn once its nonce is spent, its instance has room and its envelope opened; one with no
 // turn left answers 500 with ErrFakeProviderUnscripted. A turn may tamper with its answer (FakeTeeTamper), counted in
 // FaultCount as it is sent. Each call that ran leaves a usage record under its invocation id (Records), which the turn
@@ -88,6 +89,10 @@ type FakeTeeToolCall struct {
 
 // One scripted answer to one opened call.
 type FakeTeeTurn struct {
+	// The model whose next call it answers, by the provider's id; empty answers the next call of any.
+	ModelId string
+	// Text the opened request holds, so calls made at once each take their own turn; empty answers any call.
+	Match string
 	// The model id the answer names; empty names the one asked for.
 	ServedModel string
 	Reasoning   string
@@ -121,6 +126,8 @@ type FakeTeeCall struct {
 	ModelId      string
 	InstanceId   string
 	Nonce        string
+	// The hotkey that signed it by btauth/1 and pays for it; empty for a call under the API key.
+	Hotkey string
 	// The request as sealed, and as the instance opened it, its response key among its members.
 	Envelope []byte
 	Body     []byte
@@ -141,7 +148,7 @@ func (self *FakeTeeCall) Header() http.Header {
 	return self.header.Clone()
 }
 
-// Appends turns, each answering one opened call in order.
+// Appends turns: an opened call takes the first one left that names its model, or none, and whose text it holds.
 func (self *FakeTeeService) Script(turns ...*FakeTeeTurn) error {
 	for _, turn := range turns {
 		switch {
@@ -291,8 +298,9 @@ func fakeEnvelopeResponseKey(request []byte) ([]byte, error) {
 }
 
 // Spends the nonce of a call for modelId on instanceId and takes the instance's room: the instance, or why not. The
-// nonce is spent by its first use whatever follows, but not by a call that names another instance than its own.
-func (self *FakeTeeService) admit(modelId string, instanceId string, nonce string, now time.Time) (*FakeTeeInstance, int, error) {
+// nonce is spent by its first use whatever follows, but not by a call that names another instance than its own. hotkey
+// pays for the call; empty for one that no balance here pays for.
+func (self *FakeTeeService) admit(modelId string, instanceId string, nonce string, hotkey string, now time.Time) (*FakeTeeInstance, int, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	instance := self.instanceWithLock(instanceId)
@@ -311,6 +319,10 @@ func (self *FakeTeeService) admit(modelId string, instanceId string, nonce strin
 		return nil, http.StatusForbidden, fmt.Errorf("%w: it has expired", ErrFakeTeeNonce)
 	}
 	given.spent = true
+	if hotkey != "" && self.provider.Balance(hotkey) <= 0 {
+		self.records.unserved(nonce)
+		return nil, http.StatusPaymentRequired, ErrFakeTeeBalance
+	}
 	if instance.capacity < 0 || 0 < instance.capacity && instance.capacity <= instance.activeCount {
 		self.records.unserved(nonce)
 		return nil, http.StatusTooManyRequests, ErrFakeTeeCapacity
@@ -338,13 +350,14 @@ func (self *FakeTeeService) serveInvoke(writer http.ResponseWriter, request *htt
 		self.refuse(writer, request, http.StatusBadRequest, fmt.Errorf("%w: its headers are not a sealed call's", ErrFakeTeeEnvelope))
 		return
 	}
-	if err := self.authorized(request, envelope); err != nil {
-		self.refuse(writer, request, http.StatusUnauthorized, err)
+	hotkey, status, err := self.authorized(request, envelope)
+	if err != nil {
+		self.refuse(writer, request, status, err)
 		return
 	}
 	modelId, nonce := header.Get("X-Chute-Id"), header.Get("X-E2E-Nonce")
 	started := self.clock.Now()
-	instance, status, err := self.admit(modelId, header.Get("X-Instance-Id"), nonce, started)
+	instance, status, err := self.admit(modelId, header.Get("X-Instance-Id"), nonce, hotkey, started)
 	if err != nil {
 		self.refuse(writer, request, status, err)
 		return
@@ -352,7 +365,7 @@ func (self *FakeTeeService) serveInvoke(writer http.ResponseWriter, request *htt
 	self.stateLock.Lock()
 	call := &FakeTeeCall{
 		InvocationId: "inv-" + hex.EncodeToString(fakeBytes(self.seed, fmt.Sprintf("invocation %d", len(self.calls)), 12)),
-		ModelId:      modelId, InstanceId: instance.id, Nonce: nonce, Envelope: envelope, Started: started, header: header.Clone(),
+		ModelId:      modelId, InstanceId: instance.id, Nonce: nonce, Hotkey: hotkey, Envelope: envelope, Started: started, header: header.Clone(),
 	}
 	self.calls = append(self.calls, call)
 	key, firstToken := instance.key, instance.firstToken
@@ -394,9 +407,11 @@ func (self *FakeTeeService) serveInvoke(writer http.ResponseWriter, request *htt
 	}
 	self.stateLock.Lock()
 	var turn *FakeTeeTurn
-	if 0 < len(self.turns) {
-		turn = self.turns[0]
-		self.turns = self.turns[1:]
+	if index := slices.IndexFunc(self.turns, func(turn *FakeTeeTurn) bool {
+		return (turn.ModelId == "" || turn.ModelId == modelId) && bytes.Contains(body, []byte(turn.Match))
+	}); 0 <= index {
+		turn = self.turns[index]
+		self.turns = slices.Delete(self.turns, index, index+1)
 	}
 	self.stateLock.Unlock()
 	if turn == nil {
@@ -504,6 +519,9 @@ func (self *FakeTeeService) answer(writer http.ResponseWriter, request *http.Req
 	self.stateLock.Unlock()
 	if !turn.RecordNone {
 		self.records.Add(record)
+		if call.Hotkey != "" {
+			self.provider.debit(call.Hotkey, record.ChargeMicroUsd)
+		}
 	}
 	writer.Header().Set("Content-Type", "application/octet-stream")
 	if !turn.InvocationIdNone {

@@ -343,6 +343,20 @@ func (self *ServiceComponent) judge(ctx context.Context, arguments *serviceCallA
 	return judgment, err
 }
 
+// Whether raw asks for a read, sending and marking nothing. A call that cannot be judged now reads only by its method,
+// and Execute refuses it.
+func (self *ServiceComponent) reads(ctx context.Context, raw []byte) bool {
+	arguments, err := serviceCallArgumentsOf(raw, self.settings)
+	if err != nil {
+		return true
+	}
+	judgment, err := self.judge(ctx, arguments)
+	if err != nil {
+		return arguments.method == http.MethodGet || arguments.method == http.MethodHead
+	}
+	return judgment.call.Class == ServiceRuleRead
+}
+
 // The call arguments make of entry's connection under definition as a device of platform reads them, judged by the
 // policy, the connection's switch, the hosts, the path and the rules.
 func serviceJudge(view *ComputePolicyView, connect *ComputeConnectPolicy, entry *ConnectionEntry, definition *ServiceDefinition, platform DeviceSealPlatform, arguments *serviceCallArguments) (*ServiceCall, error) {
@@ -691,7 +705,8 @@ func (self *ServiceComponent) Call(ctx context.Context, env *ServiceToolEnv, raw
 		env.bindHumanInput(arguments.input)
 	}
 	if arguments.human && arguments.input == nil {
-		return nil, ErrServiceToolArgs
+		// the call is well formed: this device can't ask the person, and the agent is told what can (§37.15)
+		return nil, ErrHumanInputUnavailable
 	}
 	result, label, err := self.call(ctx, env, arguments)
 	if err != nil {

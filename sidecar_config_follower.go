@@ -407,6 +407,29 @@ func (self *SidecarConfigFollower) Status() SidecarConfigFollowerStatus {
 	return status
 }
 
+// Whether this device waits for its admission: a joining device's rows-only pass (QD-817) read the network's log, and
+// the log admits no such sidecar. It is what `ur login` tells the person beside SafetyNumber, so it answers false while
+// nothing is read yet, once the log admits the device and only the config repo's key is still to come, and once the
+// follower stands, refused or closed.
+func (self *SidecarConfigFollower) AwaitsAdmission() bool {
+	identity := self.sidecar.Identity()
+	if identity == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	client, state := self.client, self.state.Value()
+	self.stateLock.Unlock()
+	if client == nil || state != SidecarConfigFollowerCatchingUp {
+		return false
+	}
+	log := client.unconfirmed.Load()
+	if log == nil {
+		return false
+	}
+	read := log.State()
+	return read != nil && read.SidecarRow(identity.SidecarId) == nil
+}
+
 // The client, once the follower stands; nil before, after a refusal and once closed.
 func (self *SidecarConfigFollower) Client() *ConfigClient {
 	self.stateLock.Lock()
@@ -762,7 +785,7 @@ func (self *SidecarConfigFollower) anchorWithRetry(networkId Id) (*SidecarAnchor
 		default:
 		}
 	})()
-	wait := self.settings.AnchorRetryInterval
+	wait, said := self.settings.AnchorRetryInterval, ""
 	for {
 		release, err := self.sidecar.awaitWorkItem(self.ctx)
 		if err != nil {
@@ -775,7 +798,9 @@ func (self *SidecarConfigFollower) anchorWithRetry(networkId Id) (*SidecarAnchor
 			return anchor, err
 		}
 		self.moveTo(SidecarConfigFollowerAnchoring, err.Error())
-		if self.log.V(1).Enabled() {
+		// each new reason once: a device that stays unanchored is otherwise silent about what it waits for
+		if reason := err.Error(); reason != said || self.log.V(1).Enabled() {
+			said = reason
 			self.log.Infof("[config]%s no anchor yet, asking again in %s: %v", networkId, wait, err)
 		}
 		next := min(2*wait, self.settings.AnchorRetryMaxInterval)

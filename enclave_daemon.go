@@ -405,8 +405,11 @@ func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, addr
 	if err := joinCtx.Err(); err != nil {
 		return nil, err
 	}
-	settings, err := agents.ReadSettings(joinCtx)
-	if err != nil {
+	var settings *EnclaveDaemonSponsorSettings
+	if err := self.awaitKeys(joinCtx, func(ctx context.Context) (err error) {
+		settings, err = agents.ReadSettings(ctx)
+		return err
+	}); err != nil {
 		return nil, err
 	}
 	if settings == nil || settings.Enclave == nil || settings.Harness == nil {
@@ -450,7 +453,7 @@ func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, addr
 			return services, err
 		}
 	}
-	if err := agents.TakeOverCards(joinCtx); err != nil {
+	if err := self.awaitKeys(joinCtx, agents.TakeOverCards); err != nil {
 		return services, err
 	}
 	if err := joinCtx.Err(); err != nil {
@@ -461,6 +464,22 @@ func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, addr
 	self.cards = true
 	self.lock.Unlock()
 	return services, nil
+}
+
+// Runs a step of the join again while this incarnation holds no key of a repo the step reads. Another device of the
+// network delivers its first wraps once it has seen the admission, which the enclave's own enrollment can outrun.
+func (self *EnclaveDaemon) awaitKeys(ctx context.Context, step func(context.Context) error) error {
+	for {
+		err := step(ctx)
+		if !errors.Is(err, ErrGkmUnavailable) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%w: %w", ctx.Err(), err)
+		case <-self.clock.After(self.settings.ReadinessPollInterval):
+		}
+	}
 }
 
 // Checks the service's end without waiting.

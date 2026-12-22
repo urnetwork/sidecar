@@ -583,6 +583,33 @@ func TestCaseCloseRecordTakesOneEntryADeviceWritesOnItsOwnTime(t *testing.T) {
 	}
 }
 
+func TestCaseCloseRecordHoldsNothingOnlyWhereTheCaseSaysWhy(t *testing.T) {
+	verified := func(ctx context.Context) error { return nil }
+	run := &CaseRecordEntry{Kind: "run", Key: "1", Verify: verified}
+	card := &CaseRecordEntry{Kind: "card", Key: "phone", Verify: verified}
+	for _, check := range []struct {
+		name    string
+		reason  string
+		entries []*CaseRecordEntry
+		readErr error
+		wants   []string
+	}{
+		{"nothing there", "another person's", nil, nil, nil},
+		{"a card on its own time", "another person's", []*CaseRecordEntry{card}, nil, nil},
+		{"a run there", "another person's", []*CaseRecordEntry{run}, nil, []string{"holds [run 1], want []"}},
+		{"it did not read", "another person's", nil, errors.New("no route"), []string{"did not read: no route"}},
+		{"no reason", "", nil, nil, []string{"looked at no vault entries the case made"}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckRecord, func(caseClose *CaseClose) {
+			record := caseClose.Records().Add("vault", func(ctx context.Context) ([]*CaseRecordEntry, error) { return check.entries, check.readErr })
+			record.HoldsNothing(check.reason)
+			record.MayHold("card", "a device writes its card when it is idle")
+			caseClose.TurnOn(CaseCheckRecord)
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
 func TestCaseCloseRecordHoldsTheOrderTheEvidenceAndNothingElse(t *testing.T) {
 	verified := func(ctx context.Context) error { return nil }
 	for _, check := range []struct {

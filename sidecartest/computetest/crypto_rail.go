@@ -19,11 +19,11 @@
 // payment's timestamp is the injected clock's when it entered the pool, and its block's when mined.
 //
 // Every request it took, those it does not serve and the faults a test arms are crypto_rail_rpc.go's. Zcash's daemons are
-// FakeZcashRail's (crypto_rail_zcash.go), a USDC payment's delivery and the coins' prices crypto_rail_usdc.go's and
-// crypto_rail_rates.go's.
+// FakeZcashRail's (crypto_rail_zcash.go), Bitcoin's node and Coinbase FakeBitcoinRail's (crypto_rail_bitcoin.go), a USDC
+// payment's delivery and the coins' prices crypto_rail_usdc.go's and crypto_rail_rates.go's.
 //
-// Not built: Bitcoin, ETH, TAO and SOL, whose chain sources server's vault takes over https alone; the pool's double
-// spend's flag, time-locked outputs, and the wallet's own restore and rescan. A request for a method it does not serve
+// Not built: ETH, TAO and SOL, whose chain sources server's vault takes over https alone; the pool's double spend's
+// flag, time-locked outputs, and the wallet's own restore and rescan. A request for a method it does not serve
 // answers JSON-RPC's -32601, never a default answer. A credited Bitcoin payment is never taken back (server's
 // cryptoWalletKeepsCredits), so an orphan that reverses a lot is Monero's or Zcash's.
 //

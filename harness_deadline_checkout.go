@@ -177,10 +177,31 @@ trap - EXIT`
 	}
 	c.directory = dir
 	c.verified, c.candidate = "", ""
-	self.stateLock.Lock()
-	self.enclaveDir = dir
-	self.stateLock.Unlock()
+	self.enterFolder(dir)
 	return nil
+}
+
+// Whether a later item has its copy of the repository open. Its files are that
+// item's to change, and none of them is the first pass's.
+func (self *harnessAgent) laterCheckout() bool {
+	c := self.delivery.checkout
+	return c != nil && c.directory != ""
+}
+
+// Run the agent's commands in this folder of the container, and start its file
+// tools' paths there too. One path then names one file in a command, an edit, a
+// plan's outputs and git, and a later item's edit lands in the copy its checks
+// read, never in the person's own checkout.
+func (self *harnessAgent) enterFolder(folder string) {
+	self.stateLock.Lock()
+	self.enclaveDir = folder
+	self.stateLock.Unlock()
+	if self.workspace == nil {
+		return
+	}
+	if err := self.workspace.followFolder(folder); err != nil {
+		self.harness.log.Warningf("[harness]could not list the files of the agent's folder")
+	}
 }
 
 // Only the generated candidate is removed. The command contains no input
@@ -194,9 +215,7 @@ func (self *harnessAgent) closeCheckout(ctx context.Context) {
 	if !harnessCheckoutTemporary.MatchString(dir) {
 		return
 	}
-	self.stateLock.Lock()
-	self.enclaveDir = harnessAttemptSource
-	self.stateLock.Unlock()
+	self.enterFolder(harnessAttemptSource)
 	c.directory = ""
 	if _, err := self.checkoutCommand(context.WithoutCancel(ctx), "rm -rf -- "+dir); err != nil {
 		self.harness.log.Warningf("[harness]could not remove later checkout")
