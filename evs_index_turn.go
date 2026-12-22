@@ -78,7 +78,9 @@ func indexLineLinks(words []fileWords, held []*protocol.FileLink) ([]*protocol.F
 // A redacted turn, including enough to resolve an authorized result even
 // when the linked path field of the index row was cut.
 type fileTurn struct {
-	nodeId  Id
+	nodeId Id
+	// The name the person knows the session by, empty where its context is not held.
+	session string
 	user    string
 	agent   string
 	links   []*protocol.FileLink

@@ -187,6 +187,91 @@ func TestProgramImportOwnerClaim(t *testing.T) {
 	}
 }
 
+// A start this device undid makes its stopped incarnation a failed import with why and Retry, on every read, until the
+// next incarnation. Another entry's or incarnation's stop stays a stop.
+func TestProgramImportOwnerRefusedStart(t *testing.T) {
+	registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}, programIdRefusedStarts: map[Id]*programImportRefusedStart{}}
+	before := programImportBinding{MemberId: NewId(), ProgramId: NewId(), EntryId: NewId(), EnclaveId: NewId(), BillingAgentId: NewId(),
+		Incarnation: 3, Revision: NewId(), Phase: "stopped"}
+	read := func(source programImportBinding) *programImportState {
+		t.Helper()
+		state := &programImportState{binding: source, canRetry: true}
+		if err := registry.attach(state); err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	registry.refuseStart(read(before).binding, 4, "snapshot")
+	if state := read(before); state.binding.Phase != "stopped" || state.failure != "" || registry.startRefused(state.binding) {
+		t.Errorf("the incarnation before the refused start reads %+v", state)
+	}
+	refused := before
+	refused.Incarnation, refused.Revision = 4, NewId()
+	stopping := refused
+	stopping.Phase = "stopping"
+	if state := read(stopping); state.binding.Phase != "stopping" || state.failure != "" {
+		t.Errorf("the refused start still stopping reads %+v", state)
+	}
+	first := read(refused)
+	if second := read(refused); second.binding != first.binding || second.binding.Phase != "failed" || second.failure != "snapshot" ||
+		!second.canRetry || !registry.startRefused(second.binding) {
+		t.Errorf("the refused start reads %+v, then %+v", first, second)
+	}
+	if err := registry.claim(first.binding, "start"); err != nil {
+		t.Fatal(err)
+	}
+	if state := read(refused); state.canRetry {
+		t.Error("two retries of one refused start")
+	}
+	another := before
+	another.EntryId, another.Incarnation = NewId(), 4
+	if state := read(another); state.binding.Phase != "stopped" || state.failure != "" {
+		t.Errorf("another entry's stop reads %+v", state)
+	}
+	next := refused
+	next.Incarnation, next.Revision = 5, NewId()
+	if state := read(next); state.binding.Phase != "stopped" || state.failure != "" {
+		t.Errorf("the stop after a start that held reads %+v", state)
+	}
+}
+
+// A start the broker refused gives its claim back, once: the person may ask again, with a fresh review. A claim of
+// another binding stays.
+func TestProgramImportOwnerReleasesRefusedStart(t *testing.T) {
+	registry := &programImportLiveRegistry{programIdControls: map[Id]*programImportControl{}}
+	source := programImportBinding{MemberId: NewId(), ProgramId: NewId(), EntryId: NewId(), EnclaveId: NewId(), BillingAgentId: NewId(),
+		Incarnation: 3, Revision: NewId(), Phase: "stopped"}
+	state := &programImportState{binding: source}
+	if err := registry.attach(state); err != nil {
+		t.Fatal(err)
+	}
+	asked := state.binding
+	if err := registry.claim(asked, "start"); err != nil {
+		t.Fatal(err)
+	}
+	another := asked
+	another.EntryId = NewId()
+	registry.release(another)
+	state = &programImportState{binding: source}
+	if err := registry.attach(state); err != nil {
+		t.Fatal(err)
+	}
+	if registry.claim(state.binding, "start") == nil {
+		t.Fatal("another binding gave the claim back")
+	}
+	registry.release(asked)
+	state = &programImportState{binding: source}
+	if err := registry.attach(state); err != nil {
+		t.Fatal(err)
+	}
+	if registry.claim(asked, "start") == nil {
+		t.Fatal("the refused start's review was used again")
+	}
+	if err := registry.claim(state.binding, "start"); err != nil {
+		t.Fatal("no start after a refused one", err)
+	}
+}
+
 // Exercise the actual decision verifier, gate, ledger and post-restart
 // policy check. The synthetic result represents one settled broker use.
 func TestProgramImportOwnerSignedRaise(t *testing.T) {

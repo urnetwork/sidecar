@@ -77,7 +77,7 @@ func TestFakeReleaseUrIsStamped(t *testing.T) {
 	}
 	program, err := ur.Program(&FakeReleaseUrArgs{Version: "2026.12.10-2", Pair: pair, Featured: &FakeFeaturedRelease{Json: []byte("[]"),
 		Identities: map[string]FakeFeaturedIdentity{"stackpack": {Repo: "stackpack/stackpack", Category: "Engineering"}}},
-		Harnesses: []string{"claude", "agy"}, GrokTui: true, Models: []byte(`{"version":7}`)})
+		Harnesses: []string{"claude", "agy"}, GrokTui: true, Models: []byte(`{"version":7}`), Lacks: []string{"implicit_tag_owners"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,8 @@ func TestFakeReleaseUrIsStamped(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Version != "2026.12.10+2" || got.Rsa != pair.RsaLine() || got.Mldsa != pair.MldsaLine() || got.Number != 3 || string(got.Featured) != "[]" ||
-		got.Identities["stackpack"] != "stackpack/stackpack\nEngineering" || len(got.Harnesses) != 2 || got.Harnesses[1] != "agy" || !got.GrokTui || string(got.Models) != `{"version":7}` {
+		got.Identities["stackpack"] != "stackpack/stackpack\nEngineering" || len(got.Harnesses) != 2 || got.Harnesses[1] != "agy" || !got.GrokTui || string(got.Models) != `{"version":7}` ||
+		len(got.Lacks) != 1 || got.Lacks[0] != "implicit_tag_owners" {
 		t.Fatalf("the region holds %+v", got)
 	}
 	if err := os.WriteFile(name, template[:4096], 0o755); err != nil {

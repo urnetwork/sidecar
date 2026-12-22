@@ -34,6 +34,8 @@ type planSelection struct {
 	modelId string
 	// A private witness for independent review, never a public catalog signature.
 	review string
+	// What the signed definition says of modelId's strength, zero where it lists none.
+	strength PlanModelStrength
 }
 
 // Company identifiers arrive without any trust. Strip no instructions from
@@ -79,6 +81,8 @@ func (self *planPath) entries(selection *planSelection, definition *PlanDefiniti
 		binding := *selection
 		binding.modelId = model.Id
 		binding.review = ""
+		binding.strength = definition.modelStrength(model.Id)
+		strength, measured, _ := binding.strength.harness()
 		efforts := slices.Clone(model.Efforts)
 		if len(efforts) == 0 {
 			efforts = []InferEffort{InferEffortOff}
@@ -90,7 +94,8 @@ func (self *planPath) entries(selection *planSelection, definition *PlanDefiniti
 		entry := &InferCatalogEntry{
 			Kind: InferCatalogKindPlan, Provider: definition.Id, Model: names[i].Model, Label: ComputeLabelNone,
 			Efforts: efforts, DefaultEffort: efforts[0], ContextWindow: model.ContextWindow, MaxOutput: output,
-			Tools: true, Modalities: []InferModality{InferModalityText}, HarnessStrength: HarnessStrengthStrong,
+			Tools: true, Modalities: []InferModality{InferModalityText}, HarnessStrength: strength,
+			Measured: measured, MeasuredOn: binding.strength.MeasuredOn, Frontier: binding.strength.Frontier,
 			PlanName: "your " + definition.Name + " plan", ModelsAtMs: login.ModelsAtMs, plan: &binding,
 		}
 		if entry.fault(self.infer) == "" {

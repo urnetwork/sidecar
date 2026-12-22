@@ -269,6 +269,46 @@ func TestCalendarDispatchAudienceChanged(t *testing.T) {
 	}
 }
 
+// The link's password changed at the provider after approval: nothing is written and every event is not_done with
+// link_rejected, asked of the provider once; one whose answer was already lost stays unsettled, since a link set again
+// can still read it, and what was to follow it stays unsent.
+func TestCalendarDispatchLinkRejected(t *testing.T) {
+	world := newTestCalendarDispatch(t)
+	stored := world.action(testCalendarAddition(world.stand, "aaaaaaaaaaaaaaaa4444444444444444@uid.calendar.example", "Lunch", 12),
+		testCalendarAddition(world.stand, "aaaaaaaaaaaaaaaa5555555555555555@uid.calendar.example", "Dinner", 19))
+	use := world.use(stored, []uint32{0, 1}, world.stand.clock.Now().Add(time.Hour))
+	lostAdditions := world.action(testCalendarAddition(world.stand, "aaaaaaaaaaaaaaaa6666666666666666@uid.calendar.example", "Breakfast", 8),
+		testCalendarAddition(world.stand, "aaaaaaaaaaaaaaaa7777777777777777@uid.calendar.example", "Tea", 16))
+	lost := world.use(lostAdditions, []uint32{0, 1}, world.stand.clock.Now().Add(time.Hour))
+	world.stand.fake.FailNext(&computetest.FakeCalendarFailure{Method: "PUT", Status: 503})
+	if outcome, err := world.dispatch(context.Background(), lost); err != nil || outcome.State != sidecar.ApprovalOutcomeUncertain {
+		t.Fatalf("a lost answer: %+v, %v", outcome, err)
+	}
+	sent := len(world.stand.fake.Writes())
+	if err := world.stand.fake.SetPassword(testCalendarUser, "a-new-password"); err != nil {
+		t.Fatal(err)
+	}
+	_, answers, err := world.run(context.Background(), use)
+	if !errors.Is(err, sidecar.ErrSidecarEffectNotDone) || answers == nil || len(answers.Events) != 2 {
+		t.Fatalf("a refused link's use: %+v, %v", answers, err)
+	}
+	for index, answer := range answers.Events {
+		if answer.State != string(sidecar.CalendarReceiptNotDone) || answer.Code != sidecar.CalendarCodeLinkRejected {
+			t.Errorf("event %d answers %+v", index, answer)
+		}
+	}
+	world.stand.clock.Advance(sidecar.DefaultCalendarSettings().SendingReceiptReadAfter)
+	if _, err := world.dispatch(context.Background(), lost); sidecar.CalendarErrorCodeOf(err) != sidecar.CalendarCodeLinkRejected {
+		t.Fatalf("a lost answer behind a refused link: %v", err)
+	}
+	if receipts := world.receipts(lost); receipts[0] == nil || receipts[0].State != sidecar.CalendarReceiptSending || receipts[1] != nil {
+		t.Errorf("a refused link settled what was sent: %+v", receipts)
+	}
+	if len(world.stand.fake.Writes()) != sent {
+		t.Errorf("%d writes went on a refused link", len(world.stand.fake.Writes())-sent)
+	}
+}
+
 // Each event's receipt is in the ledger, sending, before its request reaches the provider, and its result after.
 func TestCalendarReceiptBeforeRequest(t *testing.T) {
 	world := newTestCalendarDispatch(t)

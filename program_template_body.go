@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -129,6 +130,9 @@ func (preview *ProgramTemplatePreview) body(baseline *templateBaseline) string {
 	}
 	if preview.Actions {
 		text += fmt.Sprintf("\n`%[1]s` checks every pull request and holds none until you require it. To do that, add `%[1]s` to the required status checks in your own branch protection. This program never changes it.\n", preview.requiredCheck())
+		if slices.ContainsFunc(preview.Checks, ProgramTemplateCheck.canHold) {
+			text += fmt.Sprintf("\nWhat it finds is a note on the pull request, and no failure, until you add the line `%s` to `%s`.\n", templateHoldLine, preview.settingsPath())
+		}
 	}
 	return text
 }
