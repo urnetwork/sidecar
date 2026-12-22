@@ -5,11 +5,29 @@
 // when the member, device or host goes away.
 package sidecar
 
-import "context"
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// Whether a failure that claimed no run may pass by itself: the store out of reach, or a view of the vault taken while
+// another device's entries were arriving. A refusal stands until the person changes what it refused.
+func (self *ProgramScheduler) readsAgain(ctx context.Context, err error) bool {
+	return ctx.Err() == nil && 0 < self.Standing.program.ScheduleReadRetryInterval &&
+		!errors.Is(err, ErrProgramScheduleRefused) && !errors.Is(err, ErrProgramScheduleLimit)
+}
+
+// When a failed read is tried again.
+func (self *ProgramScheduler) readAgainAt() time.Time {
+	return clockOrReal(self.Clock).Now().Add(self.Standing.program.ScheduleReadRetryInterval)
+}
 
 // Arm just this device's approved schedule. A notification invalidates
 // the previous timer and triggers a fresh read. A closed subscription
-// ends the watch. No wake retries a failed start. Outcomes are reported
+// ends the watch. No wake retries a failed start, but a read that failed
+// before any claim is tried again, so an occurrence due while the store was
+// out of reach still runs in its catch-up window. Outcomes are reported
 // outside locks, including late, overlapping and exhausted occurrences.
 func (self *ProgramScheduler) WatchSchedule(ctx context.Context, scheduleId Id, changes <-chan struct{}, report func(ProgramScheduleResult)) error {
 	if self == nil || changes == nil || report == nil {
@@ -37,17 +55,23 @@ func (self *ProgramScheduler) watchSchedule(ctx context.Context, scheduleId Id, 
 		default:
 		}
 		result, err := self.RunDue(ctx, scheduleId)
-		if result == nil {
-			result = &ProgramScheduleResult{}
-		}
-		if !settled(*result, err) {
-			return err
-		}
-		if result.Next.IsZero() {
-			return nil
+		var wake time.Time
+		if result == nil && err != nil && self.readsAgain(ctx, err) {
+			wake = self.readAgainAt()
+		} else {
+			if result == nil {
+				result = &ProgramScheduleResult{}
+			}
+			if !settled(*result, err) {
+				return err
+			}
+			if result.Next.IsZero() {
+				return nil
+			}
+			wake = result.Next
 		}
 		due := make(chan struct{})
-		stop := ClockAfterFuncAt(clockOrReal(self.Clock), result.Next, func() { close(due) })
+		stop := ClockAfterFuncAt(clockOrReal(self.Clock), wake, func() { close(due) })
 		select {
 		case <-ctx.Done():
 			stop()
