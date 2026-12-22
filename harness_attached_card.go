@@ -160,7 +160,7 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 			card.Position, card.Project = run.Place, run.Label
 			card.Reason = run.Reason
 			if card.Reason == "" {
-				card.Reason = "waiting for the session to finish its turn"
+				card.Reason = "starts when that session next finishes a turn"
 			}
 		case "started":
 			if card.started {

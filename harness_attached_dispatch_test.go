@@ -130,7 +130,7 @@ func TestAttachedQueuedReason(t *testing.T) {
 	if d.next(t, false) != nil {
 		t.Fatal("a busy session started a task")
 	}
-	if chosen := d.card(t); chosen.Reason != "waiting for the session to finish its turn" || chosen.SwitchTo != "new_session" {
+	if chosen := d.card(t); chosen.Reason != "starts when that session next finishes a turn" || chosen.SwitchTo != "new_session" {
 		t.Fatalf("the queued task reads %q and offers %q", chosen.Reason, chosen.SwitchTo)
 	}
 	d.sent = asked
