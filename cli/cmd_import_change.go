@@ -94,7 +94,8 @@ func runUrPackUpdate(ctx context.Context, cli *urCli, options docopt.Opts, reque
 	request.LicenceReviewed = review.NeedsLicenceReview
 	request.Reviewed = review.Digest
 	result := &sidecar.ProgramImportProgress{}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackUpdate, request, true, result); err != nil {
+	cli.importWaits(review.Before.Name)
+	if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodPackUpdate, request, true, result); err != nil {
 		return err
 	}
 	if urOptionBool(options, "--json") {

@@ -89,6 +89,7 @@ func (self *ProgramSettings) detectPack(ctx context.Context, request *ProgramPac
 // connections. A detached provider fixture has no enrolled runtime.
 type programImportReservation interface {
 	reserveImport(ctx context.Context, previous *ProgramImportReference) (context.Context, func(), error)
+	reserveNewImport(ctx context.Context) (context.Context, func(), error)
 }
 
 // A reservation is always acquired from the installed backend. No caller
@@ -99,6 +100,17 @@ func (self *ProgramSettings) reserveImport(ctx context.Context, previous *Progra
 	}
 	if host, ok := self.ImportHost.(programImportReservation); ok {
 		return host.reserveImport(ctx, previous)
+	}
+	return ctx, func() {}, nil
+}
+
+// reserveImport for a new import, which waits for the change under way.
+func (self *ProgramSettings) reserveNewImport(ctx context.Context) (context.Context, func(), error) {
+	if self == nil || self.ImportHost == nil {
+		return nil, nil, ErrProgramImportUnavailable
+	}
+	if host, ok := self.ImportHost.(programImportReservation); ok {
+		return host.reserveNewImport(ctx)
 	}
 	return ctx, func() {}, nil
 }
@@ -119,7 +131,7 @@ func (self *ProgramSettings) GetPack(ctx context.Context, reference *ProgramImpo
 	if reference == nil || reference.Fields == nil || reference.Enclave != "" || reference.Snapshot != "" || reference.Fields.UpdateOf != "" {
 		return nil, ErrProgramImportTree
 	}
-	ctx, release, err := self.reserveImport(ctx, nil)
+	ctx, release, err := self.reserveNewImport(ctx)
 	if err != nil {
 		return nil, err
 	}
