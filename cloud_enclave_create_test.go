@@ -26,6 +26,36 @@ import (
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
+// The vault with its settings directory listed, every read at one head.
+type testCloudEnclaveFiles struct {
+	*testEnclaveVault
+}
+
+// The enclaves whose newest version is no removal.
+func (self *testCloudEnclaveFiles) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if args.Path != "enclaves" || !args.Fresh {
+		return nil, errors.New("wrong enclave directory read")
+	}
+	listing := &EvsListing{HeadVersion: 1}
+	for path, versions := range self.paths {
+		name, found := strings.CutPrefix(path, enclaveSettingsDirectory)
+		if !found || versions[len(versions)-1].removed {
+			continue
+		}
+		listing.Entries = append(listing.Entries, &EvsListEntry{Name: []byte(name), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE})
+	}
+	return listing, nil
+}
+
+// The path's versions at the listing's head.
+func (self *testCloudEnclaveFiles) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	history, err := self.testEnclaveVault.History(ctx, args)
+	if err == nil {
+		history.HeadVersion = 1
+	}
+	return history, err
+}
+
 // An enclave fixture with explicit authority for the network indexer's tags.
 type testCloudEnclaveMinter struct {
 	*testCloudMinter
@@ -49,6 +79,7 @@ type testCloudEnclaveDaemonWorld struct {
 	adapter   *testCloudAdapter
 	minter    *testCloudEnclaveMinter
 	stacks    CloudStackStore
+	files     *EnclaveSettingsStore
 	keyring   *CloudKeyring
 	clock     *testCloudClock
 	takes     *testEnclaveSettingsTakes
@@ -134,6 +165,19 @@ func newTestCloudEnclaveDaemonWorld(t *testing.T, role protocol.EnclaveRole) *te
 	if err != nil {
 		t.Fatal(err)
 	}
+	world.files, err = NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{
+		Self:      sidecar.cloudWizardSidecarId,
+		Authority: func() (MemberHarnessConfigAuthority, error) { return authority, nil },
+		Vault: func(repoId Id) MemberHarnessConfigVault {
+			if repoId != vaultId {
+				return nil
+			}
+			return &testCloudEnclaveFiles{testEnclaveVault: vault}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	world.keyring, err = NewCloudKeyring(&CloudKeyringArgs{Secrets: sidecar.currentCoreSecrets(), Now: world.clock.Now})
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +203,7 @@ func (self *testCloudEnclaveDaemonWorld) rebuild(t *testing.T) {
 	wizard, err := NewCloudWizard(&CloudWizardArgs{
 		Sidecar: self.admit.sidecar, Adapters: map[string]CloudAdapter{CloudGcp: self.adapter}, Stacks: self.stacks, Keyring: self.keyring,
 		Credentials: NewCloudCredentialStore(self.admit.sidecar.currentCoreSecrets()), Minter: self.minter,
-		Enclaves: self.provider, EnclaveCall: self.call, Now: self.clock.Now, Wait: self.clock.Wait,
+		Enclaves: self.provider, EnclaveFiles: self.files, EnclaveCall: self.call, Now: self.clock.Now, Wait: self.clock.Wait,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -343,6 +387,10 @@ func TestCloudDaemonCreateEnclaveToAdmissionAndSettings(t *testing.T) {
 			if len(posts) != 1 {
 				t.Fatalf("%s: an agents' enclave was designated: %d posts", role, len(posts))
 			}
+		}
+		read, err := world.files.Read(t.Context(), *record.EnclaveId)
+		if err != nil || (read.File != nil) != (role == protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS) {
+			t.Fatalf("%s: the member's file: %+v, %v", role, read, err)
 		}
 
 		status := &CloudStackStatus{}
