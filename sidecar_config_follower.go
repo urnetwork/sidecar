@@ -107,9 +107,6 @@ type SidecarConfigFollowerStatus struct {
 	Reason string
 	// The client's verified pin, nil before its first state.
 	Pin *bridge.AuthPin
-	// The authorization features the network turned on that this release lacks, 0 for none (DESIGN-COMPUTE §16.6's
-	// hold): the log stays at Pin, whatever State says, until this release is updated.
-	UpgradeRequired AuthFeature
 }
 
 // Tunables of a network's config follower, each with its default in DefaultSidecarConfigFollowerSettings.
@@ -148,8 +145,8 @@ func DefaultSidecarConfigFollowerSettings() *SidecarConfigFollowerSettings {
 
 // What a follower runs on beyond its Sidecar.
 type SidecarConfigFollowerArgs struct {
-	// This host's device may propose Genesis on an empty log (§7.9's Bootstrap). At api only a top-level client may,
-	// and api checks its owner's membership; a device client's child, as an app's sidecar is, makes its own island's.
+	// This host's device may propose Genesis on an empty log (§7.9's Bootstrap), an app's sidecar too. At api only the
+	// network owner's may, which api checks.
 	BootstrapFirstOwner bool
 	// The config repo's head reader through evs: each base's head is checked by it, and the acl follower's local
 	// policy and the bridge's compile read heads through it. Nil holds every base withheld.
@@ -402,9 +399,6 @@ func (self *SidecarConfigFollower) Status() SidecarConfigFollowerStatus {
 	status := SidecarConfigFollowerStatus{State: self.state.Value(), Reason: self.reason}
 	if self.client != nil {
 		status.Pin = self.client.Pin()
-		if hold := self.client.Fork(); hold.Held() && !hold.Rederiving {
-			status.UpgradeRequired = hold.UpgradeRequired
-		}
 		if unconfirmed := self.client.UnconfirmedPin(); unconfirmed != nil && status.State == SidecarConfigFollowerCatchingUp {
 			status.Reason = fmt.Sprintf("%s; joining: the log applied rows-only to %d waits for the config repo's key and a full re-read",
 				status.Reason, unconfirmed.GetVersion())

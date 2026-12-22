@@ -413,7 +413,7 @@ func harnessWorkspaceCopyWork(size int64) harnessHostWork {
 func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harnessAgent) error {
 	// In the agents' image every agent works on the container's own files, and an attempt in the clone its parent made
 	// for it: neither has a second tree to fill.
-	if parent.workspace.container != nil || self.spec.attemptDir != "" {
+	if parent.workspace.inContainer() || self.spec.attemptDir != "" {
 		return nil
 	}
 	if self.harness.hostPool() == nil {

@@ -34,6 +34,22 @@ func (self *SidecarRecord) exportRedactor(given *Redactor) *Redactor {
 	return nil
 }
 
+// Whether this device's list leaves body as it is. An opening is exact, so
+// one the list would mask cannot be sent. A host without a list has none to
+// apply, and one that cannot be read refuses.
+func (self *SidecarRecord) redactionAllows(kind RecordKind, body []byte) bool {
+	redactor := self.exportRedactor(nil)
+	if redactor == nil {
+		return true
+	}
+	list := redactor.activeList()
+	if list == nil {
+		return true
+	}
+	_, count, err := (scrubHistory{RedactionList: list}).projectHistoryFields(kind, body)
+	return err == nil && count == 0
+}
+
 // A preview uses a temporary list with only the supplied value. An export
 // also removes opaque reasoning and mandatory matches.
 type scrubHistory struct {

@@ -144,7 +144,9 @@ func (self *urInstallSkills) request(ctx context.Context, cli *urCli) error {
 		go func() {
 			state := &sidecar.ProgramImportProgress{}
 			request := &sidecar.ProgramPackRequest{Network: self.network, Reference: review.Reference, Offer: review.Offer}
-			if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodPackGet, request, true, state); err != nil {
+			if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodPackGet, request, true, state); urImportDeclined(err) {
+				failures[i] = fmt.Errorf("%s: %w", names[i], sidecar.ErrProgramImportDeclined)
+			} else if err != nil {
 				failures[i] = fmt.Errorf("check the import of %s in Programs before retrying", names[i])
 			}
 			phases[i] = state.Phase

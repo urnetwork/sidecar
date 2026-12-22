@@ -73,6 +73,9 @@ type RestoreScan struct {
 	FromMillis int64
 	ToMillis   int64
 	HeadCommit string
+	// The HEAD the interval started from: the last scan's, the run's start's for its first. Empty before a repository's
+	// first commit.
+	BaseCommit string
 	// Commits made since the last scan's HEAD, newest first, at most Ingest.ChangePathCount's neighbour cap of 64
 	// (RECORD.md's ChangeBody).
 	Commits []string
@@ -322,6 +325,7 @@ func (self *RestorePoint) scan(ctx context.Context, seq uint64, now time.Time) (
 		if lastHead == "" {
 			lastHead = self.HeadCommit()
 		}
+		scan.BaseCommit = lastHead
 		if scan.HeadCommit != "" && lastHead != "" && scan.HeadCommit != lastHead {
 			listing, err := self.points.runGit(ctx, self.root, "rev-list", "--max-count="+strconv.Itoa(restoreScanCommitCount), lastHead+".."+scan.HeadCommit)
 			if err == nil {

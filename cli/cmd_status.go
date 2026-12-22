@@ -150,15 +150,14 @@ func printUrNetworkIndexShare(cli *urCli, network *urNetworkStatus) {
 }
 
 // A network's config follower, under its network line: the log position it stands at, what it waits for, or why it
-// refused, which is why nothing on the network is admitted. A network that turned on a feature this ur lacks holds it
-// where it stands, and the line names the update that ends that.
+// refused, which is why nothing on the network is admitted.
 func printUrNetworkConfig(cli *urCli, network *urNetworkStatus) {
 	switch {
-	case network.ConfigUpgradeRequired != "":
-		fmt.Fprintf(cli.stdout, "  config:   held at position %d: the network turned on %s, which this ur lacks; `ur update` updates it\n",
-			network.ConfigPin, network.ConfigUpgradeRequired)
 	case network.Config == "":
 		fmt.Fprintf(cli.stdout, "  config:   not followed, so nothing on the network is admitted\n")
+	case network.ConfigHeldAt != 0:
+		fmt.Fprintf(cli.stdout, "  config:   held at position %d: the network turned on %s, which this ur does not know, so it signs and approves nothing here; run ur update\n",
+			network.ConfigHeldAt, network.ConfigLacks)
 	case network.Config == string(sidecar.SidecarConfigFollowerStanding):
 		fmt.Fprintf(cli.stdout, "  config:   followed, at position %d\n", network.ConfigPin)
 	case network.ConfigReason != "":

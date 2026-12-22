@@ -35,6 +35,22 @@ type FileName struct {
 	Binary         bool
 	Tainted        bool
 	Outside        bool
+	// The names a workspace or folder saw the file move from, the newest first. A ref's names carry none.
+	Former []string `json:",omitempty"`
+}
+
+// Keeps the name a file moved from, so a find for it gives the file. A name it takes again is former no more.
+func (self *FileName) movedFrom(previous *FileName, count int) {
+	names := []string{}
+	for _, name := range append([]string{previous.Path}, previous.Former...) {
+		if name != self.Path && len(names) < count {
+			names = append(names, name)
+		}
+	}
+	self.Former = nil
+	if len(names) != 0 {
+		self.Former = names
+	}
 }
 
 // A file's identity has no clock bits.

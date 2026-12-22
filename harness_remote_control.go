@@ -45,6 +45,8 @@ type HarnessRemoteReply struct {
 	Events       []json.RawMessage         `json:"events,omitempty"`
 	Questions    []*HarnessQuestionRequest `json:"questions,omitempty"`
 	Reading      json.RawMessage           `json:"reading,omitempty"`
+	// What the managed host may run for one type of work, as its own picker shows it.
+	Picker *InferPicker `json:"picker,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -512,7 +514,7 @@ func (self *harnessRemoteControlView) acts(ctx context.Context, operation string
 		return true
 	}
 	switch operation {
-	case "manage", "command", "launch", HarnessRpcDeadline:
+	case "manage", "command", "launch", "models", HarnessRpcDeadline:
 	default:
 		return false
 	}
@@ -662,6 +664,12 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 		var id Id
 		id, err = self.link.Launch(ctx, &HarnessAgentSpec{Name: args.Name, Model: args.Model, Tools: args.Tools, Instructions: args.Instructions, Budget: args.Budget})
 		reply.Agent = id.String()
+	case "models":
+		var args HarnessRemoteModels
+		if self.attached != (Id{}) || !harnessRemoteBody(p.Body, &args) {
+			return nil, ErrHarnessRpcRefused
+		}
+		reply.Picker, err = self.link.Models(ctx, &args)
 	case "watch":
 		var options HarnessWatchOptions
 		if !harnessRemoteBody(p.Body, &options) {

@@ -1395,6 +1395,57 @@ func (self *evsQueue) pick(source *evsCacheStoreRef) (*evsQueueRecord, error) {
 	return record, err
 }
 
+// pick for a round the store had no room for: the oldest waiting file change of removals alone whose repo has no git
+// push before it and whose paths no change before it names; nil for none.
+func (self *evsQueue) pickRemoval(source *evsCacheStoreRef) (*evsQueueRecord, error) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	if err := self.loadWithLock(); err != nil {
+		return nil, err
+	}
+	if self.pendingBySource[*source] == 0 {
+		return nil, errEvsQueueStoreChanged
+	}
+	store, err := self.store()
+	if err != nil {
+		return nil, err
+	}
+	entries, err := store.List(evsQueueWaitingPrefix)
+	if err != nil {
+		return nil, err
+	}
+	// the paths and the repos the changes passed so far hold
+	paths, repos := map[string]bool{}, map[Id]bool{}
+	for _, entry := range entries {
+		record, err := self.readRecord(store, entry.Name)
+		if err != nil {
+			return nil, err
+		}
+		if record.Source == nil || *record.Source != *source {
+			continue
+		}
+		free := record.Kind == EvsQueueKindFile && !record.Filling && !self.foreground[record.QueueId] && !repos[record.RepoId]
+		names := make([]string, 0, len(record.Writes))
+		for _, write := range record.Writes {
+			name := self.pathName(source, record.RepoId, record.RefName, write.Path)
+			names = append(names, name)
+			free = free && write.Remove && !paths[name]
+		}
+		if free && 0 < len(names) {
+			queueId := record.QueueId
+			self.picked, self.pickedDone = &queueId, make(chan struct{})
+			return record, nil
+		}
+		for _, name := range names {
+			paths[name] = true
+		}
+		if record.Kind == EvsQueueKindGit {
+			repos[record.RepoId] = true
+		}
+	}
+	return nil, nil
+}
+
 // Lets go of the change pick answered, delivered or not.
 func (self *evsQueue) release() {
 	self.lock.Lock()

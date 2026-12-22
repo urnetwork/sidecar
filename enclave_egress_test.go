@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -476,5 +477,57 @@ func TestEnclaveEgressSponsorFiles(t *testing.T) {
 	}
 	if mode := BridgeRowsEgressMode(rows, tag); mode != bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE {
 		t.Errorf("the enclave's tag's mode: %s", mode)
+	}
+}
+
+// QD-1704: an enclave holds tag:enclave and its own tag, and the network's row for the first goes before the sponsor's
+// for the second whichever atom sorts first, for the mode and for the exits the bridge compile takes; the sidecar's own
+// row goes before both, and the sponsor's applies where the network has none.
+func TestAclEgressModeTakesTheNetworksEnclaveRowFirst(t *testing.T) {
+	exits, none := bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_EXITS, bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE
+	// one enclave whose tag's atom sorts before tag:enclave's, and one whose sorts after
+	enclaveIds := map[bool]Id{}
+	for len(enclaveIds) < 2 {
+		enclaveId := NewId()
+		enclaveIds[EnclaveIdTagAtom(enclaveId).Cmp(EnclaveTagAtom()) < 0] = enclaveId
+	}
+	for first, enclaveId := range enclaveIds {
+		fixture := newAclTestFixture()
+		owner := fixture.member(bridge.MemberRole_MEMBER_ROLE_OWNER)
+		networkTag, ownTag := EnclaveTagAtom(), EnclaveIdTagAtom(enclaveId)
+		for _, atom := range []Id{networkTag, ownTag} {
+			fixture.rows.Atoms = append(fixture.rows.Atoms, &protocol.AclAtom{Atom: atom.Bytes(), TagOwnerMemberIds: [][]byte{owner.Bytes()}})
+		}
+		room := fixture.agent(owner, networkTag, ownTag)
+		// the three rows, then the first two removed in order, as auto removes a subject's row
+		networkExit, sponsorExit, ownExit := NewId(), NewId(), NewId()
+		specs := []*BridgeLedgerEgress{
+			{Subject: room, Mode: exits, ExitSidecarIds: []Id{ownExit}},
+			{Subject: networkTag, Mode: none, ExitSidecarIds: []Id{networkExit}},
+			{Subject: ownTag, Mode: exits, ExitSidecarIds: []Id{sponsorExit}},
+		}
+		for i, want := range []bridge.BridgeEgressMode{exits, none, exits} {
+			data := []byte(nil)
+			var err error
+			for _, spec := range specs[i:] {
+				if data, err = bridgeRowsWithEgress(data, spec.Subject, spec.Mode); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fixture.rows.Bridge = data
+			state := fixture.state(t)
+			if mode := state.EgressMode(AclSidecarSubject(room)); mode != want {
+				t.Errorf("the enclave's tag first %t, %d rows removed: %s, want %s", first, i, mode, want)
+			}
+			// the ledger lists its specs in subject order
+			held := slices.Clone(specs[i:])
+			slices.SortFunc(held, func(a, b *BridgeLedgerEgress) int { return a.Subject.Cmp(b.Subject) })
+			if spec := bridgeEgressSpecOf(held, state, room); spec != specs[i] {
+				t.Errorf("the enclave's tag first %t, %d rows removed: the compile takes %+v", first, i, spec)
+			}
+			if spec := enclaveEgressSpecOf(held, enclaveId, room); spec != specs[i] {
+				t.Errorf("the enclave's tag first %t, %d rows removed: the enclave's daemon takes %+v", first, i, spec)
+			}
+		}
 	}
 }
