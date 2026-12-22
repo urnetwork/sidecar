@@ -7,6 +7,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
 	"reflect"
 
 	"google.golang.org/protobuf/proto"
@@ -19,6 +20,12 @@ type templateHealthWrite struct {
 	head     RecordChainHead
 	revision uint64
 	previous *programHistoryEntry
+}
+
+// Whether the vault is past the view this was read from, or does not show writer's newest entry yet.
+func (self *templateHealthWrite) moved(log *recordReadLog, writer Id) bool {
+	return log != nil && log.complete && log.pins != nil &&
+		(log.searchRevision != self.revision || log.pins.writerHeads[writer] != self.head)
 }
 
 // Caller holds programWriteLock. A journal still awaiting publication
@@ -64,11 +71,15 @@ func (self *ProgramStore) appendHealth(ctx context.Context, write *templateHealt
 		return nil, err
 	}
 	body.TemplateHealthJson = bytes.Clone(raw)
-	current := false
+	complete, current := false, false
 	if err := self.record.Reader().viewSynced(ctx, write.scope.vaultId, nil, func(log *recordReadLog) {
-		current = log != nil && log.complete && log.searchRevision == write.revision
+		complete = log != nil && log.complete
+		current = complete && log.searchRevision == write.revision
 	}); err != nil {
 		return nil, err
+	}
+	if complete && !current {
+		return nil, errProgramScheduleMoved
 	}
 	scope, err := self.readableVaultScope()
 	if !current || err != nil || scope != write.scope || source == RecordSourceApprover && runner {
@@ -80,6 +91,9 @@ func (self *ProgramStore) appendHealth(ctx context.Context, write *templateHealt
 	refs, err := self.record.writer.appendBoundDraft(&RecordDraft{
 		Kind: RecordKindProgram, Source: source, NoSession: true, Body: body, LogId: &scope.vaultId, Content: []*RecordContentRef{&previous.ref},
 	}, &write.head, &scope.vaultId, runner, true)
+	if errors.Is(err, errRecordHeadChanged) {
+		return nil, errors.Join(errProgramScheduleMoved, err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -147,15 +161,36 @@ func (self *programScheduleView) healthOrigin(start *ProgramScheduledStart, runn
 	return nil, ErrProgramStandingHistoryUnproved
 }
 
-// Recheck live authority separately from historical replay. A callback
-// cannot enter the member write lock or manufacture an incarnation route.
+// Writes what a run's checks found, again on a fresh view for as long as another entry comes between.
 func (self *ProgramScheduler) observeTemplateChecks(ctx context.Context, start *ProgramScheduledStart, changes []templateObservation) (Id, error) {
 	if self == nil || self.runner == nil || self.review == nil || self.Standing == nil || self.Decision == nil || self.Eligible == nil || len(changes) == 0 {
 		return Id{}, ErrProgramScheduleRefused
 	}
+	var observed Id
+	err := programScheduleSettle(ctx, func() error {
+		var err error
+		observed, err = self.observeTemplateChecksOnce(ctx, start, changes)
+		return err
+	})
+	return observed, err
+}
+
+// Recheck live authority separately from historical replay. A callback
+// cannot enter the member write lock or manufacture an incarnation route.
+func (self *ProgramScheduler) observeTemplateChecksOnce(ctx context.Context, start *ProgramScheduledStart, changes []templateObservation) (Id, error) {
 	record, store, err := self.openRunner()
 	if err != nil {
 		return Id{}, err
+	}
+	// The proof names this device's own head as the vault shows it, so what it signed before goes there first: this
+	// run's claim, and whatever another schedule due at the same minute wrote.
+	unpublished := record.Flush(ctx)
+	moved := func() error {
+		if unpublished != nil {
+			// nothing passes this device's head to the vault now, so a fresh view would be no better
+			return errors.Join(ErrProgramStandingHistoryUnproved, unpublished)
+		}
+		return errProgramScheduleMoved
 	}
 	view, err := self.read(ctx, record, store)
 	if err != nil {
@@ -186,12 +221,16 @@ func (self *ProgramScheduler) observeTemplateChecks(ctx context.Context, start *
 	if err != nil {
 		return Id{}, err
 	}
-	if write.scope.vaultId != view.vaultId || write.revision != view.catalog.revision || write.head != view.catalog.head {
+	if write.scope.vaultId != view.vaultId {
 		return Id{}, ErrProgramStandingHistoryUnproved
 	}
+	if write.revision != view.catalog.revision || write.head != view.catalog.head {
+		return Id{}, moved()
+	}
 	auth := record.writer.auth()
-	var proved bool
+	var proved, behind bool
 	if err := record.Reader().viewSynced(ctx, view.vaultId, nil, func(log *recordReadLog) {
+		behind = write.moved(log, self.RunnerId)
 		if log == nil || log.searchRevision != write.revision || log.pins == nil || log.pins.writerHeads[self.RunnerId] != write.head {
 			return
 		}
@@ -209,6 +248,9 @@ func (self *ProgramScheduler) observeTemplateChecks(ctx context.Context, start *
 		proved = claim != nil && log.leafEntries[claim.leaf] != nil && log.leafEntries[active.leaf] != nil
 	}); err != nil {
 		return Id{}, err
+	}
+	if behind {
+		return Id{}, moved()
 	}
 	if !proved {
 		return Id{}, ErrProgramStandingHistoryUnproved
