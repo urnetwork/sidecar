@@ -130,8 +130,10 @@ func urEnclaveLaunchMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 		{
-			Name:    urEnclaveLaunchMethod,
-			Confirm: true,
+			// a machine may take minutes to boot and prove itself, and one that was asked for is seen through
+			Name:     urEnclaveLaunchMethod,
+			Confirm:  true,
+			Finishes: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urEnclaveLaunchParams{}
 				if err := decodeUrParams(call, params); err != nil || !call.Confirmed || params.Review == nil {
@@ -357,7 +359,7 @@ func runUrEnclaveLaunch(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	params.Review = review
 	reply := &urEnclaveResolveReply{}
-	if err := cli.callDaemon(ctx, urEnclaveLaunchMethod, params, true, reply); err != nil {
+	if err := cli.awaitDaemon(ctx, urEnclaveLaunchMethod, params, true, reply); err != nil {
 		return err
 	}
 	if reply.EnclaveId != review.EnclaveId.String() {
