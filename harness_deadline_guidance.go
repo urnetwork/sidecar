@@ -16,8 +16,9 @@ import (
 // Strong-model guidance. The same hard limits apply without this paragraph.
 const harnessDeadlineGuidance = "This run has a deadline. Fix the first pass in the first plan, with a deadline and a time estimate for each step. Build the thinnest working path first. Keep the checks intact, even when time runs short. Once they pass, improvements and cleanup belong under later. The clock shows your phase. Finish the step in hand and deliver when time is up. Work left over carries forward. Don't ask whether to go on with agreed work: it is agreed, and the Harness answers such a question itself."
 
-// The list is kept alongside the paired question tests. Never infer an
-// answer from a free-form phrase inside an option's description or preview.
+// The bench keeps the list of questions these choices come from, and holds this
+// rule to it (harnessbench's GoingOnQuestions). Never infer an answer from a
+// free-form phrase inside an option's description or preview.
 var harnessGoOnChoices = []string{"go on", "continue", "continue with the plan", "continue with the remaining steps", "keep going", "finish the plan"}
 var harnessStopChoices = []string{"stop", "stop here", "pause", "pause here", "stop here for now", "next session", "leave the rest for another session", "pick this up next session"}
 var harnessLaterOffer = regexp.MustCompile(`(?i)^should i also (.{1,240})\?$`)
@@ -27,6 +28,28 @@ var harnessGoingOn = regexp.MustCompile(`(?i)^(?:shall i |should i )?(?:go on|co
 // a match and go through the normal person-only question path.
 func harnessChoiceWords(text string) string {
 	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSuffix(text, ".")), " "))
+}
+
+// HarnessGoingOnQuestion reports whether a question only asks to go on with
+// agreed work or to leave it. The wording and every choice have to say so, with
+// at least one choice each way, or the question is the person's.
+func HarnessGoingOnQuestion(question HarnessQuestion) bool {
+	if question.MultiSelect || !harnessGoingOn.MatchString(strings.TrimSpace(question.Question)) {
+		return false
+	}
+	next, stop := false, false
+	for _, option := range question.Options {
+		words := harnessChoiceWords(option.Label)
+		switch {
+		case slices.Contains(harnessGoOnChoices, words):
+			next = true
+		case slices.Contains(harnessStopChoices, words):
+			stop = true
+		default:
+			return false
+		}
+	}
+	return next && stop
 }
 
 // Recognize one unambiguous request about the agreed work. No answer
@@ -61,22 +84,7 @@ func (self *harnessAgent) deadlineQuestion(questions []HarnessQuestion) *Harness
 	}
 	reading := state.current
 	state.lock.Unlock()
-	if !harnessGoingOn.MatchString(strings.TrimSpace(q.Question)) {
-		return nil
-	}
-	next, stop := false, false
-	for _, option := range q.Options {
-		words := harnessChoiceWords(option.Label)
-		switch {
-		case slices.Contains(harnessGoOnChoices, words):
-			next = true
-		case slices.Contains(harnessStopChoices, words):
-			stop = true
-		default:
-			return nil
-		}
-	}
-	if !next || !stop {
+	if !HarnessGoingOnQuestion(q) {
 		return nil
 	}
 	text := "Go on: the plan is agreed"
