@@ -104,7 +104,7 @@ func urPickerDetail(row *sidecar.InferPickerRow) []string {
 		lines = append(lines, fmt.Sprintf("Projected · %s to %s", sidecar.PickerMultiple(tag.Low), sidecar.PickerMultiple(tag.High)))
 	}
 	if tag.Source != "" {
-		lines = append(lines, "Source "+sidecar.HarnessSanitizeLine(tag.Source)+" · prices "+sidecar.HarnessSanitizeLine(tag.PriceDate),
+		lines = append(lines, sidecar.HarnessSanitizeLine("Prices of "+tag.PriceDay()+" · Source "+tag.Source),
 			sidecar.HarnessSanitizeLine(fmt.Sprintf("Finishes %.0f%% of %s, against %.0f%% for %s alone · %.2f against %.2f minutes per finished task", tag.Worker.Success*100,
 				strings.ToLower(tag.Task.Label()), tag.Reference.Success*100, tag.Baseline, tag.Worker.MinutesPerPass, tag.Reference.MinutesPerPass)),
 			fmt.Sprintf("Cost per finished task $%.6f against $%.6f", tag.Worker.NanoUsdPerPass/1e9, tag.Reference.NanoUsdPerPass/1e9))
