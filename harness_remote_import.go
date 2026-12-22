@@ -49,16 +49,24 @@ func nameImportHarnesses(list *RemoteHarnessList, targets map[string]RemoteHarne
 	}
 }
 
-// The list's id for an enclave the person typed: one that has that name itself, else the enclave of the import that does.
-// What neither has is left for the list to refuse.
+// The list's id for an enclave the person typed, by the name typedEnclaveName finds.
 func (self *Sidecar) namedRemoteHarness(ctx context.Context, id string) string {
 	name, enclave := strings.CutPrefix(id, "enclave:")
-	if !enclave || name == "" {
+	if !enclave {
 		return id
+	}
+	return "enclave:" + self.typedEnclaveName(ctx, name)
+}
+
+// The own name of the enclave the person typed: one that has that name itself, else the enclave of the import that does.
+// What neither has is answered as typed, for the caller to refuse.
+func (self *Sidecar) typedEnclaveName(ctx context.Context, typed string) string {
+	if typed == "" {
+		return typed
 	}
 	store, err := self.EnclaveSettingsStore()
 	if err != nil || store == nil {
-		return id
+		return typed
 	}
 	own := map[string]string{}
 	if err := store.walk(ctx, func(file *EnclaveSettingsFile) error {
@@ -67,12 +75,12 @@ func (self *Sidecar) namedRemoteHarness(ctx context.Context, id string) string {
 		}
 		return nil
 	}); err != nil {
-		return id
+		return typed
 	}
-	if own := importEnclaveName(name, own, self.importEnclaveNames(ctx)); own != "" {
-		return "enclave:" + own
+	if name := importEnclaveName(typed, own, self.importEnclaveNames(ctx)); name != "" {
+		return name
 	}
-	return id
+	return typed
 }
 
 // The own name of the one enclave a typed name means, from the enclaves' and the imports' names by enclave, or none.

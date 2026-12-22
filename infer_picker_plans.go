@@ -112,6 +112,13 @@ func (self *planPath) offers(ctx context.Context, table *PickerTable) []*InferMo
 				Efforts: []InferEffort{name.Effort}, DefaultEffort: name.Effort, PlanName: "your " + definition.Name + " plan",
 				DisclosureId: PlanDisclosureId(id), Signed: true,
 			}
+			// the row says how strong a harness the model would run in, as every other row does (§42.5)
+			signed := definition.namedModelStrength(name.Model)
+			offer.HarnessStrength, offer.Measured, _ = signed.harness()
+			offer.MeasuredOn, offer.Frontier = signed.MeasuredOn, signed.Frontier
+			if signed.HarnessSettings.supports(offer.Efforts) {
+				offer.HarnessSettings = signed.HarnessSettings.clone()
+			}
 			if _, _, refused := self.checker.planGate(ctx, &InferCall{Name: model.Id}); refused != nil {
 				offer.Unavailable, offer.RefusedBy = refused.Message, ComputeModelRule(refused.Reason)
 			} else {

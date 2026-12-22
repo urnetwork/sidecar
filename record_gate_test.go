@@ -493,6 +493,36 @@ func TestDeniedAndNoLookupRefuse(t *testing.T) {
 	}
 }
 
+// A person who answers while the gate is between its look for a decision and its look for a waiting request is not asked
+// again: their yes is spent by that call, and their no refuses it.
+func TestAnswerBetweenTheGatesLooksIsNotAskedAgain(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	// sends to recipient, whose person answers verdict for uses in between
+	send := func(recipient string, verdict protocol.ApprovalVerdict, uses uint32) (*SidecarAction, error) {
+		stored := world.mailAction(recipient)
+		request := world.pendingRequest(world.gate.Authorize(t.Context(), world.action(stored), nil))
+		filed := world.log.filedCount()
+		action := world.action(stored)
+		action.mayAsk = func(ctx context.Context) error {
+			world.log.putDecision(request.ApprovalId(), world.decision(request, world.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, verdict, uses))
+			return world.inbox.Poll(ctx)
+		}
+		err := world.gate.Authorize(t.Context(), action, nil)
+		if count := world.log.filedCount(); count != filed {
+			t.Errorf("the answered request to %s was filed again: %d, then %d", recipient, filed, count)
+		}
+		return action, err
+	}
+	action, err := send("someone@example.com", protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE, 1)
+	testGateExpectOutcome(t, "an approval in between", err, action, ApprovalOutcomeDone)
+	if _, err := send("another@example.com", protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, 0); !errors.Is(err, ErrApprovalDenied) {
+		t.Errorf("a denial in between: %v", err)
+	}
+	if runCount, _ := world.effect.counts(); runCount != 1 {
+		t.Errorf("%d effects ran for one approval", runCount)
+	}
+}
+
 // CORE-M3-01's TestEveryKindReachesGate on the real gate: every kind of §5.4's list reaches it through
 // Sidecar.Authorize, and none passes without a decision. A kind with a row in the kind table files its request and
 // waits; one with none is refused as the action it cannot parse. A listen's request always names its socket, the one
@@ -598,5 +628,39 @@ func TestDenialInATaintedRunRefuses(t *testing.T) {
 	}
 	if world.log.filedCount() != filed {
 		t.Errorf("a request was filed again around the denial: %d, then %d", filed, world.log.filedCount())
+	}
+}
+
+// A send the gate already holds a use of is told apart from one it does not, so an approved recipient's record never
+// sends the same draft twice; the state a kept decision is checked under is the installed gate's own, and a Sidecar
+// with no approval gate answers neither.
+func TestApprovalGateAnswersAnApprovedRecipientsCheck(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	running, _, _ := newIdentityTestSidecar(t)
+	stored := world.mailAction("someone@example.com")
+	if _, err := running.approvalSpendState(); !errors.Is(err, ErrApprovalNoState) {
+		t.Fatalf("a state with no gate: %v", err)
+	}
+	if running.approvalReserved(stored, &world.runId, &world.agentId) {
+		t.Fatal("a use held with no gate")
+	}
+	t.Cleanup(running.InstallGate(world.gate))
+	if state, err := running.approvalSpendState(); err != nil || state == nil {
+		t.Fatalf("the gate's state %v: %v", state, err)
+	}
+	request := world.approved(stored)
+	if running.approvalReserved(stored, &world.runId, &world.agentId) {
+		t.Fatal("an approval not used yet reads as used")
+	}
+	world.reserveDirect(request, stored)
+	if !running.approvalReserved(stored, &world.runId, &world.agentId) {
+		t.Fatal("a held use was not found")
+	}
+	if running.approvalReserved(world.mailAction("other@example.com"), &world.runId, &world.agentId) {
+		t.Fatal("another send reads as used")
+	}
+	otherAgentId := testConfigId("another agent")
+	if running.approvalReserved(stored, &world.runId, &otherAgentId) {
+		t.Fatal("another agent's send reads as used")
 	}
 }

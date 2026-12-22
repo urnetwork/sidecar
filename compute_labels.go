@@ -43,8 +43,6 @@ import (
 	"slices"
 	"time"
 	"unicode/utf8"
-
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // How a name reaches a model (§9.13).
@@ -240,20 +238,7 @@ func newComputeLabelSources(sidecar *Sidecar, registrations []*computeLabelSourc
 // The members the config names: this device's own member as you, from its verified admission, and each member the
 // policy's resolution names, by the email it resolves.
 func (self *Sidecar) computeConfigMemberNames(ctx context.Context) (map[Id]string, error) {
-	names := map[Id]string{}
-	state, head, ok := self.computeConfigHead()
-	if ok {
-		resolve := &protocol.ConfigResolution{}
-		if err := aclSaveDecode(head, ConfigHeadResolvePath, resolve); err == nil {
-			for _, row := range resolve.GetMembers() {
-				memberId, err := IdFromBytes(row.GetMemberId())
-				if err != nil || state.Member(memberId) == nil {
-					continue
-				}
-				names[memberId] = row.GetEmail()
-			}
-		}
-	}
+	names := self.configMemberEmails()
 	if identity := self.currentIdentity(); identity != nil {
 		if authority := self.authority(); authority != nil {
 			if own := authority.Admission(identity.SidecarId); own != nil && len(own.TagIds) == 0 && own.MemberId != (Id{}) {
@@ -556,7 +541,7 @@ func (self *ComputeLabeler) spendRow(by ComputeSpendBy, row *ComputeSpendRow) *C
 
 // One breakdown row with its name.
 type ComputeSpendViewRow struct {
-	// Nil where the model saw no input.
+	// By model, its cached share of input over the window's days (§50.13); nil where it saw no input in them.
 	CacheUseBasisPoints *int64              `json:"cache_use_basis_points,omitempty"`
 	Name                *ComputeDisplayName `json:"name"`
 	// The row's key and figures, as answered.
@@ -628,8 +613,8 @@ func (self *ComputeLabeler) SpendView(spend *ComputeSpend) *ComputeSpendView {
 		}
 		for _, row := range line.Rows {
 			entry := &ComputeSpendViewRow{Name: self.spendRow(spend.By, row), Row: row}
-			if spend.By == ComputeSpendByModel && line.Kind == ComputeChargeKindInference && row.Total != nil {
-				entry.CacheUseBasisPoints = row.Total.Units.CacheUseBasisPoints()
+			if spend.By == ComputeSpendByModel && line.Kind == ComputeChargeKindInference {
+				entry.CacheUseBasisPoints = row.WindowUnits().CacheUseBasisPoints()
 			}
 			viewLine.Rows = append(viewLine.Rows, entry)
 		}

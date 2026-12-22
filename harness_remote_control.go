@@ -45,6 +45,8 @@ type HarnessRemoteReply struct {
 	Events       []json.RawMessage         `json:"events,omitempty"`
 	Questions    []*HarnessQuestionRequest `json:"questions,omitempty"`
 	Reading      json.RawMessage           `json:"reading,omitempty"`
+	// What the managed host may run for one type of work, as its own picker shows it.
+	Picker *InferPicker `json:"picker,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -103,6 +105,8 @@ type harnessRemoteControlView struct {
 	dialogs   map[string]*harnessRemoteDialog
 	// What the watched agents ask the person, by question id, until the host says how each one ended.
 	questions map[Id]*HarnessQuestionRequest
+	// Held while the view's own session is dialed again, and never with lock.
+	resuming sync.Mutex
 }
 
 // Replace every remote dialog id by a local opaque reference. The
@@ -156,10 +160,11 @@ func (self *harnessRemoteControlView) close() {
 	}
 	self.closed = true
 	self.events, self.dialogs, self.questions = nil, nil, nil
+	session := self.session
 	self.lock.Unlock()
 	self.stop()
-	if self.session != nil {
-		self.session.Close()
+	if session != nil {
+		session.Close()
 	}
 	if self.link != nil {
 		self.link.Close()
@@ -385,6 +390,9 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 			return nil, ErrHarnessRpcRefused
 		}
 		view.attached = row.Id
+		if !joining {
+			self.core.nameFileSession(view.session.targetName, row.Id)
+		}
 		result.Agent = row.Id.String()
 		result.Agents = []HarnessManageAgent{*row}
 	} else {
@@ -495,13 +503,13 @@ func (self *harnessRemoteControlView) current(ctx context.Context) bool {
 	self.lock.Lock()
 	live := !self.closed && !self.overflow
 	self.lock.Unlock()
-	if !live || self.session != nil && !self.session.allowed(ctx) {
+	if !live {
 		return false
 	}
 	self.link.host.lock.Lock()
-	defer self.link.host.lock.Unlock()
 	_, err := self.link.currentWithLock(ctx)
-	return err == nil
+	self.link.host.lock.Unlock()
+	return err == nil && self.sessionCurrent(ctx)
 }
 
 // Whether the view may act on its host now. Where only its link is down, an
@@ -512,7 +520,7 @@ func (self *harnessRemoteControlView) acts(ctx context.Context, operation string
 		return true
 	}
 	switch operation {
-	case "manage", "command", "launch", HarnessRpcDeadline:
+	case "manage", "command", "launch", "models", HarnessRpcDeadline:
 	default:
 		return false
 	}
@@ -535,7 +543,7 @@ func (self *harnessRemoteControlView) answered(ctx context.Context) bool {
 	if self.current(ctx) {
 		return true
 	}
-	return self.session == nil && self.down(ctx)
+	return self.heldSession() == nil && self.down(ctx)
 }
 
 // Whether the link of a still authorized, open view is down.
@@ -555,13 +563,20 @@ func (self *harnessRemoteControlView) down(ctx context.Context) bool {
 }
 
 // Expose only the transport status while the same still-authorized
-// caller awaits a fresh dial. A lost session lease is terminal.
+// caller awaits a fresh dial. A lost session lease is terminal. A session
+// whose link was lost is dialed again beside the shared one, so the one the
+// host's absence left behind is let go here: nothing else reads it, and its
+// own end may not have been noticed.
 func (self *harnessRemoteControlView) reconnecting(ctx context.Context) bool {
-	if ctx.Err() != nil || self.session != nil && !self.session.allowed(ctx) {
+	session := self.heldSession()
+	if ctx.Err() != nil || session != nil && !session.allowed(ctx) && !self.cut(ctx, session) {
 		return false
 	}
 	if !self.down(ctx) {
 		return false
+	}
+	if session != nil && self.pack == nil {
+		session.Close()
 	}
 	self.lock.Lock()
 	defer self.lock.Unlock()
@@ -604,7 +619,7 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 	var err error
 	switch p.Operation {
 	case "manage":
-		if self.session != nil || !harnessRemoteBody(p.Body, &struct{}{}) {
+		if self.heldSession() != nil || !harnessRemoteBody(p.Body, &struct{}{}) {
 			return nil, ErrHarnessRpcRefused
 		}
 		reply.View = self.id.String()
@@ -613,10 +628,11 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 		var args struct {
 			Session string `json:"session"`
 		}
-		if self.session == nil || !harnessRemoteBody(p.Body, &args) || args.Session != self.session.sessionId.String() {
+		session := self.heldSession()
+		if session == nil || !harnessRemoteBody(p.Body, &args) || args.Session != session.sessionId.String() {
 			return nil, ErrHarnessRpcRefused
 		}
-		row, e := self.session.SessionAgent(ctx)
+		row, e := session.SessionAgent(ctx)
 		if e != nil || row.Id != self.attached || row.Run.String() != args.Session {
 			return nil, ErrHarnessRpcRefused
 		}
@@ -662,6 +678,12 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 		var id Id
 		id, err = self.link.Launch(ctx, &HarnessAgentSpec{Name: args.Name, Model: args.Model, Tools: args.Tools, Instructions: args.Instructions, Budget: args.Budget})
 		reply.Agent = id.String()
+	case "models":
+		var args HarnessRemoteModels
+		if self.attached != (Id{}) || !harnessRemoteBody(p.Body, &args) {
+			return nil, ErrHarnessRpcRefused
+		}
+		reply.Picker, err = self.link.Models(ctx, &args)
 	case "watch":
 		var options HarnessWatchOptions
 		if !harnessRemoteBody(p.Body, &options) {

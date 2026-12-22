@@ -9,13 +9,34 @@ import (
 	"strings"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/mcp"
+)
+
+// Where a device keeps the ShareKeys of the shares it accepted, in its sealed store.
+const (
+	urBridgeShareKeysDirectory = "bridge-share-keys"
+	urBridgeShareKeysClass     = "bridge"
 )
 
 // The filer's args over a network's standing follower and its client. ur daemon's follower runs no general config
-// writer, only the one a person's confirmed save takes (ConfigClient.ConfirmedWriter), which `ur bridge block` saves its
-// head through (QD-1205); a share's accept and activation keep to a general one.
-func urBridgeFilerArgs(running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient, grants *sidecar.AclGrantFiler) *sidecar.BridgeFilerArgs {
+// writer, only the one a person's confirmed save takes (ConfigClient.ConfirmedWriter), which `ur bridge block`,
+// accept-invite and activate save their heads through (QD-1205). The ShareKeys of the shares accepted here stay in this
+// device's sealed store (§17.9).
+func urBridgeFilerArgs(running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient, grants *sidecar.AclGrantFiler) (*sidecar.BridgeFilerArgs, error) {
+	store, err := running.LocalStore().Directory(urBridgeShareKeysDirectory, urBridgeShareKeysClass)
+	if err != nil {
+		return nil, err
+	}
+	shareKeys, err := sidecar.NewBridgeShareKeyLocalStore(store)
+	if err != nil {
+		return nil, err
+	}
+	keyring, err := sidecar.NewBridgeShareKeyring(&sidecar.BridgeShareKeyringArgs{Store: shareKeys})
+	if err != nil {
+		return nil, err
+	}
 	return &sidecar.BridgeFilerArgs{
+		Share:   &sidecar.BridgeShareFilerArgs{Keys: keyring},
 		Sidecar: running, Config: client, Heads: follower.Heads(), Grants: grants, AclLocal: follower.AclLocal,
 		HeadWriter: func() sidecar.BridgeHeadWriter {
 			if writer := client.Writer(); writer != nil {
@@ -29,7 +50,7 @@ func urBridgeFilerArgs(running *sidecar.Sidecar, follower *sidecar.SidecarConfig
 			}
 			return nil
 		},
-	}
+	}, nil
 }
 
 // The network's automatic decisions for its gate (DESIGN-COMPUTE §27.9; SAFE-M13-09): the running sidecar's
@@ -43,8 +64,26 @@ func urBridgeAutoApprover(running *sidecar.Sidecar) sidecar.ApprovalAutoEvidence
 	return approver
 }
 
+// Hosts running's team directory on its evs client until ctx ends, and logs why where it cannot: the bridge and every
+// other surface of the network run on without one.
+func followUrDirectory(ctx context.Context, running *sidecar.Sidecar, config *sidecar.ConfigClient, grants *sidecar.AclGrantFiler,
+	rules func(ctx context.Context) ([]*sidecar.BridgeLedgerRule, error), log sidecar.Logger) {
+	if urDaemonEvsClient == nil {
+		return
+	}
+	evs, err := urDaemonEvsClient(running)
+	if err == nil {
+		err = running.FollowDirectory(ctx, &sidecar.DirectoryHostArgs{
+			Config: config, Evs: evs, Grants: grants, Worker: sidecar.DirectoryWorkerHostDaemon, Rules: rules, Sync: true,
+		})
+	}
+	if err != nil && ctx.Err() == nil && log != nil {
+		log.Warningf("[ur]a network hosts no team directory: %s", err)
+	}
+}
+
 // Both control and MCP reach this network's own signer and verified log. The effect lookups retire with the wire.
-func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient) (*urBridgeNetwork, error) {
+func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient, harness *mcp.HarnessEvidenceStore) (*urBridgeNetwork, error) {
 	identity := running.Identity()
 	engine := follower.AclEngine()
 	acl := follower.AclFollower()
@@ -53,7 +92,11 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 		return nil, errUrBridgeUnwired
 	}
 	grants := sidecar.NewAclGrantFiler(running, engine)
-	filerArgs := urBridgeFilerArgs(running, follower, client, grants)
+	filerArgs, err := urBridgeFilerArgs(running, follower, client, grants)
+	if err != nil {
+		wire.close()
+		return nil, err
+	}
 	filerArgs.Settings = sidecar.DefaultBridgeFilerSettings()
 	filerArgs.Settings.Compile = wire.componentSettings.Compile
 	filer, err := sidecar.NewBridgeFiler(filerArgs)
@@ -93,13 +136,20 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 			return names
 		},
 	}
+	evidence, err := urHarnessEvidence(harness, running, follower, client)
+	if err != nil {
+		wire.close()
+		return nil, err
+	}
 	removeForward := running.RegisterEffectLookup(sidecar.SidecarActionForward, grants.Lookup)
 	removeRules := filer.Register()
 	gate, removeGate, err := running.InstallApprovalGateIfAbsent(&sidecar.ApprovalGateSources{
-		Grants: engine,
+		Grants:      engine,
+		Activations: sidecar.NewAclGrantActivations(engine, client),
 		States: func() (sidecar.ApprovalStates, error) {
 			return follower.ApprovalStates(client)
 		},
+		Harness: evidence,
 		// DESIGN-COMPUTE §27.9: the device's classifier decides a taint-driven request first; with none, the person
 		Auto: urBridgeAutoApprover(running),
 	})
@@ -118,6 +168,12 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 	if gate != nil {
 		go gate.Inbox().Run(wire.host.ctx)
 	}
+	// a share accepted here answers its partner's hosts for as long as its signer does, so this device renews it
+	if renewer, err := filer.ShareSignerRenewer(nil); err == nil {
+		go renewUrBridgeShareSigners(wire.host.ctx, renewer, follower)
+	} else if wire.args.Log != nil {
+		wire.args.Log.Warningf("[bridge]%s no share signer is renewed here: %v", wire.args.NetworkId, err)
+	}
 	// §17.7.1's discovery beside the bridge, its shares filing through this network's filer (owner decision 778); a
 	// network whose discovery does not build keeps its bridge, and discovery's methods answer that none runs
 	discovery, err := newUrBridgeDiscovery(wire, running, follower.AclLocal, filer)
@@ -125,7 +181,11 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 		wire.args.Log.Warningf("[discovery]%s discovery did not start: %v", wire.args.NetworkId, err)
 	}
 	network.discovery = discovery
+	// §16.11's directory beside the gate that endorses its agents' requests and the filer its reach is granted through
+	directoryCtx, endDirectory := context.WithCancel(wire.host.ctx)
+	go followUrDirectory(directoryCtx, running, client, grants, filer.ListRules, wire.args.Log)
 	network.close = func() {
+		endDirectory()
 		if discovery != nil {
 			discovery.close()
 		}

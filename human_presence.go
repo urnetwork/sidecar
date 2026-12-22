@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"fmt"
 	"slices"
 	"sync"
 	"unicode/utf8"
@@ -95,6 +96,91 @@ func humanInputDialogAnswer(request *HumanInputRequest, answer *HumanInputAnswer
 	return true
 }
 
+// The newest of keys that is a presence key of the member's own, nil for none.
+func humanInputPresenceKey(keys []*bridge.KeyRow, memberId Id) *bridge.KeyRow {
+	var newest *bridge.KeyRow
+	for _, key := range keys {
+		if _, err := PresenceKeyAlg(key); err != nil || !bytes.Equal(key.GetMemberId(), memberId.Bytes()) {
+			continue
+		}
+		if newest == nil || newest.GetAt() < key.GetAt() {
+			newest = key
+		}
+	}
+	return newest
+}
+
+// See HumanInputReadiness. The check may still fail at the sensor; this
+// says only that the log holds a key it can answer for.
+func (self *humanInputDevice) HumanInputReady() bool {
+	identity := self.owner.currentIdentity()
+	if identity == nil {
+		return false
+	}
+	authority, _, own, err := self.standing(identity.SidecarId)
+	return err == nil && humanInputPresenceKey(authority.LiveKeys(identity.SidecarId), own.MemberId) != nil
+}
+
+// What an agent reads where this device cannot ask the person (§37.15): the
+// refusal, naming the member's own device that can where one is known.
+func (self *Sidecar) humanInputRefusal(ctx context.Context) error {
+	authority, identity := self.authority(), self.currentIdentity()
+	if authority == nil || identity == nil {
+		return ErrHumanInputUnavailable
+	}
+	own := authority.Admission(identity.SidecarId)
+	if own == nil {
+		return ErrHumanInputUnavailable
+	}
+	names, err := self.computeConfigSidecarNames(ctx)
+	if err != nil {
+		loggerOrDefault(self.log).Warningf("[human]the devices' names do not read, so a refusal names none: %v", err)
+		return ErrHumanInputUnavailable
+	}
+	devices := self.otherDevices()
+	if capable, ok := authority.(SidecarRevokeAuthority); ok {
+		// one that may approve nothing, such as a read-only or a suspended device, answers no private dialog either
+		devices = slices.DeleteFunc(devices, func(deviceId Id) bool { return !capable.ApprovalCapable(deviceId) })
+	}
+	name := humanInputDeviceName(devices, names, authority.LiveKeys, own.MemberId)
+	if name == "" {
+		return ErrHumanInputUnavailable
+	}
+	return fmt.Errorf("%w, such as %s", ErrHumanInputUnavailable, name)
+}
+
+// What the person calls this device, as the config names it. Empty while the
+// names are not held or do not read, where a record has the id alone.
+func (self *Sidecar) humanInputOwnName(ctx context.Context) string {
+	identity := self.currentIdentity()
+	if identity == nil {
+		return ""
+	}
+	names, err := self.computeConfigSidecarNames(ctx)
+	if err != nil {
+		loggerOrDefault(self.log).Warningf("[human]the devices' names do not read, so a private input's record names none: %v", err)
+		return ""
+	}
+	return names[identity.SidecarId]
+}
+
+// The named device whose presence key the member registered last, empty for
+// none. A key alone does not show the device has ur's dialog open, so the
+// refusal offers it as an example and routes nothing there (QD-2000).
+func humanInputDeviceName(devices []Id, names map[Id]string, keysOf func(Id) []*bridge.KeyRow, memberId Id) string {
+	name, at := "", uint64(0)
+	for _, deviceId := range devices {
+		key := humanInputPresenceKey(keysOf(deviceId), memberId)
+		if key == nil || names[deviceId] == "" {
+			continue
+		}
+		if name == "" || at < key.GetAt() {
+			name, at = names[deviceId], key.GetAt()
+		}
+	}
+	return name
+}
+
 // Read authority after the dialog and verify again at use.
 func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputRequest) (*HumanInputAnswer, error) {
 	if request == nil || request.RequestId == (Id{}) || request.RunId == (Id{}) || len(request.Fields) == 0 ||
@@ -105,14 +191,7 @@ func (self *humanInputDevice) Prompt(ctx context.Context, request *HumanInputReq
 	if err != nil {
 		return nil, ErrHumanInputUnavailable
 	}
-	usable := false
-	for _, key := range authority.LiveKeys(identity.SidecarId) {
-		if _, err := PresenceKeyAlg(key); err == nil && bytes.Equal(key.GetMemberId(), own.MemberId.Bytes()) {
-			usable = true
-			break
-		}
-	}
-	if !usable {
+	if humanInputPresenceKey(authority.LiveKeys(identity.SidecarId), own.MemberId) == nil {
 		return nil, ErrHumanInputUnavailable
 	}
 	shown := *request

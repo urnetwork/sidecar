@@ -784,7 +784,8 @@ func TestUpdateSelfTestChecksThePins(t *testing.T) {
 	}
 }
 
-// The process names that read as a harness, and update.caller's closed answer for a caller the daemon cannot name.
+// The process names that read as a harness, update.caller's closed answer for a caller the daemon cannot name, and no
+// answer from a daemon whose run store is shut, which leaves it to the names (UPD-8).
 func TestUpdateCallerRule(t *testing.T) {
 	settings := defaultUrUpdateSettings()
 	ancestry := func(names ...string) []*sidecar.ProcessInfo {
@@ -815,6 +816,10 @@ func TestUpdateCallerRule(t *testing.T) {
 	result, err := methods[0].Handler(context.Background(), &sidecar.DaemonCall{})
 	if err != nil || !result.(*urUpdateCallerResult).HarnessAncestor {
 		t.Fatalf("a caller the daemon cannot name: %v %v", result, err)
+	}
+	named := &sidecar.DaemonCall{Sidecar: &sidecar.Sidecar{}, Hello: &sidecar.DaemonHello{PeerPid: int64(os.Getpid())}}
+	if result, err := methods[0].Handler(t.Context(), named); !errors.Is(err, sidecar.ErrSidecarStoreLocked) {
+		t.Fatalf("a daemon whose run store is shut answers %v %v", result, err)
 	}
 }
 

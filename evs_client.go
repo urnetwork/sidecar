@@ -154,6 +154,9 @@ type EvsClientArgs struct {
 	QueueChanged   func()
 	QueueFirst     func(ctx context.Context) error
 	RegisterStatus func(name string, source StorageStatusSource) func()
+	// The cache's cap the person chose, 0 for none (storage.state; evs_mirror_cache.go), read as the cache opens. Nil,
+	// or an error, starts it at EvsSettings.CacheByteCount.
+	CacheCap func() (int64, error)
 }
 
 // A repo CreateRepo made, as EvsClientArgs.RepoCreated takes it.
@@ -168,22 +171,40 @@ type EvsRepoCreated struct {
 	Confirmed   bool
 }
 
+// What asks to see a file an ordinary read shows, of the head or of one version.
+type evsOpenedCheck struct {
+	// Whether it waits for a read of this file, and the most bytes of it to copy.
+	wants func(repoId Id, refId Id, path string) (int, bool)
+	// The version shown and its content, whose bytes it keeps, and whether the read asked for that version by its
+	// number, which says nothing of the head's. It returns at once.
+	opened func(info *EvsFileInfo, repoId Id, numbered bool, content []byte)
+}
+
 // One network's client of evs.
 type EvsClient struct {
 	// Serialize local names cache replacement and eviction across this network's refs.
 	namesCacheLock sync.Mutex
 	searchNames    atomic.Bool
-	args           *EvsClientArgs
-	settings       *EvsSettings
-	clock          Clock
-	log            Logger
-	http           *evsHttp
-	pins           *EvsPinStore
-	verifier       *EvsVerifier
+	// Holds a hit a person opens against what an indexer said of it (search_remote_opened.go). Nil while no remote
+	// search is bound.
+	openedCheck atomic.Pointer[evsOpenedCheck]
+	args        *EvsClientArgs
+	settings    *EvsSettings
+	clock       Clock
+	log         Logger
+	http        *evsHttp
+	pins        *EvsPinStore
+	verifier    *EvsVerifier
+
+	// The pushes past each ref's names partition that a find read, by evsRefKey (evs_index_names_since.go): a map of no
+	// type, since the extension's legs build no names.
+	namesSince sync.Map
 
 	stateLock sync.Mutex
 	// the newest ref version a hint named, per repo and ref, which sends the next read past evs's head cache
 	hintedVersions map[evsRefKey]uint64
+	// what search does with a hinted repo (search_member_host.go), nil for none; never blocks
+	searchHint func(repoId Id)
 	// each ref's epoch state as the last verified head gave it, and the listings, alarms and waits beside it
 	// (evs_epoch_read.go), under their own lock
 	refEpochs map[evsRefKey]*evsRefEpoch
@@ -676,16 +697,27 @@ func (self *EvsClient) ReceiveHint(repoId Id, sequence uint64, delta []byte) {
 	if err != nil {
 		return
 	}
-	func() {
+	searchHint := func() func(repoId Id) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		key := evsRefKey{repoId: repoId, refId: refId}
 		if self.hintedVersions[key] < changed.GetVersion() {
 			self.hintedVersions[key] = changed.GetVersion()
 		}
+		return self.searchHint
 	}()
 	// the subscriptions' reads (evs_hint.go)
 	self.subscriber.noteHint(repoId, sequence, refId)
+	if searchHint != nil {
+		searchHint(repoId)
+	}
+}
+
+// Sets what search does with a repo a hint names (§16.10's sync row), nil for nothing. It must not block.
+func (self *EvsClient) setSearchHint(hint func(repoId Id)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.searchHint = hint
 }
 
 // The newest version a hint named for a ref, 0 when none did.

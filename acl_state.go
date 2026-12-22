@@ -346,6 +346,9 @@ type AclState struct {
 	// by repo kind: rules with an evs action naming every repo of it, evs:kind:agent's, which a repo of the kind takes
 	// from its creation on, between bases included (QD-1433)
 	kindRepoRules map[protocol.RepoKind]aclBits
+	// the tag:mail kind default's compiled rules (aclKindRuleId), whose sources are the network's mail indexers. A base
+	// names the repos that stood at its fold; the default is every such repo's from its creation on (addMailIndexerRights)
+	mailIndexerRules aclBits
 
 	sidecarIndexes map[Id]int32
 	sidecars       []aclSidecarState
@@ -568,8 +571,13 @@ func (self *AclState) indexRules() error {
 	self.selfViaRules = newBits()
 	self.socketDialRules = newBits()
 	self.wildcardRepoRules = newBits()
+	self.mailIndexerRules = newBits()
+	mailReadRuleId, mailDepositRuleId := aclKindRuleId(aclMailIndexerReadRule), aclKindRuleId(aclMailIndexerDepositRule)
 	for i := range self.rules {
 		rule := &self.rules[i]
+		if ruleId := rule.row.GetRuleId(); bytes.Equal(ruleId, mailReadRuleId.Bytes()) || bytes.Equal(ruleId, mailDepositRuleId.Bytes()) {
+			self.mailIndexerRules.set(rule.index)
+		}
 		for _, atomIndex := range rule.srcAtoms {
 			self.srcRulesByAtom[atomIndex].set(rule.index)
 		}

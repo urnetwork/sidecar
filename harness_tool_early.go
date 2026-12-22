@@ -80,7 +80,7 @@ func (self *harnessStream) startReadyReads(ctx context.Context, admission *harne
 		}
 		read := &harnessEarlyRead{entryId: entry.Id()}
 		self.earlyReads = append(self.earlyReads, read)
-		claim := agent.workspaceRef.keyQueue.reserve(keys, call.Id)
+		claim := agent.workspaceRef.keyQueue.reserveCall(agent.id, keys, call.Id)
 		agent.emit(NewHarnessToolExecutionStartEvent(call.Id, call.Name, call.Arguments))
 		read.finished.Go(func() {
 			if err := claim.acquire(ctx, agent); err != nil {
@@ -122,7 +122,7 @@ func (self *harnessEarlyRead) journalAside(ctx context.Context, agent *harnessAg
 	journal := func(withDetails bool) error {
 		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), self.entryId, now, result.message(now.UnixMilli(), withDetails))
 		return agent.harness.journal.Journal(ctx, &HarnessJournalNode{
-			names: agent.workspaceNames(),
+			names: agent.workspaceNames(), session: agent.name,
 			RunId: agent.run.Id(), AgentId: agent.id, Entry: entry, Tainted: agent.run.Tainted(), Marks: marks,
 			Untrusted: result.untrusted, Sender: "tool " + result.toolCall.Name,
 			Tool: &HarnessJournalTool{files: files, Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub},

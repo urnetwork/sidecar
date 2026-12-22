@@ -246,6 +246,20 @@ func (self *EvsError) noWindowLocalCapacity() bool {
 	}
 }
 
+// Whether a held store refused for want of room, at its cap or its disk's reserve (§11.13.1's refusal row): the same
+// request lands once its holder has room.
+func (self *EvsError) storeFull() bool {
+	if self.OutcomeUnknown {
+		return false
+	}
+	switch self.Quota.GetLimitKey() {
+	case "store_cap", "store_disk":
+		return true
+	default:
+		return false
+	}
+}
+
 // A later refusal can leave an earlier send of the exact statement still unresolved.
 type evsUnsettledPushError struct{ cause error }
 

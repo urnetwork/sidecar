@@ -79,7 +79,13 @@ func sshEnclaveFromSettings(file *EnclaveSettingsFile, target RemoteHarnessTarge
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	result, err := last.AttestationResult()
-	if err != nil || result == nil || result.GetProvider() != file.Provider || result.GetLabel() != file.Label {
+	if err != nil {
+		return nil, ErrEnclaveEvidenceInvalid
+	}
+	// Only a room at Cathedral as offered is recorded with no
+	// attestation, and then with no label either (QD-1632).
+	if result == nil && (file.Provider != EnclaveProviderCathedral || file.Label != "") ||
+		result != nil && (result.GetProvider() != file.Provider || result.GetLabel() != file.Label) {
 		return nil, ErrEnclaveEvidenceInvalid
 	}
 	instance := &sshEnclaveInstance{
@@ -99,10 +105,11 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 	if target.scopeLock == nil {
 		target.scopeLock = new(sync.Mutex)
 	}
-	if target.EnclaveId == (Id{}) || target.writer == (Id{}) || target.scope == nil || !target.currentScope() ||
+	if target.EnclaveId == (Id{}) || target.writer == (Id{}) || target.scope == nil || !target.standing() ||
 		dial == nil || !strings.HasPrefix(target.Name, "enclave:") || !sshLaunchAllowed(ctx, target.writer, session, origin, probe) {
 		return nil, ErrHarnessRpcRefused
 	}
+	self.followSshConfig(ctx)
 	local, err := self.sshAttachIdentity()
 	if err != nil || local.network != target.NetworkId || local.device != target.CallerId || local.device == target.writer {
 		return nil, ErrSshDeviceKeyRefused
@@ -143,20 +150,22 @@ func (self *Sidecar) openSshEnclaveHarness(ctx context.Context, target RemoteHar
 	if command != nil {
 		grant.login = command.user
 	}
-	if grant.verify() != nil || !target.currentScope() {
+	if grant.verifyFollowed(ctx) != nil || !target.standing() {
 		return nil, ErrHarnessRpcRefused
 	}
 	// Carry the already verified admission only to the private
-	// connection, never to the caller or to a public socket.
+	// connection, never to the caller or to a public socket. It is
+	// checked at each read and write, for as long as this device runs.
+	life := target.scope.host.ctx
 	allowed := func() bool {
-		return target.currentScope() && grant.verify() == nil && (command == nil || command.allowed(ctx, target.writer, session, origin, probe))
+		return target.standing() && grant.verifyFollowed(life) == nil && (command == nil || command.allowed(ctx, target.writer, session, origin, probe))
 	}
 	private := context.WithValue(ctx, sshEnclaveWindowKey{}, &sshEnclaveWindow{core: self, network: target.NetworkId, device: target.writer, allowed: allowed})
 	conn, err := dial(private, target.NetworkId, target.writer)
 	if err != nil {
 		return nil, err
 	}
-	if conn == nil || !target.currentScope() || grant.verify() != nil {
+	if conn == nil || !target.standing() || grant.verifyFollowed(ctx) != nil {
 		if conn != nil {
 			conn.Close()
 		}

@@ -166,8 +166,8 @@ func TestEvsRekeyStatusShowsWhereTheJobStands(t *testing.T) {
 	}
 }
 
-// The rekey methods are served only over a target with rekey jobs, refuse a call with no repo or an empty ref name,
-// and no host builds an evs client yet, so the daemon's own target refuses.
+// The rekey methods are served only over a target with rekey jobs and refuse a call with no repo or an empty ref name,
+// and the daemon's own target refuses with no Sidecar.
 func TestEvsRekeyMethods(t *testing.T) {
 	if methods := urEvsRekeyMethods(&testUrDaemonTarget{}); len(methods) != 0 {
 		t.Error("a target with no rekey jobs serves the rekey methods")
@@ -201,12 +201,14 @@ func TestEvsRekeyMethods(t *testing.T) {
 	if err != nil || !strings.Contains(string(encoded), `"left":2`) {
 		t.Errorf("the reply as sent: %s %v", encoded, err)
 	}
-	// the daemon's own target: refused while no host builds an evs client, and with no Sidecar either way
+	// the daemon's own target, which composes the jobs, with no Sidecar to run one for
 	network := &urDaemonNetwork{noSidecar: "not enrolled"}
-	if _, err := network.startRekey(&sidecar.GkmRekeyRequest{RepoId: sidecar.NewId()}); err == nil || (urDaemonRekey == nil && !errors.Is(err, errUrNoRekey)) {
-		t.Errorf("a daemon with no evs client or no Sidecar started a rekey: %v", err)
+	if _, err := network.startRekey(&sidecar.GkmRekeyRequest{RepoId: sidecar.NewId()}); err == nil || errors.Is(err, errUrNoRekey) ||
+		!strings.Contains(err.Error(), "not enrolled") {
+		t.Errorf("a daemon with no Sidecar started a rekey: %v", err)
 	}
-	if _, _, err := network.rekeyProgress(sidecar.NewId()); err == nil || (urDaemonRekey == nil && !errors.Is(err, errUrNoRekey)) {
-		t.Errorf("a daemon with no evs client or no Sidecar answered a rekey's progress: %v", err)
+	if _, _, err := network.rekeyProgress(sidecar.NewId()); err == nil || errors.Is(err, errUrNoRekey) ||
+		!strings.Contains(err.Error(), "not enrolled") {
+		t.Errorf("a daemon with no Sidecar answered a rekey's progress: %v", err)
 	}
 }

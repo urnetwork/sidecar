@@ -254,7 +254,7 @@ func (self *Harness) agentByIdOrName(name string) (*harnessAgent, error) {
 // hold (harness_run_budget.go); the parent's budget's id carried, so the child's spending counts against it. A parent
 // with no budget leaves the child's as asked.
 func harnessChildBudget(parent *harnessAgent, asked *HarnessBudget) (*HarnessBudget, error) {
-	parentBudget := parent.spec.Budget
+	parentBudget := parent.currentBudget()
 	if parentBudget == nil {
 		return asked, nil
 	}
@@ -511,8 +511,8 @@ func (self *harnessAgent) closePushedChildren() {
 	ids := slices.Collect(maps.Keys(self.childIds))
 	self.stateLock.Unlock()
 	for _, id := range ids {
-		if child, open := self.harness.agentOf(id); open && child.copyDone() {
-			child.Close()
+		if child, open := self.harness.agentOf(id); open {
+			child.closeCopy()
 		}
 	}
 }
@@ -535,11 +535,39 @@ func (self *harnessAgent) copyDone() bool {
 	return !slices.ContainsFunc(self.branches, func(branch harnessChildBranch) bool { _, waits := parent.childTips[branch]; return waits })
 }
 
+// Closes this writer child if nothing needs its copy any more. A message can
+// start a turn after copyDone has looked, so what makes the agent at rest and
+// its work pushed is read again under the lock that a turn starts under.
+func (self *harnessAgent) closeCopy() {
+	if !self.copyDone() {
+		return
+	}
+	testHookBarrier("harness.child.copy_done", self.id.String())
+	self.closeAgentWhere(self.pushedWriterWithLock)
+}
+
+// closeCopy for a caller the agent's close may have to wait for, such as one of
+// its workers. The Harness's own close waits for it, so that a copy half
+// removed is not left on the disk.
+func (self *Harness) freeCopy(child *harnessAgent) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	// a closing Harness closes every agent itself
+	if !self.closed {
+		self.copyCloses.Go(child.closeCopy)
+	}
+}
+
 // Whether this is a writer child between turns whose every branch is on EVS.
 func (self *harnessAgent) pushedWriter() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	return len(self.branches) > 0 && !self.running && self.paused == nil && len(self.lastBranches) == len(self.branches) &&
+	return self.pushedWriterWithLock()
+}
+
+// pushedWriter with stateLock held.
+func (self *harnessAgent) pushedWriterWithLock() bool {
+	return len(self.branches) > 0 && self.restsWithLock() && len(self.lastBranches) == len(self.branches) &&
 		!slices.ContainsFunc(self.lastBranches, func(report harnessChildReport) bool { return report.Status != "pushed" })
 }
 

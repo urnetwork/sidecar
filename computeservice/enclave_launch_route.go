@@ -68,6 +68,16 @@ func (self *EnclaveBroker) launch(req *ComputeRequest, id sidecar.Id) {
 		return
 	}
 	check.EffectKey = [sha256.Size]byte(key)
+	if err := self.rooms.installation.unpinned(b.GetImageVersion()); err != nil {
+		// no right of the caller's changes what the policy pins, so a new start hears that there is no machine for it;
+		// one that was taken before the policy changed may have a room, and is refused below as any other is
+		ref := EnclaveIncarnation{NetworkId: c.NetworkId, EnclaveId: id, Incarnation: b.Incarnation}
+		if _, readErr := self.rooms.Read(req.Ctx, ref); errors.Is(readErr, ErrEnclaveNotFound) {
+			req.engine.log.Warningf("[compute] an enclave launch was not taken: %v", err)
+			req.RefuseCode(ComputeRefusalCapacity)
+			return
+		}
+	}
 	if !self.rooms.installation.permits(req.Ctx, c, check) || self.authority.AuthorizeEnclave(req.Ctx, c, check) != nil {
 		req.RefuseCode(ComputeRefusalScope)
 		return
@@ -180,6 +190,11 @@ func (self *EnclaveBroker) dispatch(req *ComputeRequest, launch *EnclaveLaunchRe
 		}
 		if refusal := enclaveFundsRefusal(err); refusal != nil {
 			req.Refuse(refusal)
+			return
+		}
+		var limit *enclaveLimitReachedError
+		if errors.As(err, &limit) {
+			req.Refuse(&ComputeRefusal{Code: ComputeRefusalRateLimited, Reason: limit.reason, RetryAfter: limit.retryAfter})
 			return
 		}
 		// the device reads unavailable alone, so the cause is said here, naming no network and no enclave

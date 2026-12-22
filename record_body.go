@@ -25,6 +25,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -137,6 +138,8 @@ type RecordBodySettings struct {
 	// the support client reads (SupportSettings.EventMaxByteCount), past a message's 16 KiB and room for a reply support
 	// wrote.
 	SupportTextByteCount int
+	// The note a person adds to an attestation (RECORD.md section 11).
+	AttestationNoteByteCount int
 	// A support_message's agent label, the agent's registered name and where it ran, in bytes: 192, a 64-byte name and
 	// its place.
 	SupportAgentLabelByteCount int
@@ -223,6 +226,7 @@ func DefaultRecordBodySettings() *RecordBodySettings {
 		FileTargetByteCount:       64,
 
 		SupportTextByteCount:       64 * 1024,
+		AttestationNoteByteCount:   512,
 		SupportAgentLabelByteCount: 192,
 		SupportFileCount:           DefaultCanonicalActionSettings().SupportFileMaxCount,
 		SupportFileNameByteCount:   255,
@@ -489,6 +493,8 @@ func RecordBodyValidate(kind RecordKind, body proto.Message) error {
 		return recordLogCheckpointValidate(typed)
 	case *protocol.DisclosureBody:
 		return recordDisclosureValidate(typed)
+	case *protocol.AttestationBody:
+		return recordAttestationValidate(typed)
 	case *protocol.SupportMessageBody:
 		return recordSupportMessageValidate(typed)
 	case *protocol.SessionEntryBody:
@@ -1126,6 +1132,7 @@ func recordCoverageValidate(body *protocol.Coverage) error {
 	checks := []error{
 		recordBodyRule(recordBodyLength(body.GetRunId(), recordIdByteCount, true), "run_id of %d bytes", len(body.GetRunId())),
 		recordBodyRule(body.GetFirstSeq() <= body.GetLastSeq(), "first_seq %d past last_seq %d", body.GetFirstSeq(), body.GetLastSeq()),
+		recordBodyRule(runFindCountsValid(body.GetFiles().GetFinds()), "find counts out of order, or of a tier no find has"),
 	}
 	for _, source := range body.GetSources() {
 		checks = append(checks, recordBodyRule(RecordCoverageSourceKnown(source), "a coverage source section 6.4 does not name"))
@@ -1231,6 +1238,8 @@ var recordKindsProjected = []RecordKind{
 	RecordKindRestore,
 	RecordKindCoverage,
 	RecordKindCost,
+	// owner decision 453: T's entry is the person's whole statement, which marks no field V:
+	RecordKindAttestation,
 	// DESIGN-COMPUTE.md §28.12: V and T, T's copy holding no text
 	RecordKindSupportMessage,
 }
@@ -1291,4 +1300,75 @@ func recordStripTeamFields(message protoreflect.Message, repoPrivate bool) {
 		recordStripTeamFields(value.Message(), repoPrivate)
 		return true
 	})
+}
+
+// AttestationBody.statement: what a person says of the commits.
+type RecordStatement uint32
+
+const (
+	// Never written.
+	RecordStatementUnspecified RecordStatement = 0
+	RecordStatementReviewed    RecordStatement = 1
+	RecordStatementTested      RecordStatement = 2
+	RecordStatementApproved    RecordStatement = 3
+)
+
+// Each statement's word, as a person types it and a reader is shown it.
+var recordStatementNames = map[RecordStatement]string{
+	RecordStatementReviewed: "reviewed",
+	RecordStatementTested:   "tested",
+	RecordStatementApproved: "approved",
+}
+
+// A git object name's lengths in hex: SHA-1's and SHA-256's.
+var recordCommitNameLengths = []int{40, 64}
+
+// Whether text is a full git object name in lowercase hex.
+func recordCommitName(text string) bool {
+	return slices.Contains(recordCommitNameLengths, len(text)) && strings.Trim(text, "0123456789abcdef") == ""
+}
+
+// attestation (section 11): a statement this build names, 1 to 64 full commit names, a repo id of 16 bytes or none
+// and a note within its cap. An sshsig is kept and checked by nothing.
+func recordAttestationValidate(body *protocol.AttestationBody) error {
+	settings := DefaultRecordBodySettings()
+	_, named := recordStatementNames[RecordStatement(body.GetStatement())]
+	checks := []error{
+		recordBodyRule(named, "attestation statement %d", body.GetStatement()),
+		recordBodyRule(1 <= len(body.GetCommits()) && len(body.GetCommits()) <= settings.CommitCount, "%d attested commits", len(body.GetCommits())),
+		recordBodyRule(recordBodyLength(body.GetRepoId(), recordIdByteCount, true), "repo_id of %d bytes", len(body.GetRepoId())),
+		recordBodyRule(len(body.GetNote()) <= settings.AttestationNoteByteCount, "an attestation's note of %d bytes", len(body.GetNote())),
+	}
+	for _, commit := range body.GetCommits() {
+		checks = append(checks, recordBodyRule(recordCommitName(commit), "an attested commit's name of %d bytes", len(commit)))
+	}
+	return errors.Join(checks...)
+}
+
+// The best tier a find's first result can have, its whole path.
+const runFindTierMax = 6
+
+// Orders by tier, and in one tier the finds that are not linked first.
+func compareRunFindCount(a, b RunFindCount) int {
+	linked := func(count RunFindCount) int {
+		if count.Linked {
+			return 1
+		}
+		return 0
+	}
+	return cmp.Or(cmp.Compare(a.Tier, b.Tier), cmp.Compare(linked(a), linked(b)))
+}
+
+// Whether every find is one the writer counts, each tier and linked once, ascending.
+func runFindCountsValid(finds []*protocol.FileFindCount) bool {
+	for index, find := range finds {
+		if find.GetCount() == 0 || runFindTierMax < find.GetTier() {
+			return false
+		}
+		held := RunFindCount{Tier: find.GetTier(), Linked: find.GetLinked()}
+		if 0 < index && 0 <= compareRunFindCount(RunFindCount{Tier: finds[index-1].GetTier(), Linked: finds[index-1].GetLinked()}, held) {
+			return false
+		}
+	}
+	return true
 }

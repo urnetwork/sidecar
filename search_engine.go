@@ -67,8 +67,17 @@ type SearchEngineArgs struct {
 	// A stable view of locally held versions on a named ref, and its locally held K_ref.
 	// Nil means this host has no scan source. Opening and paging a view must never fetch.
 	Scan func(ctx context.Context, repoId Id, refId Id) (*SearchScanView, error)
-	// This host's local layer of a ref (search_local_layer.go), nil where it keeps none.
-	Local func(repoId Id, refId Id) *SearchLocalLayer
+	// This host's local layer of a ref (search_local_layer.go) past heldVersion, the version of the ref the searched index
+	// is whole at; nil where it keeps none.
+	Local func(repoId Id, refId Id, heldVersion uint64) *SearchLocalLayer
+	// How many versions of a file-mode ref past heldVersion this host knows of and holds in neither the index nor the
+	// local layer, which coverage reports not yet searchable. Nil knows of none.
+	Uncovered func(repoId Id, refId Id, heldVersion uint64) int
+	// What this host knows of a file-mode ref's documents past heldVersion (searchMaskArgs.newer), nil where it knows
+	// nothing. Never a fetch.
+	Newer func(repoId Id, refId Id, heldVersion uint64) func(path string, version uint64) bool
+	// Told of each drop of a repo's cache, or of every repo's with nil, so the local layer goes with it. Nil tells nobody.
+	Dropped func(repoId *Id)
 	// Mail's joins (search_join.go): a mail hit's flags from what the device holds of f/ and i/, which leave out spam
 	// and trash unless asked. Nil joins nothing, and every mail hit shows.
 	Join SearchJoinSource
@@ -299,6 +308,9 @@ func (self *SearchEngine) DropCache(repoId *Id) error {
 		}
 	}
 	return self.args.Sync.dropAndReset(repoId, func() error {
+		if self.args.Dropped != nil {
+			self.args.Dropped(repoId)
+		}
 		if repoId == nil {
 			return self.args.Cache.DropAll()
 		}
@@ -585,7 +597,16 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 			probe: searchProbeOf(snapshot.Versions()), searchableSinceSeconds: searchSearchableSinceSeconds(nowMs, entry.repo.SearchableAge),
 		}
 		if engine.args.Local != nil {
-			opened.local = engine.args.Local(repoId, refId)
+			opened.local = engine.args.Local(repoId, refId, snapshot.Pin().Version)
+		}
+		var newer func(path string, version uint64) bool
+		if !companion {
+			if engine.args.Uncovered != nil {
+				opened.uncovered = engine.args.Uncovered(repoId, refId, snapshot.Pin().Version)
+			}
+			if engine.args.Newer != nil {
+				newer = engine.args.Newer(repoId, refId, snapshot.Pin().Version)
+			}
 		}
 		var localNewest searchLocalNewestFunc
 		if opened.local != nil {
@@ -600,6 +621,7 @@ func (self *searchEngineStream) open(ctx context.Context, scoped []*searchScoped
 		// §16.10's merge row: entries past their log's searchable_days are masked, all's included
 		mask, err := newSearchMask(&searchMaskArgs{
 			probe: probe, companion: companion, refId: refId, local: localNewest, searchableSinceSeconds: opened.searchableSinceSeconds,
+			newer: newer,
 		})
 		if err != nil {
 			snapshot.Release()
@@ -964,6 +986,7 @@ func (self *searchEngineStream) progressNow() SearchProgress {
 	}
 	for _, ref := range self.refs {
 		total += len(ref.plan.steps)
+		progress.Uncovered += ref.uncovered
 		coverage := ref.coverage()
 		if !more.finished[[2]Id{ref.repoId, ref.refId}] && self.request.Scope == SearchAll && 0 < more.progress.ShardCount {
 			coverage.All, coverage.AllSearched, coverage.AllTotal = SearchAllFetching, more.progress.SearchedCount, more.progress.ShardCount

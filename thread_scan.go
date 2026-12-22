@@ -9,12 +9,17 @@
 //	             filed where the repository has no remote at all, its default branch being where its work is kept
 //	unmerged     a local branch's commits not in the default branch, local or remote, unless (a) none are, (c) each
 //	             is patch-equivalent to one in the default branch, or (d) its whole diff from its merge base is; a
-//	             branch with no merge base (gh-pages) and the default branch only behind are never threads
+//	             branch with no merge base (gh-pages) and the default branch only behind are never threads; a
+//	             branch whose remote branch is gone says so in its next step, a hint and never evidence
+//	pulls        an open pull request and its branch are one finding, the pull request's, waiting on the person
+//	             where the branch holds commits the host has not seen
+//	activity     a branch's, a stash's and a detached HEAD's last commit time: what the work has waited since
 //	worktrees    every linked worktree git lists, one under a temporary folder marked at risk, and a detached HEAD
 //	             holding commits no ref holds
 //	stashes      each entry of the stash's reflog
-//	pushed       judged by the remote-tracking refs as they stand, whose age the thread carries (RefsReadMillis),
-//	             until hosts are read through the person's connections (§36.8's hosts)
+//	pushed       judged by the host's own heads where the person's connection reads them (§36.8's hosts), a head the
+//	             repository has not fetched by its remote-tracking ref; with no connection by those refs as they
+//	             stand, whose age the thread carries (RefsReadMillis)
 //	unverified   a repository, or a part, the scan cannot read is filed unverified, never passed over
 //
 // Patch ids here are this scan's own: a commit's changed lines, file by file, with whitespace dropped and line
@@ -97,8 +102,12 @@ func DefaultThreadScanSettings() *ThreadScanSettings {
 // A single read through a policy-approved connection (§36.8). Heads includes other people's branches
 // for push evidence only. The connection limits pull requests to those belonging to the member's work.
 type ThreadRemoteSnapshot struct {
-	DefaultBranch  string
-	Heads          map[string]EvsGitOid
+	// The host's name for the repository, acme/api, "" where a pull request is only ever named by its number.
+	Repository    string
+	DefaultBranch string
+	Heads         map[string]EvsGitOid
+	// The host has more heads than these: the remote-tracking refs stand for the rest.
+	HeadsCut       bool
 	Tags           []EvsGitOid
 	PushedByMember map[string]bool
 	PullRequests   []ThreadPullRequest
@@ -106,14 +115,24 @@ type ThreadRemoteSnapshot struct {
 
 // A pull request read through the person's connection. Closed but unmerged remains counted.
 type ThreadPullRequest struct {
-	Id      string
-	Branch  string
-	Tip     EvsGitOid
-	WaitsOn ThreadWaitsOn
-	Merged  bool
-	Closed  bool
-	By      ThreadCloser
-	Who     string
+	// "#12"
+	Id     string
+	Title  string
+	Branch string
+	// the branch it merges into, "" for the default one
+	Base string
+	Tip  EvsGitOid
+	// for a merged one, the commit that brought it into its base, where the host names it
+	MergeCommit *EvsGitOid
+	WaitsOn     ThreadWaitsOn
+	// for an open one, the next step
+	Next string
+	// when the host last saw it change, Unix milliseconds
+	ActivityMillis int64
+	Merged         bool
+	Closed         bool
+	By             ThreadCloser
+	Who            string
 }
 
 // A local host with a person's configured default branch or a signed-policy connection can
@@ -154,6 +173,15 @@ type ThreadTipState struct {
 	InDefault bool
 	// some ref, a branch, a tag or a remote's, reaches it
 	Referenced bool
+	// no ref reaches it, and the default branch holds its changes under other commits (§36.7's (c) and (d))
+	Merged *ThreadClose
+}
+
+// A pull request closed without merging, by the branch it was of.
+type threadClosedHead struct {
+	id    string
+	tip   EvsGitOid
+	close *ThreadClose
 }
 
 // What one scan found.
@@ -172,6 +200,10 @@ type ThreadScanResult struct {
 	Merged map[string]*ThreadClose
 	// The disposition of each closed pull request, keyed by its host id.
 	ClosedPulls map[string]*ThreadClose
+	// The host's name for the repository, where it was read.
+	hostRepository string
+	// The last pull request of each branch, where it was closed without merging.
+	closedHeads map[string]*threadClosedHead
 	// The stash entries.
 	Stashes map[EvsGitOid]bool
 	// The worktrees read, by folder, and whether each held nothing open.
@@ -201,6 +233,8 @@ type threadScan struct {
 	commits    map[EvsGitOid]*threadCommit
 	patchIds   map[EvsGitOid][]byte
 	visited    int
+	// each branch's upstream, by the branch's name
+	upstreams map[string]*gitConfigUpstream
 }
 
 // Scans the repository whose worktree is at args.Path. An error is returned only for a context ended or a path that
@@ -280,6 +314,8 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 	}
 	result := &ThreadScanResult{
 		Repository: repository, Branches: map[string]EvsGitOid{}, Merged: map[string]*ThreadClose{}, ClosedPulls: map[string]*ThreadClose{},
+		closedHeads: map[string]*threadClosedHead{},
+
 		Stashes: map[EvsGitOid]bool{}, Worktrees: map[string]bool{}, Tips: map[EvsGitOid]ThreadTipState{},
 	}
 	branches, err := self.refs.List(GitBranchPrefix)
@@ -294,22 +330,19 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 		return nil, err
 	}
 	named := args.DefaultBranch
+	// whether a remote-tracking ref is judged by, so its age counts
+	tracked := args.Remote == nil && 0 < len(remotes)
 	if snapshot := args.Remote; snapshot != nil {
 		if named == "" {
 			named = snapshot.DefaultBranch
 		}
-		// A connected scan replaces stale tracking refs in memory only.
-		remotes = nil
-		names := slices.Sorted(maps.Keys(snapshot.Heads))
-		if len(names) > self.scan.BranchCount {
-			return nil, fmt.Errorf("more than %d remote branches", self.scan.BranchCount)
+		result.hostRepository = snapshot.Repository
+		var stale bool
+		remotes, stale, err = self.freshRemotes(snapshot, remotes)
+		if err != nil {
+			return nil, err
 		}
-		for _, name := range names {
-			if err := GitCheckRefName(GitBranchPrefix + name); err != nil {
-				return nil, err
-			}
-			remotes = append(remotes, GitRef{Name: GitRemotePrefix + name, Oid: snapshot.Heads[name]})
-		}
+		tracked = stale
 	}
 	tags, err := self.refs.List(GitTagPrefix)
 	if err != nil {
@@ -330,7 +363,7 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 		remoteTips = append(remoteTips, peeled...)
 	}
 	refsReadMillis := int64(0)
-	if args.Remote == nil && 0 < len(remotes) {
+	if tracked {
 		refsReadMillis = self.refsReadMillis()
 	}
 	defaultName, defaultTips := self.defaultBranch(named, branches, remotes)
@@ -362,6 +395,7 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 	}
 
 	// Remote-only work belongs to this member only when their own push is known.
+	pulls := map[string]*Thread{}
 	if snapshot := args.Remote; snapshot != nil {
 		for _, remote := range remotes {
 			name := strings.TrimPrefix(remote.Name, GitRemotePrefix)
@@ -376,24 +410,52 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 			}
 			switch {
 			case pull.Merged:
-				result.ClosedPulls[pull.Id] = &ThreadClose{By: ThreadCloserEvidence, Evidence: ThreadEvidenceMergedPullRequest, Text: threadTextCut("merged as "+pull.Id, self.settings.WhyMaxCharCount)}
+				base, merged := pull.Base, pull.Id
+				if base == "" {
+					base = defaultName
+				}
+				if pull.MergeCommit != nil {
+					merged = threadShortOid(*pull.MergeCommit)
+				}
+				result.ClosedPulls[pull.Id] = &ThreadClose{By: ThreadCloserEvidence, Evidence: ThreadEvidenceMergedPullRequest,
+					Text: threadTextCut(fmt.Sprintf("merged as %s into %s", merged, base), self.settings.WhyMaxCharCount)}
 			case pull.Closed:
 				by := pull.By
 				if by == 0 {
 					by = ThreadCloserUnknown
 				}
-				result.ClosedPulls[pull.Id] = &ThreadClose{By: by, Who: threadTextCut(pull.Who, self.settings.WhereMaxCharCount), Text: "pull request closed without merging"}
+				closed := &ThreadClose{By: by, Who: threadTextCut(pull.Who, self.settings.WhereMaxCharCount), Text: "pull request closed without merging"}
+				result.ClosedPulls[pull.Id] = closed
+				// the newest first, so the branch's last word is the one kept
+				if result.closedHeads[pull.Branch] == nil {
+					result.closedHeads[pull.Branch] = &threadClosedHead{id: pull.Id, tip: pull.Tip, close: closed}
+				}
 			default:
+				if pulls[pull.Branch] != nil {
+					// one branch into two bases is one piece of work
+					continue
+				}
 				waits := pull.WaitsOn
 				if waits == 0 {
 					waits = ThreadWaitsOnPerson
 				}
+				title, next := pull.Id+": "+pull.Branch, pull.Next
+				if pull.Title != "" {
+					title = pull.Id + ": " + pull.Title
+				}
+				if next == "" {
+					next = "review the pull request"
+				}
 				tip := pull.Tip
-				result.Findings = append(result.Findings, &Thread{Kind: ThreadKindWork, What: ThreadWhatPullRequest, State: ThreadStateOpen, WaitsOn: waits,
-					Title: threadTextCut(pull.Id+": "+pull.Branch, self.settings.TitleMaxCharCount), Next: "review the pull request",
-					Where: ThreadWhere{Repository: repository, Branch: pull.Branch, PullRequest: pull.Id, Oid: &tip}})
+				pulls[pull.Branch] = &Thread{Kind: ThreadKindWork, What: ThreadWhatPullRequest, State: ThreadStateOpen, WaitsOn: waits,
+					Title: threadTextCut(title, self.settings.TitleMaxCharCount), Next: threadTextCut(next, self.settings.NextMaxCharCount),
+					Where: ThreadWhere{Repository: repository, Branch: pull.Branch, PullRequest: pull.Id, Oid: &tip}, ActivityMillis: pull.ActivityMillis}
 			}
 		}
+	}
+	// a branch with an open pull request is that one's, whatever an earlier one came to
+	for branch := range pulls {
+		delete(result.closedHeads, branch)
 	}
 	// the branches
 	for _, branch := range branches {
@@ -401,7 +463,8 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 			return nil, err
 		}
 		name := strings.TrimPrefix(branch.Name, GitBranchPrefix)
-		finding, merged, err := self.branchFinding(repository, name, branch.Oid, defaultName, defaultTips, remoteTips, args.Remote != nil || 0 < len(remotes))
+		finding, merged, err := self.branchFinding(repository, name, branch.Oid, defaultName, defaultTips, remoteTips, args.Remote != nil || 0 < len(remotes),
+			self.goneUpstream(name, remotes))
 		if err != nil {
 			return nil, err
 		}
@@ -414,11 +477,27 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 				}
 			}
 		}
+		pull := pulls[name]
 		if merged != nil {
 			result.Merged[name] = merged
+			if pull != nil && *pull.Where.Oid == branch.Oid {
+				// merged here, which its host sees with the next push
+				delete(pulls, name)
+			}
 		}
 		if finding == nil {
 			continue
+		}
+		if pull != nil {
+			if finding.What == ThreadWhatUnpushed {
+				// the person's own commits past what the pull request holds
+				pull.WaitsOn, pull.Next = ThreadWaitsOnPerson, finding.Next
+				pull.ActivityMillis = max(pull.ActivityMillis, finding.ActivityMillis)
+				pull.Where.Oid = finding.Where.Oid
+			}
+			pull.Where.Count = finding.Where.Count
+			finding = pull
+			delete(pulls, name)
 		}
 		finding.Where.RefsReadMillis = refsReadMillis
 		if worktree := checkedOut[name]; worktree != nil && worktree.linked {
@@ -426,6 +505,11 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 			finding.Where.AtRisk = worktree.atRisk
 		}
 		result.Findings = append(result.Findings, finding)
+	}
+
+	// the pull requests whose branch is only on the host
+	for _, name := range slices.Sorted(maps.Keys(pulls)) {
+		result.Findings = append(result.Findings, pulls[name])
 	}
 
 	// the stashes
@@ -441,6 +525,8 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 			Title: threadTextCut("stash: "+stash.message, self.settings.TitleMaxCharCount),
 			Next:  "apply or drop the stash",
 			Where: ThreadWhere{Repository: repository, Oid: &oid, Message: threadTextCut(stash.message, self.settings.WhereMaxCharCount)},
+
+			ActivityMillis: self.committedMillis(oid),
 		})
 	}
 
@@ -461,6 +547,17 @@ func (self *threadScan) run(repository string, args *ThreadScanArgs) (*ThreadSca
 				return nil, err
 			}
 			state.Referenced = len(outside) == 0
+			if !state.InDefault && !state.Referenced && 0 < len(defaultTips) {
+				own, hasBase, err := self.revList([]EvsGitOid{tip}, defaultTips)
+				if err != nil {
+					return nil, err
+				}
+				if hasBase {
+					if state.Merged, err = self.patchMerged(tip, own, defaultTips, defaultName); err != nil {
+						return nil, err
+					}
+				}
+			}
 		} else if !errors.Is(err, ErrEvsGitObjectMissing) {
 			return nil, err
 		}
@@ -498,7 +595,89 @@ func (self *threadScan) checkConfig() error {
 			return fmt.Errorf("%w: %s", ErrGitRepositoryFormat, extension)
 		}
 	}
+	self.upstreams = read.upstreams
 	return nil
+}
+
+// The remote's refs as a fresh read of its heads gives them, in memory only, and whether a remote-tracking ref stands
+// for any of them: a head whose commits this repository has not fetched is judged by what the last fetch left there,
+// and so is every branch past a cut list.
+func (self *threadScan) freshRemotes(snapshot *ThreadRemoteSnapshot, tracking []GitRef) ([]GitRef, bool, error) {
+	names := slices.Sorted(maps.Keys(snapshot.Heads))
+	if len(names) > self.scan.BranchCount {
+		return nil, false, fmt.Errorf("more than %d remote branches", self.scan.BranchCount)
+	}
+	fetched := map[string]EvsGitOid{}
+	for _, ref := range tracking {
+		_, branch, _ := strings.Cut(strings.TrimPrefix(ref.Name, "refs/remotes/"), "/")
+		if _, held := fetched[branch]; !held || strings.HasPrefix(ref.Name, GitRemotePrefix) {
+			fetched[branch] = ref.Oid
+		}
+	}
+	remotes, stale := []GitRef{}, false
+	for _, name := range names {
+		if err := GitCheckRefName(GitBranchPrefix + name); err != nil {
+			return nil, false, err
+		}
+		oid := snapshot.Heads[name]
+		if _, err := self.commit(oid); errors.Is(err, ErrEvsGitObjectMissing) {
+			held, found := fetched[name]
+			if !found {
+				continue
+			}
+			oid, stale = held, true
+		} else if err != nil {
+			return nil, false, err
+		}
+		remotes = append(remotes, GitRef{Name: GitRemotePrefix + name, Oid: oid})
+	}
+	if snapshot.HeadsCut {
+		for _, name := range slices.Sorted(maps.Keys(fetched)) {
+			if _, read := snapshot.Heads[name]; !read && name != "HEAD" {
+				remotes, stale = append(remotes, GitRef{Name: GitRemotePrefix + name, Oid: fetched[name]}), true
+			}
+		}
+	}
+	return remotes, stale, nil
+}
+
+// The remote branch name's upstream was, where it is gone: "" for one that stands, or a branch that follows none.
+func (self *threadScan) goneUpstream(name string, remotes []GitRef) string {
+	upstream := self.upstreams[name]
+	if upstream == nil || upstream.remote == "" || upstream.remote == "." {
+		return ""
+	}
+	branch, found := strings.CutPrefix(upstream.merge, GitBranchPrefix)
+	if !found {
+		return ""
+	}
+	read := false
+	for _, ref := range remotes {
+		rest, of := strings.CutPrefix(ref.Name, "refs/remotes/"+upstream.remote+"/")
+		if rest == branch && of {
+			return ""
+		}
+		read = read || of
+	}
+	if !read {
+		// nothing of that remote was read, so nothing is known gone
+		return ""
+	}
+	return upstream.remote + "/" + branch
+}
+
+// When a commit was made, Unix milliseconds, 0 where it does not read.
+func (self *threadScan) committedMillis(oid EvsGitOid) int64 {
+	commit, err := self.commit(oid)
+	if err != nil {
+		return 0
+	}
+	return commit.time * 1000
+}
+
+// A commit's name as a close gives it.
+func threadShortOid(oid EvsGitOid) string {
+	return oid.String()[:7]
 }
 
 // When the remote-tracking refs were last written: FETCH_HEAD's time, else the newest loose remote ref's or
@@ -766,6 +945,8 @@ func (self *threadScan) worktreeFindings(repository string, worktree *threadWork
 				Title: threadTextCut(fmt.Sprintf("%s: %d commits on no branch", "worktree "+filepath.Base(worktree.path), len(outside)), self.settings.TitleMaxCharCount),
 				Next:  "put the commits on a branch",
 				Where: ThreadWhere{Repository: repository, Worktree: worktree.path, AtRisk: worktree.atRisk, Oid: &head, Count: uint32(len(outside))},
+
+				ActivityMillis: self.committedMillis(head),
 			})
 		}
 	}
@@ -835,7 +1016,7 @@ func threadStatusFingerprint(view GitFileSystem, status *GitStatus) []byte {
 
 // One local branch's finding and, where it reads merged, the evidence (§36.7's merged, default and pushed).
 func (self *threadScan) branchFinding(repository string, name string, tip EvsGitOid, defaultName string, defaultTips []EvsGitOid,
-	remoteTips []EvsGitOid, hasRemote bool) (*Thread, *ThreadClose, error) {
+	remoteTips []EvsGitOid, hasRemote bool, goneUpstream string) (*Thread, *ThreadClose, error) {
 	unpushed := 0
 	if hasRemote {
 		outside, _, err := self.revList([]EvsGitOid{tip}, remoteTips)
@@ -846,11 +1027,16 @@ func (self *threadScan) branchFinding(repository string, name string, tip EvsGit
 	}
 	tipCopy := tip
 	finding := func(what ThreadWhat, count int, title string, next string) *Thread {
+		if goneUpstream != "" {
+			next = fmt.Sprintf("%s (%s is gone)", next, goneUpstream)
+		}
 		return &Thread{
 			Kind: ThreadKindWork, What: what, State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson,
 			Title: threadTextCut(title, self.settings.TitleMaxCharCount),
 			Next:  threadTextCut(next, self.settings.NextMaxCharCount),
 			Where: ThreadWhere{Repository: repository, Branch: name, Oid: &tipCopy, Count: uint32(count)},
+
+			ActivityMillis: self.committedMillis(tip),
 		}
 	}
 	commitsNoun := func(count int) string {
@@ -870,7 +1056,7 @@ func (self *threadScan) branchFinding(repository string, name string, tip EvsGit
 		return nil, nil, err
 	}
 	if len(outside) == 0 {
-		return nil, &ThreadClose{By: ThreadCloserEvidence, Evidence: ThreadEvidenceReachable, Text: "merged into " + defaultName}, nil
+		return nil, threadReachable(tip, defaultName), nil
 	}
 	if !hasBase {
 		// no merge base, as gh-pages: never a thread
@@ -888,6 +1074,11 @@ func (self *threadScan) branchFinding(repository string, name string, tip EvsGit
 	}
 	return finding(ThreadWhatUnmerged, len(outside), fmt.Sprintf("%s: %s not in %s", name, commitsNoun(len(outside)), defaultName),
 		fmt.Sprintf("merge %s into %s", name, defaultName)), nil, nil
+}
+
+// §36.7's (a): tip is in the default branch as it is.
+func threadReachable(tip EvsGitOid, defaultName string) *ThreadClose {
+	return &ThreadClose{By: ThreadCloserEvidence, Evidence: ThreadEvidenceReachable, Text: fmt.Sprintf("merged as %s into %s", threadShortOid(tip), defaultName)}
 }
 
 // §36.7's (c) and (d): each of the branch's commits patch-equivalent to one in the default branch, or its whole diff
@@ -913,6 +1104,8 @@ func (self *threadScan) patchMerged(tip EvsGitOid, outside []EvsGitOid, defaultT
 	}
 	// (c)
 	matched, considered := 0, 0
+	// the default branch's commit that holds the branch's newest one
+	var newest EvsGitOid
 	for _, oid := range outside {
 		id, err := self.commitPatchId(oid)
 		if err != nil {
@@ -922,12 +1115,15 @@ func (self *threadScan) patchMerged(tip EvsGitOid, outside []EvsGitOid, defaultT
 			continue
 		}
 		considered += 1
-		if _, found := ids[string(id)]; found {
+		if theirs, found := ids[string(id)]; found {
+			if matched == 0 {
+				newest = theirs
+			}
 			matched += 1
 		}
 	}
 	if 0 < considered && matched == considered {
-		return &ThreadClose{By: ThreadCloserEvidence, Evidence: ThreadEvidencePatchIds, Text: "its commits are in " + defaultName}, nil
+		return &ThreadClose{By: ThreadCloserEvidence, Evidence: ThreadEvidencePatchIds, Text: fmt.Sprintf("merged as %s into %s", threadShortOid(newest), defaultName)}, nil
 	}
 	// (d): the merge base is the boundary commit the walk met last
 	base, err := self.mergeBase(outside)
@@ -948,7 +1144,7 @@ func (self *threadScan) patchMerged(tip EvsGitOid, outside []EvsGitOid, defaultT
 	}
 	if squash, found := ids[string(id)]; found {
 		return &ThreadClose{By: ThreadCloserEvidence, Evidence: ThreadEvidenceDiffPatchId,
-			Text: fmt.Sprintf("merged as %s into %s", squash.String()[:7], defaultName)}, nil
+			Text: fmt.Sprintf("merged as %s into %s", threadShortOid(squash), defaultName)}, nil
 	}
 	return nil, nil
 }

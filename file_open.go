@@ -9,11 +9,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"path"
-	"strings"
 	"sync"
 )
 
-// A path opens directly. Words open a list of readable candidates.
+// A path opens directly. Words open a list of readable candidates. A run's
+// node and the place of one of its links select the file a mention is of.
 // Only a separate, explicit restore can reopen a dropped draft.
 type FileOpenArgs struct {
 	Host      string `json:"host,omitempty"`
@@ -23,6 +23,9 @@ type FileOpenArgs struct {
 	DraftId   string `json:"draft_id,omitempty"`
 	Restore   bool   `json:"restore,omitempty"`
 	NamesOnly bool   `json:"names_only,omitempty"`
+	Run       string `json:"run,omitempty"`
+	Node      string `json:"node,omitempty"`
+	Link      int    `json:"link,omitempty"`
 }
 
 // What the person's UI can show before opening the editor.
@@ -37,6 +40,11 @@ type FileCard struct {
 	ReadOnly       string   `json:"read_only,omitempty"`
 	Why            string   `json:"why,omitempty"`
 	DraftIds       []string `json:"draft_ids,omitempty"`
+	// A mention's file that is no more: when it was removed, and the last version its repo keeps.
+	DeletedSeconds int64  `json:"deleted_seconds,omitempty"`
+	Version        uint64 `json:"version,omitempty"`
+	// The media type of a file that is no text, such as an image, whose card shows its kind and size alone.
+	Kind string `json:"kind,omitempty"`
 }
 
 // A short list never discloses candidates that failed current access.
@@ -62,6 +70,7 @@ func (self *Sidecar) fileCard(ctx context.Context, agentId, name, why string, se
 		if card.ReadOnly == "" {
 			card.ReadOnly = text.reason
 		}
+		card.Kind = text.kind
 		card.Preview = text.preview(settings)
 	}
 	if vault, err := self.personDrafts(settings); err == nil {
@@ -78,20 +87,39 @@ func (self *Sidecar) fileCard(ctx context.Context, agentId, name, why string, se
 // Paths resolve exactly. A folder's children are newest first. A word
 // query returns no more than the configured number of complete cards.
 func (self *Sidecar) FileCards(ctx context.Context, args FileOpenArgs) (*FileCardResult, error) {
+	return self.fileCards(ctx, self.fileHostArgs(args), false)
+}
+
+// FileCards, or with alone only what the session's workspace holds, for a person on another device (§39.18).
+func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone bool) (*FileCardResult, error) {
 	settings := DefaultFileEditorSettings()
 	result := &FileCardResult{Cards: []*FileCard{}}
-	if (args.Path == "") == (strings.TrimSpace(args.Query) == "") {
+	if !args.SelectsCard() || args.Node != "" && (alone || args.Host != "") {
 		return nil, errHarnessDesignNotAllowed
+	}
+	if args.Node != "" {
+		card, err := self.fileMentionCard(ctx, args)
+		if err != nil {
+			return nil, err
+		}
+		result.Cards = append(result.Cards, card)
+		return result, nil
 	}
 	if args.Host != "" {
 		if args.AgentId != "" {
 			return nil, errHarnessDesignNotAllowed
 		}
 		host, err := self.fileSession(args.Host)
+		if err == nil {
+			result, err = (&fileRemoteTarget{owner: self, host: host, settings: settings}).cards(ctx, args)
+		}
+		if args.Path != "" && errors.Is(err, ErrFileHostAway) {
+			return fileAwayCard(args.Host, args.Path)
+		}
 		if err != nil {
 			return nil, err
 		}
-		return (&fileRemoteTarget{owner: self, host: host, settings: settings}).cards(ctx, args)
+		return result, nil
 	}
 	query := FileFindArgs{Query: args.Query, Limit: settings.CardCount}
 	if args.NamesOnly {
@@ -110,12 +138,8 @@ func (self *Sidecar) FileCards(ctx context.Context, args FileOpenArgs) (*FileCar
 	}
 	var matches *FileFindResult
 	var err error
-	if args.AgentId != "" && !strings.HasPrefix(args.Path, "ur://") {
-		target, targetErr := self.fileWorkspace(args.AgentId, settings)
-		if targetErr != nil {
-			return nil, targetErr
-		}
-		matches, err = target.find(ctx, query)
+	if args.AgentId != "" && !fileNameRooted(args.Path) {
+		matches, err = self.fileSessionFind(ctx, args, query, alone, settings)
 	} else {
 		matches, err = self.FindFiles(ctx, query, nil)
 	}
@@ -129,14 +153,7 @@ func (self *Sidecar) FileCards(ctx context.Context, args FileOpenArgs) (*FileCar
 		}
 		if args.NamesOnly {
 			// Show the list without opening the contents of each match.
-			location := args.AgentId
-			if parts := strings.SplitN(match.Path, "/", 5); len(parts) > 3 && parts[0] == "ur:" {
-				location = strings.Join(parts[:4], "/")
-			}
-			if location == "" {
-				location = path.Dir(match.Path)
-			}
-			result.Cards = append(result.Cards, &FileCard{Name: path.Base(match.Path), Path: match.Path, Location: location, Why: match.Why, ChangedSeconds: match.ChangedSeconds})
+			result.Cards = append(result.Cards, &FileCard{Name: path.Base(match.Path), Path: match.Path, Location: self.fileListLocation(args.AgentId, match.Path), Why: match.Why, ChangedSeconds: match.ChangedSeconds})
 			continue
 		}
 		if card, err := self.fileCard(ctx, args.AgentId, match.Path, match.Why, settings); err == nil {
@@ -192,9 +209,11 @@ func (self *fileOpenStore) save(ctx context.Context, base *fileEditorVersion, ed
 	if err != nil {
 		return nil, err
 	}
-	if err := self.sidecar.recordFileChange(ctx, base, saved); err != nil {
+	told, err := self.sidecar.recordFileChange(ctx, self.sessionAgent(), base, saved)
+	if err != nil {
 		return nil, err
 	}
+	saved.told = told
 	return saved, nil
 }
 
@@ -204,9 +223,12 @@ type FileFolderEventSource func(SidecarStore, string, string, *FileFindSettings,
 
 // An enrolled device's active editor handles.
 type fileEditors struct {
-	nativeFolder   FileFolderEventSource
-	watchFolder    func(string, func(string)) (func(), error)
-	hosts          map[string]*fileSessionHost
+	nativeFolder FileFolderEventSource
+	watchFolder  func(string, func(string)) (func(), error)
+	hosts        map[string]*fileSessionHost
+	hostDevices  map[string]Id
+	// The host of each agent the person attached to elsewhere, kept past its link.
+	hostAgents     map[Id]string
 	draftClaims    fileDraftClaims
 	recoveryOnce   sync.Once
 	recoveryWake   func()
@@ -215,6 +237,8 @@ type fileEditors struct {
 	waiters        map[*fileEditWaiter]struct{}
 	promptSequence uint64
 	promptSaves    []FilePromptSave
+	// The names of the agents a version's provenance named, by id (fileAgentName).
+	agentNames map[Id]string
 }
 
 // An owner operation never spends another person's session.
@@ -292,6 +316,7 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 		return nil, errHarnessDesignNotAllowed
 	}
 	settings := DefaultFileEditorSettings()
+	args = self.fileHostArgs(args)
 	route := fileSaveRoute{Host: args.Host, AgentId: args.AgentId}
 	target, err := self.fileRouteTarget(route, args.Path, settings)
 	if err != nil {
@@ -306,7 +331,11 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 	}
 	backing := &fileOpenStore{route: route, fileOpenTarget: target, sidecar: self}
 	session := &fileEditorSession{settings: settings, store: backing, base: revision}
-	result := session.result("opened", revision, revision.data)
+	if fileEditorDecode(revision.data, settings).kind != "" {
+		// an image or an archive has a card alone
+		return nil, ErrFileEditorReadOnly
+	}
+	result := session.result(HarnessFileOpened, revision, revision.data)
 	result.EditByteCount = settings.EditByteCount
 	if revision.viewOnly != "" {
 		result.ReadOnly = revision.viewOnly
@@ -351,9 +380,13 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 			}
 		}
 	}
-	if err := self.recordFileOpen(ctx, revision, target); err != nil {
+	from := self.fileSessionAgent(args.AgentId)
+	if err := self.recordFileOpen(ctx, revision, target, from); err != nil {
 		return nil, err
 	}
+	opened := *result
+	opened.State = HarnessFileOpened
+	from.emitFile(opened.File())
 	key := newFileIdentity()
 	result.SessionId = hex.EncodeToString(key[:])
 	active := self.editors()
@@ -386,6 +419,7 @@ func (self *Sidecar) FileSave(ctx context.Context, id, text, choice string) (*Fi
 	if result != nil {
 		result.SessionId = id
 		result.EditByteCount = editor.session.settings.EditByteCount
+		editor.store.sessionAgent().emitFile(result.File())
 	}
 	return result, err
 }
@@ -422,7 +456,10 @@ func (self *Sidecar) FileLeave(id string) error {
 	}
 	// A closed handle stays busy. Late requests which already looked it up
 	// must not reach the store after the session is gone.
-
+	if editor.session.mine != nil {
+		draft := editor.session.result(HarnessFileDraft, editor.session.base, nil)
+		editor.store.sessionAgent().emitFile(draft.File())
+	}
 	active := self.editors()
 	active.stateLock.Lock()
 	if editor.released != nil {

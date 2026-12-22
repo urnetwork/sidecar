@@ -590,6 +590,11 @@ func (preview *ProgramTemplatePreview) writtenFiles(template *ProgramTemplate, f
 	written := slices.DeleteFunc(slices.Clone(template.Install), func(file ProgramTemplateFile) bool {
 		return !options[file.When] || file.Language != "Any" && !slices.Contains(preview.Languages, file.Language)
 	})
+	for i, file := range written {
+		if file.Path == "pytest.toml" {
+			written[i] = templatePytestFile(file, files)
+		}
+	}
 	if len(preview.MissingPins) == 0 {
 		manifest, err := programCanonicalJson(preview.ToolPins)
 		if err != nil {
@@ -675,8 +680,11 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 					change.Action = "beside"
 					if file.Strategy == "merge" {
 						mergeConfig := templateMergeConfig
-						if path.Ext(file.Path) == ".toml" {
+						switch path.Ext(file.Path) {
+						case ".toml":
 							mergeConfig = templateMergeToml
+						case ".ini", ".cfg":
+							mergeConfig = templateMergeIni
 						}
 						if merged, ok := mergeConfig(before, file.Content); ok {
 							change.Action = "merge"

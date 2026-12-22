@@ -27,6 +27,8 @@
 //	outcomes  while mail is on, once an OutcomeSweepInterval, the member's or/ records past their 30 days are removed
 //	          (§15.7; MAIL-M9-02); and a send watch reads or/ as it changes, raising mail_send for each outcome that
 //	          changed (§15.10's step 4; QD-1122, mail_send_result.go)
+//	enclave   on a standing agents' enclave the pass binds and ends there: it reads its sponsor's mail, one of whose
+//	          devices it is, and does nothing else of mail's (DESIGN-COMPUTE §11.4; mailReaderOf)
 //	idle      Active while mail is on, so a daemon with mail on never idles out (§5.8); `ur status` says so and
 //	          prompts for a mail indexer until one stands (§15.6)
 //
@@ -39,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"time"
 
@@ -127,12 +130,16 @@ type mailComponentRun struct {
 	receiver       *MailReceiver
 	receiverCancel context.CancelFunc
 	receiverClose  func()
-	// the receiver's MTA-STS system publish while it serves one, and when a refused one is tried again
+	// the receiver's MTA-STS system publish while it serves one, the zones it was started for, and when a refused one is
+	// tried again
 	mtaSts          io.Closer
+	mtaStsZones     []string
 	mtaStsRetryTime time.Time
 	// when the member's or/ is next swept for records past their days
 	outcomeSweepTime time.Time
-	smtp             *mailComponentSmtp
+	// what the receiver follows to hear that a block set changed (mail_block_watch.go)
+	blockWatches mailBlockWatches
+	smtp         *mailComponentSmtp
 }
 
 // What the component keeps on the client beside its run: a test's seams.
@@ -145,6 +152,8 @@ type mailComponentSeams struct {
 	eligible func() bool
 	// serves the receiver's MTA-STS system publish; nil serves through the client's Sidecar
 	mtaSts mailMtaStsPublisher
+	// reads the block sets a receiver starts with; nil reads them from the bound network
+	loadBlocks func(ctx context.Context)
 }
 
 // "mail".
@@ -348,6 +357,40 @@ func (self *MailClient) bindForegroundFill(foreground *sidecarForeground, grant 
 	return &binding
 }
 
+// Enabled for the place of a device that holds no mail: it asks the network's status where nothing read one since this
+// client opened. An app opened cold for one fill is asked before its first pass, and would else take its network's mail
+// for off, or for its own, when it is on another device. False where the status does not read, which is asked again.
+func (self *MailClient) enabledForPlace(ctx context.Context) bool {
+	if self.Enabled() {
+		return true
+	}
+	api := func() MailApi {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.enabledNetworkRead {
+			return nil
+		}
+		if self.binding != nil && self.binding.Api != nil {
+			return self.binding.Api
+		}
+		// a fill binds its readers alone, and the generation it runs in has the api
+		if run, ok := self.componentRun.(*mailComponentRun); ok && run != nil && run.env != nil && run.env.SidecarApi != nil {
+			return run.env.SidecarApi
+		}
+		return nil
+	}()
+	if api == nil {
+		return false
+	}
+	sequence := self.currentEnableSequence()
+	status, err := api.MailStatus(ctx)
+	if err != nil || status == nil {
+		return false
+	}
+	self.takeNetworkStatus(sequence, status)
+	return self.Enabled()
+}
+
 // Ends the component for good: the running generation's parts, then what the client built.
 func (self *MailClient) Close() {
 	run := func() *mailComponentRun {
@@ -485,20 +528,6 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 	}
 }
 
-// Closed when the network's config follower moves to another state, which is what an unbound client waits for: a person
-// turns mail on as soon as she is signed in, not a check interval later. Nil while no follower runs.
-func (self *MailClient) configMoved() <-chan struct{} {
-	if self.sidecar == nil {
-		return nil
-	}
-	follower := self.sidecar.ConfigFollower()
-	if follower == nil {
-		return nil
-	}
-	_, moved := follower.state.Get()
-	return moved
-}
-
 // Closed when the Sidecar's store clients are replaced or a storage join ends: mail bound to the store the device left
 // would work on nothing until its next check. Nil without a Sidecar.
 func (self *MailClient) storeMoved() <-chan struct{} {
@@ -546,9 +575,16 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 		self.setSenderStatus(run, MailClientSenderStatus{Problem: "mail has nothing to work on yet"})
 		return false
 	}
+	if state := binding.Engine.State(); state != nil && state.AgentsEnclaveStanding(self.sidecarId, self.clock.Now().UnixMilli()) {
+		// its Harness reads its sponsor's mail through the binding, and the rest of the pass is an untagged device's
+		self.setReceiverStatus(run, MailClientReceiverStatus{Problem: "an agents' enclave receives no mail"})
+		self.setSenderStatus(run, MailClientSenderStatus{Problem: "an agents' enclave sends no mail"})
+		return true
+	}
 	if binding.Api != nil {
+		sequence := self.currentEnableSequence()
 		if network, err := binding.Api.MailStatus(ctx); err == nil {
-			self.setNetworkEnabled(network.Enabled)
+			self.takeNetworkStatus(sequence, network)
 		}
 	}
 	self.passSmtp(run, binding)
@@ -670,7 +706,7 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		prior = self.binding
 		self.stateLock.Unlock()
 	}
-	binding := &MailBinding{Gate: sidecar}
+	binding := &MailBinding{Gate: sidecar, KeptLimits: sidecar.StorageLimits}
 	if evs := sidecar.EvsClient(); evs != nil {
 		binding.Evs = evs
 		binding.Gkm = evs.args.Gkm
@@ -689,6 +725,9 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		return sidecar.Sign(purpose, signedType, body, nil)
 	}
 	binding.RunTainted = sidecar.RunTainted
+	// an approved recipient's record counts only under the state the approval gate itself spends under
+	binding.SpendState = sidecar.approvalSpendState
+	binding.SendReserved = sidecar.approvalReserved
 	// a downgrade's grace keeps the hosted mail repos read-only until they move (mail_grace.go)
 	binding.Grace = func() *MailGrace {
 		limits, _ := sidecar.StorageLimits()
@@ -851,10 +890,54 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 		},
 		// read-only in a downgrade's grace until the mail repos move (mail_grace.go)
 		Waits:    self.mailWaits,
+		Purge:    &mailClientPurge{client: self},
+		Journal:  self.erasureJournal(),
 		Clock:    self.clock,
 		Log:      self.log,
 		Settings: self.settings.Ingest,
 	}
+}
+
+// The directory of the client's sealed store that the erasures begun on this device are journaled in.
+const mailErasureJournalDirectoryName = "erasures"
+
+// That directory, or nil where the store gives none: an erasure is then not journaled.
+func (self *MailClient) erasureJournal() SidecarStore {
+	if self.store == nil {
+		return nil
+	}
+	directory, err := self.store.Directory(mailErasureJournalDirectoryName, "")
+	if err != nil {
+		self.log.Warningf("[mail]no journal of erasures: %v", err)
+		return nil
+	}
+	return directory
+}
+
+// What the client holds decrypted of its mail: the lists' kept months and the IMAP stores it has open. A
+// MailLocalPurge.
+type mailClientPurge struct {
+	client *MailClient
+}
+
+// Takes the messages from each of them, and raises IDLE's hint so an open session sees them go.
+func (self *mailClientPurge) PurgeMail(ctx context.Context, repoId Id, messageIds []Id) error {
+	stores := func() []*MailImapStore {
+		self.client.stateLock.Lock()
+		defer self.client.stateLock.Unlock()
+		for _, view := range self.client.views {
+			view.Invalidate()
+		}
+		return slices.Collect(maps.Values(self.client.imapStores))
+	}()
+	for _, store := range stores {
+		if err := store.PurgeMail(ctx, repoId, messageIds); err != nil {
+			return err
+		}
+	}
+	self.client.invalidateSearchJoin()
+	self.client.imapHints.Update(func(revision uint64) uint64 { return revision + 1 })
+	return nil
 }
 
 // Drops the view's kept month where the mailbox's ingest wrote, so the next list reads it afresh, and raises IDLE's
@@ -1028,6 +1111,9 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 			}
 		}
 	}()
+	// Read before the first listen: a device that starts again would otherwise take a blocked sender's mail until the
+	// pass after this one.
+	self.loadFirstMailBlocks(receiverCtx)
 	var pending *ApprovalPendingError
 	if err := receiver.Start(receiverCtx); err != nil && !errors.As(err, &pending) && self.log.V(1).Enabled() {
 		self.log.Infof("[mail]the receiver's first listen did not go through; it asks again: %T", err)

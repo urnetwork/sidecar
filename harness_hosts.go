@@ -218,6 +218,20 @@ type harnessHost struct {
 	active    map[*harnessHostLease]bool
 	history   map[string]*harnessHostHistory
 	reachable bool
+	// The cores the last sample counts as busy that calls stopped since then have given back.
+	freed float64
+}
+
+// A stopped call's cores are free before the next sample can show it. A call admitted after the sample is not in it.
+func (self *harnessHost) giveBackWithLock(lease *harnessHostLease) {
+	if self.sample.At.After(lease.admitted) {
+		self.freed += lease.cpu
+	}
+}
+
+// How busy the cores are, less what stopped calls have given back since the last sample.
+func (self *harnessHost) loadWithLock(settings HarnessHostSettings) float64 {
+	return max(0, self.sample.Load-self.freed/self.sample.cores(settings))
 }
 
 // One rolling window's largest observed resident size and average CPU.
@@ -290,8 +304,14 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 		return nil, errors.New("host connection changed")
 	}
 	if ok && host.sample.At.After(sample.At) {
+		// Two reads crossed and the later one was here first. The host
+		// answered both, so the caller goes on with the newer sample.
+		newer, reachable := host.sample.clone(), host.reachable
 		self.stateLock.Unlock()
-		return nil, errors.New("stale host sample")
+		if !reachable {
+			return nil, errors.New("stale host sample")
+		}
+		return &newer, nil
 	}
 	host.reachable = ok
 	var stop []context.CancelFunc
@@ -304,7 +324,7 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 			fresh.Pressure = true
 			sample = &fresh
 		}
-		host.sample = sample.clone()
+		host.sample, host.freed = sample.clone(), 0
 		if previous.LastInput.After(host.sample.LastInput) {
 			host.sample.LastInput = previous.LastInput
 		}
@@ -330,7 +350,16 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 		cancel()
 	}
 	if !ok {
-		return nil, errors.New("host sample unavailable")
+		// Each reason is a constant, so a log of it carries nothing the host answered.
+		switch {
+		case err != nil || sample == nil:
+			return nil, errors.New("host sample unavailable")
+		case !sample.valid() || sample.SidecarId != source.SidecarId:
+			return nil, errors.New("host sample refused")
+		case sample.At.After(now) || now.Sub(sample.At) > self.settings.MaximumAge:
+			return nil, errors.New("host sample out of date")
+		}
+		return nil, errors.New("host link ended")
 	}
 	if save && source.Local && source.Save != nil && source.Allowed(ctx) {
 		if err := source.Save(ctx, sample.clone()); err != nil {

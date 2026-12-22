@@ -64,8 +64,8 @@ type cloudWizardNetwork interface {
 	cloudAdmitted(sidecarId Id) bool
 	// Designates the VM's sidecar as the record's indexer.
 	cloudDesignate(ctx context.Context, record *CloudStackRecord) error
-	// The network store's holder, false where none is designated.
-	cloudStoreHolder() (Id, bool, error)
+	// Whether the network's store is on the sidecar's disk, its device revoked or not.
+	cloudKeepsStore(sidecarId Id) (bool, error)
 }
 
 // What a wizard runs on.
@@ -85,6 +85,9 @@ type CloudWizardArgs struct {
 	// Verifies, admits and provisions an enclave kind's VM (cloud_enclave_create.go).
 	// Without a verifier create stops before the first invite.
 	Enclaves *CloudEnclaveProvider
+	// The member's enclave settings, where an agents' enclave's file is kept (cloud_enclave_settings.go). Nil refuses to
+	// make an agents' enclave, which reads that file before it serves an agent.
+	EnclaveFiles *EnclaveSettingsStore
 	// The overlay call to a verified enclave's sidecar, for its settings; nil calls over Sidecar's running dispatcher.
 	EnclaveCall func(ctx context.Context, verified *CloudEnclaveVerified) (CloudEnclaveCall, error)
 	// The clock Now and Wait read where they are nil; nil is RealClock.
@@ -265,6 +268,7 @@ func (self *CloudWizard) Plan(ctx context.Context, args *CloudPlanArgs) (*CloudP
 	if err := plan.Price.check(); err != nil {
 		return nil, err
 	}
+	plan.Label, plan.Holder, plan.Disclosure = self.enclaveLabel(plan.Kind, plan.Cloud, plan.MachineType)
 	return plan, nil
 }
 
@@ -274,6 +278,8 @@ type CloudCreateParams struct {
 	NewStackId *Id           `json:"new_stack_id,omitempty"`
 	StackId    *Id           `json:"stack_id,omitempty"`
 	Plan       CloudPlanArgs `json:"plan"`
+	// A new agents' enclave's name, one word that no other enclave of the member has; empty lets the wizard name it.
+	Name string `json:"name,omitempty"`
 	// The indexer services the designation names ("mail", "mirror", "search"); none is search alone.
 	Services []string `json:"services,omitempty"`
 	// Whether the indexer holds the network's store (Community's; owner decision 816).
@@ -287,6 +293,9 @@ const CloudPendingSignIn = "sign_in"
 // Where a create stands.
 type CloudCreateResult struct {
 	Record *CloudStackRecord `json:"record"`
+	// The enclave's label and holder, as CloudStackStatus holds them.
+	Label  ComputeLabel `json:"label,omitempty"`
+	Holder string       `json:"holder,omitempty"`
 	// A background create is running. Read Status for progress (QD-1858).
 	Running bool `json:"running,omitempty"`
 	// What the next step waits for: "" when every step is done, "approval" for kind 19, "admission" for admission,
@@ -306,7 +315,7 @@ var cloudIndexerServices = map[string]protocol.IndexerService{
 
 // Runs create's steps from where the stack record stands (the file's comment).
 func (self *CloudWizard) Create(ctx context.Context, params *CloudCreateParams) (*CloudCreateResult, error) {
-	return self.create(ctx, params, nil)
+	return self.labeled(self.create(ctx, params, nil))
 }
 
 // Validates the device and plan and writes a new stack before the wizard starts any step.
@@ -359,6 +368,9 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 			Version: cloudStackVersion, StackId: stackId, Cloud: plan.Cloud, Kind: plan.Kind, Shape: plan.Shape,
 			Region: plan.Region, MachineType: plan.MachineType, DataDiskGiB: plan.DataDiskGiB, Services: slices.Clone(services),
 			Store: params.Store, Step: CloudStepNone, CreatorSidecarId: selfId, Devices: []CloudStackDevice{},
+		}
+		if record.Name, err = self.enclaveName(ctx, plan, stackId, params.Name); err != nil {
+			return nil, err
 		}
 		if read, err = self.args.Stacks.Write(ctx, read, record); err != nil {
 			return nil, err
@@ -509,6 +521,8 @@ type cloudCreateRun struct {
 	invite  *cloudInvite
 	console []byte
 	signIn  *CloudSignInStart
+	// the kind 19 approval's effect key, which an enclave's settings name its incarnation's create by
+	effectKey string
 }
 
 // Runs step on record, answering what it waits for, or "" once done.
@@ -779,11 +793,15 @@ type CloudStackStatus struct {
 	StackId Id                `json:"stack_id"`
 	Record  *CloudStackRecord `json:"record,omitempty"`
 	Vm      *CloudVmStatus    `json:"vm,omitempty"`
-	Running bool              `json:"running,omitempty"`
-	Pending string            `json:"pending,omitempty"`
-	Deleted bool              `json:"deleted,omitempty"`
-	Code    string            `json:"code,omitempty"`
-	Message string            `json:"message,omitempty"`
+	// An enclave's label (CL10) and who holds its machine, once this member's device verified its evidence; empty before
+	// that and for an indexer.
+	Label   ComputeLabel `json:"label,omitempty"`
+	Holder  string       `json:"holder,omitempty"`
+	Running bool         `json:"running,omitempty"`
+	Pending string       `json:"pending,omitempty"`
+	Deleted bool         `json:"deleted,omitempty"`
+	Code    string       `json:"code,omitempty"`
+	Message string       `json:"message,omitempty"`
 }
 
 // The stack's record and the VM's state.
@@ -879,11 +897,12 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 	}
 	record := read.Record
 	if record.SidecarId != nil {
-		holder, held, err := self.network.cloudStoreHolder()
+		// its device is revoked before the VM goes, so a revoked holder's delete asks too
+		keeps, err := self.network.cloudKeepsStore(*record.SidecarId)
 		if err != nil {
 			return err
 		}
-		if held && holder == *record.SidecarId && !deleteStore {
+		if keeps && !deleteStore {
 			return cloudRefusal(CloudCodeHoldsStore, "the VM's sidecar holds the network's store: move it first, or confirm deleting it")
 		}
 		if self.network.cloudAdmitted(*record.SidecarId) {
@@ -912,6 +931,10 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 		return err
 	}
 	if err := self.args.Credentials.Delete(stackId); err != nil {
+		return err
+	}
+	// before the record, so a delete that stops here is run again from it
+	if err := self.removeEnclaveSettings(ctx, record); err != nil {
 		return err
 	}
 	if _, err = self.args.Stacks.Write(ctx, read, nil); err != nil {
@@ -1156,10 +1179,14 @@ func (self *Sidecar) cloudInviteAnchor() (*CloudInviteAnchor, error) {
 	return result, nil
 }
 
-// Whether the installed authority admits the sidecar.
+// Whether the installed authority admits the sidecar. A revoked one keeps its row there, and is admitted no more.
 func (self *Sidecar) cloudAdmitted(sidecarId Id) bool {
 	authority := self.authority()
-	return authority != nil && authority.Admission(sidecarId) != nil
+	if authority == nil {
+		return false
+	}
+	admission := authority.Admission(sidecarId)
+	return admission != nil && admission.Row != nil && admission.Row.GetRevokedAt() == 0
 }
 
 // The store indexer of the newest verified state.
@@ -1173,6 +1200,15 @@ func (self *Sidecar) cloudStoreHolder() (Id, bool, error) {
 		return Id{}, false, nil
 	}
 	return indexer.SidecarId, true, nil
+}
+
+// See cloudWizardNetwork. The newest verified state's word.
+func (self *Sidecar) cloudKeepsStore(sidecarId Id) (bool, error) {
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return false, err
+	}
+	return state.keepsStore(sidecarId), nil
 }
 
 // Designates the VM's sidecar at network scope for the record's services, as the person confirmed the create.
@@ -1248,6 +1284,10 @@ func (self *Sidecar) newEnrolledCloudWizard(host *CloudWizardHostArgs) (*CloudWi
 	if err != nil {
 		return nil, err
 	}
+	enclaveFiles, err := NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{Self: selfId, Authority: authority, Vault: vault, Alarm: alarm, Settings: self.settings.Enclave})
+	if err != nil {
+		return nil, err
+	}
 	keyring, err := NewCloudKeyring(&CloudKeyringArgs{Secrets: secrets, Hardware: host.Hardware, Now: self.clock.Now, Settings: settings})
 	if err != nil {
 		return nil, err
@@ -1266,7 +1306,7 @@ func (self *Sidecar) newEnrolledCloudWizard(host *CloudWizardHostArgs) (*CloudWi
 	}
 	return NewCloudWizard(&CloudWizardArgs{
 		Sidecar: self, Adapters: host.Adapters, Stacks: stacks, Keyring: keyring, Credentials: NewCloudCredentialStore(secrets),
-		Minter: minter, Enclaves: enclaves, Clock: clock, Settings: settings,
+		Minter: minter, Enclaves: enclaves, EnclaveFiles: enclaveFiles, Clock: clock, Settings: settings,
 	})
 }
 

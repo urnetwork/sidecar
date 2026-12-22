@@ -257,3 +257,28 @@ func TestSupportClientPostsWithTheToken(t *testing.T) {
 		t.Errorf("no scope granted: %v, forgotten %v", err, none.forgotten)
 	}
 }
+
+// The service answers a tagged sidecar's token, which reads its own items alone, 403 for its member's: its client asks
+// for its own, so support's reply reaches the runner that asked, and a member's device still asks for the member's.
+func TestSupportEventsAskWhatTheTokenReads(t *testing.T) {
+	for _, each := range []struct {
+		scope string
+		grant func(scopes []string) []string
+	}{
+		{scope: supportEventsMine, grant: testSupportGrantTagged},
+		{scope: supportEventsMember, grant: testSupportGrantAll},
+	} {
+		world := newTestSupportTokenWorld(t, newTestSupportExchange(each.grant))
+		world.service.eventsScope = each.scope
+		if _, err := world.send(world.harnessArgs("the runner's build stops", testSupportCleanRun("call-runner"))); err != nil {
+			t.Fatal(err)
+		}
+		world.pass()
+		world.service.addEvent(&SupportServiceEvent{Entry: "100171", Seq: 2, Type: "note", Note: "Try the next version.", By: "support"})
+		world.pass()
+		read, err := world.client.Read(context.Background(), &SupportReadArgs{Entry: "100171"})
+		if err != nil || len(read.Messages) != 2 || read.Messages[1].Text != "Try the next version." {
+			t.Errorf("scope %s: the sender reads %+v, %v", each.scope, read, err)
+		}
+	}
+}

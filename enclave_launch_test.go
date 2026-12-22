@@ -10,7 +10,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,10 +167,80 @@ func TestEnclaveLaunchBalanceRefusalNeedsCompute(t *testing.T) {
 	}
 }
 
+// A start past one of §11.13's limits names it, and when a day's one ends, and leaves nothing pending. A limit this build
+// can't name, or a day's with no time, stays the broker's own refusal (IMP-5).
+func TestEnclaveLaunchLimitRefusal(t *testing.T) {
+	now := time.Date(2031, time.January, 31, 22, 30, 0, 0, time.UTC)
+	for _, c := range []struct {
+		body string
+		says string
+	}{
+		{body: `{"code":"rate_limited","reason":"enclaves"}`, says: "enclave limit reached, stop another enclave or an idle import first"},
+		{body: `{"code":"rate_limited","reason":"starts","retry_after_ms":5400000}`, says: "daily start limit reached, retry at 2031-02-01T00:00:00Z"},
+		{body: `{"code":"rate_limited","reason":"failed_starts","retry_after_ms":5400000}`, says: "daily limit of failed starts reached, retry at 2031-02-01T00:00:00Z"},
+		{body: `{"code":"rate_limited","reason":"starts"}`},
+		{body: `{"code":"rate_limited","reason":"another"}`},
+		{body: `{"code":"rate_limited"}`},
+	} {
+		refused := enclaveRefusal(enclaveCreateRoute, http.StatusTooManyRequests, []byte(c.body), DefaultInferSettings().ComputeServiceRefusalWordMaxByteCount)
+		if refused == nil {
+			t.Errorf("%s was not read", c.body)
+			continue
+		}
+		err := enclaveLimitRefused(refused, now)
+		var limit *EnclaveLimitError
+		if errors.As(err, &limit) != (c.says != "") || c.says != "" && err.Error() != c.says || !errors.Is(err, refused) {
+			t.Errorf("%s: %v, want %q", c.body, err, c.says)
+		}
+		test := newTestEnclaveLaunch(t, true)
+		test.outcomes, test.runErr = true, err
+		spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Role: "agents", Shape: "cpu-2"}
+		review, err := test.launch.Plan(t.Context(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed)
+		if err == nil || errors.Is(err, ErrEnclaveLaunchPending) != (c.says == "") || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: launch answered %v", c.body, err)
+		}
+	}
+	unavailable := error(&ComputeServiceError{Route: enclaveCreateRoute, Status: http.StatusServiceUnavailable, Code: "unavailable"})
+	if err := enclaveLimitRefused(unavailable, now); err != unavailable {
+		t.Errorf("another refusal reads as a limit: %v", err)
+	}
+}
+
+// A provider with no machine for the start leaves nothing pending, and the refusal says so with what to do next
+// (ATTACH-16, QD-1698).
+func TestEnclaveLaunchCapacityRefusal(t *testing.T) {
+	const says = "the provider has no machine open to a new enclave, so nothing started; try again later or choose another provider"
+	refused := enclaveRefusal(enclaveCreateRoute, http.StatusServiceUnavailable, []byte(`{"code":"capacity"}`), DefaultInferSettings().ComputeServiceRefusalWordMaxByteCount)
+	if refused == nil {
+		t.Fatal("the refusal was not read")
+	}
+	err := enclaveLimitRefused(refused, time.Date(2031, time.January, 31, 22, 30, 0, 0, time.UTC))
+	var capacity *EnclaveCapacityError
+	if !errors.As(err, &capacity) || err.Error() != says || !errors.Is(err, refused) {
+		t.Fatalf("the refusal reads as %v", err)
+	}
+	test := newTestEnclaveLaunch(t, true)
+	test.outcomes, test.runErr = true, err
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Role: "agents", Shape: "cpu-2"}
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err == nil || errors.Is(err, ErrEnclaveLaunchPending) || !strings.Contains(err.Error(), says) {
+		t.Errorf("the launch answered %v", err)
+	}
+}
+
 // A launch and an import's Get both say what stopped a start that never happened, and are pending only where the effect
 // isn't known, with what kept it from being known (IMP-4).
 func TestEnclaveLaunchOutcome(t *testing.T) {
 	stopped := errors.Join(ErrSidecarEffectNotDone, ErrProgramImportChanged)
+	unproven := &EnclaveUnprovenStartError{Try: 1, TryMaxCount: 3, cause: ErrEnclaveEvidenceInvalid}
+	spent := &EnclaveUnprovenStartError{Try: 3, TryMaxCount: 3, cause: ErrEnclaveEvidenceInvalid}
 	for _, c := range []struct {
 		outcome *SidecarOutcome
 		want    error
@@ -179,6 +251,10 @@ func TestEnclaveLaunchOutcome(t *testing.T) {
 		{outcome: &SidecarOutcome{State: ApprovalOutcomeNotDone}, want: ErrEnclaveLaunchPending, says: ErrEnclaveLaunchPending.Error()},
 		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: ErrComputeServiceAnswer}, want: ErrEnclaveLaunchPending,
 			says: ErrEnclaveLaunchPending.Error() + ": " + ErrComputeServiceAnswer.Error()},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: unproven}, want: ErrEnclaveEvidenceInvalid,
+			says: "the new machine did not prove that it runs this enclave, so it was destroyed and nothing is running (try 1 of 3); start the enclave again"},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: spent}, want: ErrEnclaveEvidenceInvalid,
+			says: "the new machine did not prove that it runs this enclave, so it was destroyed and nothing is running (try 3 of 3); remove the enclave and create a new one"},
 		{want: ErrEnclaveLaunchPending, says: ErrEnclaveLaunchPending.Error()},
 	} {
 		err := enclaveLaunchOutcome(c.outcome)

@@ -100,7 +100,7 @@ func (self *harnessListTool) Execute(ctx context.Context, callId string, raw []b
 	if args.Enclave != "" {
 		selected = "enclave:" + args.Enclave
 	}
-	list, targets, host, err := self.sidecar.remoteHarnessList(ctx, selected)
+	list, targets, host, err := self.sidecar.remoteHarnessTargets(ctx, selected)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +231,12 @@ rows:
 			writer = target.EnclaveId
 		}
 		name := agentStubText(row.Name, settings)
-		label := agentStubText(row.Kind, settings) + " " + name + " (" + agentStubText(row.State, settings) + ", " + agentStubText(row.Reach, settings) + ")"
+		label := agentStubText(row.Kind, settings) + " " + name + " (" + agentStubText(row.State, settings) + ", " + agentStubText(row.Reach, settings) + "), harness " + harnessListVersion(cards[target.writer], settings)
+		if row.available() {
+			label += ", link up"
+		} else {
+			label += ", no link"
+		}
 		if !appendBlock(HarnessUntrustedText("Harness "+writer.String(), label)) {
 			break
 		}
@@ -282,6 +287,22 @@ rows:
 		result.Text = "No remote Harnesses are listed."
 	}
 	return result, nil
+}
+
+// The Harness its host runs, ur, with the version the newest of its agents' cards names. A host whose cards were not
+// read shows none.
+func harnessListVersion(reads []*AgentRead, settings *SkillSettings) string {
+	name := HarnessRunHarnessName
+	var newest time.Time
+	for _, read := range reads {
+		card := read.Card.Card
+		version, ok := strings.CutPrefix(card.Harness, HarnessRunHarnessName+" ")
+		if !ok || card.Started.Before(newest) {
+			continue
+		}
+		name, newest = HarnessRunHarnessName+" "+agentStubText(version, settings), card.Started
+	}
+	return name
 }
 
 // Management observations are identifiers only. Never copy an

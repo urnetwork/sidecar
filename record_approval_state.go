@@ -31,7 +31,7 @@
 // summary is the agent's text and stays only that: nothing here logs it, a preview or a recipient, and
 // ApprovalPendingError carries the id alone. A deposit-only requester's non-grant decision stays pending, since the log
 // answers it undeliverable until the owner's ApprovalDelivery delta is built (plan-RECORD-deposit-only-decisions); its
-// grant decisions arrive as §8.8's GrantActivate deltas, which ACL-M4-02 files.
+// grant decisions arrive as §8.8's GrantActivate deltas, which its approver's device files (acl_grant_deliver.go).
 //
 // Nothing here creates, derives or unwraps a key, so nothing calls testHookSecret; the ledger's barriers sit at its
 // own fsyncs. Safe for concurrent use. On every leg but the ios_extension legs, whose forwarding role files nothing.
@@ -169,6 +169,8 @@ type ApprovalArgs struct {
 	Ledger    *ApprovalLedger
 	// The approval family's log: Sidecar.Record's Approvals.
 	Approvals ApprovalLog
+	// The approvals of requested grants in the network's log, for a requester the record delivers none to; nil for none.
+	Activations ApprovalActivations
 	// Each run's taint, failing closed: the Sidecar.
 	Runs RecordRunView
 	// P now. Nil, or one answering an error, files no request and keeps no decision.
@@ -920,14 +922,7 @@ func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 		if err != nil {
 			return err
 		}
-		if _, err := self.Receive(ctx, storedSigned); err != nil {
-			if errors.Is(err, ErrApprovalNoState) {
-				return err
-			}
-			// a decision that does not check is not kept, and the request keeps waiting for one that does
-			self.log.Warningf("[approval]a decision on approval %s was not kept: %s", approvalId, err)
-		}
-		return nil
+		return self.receivePolled(ctx, approvalId, storedSigned)
 	case errors.Is(err, ErrRecordApprovalCancelled):
 		changed := func() bool {
 			self.stateLock.Lock()
@@ -942,11 +937,26 @@ func (self *ApprovalInbox) pollOne(ctx context.Context, approvalId Id) error {
 			self.notify(approvalId)
 		}
 		return nil
-	case errors.Is(err, ErrRecordApprovalPending), errors.Is(err, ErrRecordApprovalUndeliverable),
+	case errors.Is(err, ErrRecordApprovalUndeliverable):
+		// a requested grant's approval arrives in the network's log (acl_grant_deliver.go)
+		return self.pollActivation(ctx, approvalId)
+	case errors.Is(err, ErrRecordApprovalPending),
 		errors.Is(err, ErrRecordApprovalUnknown), errors.Is(err, ErrRecordApprovalTeamRoute):
 		return nil
 	}
 	return err
+}
+
+// Keeps one decision a poll found, through Receive.
+func (self *ApprovalInbox) receivePolled(ctx context.Context, approvalId Id, storedSigned []byte) error {
+	if _, err := self.Receive(ctx, storedSigned); err != nil {
+		if errors.Is(err, ErrApprovalNoState) {
+			return err
+		}
+		// a decision that does not check is not kept, and the request keeps waiting for one that does
+		self.log.Warningf("[approval]a decision on approval %s was not kept: %s", approvalId, err)
+	}
+	return nil
 }
 
 // Polls every ApprovalPollInterval until ctx ends: the poll behind ur://approval/{id} until the record's hints reach
@@ -1014,16 +1024,17 @@ func (self *ApprovalRouter) FindOrFile(ctx context.Context, action *SidecarActio
 		return nil, err
 	}
 	tainted := action.readerTarget || action.RunId != nil && self.args.Runs.RunTainted(*action.RunId)
-	return self.findOrFile(ctx, action, stored, tainted)
+	return self.findOrFile(ctx, action, stored, tainted, nil)
 }
 
-// FindOrFile, with the action parsed and the run's taint read.
-func (self *ApprovalRouter) findOrFile(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool) (*StoredApprovalRequest, error) {
-	return self.fileVersion(ctx, action, stored, tainted, approvalRequestVersion2)
+// FindOrFile, with the action parsed and the run's taint read. Where no request waits, answered, nil for none, is asked
+// before one is filed, and its error ends the call: the caller's look for a decision that came since its last.
+func (self *ApprovalRouter) findOrFile(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool, answered func() error) (*StoredApprovalRequest, error) {
+	return self.fileVersion(ctx, action, stored, tainted, approvalRequestVersion2, answered)
 }
 
 // Version 3 always gets a new id. Nothing else can join a person's in-memory action.
-func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool, version uint32) (*StoredApprovalRequest, error) {
+func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool, version uint32, answered func() error) (*StoredApprovalRequest, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1047,6 +1058,11 @@ func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarActi
 				self.fileToLog(waiting.request)
 			}
 			return waiting.request, nil
+		}
+		if answered != nil {
+			if err := answered(); err != nil {
+				return nil, err
+			}
 		}
 	}
 	request, err := self.newRequest(action, stored, tainted, uses, version)

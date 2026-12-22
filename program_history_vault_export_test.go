@@ -28,14 +28,14 @@ func ProgramHistoryShareForTest(t *testing.T, store *ProgramStore, shares *Progr
 		t.Fatal(err)
 	}
 	// another program's export finds none of the run, and a run whose file and marks are gone refuses its program's
-	if found, err := store.historyRuns(t.Context(), vault.vaultId, runs, NewId(), 8); err != nil || len(found) != 0 {
+	if found, err := store.historyRuns(t.Context(), vault.vaultId, runs, &Program{Id: NewId()}, 8); err != nil || len(found) != 0 {
 		t.Fatalf("another program's runs: %d %v", len(found), err)
 	}
 	_, swept, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
-	if _, err := store.historyRuns(t.Context(), vault.vaultId, swept, source.Id, 8); !errors.Is(err, errProgramExportUnavailable) {
+	if _, err := store.historyRuns(t.Context(), vault.vaultId, swept, source, 8); !errors.Is(err, errProgramExportUnavailable) {
 		t.Fatalf("a run without its file: %v", err)
 	}
-	if found, err := store.historyRuns(t.Context(), vault.vaultId, swept, NewId(), 8); err != nil || len(found) != 0 {
+	if found, err := store.historyRuns(t.Context(), vault.vaultId, swept, &Program{Id: NewId()}, 8); err != nil || len(found) != 0 {
 		t.Fatalf("another program's run without its file: %d %v", len(found), err)
 	}
 	controller.read = func(ctx context.Context, id Id) (*programExportSource, error) {

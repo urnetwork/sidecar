@@ -93,6 +93,9 @@ type Sidecar struct {
 	gates sidecarGates
 	// A core hint's revocation claim being checked (identity_revoke_self.go).
 	revocationClaims sidecarRevocationClaims
+	// The devices api named as bound under this device's member, being checked against the log
+	// (identity_waiting_devices.go).
+	waitingDevices sidecarWaitingDevices
 	// keychain.wrap's recovery copy and the binding it is sealed to (keys_recovery_seal.go).
 	recovery recoverySealer
 	// The device revocation plans previewed here, which RevokeDevice signs (identity_revoke_plan.go).
@@ -116,8 +119,9 @@ type Sidecar struct {
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
-	// The enrolled app or browser host owns one GKM and EVS replica for its identity.
-	memberReplicaLock sync.Mutex
+	// The enrolled app or browser host owns one GKM and EVS replica for its identity. A check that only reads which
+	// replica stands holds it as a reader, so none is refused for another's sake.
+	memberReplicaLock sync.RWMutex
 	memberReplica     interface{ Close() }
 	memberReplicaWake chan struct{}
 	// The network's mail (Sidecar.Mail, mail_client.go). Held as any, as search is: the forwarding leg holds no mail.
@@ -151,6 +155,8 @@ type Sidecar struct {
 	coreSecrets SidecarSecrets
 	// Ids, generation and public keys, never a private key. Nil until the keychain holds an identity.
 	identity *SidecarIdentity
+	// An ephemeral enrollment's close capability, in memory alone (identity_ephemeral_close.go). Empty for none.
+	ephemeralClose string
 	// this device's own client once api removed it on its signed sign-out (identity_remove_api.go)
 	removedClientId *Id
 	// The network this sidecar is enrolled in: the host store's, or the one Enroll recorded. Nil before.
@@ -171,7 +177,8 @@ type Sidecar struct {
 	closed  bool
 }
 
-// A first child enrollment api may have recorded: what the next try posts again.
+// A first child enrollment api may have recorded: what the next try posts again. With no result its mint got no answer,
+// and the next try mints with its keys.
 type sidecarUnansweredChild struct {
 	parentClientId Id
 	keys           *sidecarIdentityKeys
@@ -250,6 +257,9 @@ const (
 type SidecarAction struct {
 	// Additional local refusal immediately before a fresh use. Never authorizes.
 	mayReserve func(Id) bool
+	// Additional local refusal before a person is asked, for an effect that would refuse whatever they answered. Not
+	// consulted where a decision or a use of this action stands already. Never authorizes. Nil asks.
+	mayAsk func(context.Context) error
 	// A typed value from a tainted reader selected this action's destination.
 	// Applies only to this action and never grants authority or changes its bytes.
 	readerTarget bool

@@ -120,12 +120,9 @@ func (self *testCloudNetwork) cloudDesignate(ctx context.Context, record *CloudS
 	return nil
 }
 
-// The holder the test set.
-func (self *testCloudNetwork) cloudStoreHolder() (Id, bool, error) {
-	if self.holder == nil {
-		return Id{}, false, nil
-	}
-	return *self.holder, true, nil
+// Whether the test made the sidecar the store's holder.
+func (self *testCloudNetwork) cloudKeepsStore(sidecarId Id) (bool, error) {
+	return self.holder != nil && *self.holder == sidecarId, nil
 }
 
 // The fake VM's safety number where a test sets none.
@@ -713,9 +710,53 @@ func TestCloudCreateRefusesAMismatchedBootLine(t *testing.T) {
 	}
 }
 
+// The vault with its settings directory listed, every read at one head.
+type testCloudEnclaveFiles struct {
+	*testEnclaveVault
+}
+
+// The enclaves whose newest version is no removal.
+func (self *testCloudEnclaveFiles) List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error) {
+	if args.Path != "enclaves" || !args.Fresh {
+		return nil, errors.New("wrong enclave directory read")
+	}
+	listing := &EvsListing{HeadVersion: 1}
+	for path, versions := range self.paths {
+		name, found := strings.CutPrefix(path, enclaveSettingsDirectory)
+		if !found || versions[len(versions)-1].removed {
+			continue
+		}
+		listing.Entries = append(listing.Entries, &EvsListEntry{Name: []byte(name), Kind: protocol.EvsEntryKind_EVS_ENTRY_FILE})
+	}
+	return listing, nil
+}
+
+// The path's versions at the listing's head.
+func (self *testCloudEnclaveFiles) History(ctx context.Context, args *EvsReadArgs) (*EvsHistory, error) {
+	history, err := self.testEnclaveVault.History(ctx, args)
+	if err == nil {
+		history.HeadVersion = 1
+	}
+	return history, err
+}
+
 // No invite or VM without the provider that will check its evidence.
 func TestCloudCreateRefusesUnverifiedEnclaveEvidence(t *testing.T) {
 	world := newTestCloudWizardWorld(t)
+	files, err := NewEnclaveSettingsStore(&EnclaveSettingsStoreArgs{
+		Self:      func() (Id, error) { return world.store.phone, nil },
+		Authority: func() (MemberHarnessConfigAuthority, error) { return world.store.authority, nil },
+		Vault: func(repoId Id) MemberHarnessConfigVault {
+			if repoId != world.store.vaultId {
+				return nil
+			}
+			return &testCloudEnclaveFiles{testEnclaveVault: world.store.vault}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.wizard.args.EnclaveFiles = files
 	params := testCloudCreateParams()
 	params.Plan.Kind = CloudKindAgentsEnclave
 	if _, err := world.wizard.Create(t.Context(), params); CloudErrorCode(err) != CloudCodeEvidence {
@@ -754,6 +795,9 @@ func TestCloudDeleteRefusesStoreHolder(t *testing.T) {
 		t.Fatal("a refused delete reached the cloud")
 	}
 	world.network.admitted[vmId] = false
+	if err := world.wizard.Delete(t.Context(), stackId, false); CloudErrorCode(err) != CloudCodeHoldsStore || world.adapter.count("delete") != 0 {
+		t.Fatalf("the revoked holder's delete: %v", err)
+	}
 	if err := world.wizard.Delete(t.Context(), stackId, true); err != nil {
 		t.Fatal(err)
 	}
@@ -768,6 +812,27 @@ func TestCloudDeleteRefusesStoreHolder(t *testing.T) {
 	}
 	if err := world.wizard.Delete(t.Context(), stackId, true); CloudErrorCode(err) != CloudCodeUnknownStack {
 		t.Fatalf("a second delete: %v", err)
+	}
+}
+
+// The network keeps a revoked sidecar's row, and admits it no more: a delete goes on once the VM's device is revoked.
+func TestCloudAdmittedEndsAtTheRevocation(t *testing.T) {
+	world := newRevokeTestWorld(t)
+	for _, step := range []struct {
+		sidecarId Id
+		revokedAt uint64
+		admitted  bool
+	}{
+		{sidecarId: world.otherId, admitted: true},
+		{sidecarId: world.otherId, revokedAt: world.n + 1},
+		{sidecarId: NewId()},
+	} {
+		if step.revokedAt != 0 {
+			world.editRow(step.sidecarId, func(row *bridge.SidecarRow) { row.RevokedAt = step.revokedAt })
+		}
+		if admitted := world.sidecar.cloudAdmitted(step.sidecarId); admitted != step.admitted {
+			t.Errorf("a sidecar revoked at %d: admitted %t, want %t", step.revokedAt, admitted, step.admitted)
+		}
 	}
 }
 

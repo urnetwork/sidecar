@@ -41,13 +41,36 @@ func (self *harnessAgent) fileParkedThreads(ctx context.Context) {
 		if version.Thread.State == ThreadStateDropped {
 			pending.dropThread(version)
 		} else if entry == nil && version.Thread.State.Counted() {
-			pending.closeThread(id)
+			pending.closeThread(id, nil)
 		}
 	}
 }
 
-// A decision is evidence of settlement. It never claims successful execution.
-func (self *harnessParkedCalls) closeThread(id Id) {
+// What settled a parked call, as its thread's evidence says it (§36.7: its Finish is the approval).
+func harnessParkedEvidence(call *HarnessParkedCall) string {
+	if call == nil {
+		return "The request is no longer waiting."
+	}
+	switch call.Outcome {
+	case HarnessParkedRan:
+		if call.ApprovalId != (Id{}) {
+			return "approved, and the action ran"
+		}
+		return "decided, and the action ran"
+	case HarnessParkedRefused:
+		return "the action was refused"
+	case HarnessParkedDenied:
+		return "the request was denied"
+	case HarnessParkedExpired:
+		return "the request expired"
+	case HarnessParkedWithdrawn:
+		return "the request was withdrawn"
+	}
+	return "The request is no longer waiting."
+}
+
+// A decision is evidence of settlement, with what came of it where the call is known.
+func (self *harnessParkedCalls) closeThread(id Id, call *HarnessParkedCall) {
 	if id == (Id{}) || self.harness.threads == nil {
 		return
 	}
@@ -55,7 +78,7 @@ func (self *harnessParkedCalls) closeThread(id Id) {
 	ctx, cancel := context.WithTimeout(context.Background(), store.Settings().EndCheckTimeout)
 	defer cancel()
 	close := &ThreadClose{By: ThreadCloserEvidence, AtMillis: store.Now().UnixMilli(), Evidence: ThreadEvidenceSettled,
-		Text: "The request is no longer waiting."}
+		Text: harnessParkedEvidence(call)}
 	if _, err := store.Close(ctx, id, ThreadStateFinished, close, RecordSourceObserved); err != nil {
 		self.harness.log.Warningf("[harness]the decided action's thread did not close: %v", err)
 	}
@@ -74,6 +97,25 @@ func (self *harnessParkedCalls) dropThread(version *ThreadVersion) {
 		return
 	}
 	self.withdraw(*thread.Source.AgentId, *thread.Source.RunId, id, thread.Id)
+}
+
+// The request a trusted thread's parked call waits on, false where the call no longer waits on one here.
+func (self *harnessParkedCalls) requestOf(version *ThreadVersion) (Id, bool) {
+	thread := version.Thread
+	if self == nil || version.Flagged || thread.What != ThreadWhatParkedCall || thread.Source.AgentId == nil {
+		return Id{}, false
+	}
+	id, err := ParseId(thread.Where.Message)
+	if err != nil {
+		return Id{}, false
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	entry := self.agents[*thread.Source.AgentId][id]
+	if entry == nil || entry.threadId != thread.Id || entry.executing || entry.view.ApprovalId == (Id{}) {
+		return Id{}, false
+	}
+	return entry.view.ApprovalId, true
 }
 
 // Withdraw an action still waiting. A signed approval cancellation has

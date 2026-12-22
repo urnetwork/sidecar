@@ -26,8 +26,8 @@
 // ParseStoredApprovalRequest, which recomputes payload_sha256 and action_id and refuses an action version
 // CanonicalActionVersionKnown lacks, so a render shows only daemon-built fields, and summary as untrusted text.
 //
-// A deposit-only requester reads no vault: its grant decisions reach it as §8.8's GrantActivate deltas (ACL-M4-02), and
-// a decision on anything else is to reach it as the sealed ApprovalDelivery delta the owner chose
+// A deposit-only requester reads no vault: its grant decisions reach it as §8.8's GrantActivate deltas, which its
+// approver's device files (acl_grant_deliver.go), and a decision on anything else is to reach it as the sealed ApprovalDelivery delta the owner chose
 // (plan-RECORD-deposit-only-decisions), which is not built. Until it is, Decision answers such a requester
 // ErrRecordApprovalUndeliverable, and its non-grant actions stay pending: nothing spends.
 //
@@ -399,9 +399,13 @@ func (self *RecordApprovals) approvalLogs() ([]Id, error) {
 }
 
 // The requests waiting in the logs this approver's device reads, each with no decision or cancel and not past its
-// not_after, in read order, the vault's first. A request this device will not render is listed refused.
+// not_after, in read order, the vault's first. A request this device will not render is listed refused. None waits for
+// a member with no vault yet, since a request has nowhere to go before.
 func (self *RecordApprovals) Pending(ctx context.Context) ([]*RecordPendingApproval, error) {
 	logIds, err := self.approvalLogs()
+	if errors.Is(err, errRecordNoVault) {
+		return []*RecordPendingApproval{}, nil
+	}
 	if err != nil {
 		return nil, err
 	}

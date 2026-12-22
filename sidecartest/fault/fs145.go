@@ -55,6 +55,7 @@
 package fault
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -97,6 +98,10 @@ type fs145Fault struct {
 	// is public, on a chip the policy revokes, in place of the family's VLEK
 	family     string
 	publicVcek bool
+	// the evidence another VM gave in place of this VM's own, by the name a step gave its stack and the stack itself,
+	// which the step that arms the fault looks up; empty and zero for its own
+	copiedOf string
+	copied   sidecar.Id
 	// the check the person's refusal names, empty where a caller asks for none
 	check string
 }
@@ -116,6 +121,8 @@ type fs145Tee struct {
 	stateLock sync.Mutex
 	next      *fs145Fault
 	faults    map[sidecar.Id]fs145Fault
+	// the last evidence each VM gave, by its stack
+	quotes map[sidecar.Id]*sidecar.EnclaveGuestQuote
 }
 
 // The TEE, its forger, and the world's enclave settings: a policy from computetest's FakeComputePolicy pinning the
@@ -133,7 +140,10 @@ func newFs145Tee(net *Net, policies *computetest.FakeComputePolicy) (*fs145Tee, 
 		return nil, nil, err
 	}
 	context.AfterFunc(net.Context(), forged.Close)
-	self := &fs145Tee{tee: tee, forged: forged, tdx: tee.TdxImage("fs145 ur-enclave"), snp: tee.SnpImage("fs145 ur-enclave"), faults: map[sidecar.Id]fs145Fault{}}
+	self := &fs145Tee{
+		tee: tee, forged: forged, tdx: tee.TdxImage("fs145 ur-enclave"), snp: tee.SnpImage("fs145 ur-enclave"),
+		faults: map[sidecar.Id]fs145Fault{}, quotes: map[sidecar.Id]*sidecar.EnclaveGuestQuote{},
+	}
 	root := sha256.Sum256([]byte("fs145 ur-enclave payload"))
 	tdxProfile := tee.TdxProfile("gcp-tdx-"+fs145ImageVersion, self.tdx, false)
 	snpProfile := tee.SnpProfile("aws-snp-"+fs145ImageVersion, self.snp)
@@ -196,6 +206,27 @@ func (self *fs145Tee) faultOf(stackId sidecar.Id) fs145Fault {
 // See sidecartest.CloudFakeTee.
 func (self *fs145Tee) Quote(ctx context.Context, cloud string, stackId sidecar.Id, reportData [64]byte) (*sidecar.EnclaveGuestQuote, error) {
 	fault := self.faultOf(stackId)
+	quote, err := self.quote(cloud, stackId, fault, reportData)
+	if err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.quotes[stackId] = quote
+	return quote, nil
+}
+
+// What stackId's VM says of reportData in fault.
+func (self *fs145Tee) quote(cloud string, stackId sidecar.Id, fault fs145Fault, reportData [64]byte) (*sidecar.EnclaveGuestQuote, error) {
+	if fault.copied != (sidecar.Id{}) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		quote := self.quotes[fault.copied]
+		if quote == nil {
+			return nil, fmt.Errorf("the VM of %s gave no evidence to copy", fault.copied)
+		}
+		return quote, nil
+	}
 	if fault.plain {
 		// A plain VM can send text but has no report. Use the verifier's
 		// "no quote" vector. An empty answer stops the guest before enrollment
@@ -247,6 +278,14 @@ type fs145World struct {
 	restoreFeatures func()
 	approvals       *sidecartest.ApprovalWorld
 	removeGate      func()
+	// what the clouds offer past FS-145's own, on the policy and the settings the world is made with; nil for nothing
+	offer func(policy *sidecar.ComputePolicy, settings *sidecartest.CloudWorldSettings)
+	// the shape each cloud's enclaves are planned at, where it is not the least
+	shapes map[string]string
+	// the app the person works in, whose creates and deletes the steps make; nil for the daemon's own calls
+	app Fs145App
+	// the Net the world runs on, from its setup
+	net *Net
 
 	stateLock sync.Mutex
 	refused   map[sidecar.Id]bool
@@ -297,7 +336,14 @@ func fs145Plan(cloud string, kind string) sidecar.CloudPlanArgs {
 // The person's confirmed cloud.create on the device's daemon of the stack a step named name, or a new one of cloud's
 // of kind where none is: its result, or the daemon's error.
 func fs145Create(ctx context.Context, world *fs145World, cloud string, kind string, name string) (*sidecar.CloudCreateResult, error) {
-	params := &sidecar.DaemonCloudCreateParams{CloudCreateParams: sidecar.CloudCreateParams{Plan: fs145Plan(cloud, kind)}}
+	plan := fs145Plan(cloud, kind)
+	if shape := world.shapes[cloud]; shape != "" {
+		plan.Shape = shape
+	}
+	if world.app != nil {
+		return fs145AppCreate(ctx, world, &plan, name)
+	}
+	params := &sidecar.DaemonCloudCreateParams{CloudCreateParams: sidecar.CloudCreateParams{Plan: plan}}
 	stackId, known := world.lookup(name)
 	if !known {
 		var err error
@@ -418,6 +464,9 @@ func fs145Admitted(world *fs145World, cloud string, kind string, name string) *S
 		if designated := fs145Designated(world, *record.SidecarId); designated != (kind == sidecar.CloudKindIndexerEnclave) {
 			return fmt.Errorf("%s's sidecar designated %t", name, designated)
 		}
+		if err := fs145Kept(ctx, world, record); err != nil {
+			return fmt.Errorf("%s's settings: %w", name, err)
+		}
 		vm, err := world.world.AwaitEnclaveBoot(ctx, stackId)
 		if err != nil {
 			return err
@@ -430,6 +479,34 @@ func fs145Admitted(world *fs145World, cloud string, kind string, name string) *S
 		}
 		return nil
 	})
+}
+
+// The member's vault names a made agents' enclave under its own name, running as the stack's sidecar, and holds nothing
+// of an indexer enclave, which reads no vault.
+func fs145Kept(ctx context.Context, world *fs145World, record *sidecar.CloudStackRecord) error {
+	read, err := world.world.EnclaveFiles().Read(ctx, *record.EnclaveId)
+	if err != nil {
+		return err
+	}
+	file := read.File
+	if record.Kind != sidecar.CloudKindAgentsEnclave {
+		if file != nil {
+			return errors.New("an indexer enclave has a file")
+		}
+		return nil
+	}
+	if file == nil || file.Name == "" || file.Name != record.Name || file.Provider != record.Cloud || file.Label == "" || len(file.Incarnations) != 1 {
+		return fmt.Errorf("the file is %+v", file)
+	}
+	incarnation := file.Incarnations[0]
+	if incarnation.Step != sidecar.EnclaveStepRunning || incarnation.SidecarId == nil || *incarnation.SidecarId != *record.SidecarId ||
+		!bytes.Equal(incarnation.Bootstrap, record.Bootstrap) {
+		return fmt.Errorf("the incarnation is at step %d as %v", incarnation.Step, incarnation.SidecarId)
+	}
+	if found, err := world.world.EnclaveFiles().ResolveName(ctx, record.Name); err != nil || found != *record.EnclaveId {
+		return fmt.Errorf("its name finds %s: %w", found, err)
+	}
+	return nil
 }
 
 // The device creates name's indexer enclave on cloud, signed in first, its VM's TEE doing fault: the create is refused
@@ -446,6 +523,12 @@ func fs145Refused(world *fs145World, cloud string, name string, fault fs145Fault
 		before := map[sidecar.Id]bool{}
 		for _, stackId := range world.world.Stacks().StackIds() {
 			before[stackId] = true
+		}
+		if fault.copiedOf != "" {
+			var err error
+			if fault.copied, err = world.stack(fault.copiedOf); err != nil {
+				return err
+			}
 		}
 		// the stack the next create makes, which the device deletes the VM of
 		world.tee.arm(fault)
@@ -487,7 +570,7 @@ func fs145Refused(world *fs145World, cloud string, name string, fault fs145Fault
 		}
 		// the person deletes what is left of the stack
 		world.ask(stackId)
-		if err := world.world.Call(sidecar.DaemonMethodCloudDelete, &sidecar.DaemonCloudDeleteParams{StackId: stackId}, nil); err != nil {
+		if err := fs145Delete(ctx, world, stackId, false); err != nil {
 			return fmt.Errorf("cloud.delete of %s: %w", name, err)
 		}
 		if _, held, err := fsCloudStackOf(world.fsCloudWorld, cloud, name); err != nil || held == nil || held.State != sidecartest.FakeCloudGone {
@@ -495,6 +578,14 @@ func fs145Refused(world *fs145World, cloud string, name string, fault fs145Fault
 		}
 		return nil
 	})
+}
+
+// The person deletes the stack, from the app where the world has one.
+func fs145Delete(ctx context.Context, world *fs145World, stackId sidecar.Id, deleteStore bool) error {
+	if world.app != nil {
+		return fs145AppDelete(ctx, world, stackId, deleteStore)
+	}
+	return world.world.Call(sidecar.DaemonMethodCloudDelete, &sidecar.DaemonCloudDeleteParams{StackId: stackId, DeleteStore: deleteStore}, nil)
 }
 
 // Makes the world: the enclaves feature, the TEE under the policy, the clouds, the person's two disclosures and her
@@ -506,7 +597,7 @@ func fs145Setup(world *fs145World) *Step {
 			if err != nil {
 				return err
 			}
-			world.restoreFeatures = restore
+			world.restoreFeatures, world.net = restore, net
 			policies, err := computetest.NewFakeComputePolicy(&computetest.FakeComputePolicyArgs{Seed: "fs145", Clock: net.Clock()})
 			if err != nil {
 				return err
@@ -518,6 +609,13 @@ func fs145Setup(world *fs145World) *Step {
 			world.tee = tee
 			world.settings = sidecartest.DefaultCloudWorldSettings()
 			world.settings.Enclaves = enclaves
+			if world.offer != nil {
+				policy, err := enclaves.Policy()
+				if err != nil {
+					return err
+				}
+				world.offer(policy, world.settings)
+			}
 			world.world = sidecartest.NewCloudWorld(fsTeamFailer{}, net, world.settings)
 			if !world.world.Enclaves() {
 				return errors.New("the cloud world makes no enclave")

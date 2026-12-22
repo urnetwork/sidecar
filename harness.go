@@ -6,7 +6,7 @@
 // every area emits through (HarnessEventSink).
 //
 // What it is built on are seams their owners fill: the router (INFER's), the context journal and its renderer (CTXH's
-// SessionJournal and harness-1, HarnessContextJournal, wired by HARN-M11-08), the sidecar skill and agent registration
+// SessionJournal and the Harness renderer, HarnessContextJournal, wired by HARN-M11-08), the sidecar skill and agent registration
 // (SKILL's, HarnessSkill), the run store and the gate, the approvals a waiting action watches, CTRUST's acknowledgment
 // store, BAL's purchase rights and kind 21's builder for the failure choice, and the host's foreground state on
 // phones. A seam left nil fails closed: no skill, no agent; no journal, no call, since a context that cannot be
@@ -83,8 +83,9 @@ type HarnessAgentRegistration struct {
 // sender, which the renderer reads to place the untrusted-data markers.
 type HarnessJournalNode struct {
 	fileEdit *fileAgentNotice
-	// The owning workspace at journal time, outside the rendered item.
+	// The owning workspace at journal time, outside the rendered item, and the name its session goes by.
 	names   *workspaceNames
+	session string
 	RunId   Id
 	AgentId Id
 	// Pi's v3 entry; its id is the node's within the run, its parentId the previous node, empty at a root.
@@ -482,7 +483,9 @@ type Harness struct {
 	hosts     *HarnessHostPool
 	openHosts func(current *HarnessHostPool) *HarnessHostPool
 	// Writes of this device's status to the vault, joined at Close.
-	hostSaves     sync.WaitGroup
+	hostSaves sync.WaitGroup
+	// Writers' copies on their way out (freeCopy), joined at Close.
+	copyCloses    sync.WaitGroup
 	workspaceRate harnessVolumeRate
 	firstPassWake func()
 	deadlineZone  *time.Location
@@ -713,7 +716,7 @@ func harnessEventMembersValid(event *HarnessEvent) bool {
 func harnessOwnsRunEvent(event *HarnessEvent) bool {
 	return harnessOwnsQuestionEvent(event) || event.Type == HarnessEventReview || event.Type == HarnessEventWait ||
 		event.Type == HarnessEventHosts || event.Type == HarnessEventPlanCut || event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
-		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed
+		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed || event.Type == HarnessEventHumanInput
 }
 
 // Checks the emitter's authority against the same snapshot that can be published. Only the observer's copy carries a
@@ -734,7 +737,7 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 	}
 	protected := harnessOwnsRunEvent(published)
 	if protected && !allowRunEvent {
-		return 0, fmt.Errorf("%w: review, question, wait and parked call events are emitted by the Harness", ErrHarnessEventInvalid)
+		return 0, fmt.Errorf("%w: review, question, wait, parked call and private input events are emitted by the Harness", ErrHarnessEventInvalid)
 	}
 	calendarNotice := calendar != nil
 	if !calendarNotice && published.Type == harnessEventCalendarProposal {
@@ -867,6 +870,7 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.copyCloses.Wait()
 	self.hostSaves.Wait()
 	self.tokens.close()
 	self.subscribers.close()

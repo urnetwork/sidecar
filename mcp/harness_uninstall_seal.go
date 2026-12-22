@@ -199,7 +199,8 @@ func (self *HarnessRemoval) prepare(adapter harnessInstallAdapter, earlier []str
 func (self *HarnessRemoval) config(file *harnessFile) error {
 	owner, ok := self.edits.Config[file.path]
 	if !ok {
-		return harnessConfigError("unproven configuration edits")
+		// an install that replaced a value of the person's records nothing of that file, since undoing it would lose theirs
+		return harnessUnownedError(self.seal, self.args.StateDirectory, "the install replaced an entry of yours in this file")
 	}
 	if len(owner.Edits) == 0 {
 		return nil

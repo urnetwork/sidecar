@@ -225,7 +225,8 @@ func (self *inferRouter) emptyCatalog(localUnavailable string) *InferCatalog {
 }
 
 // The local view (§6.3, §6.5): the release manifest's models judged for the local engine's device, built once for an
-// engine and kept; with no engine, no manifest or no capabilities, a catalog of no local entry saying why.
+// engine and kept; with no engine, no manifest or no capabilities, a catalog of no local entry saying why. A browser
+// tab, which has no engine, lists the release's models as the person's computers'.
 func (self *inferRouter) local(ctx context.Context) *InferCatalog {
 	engine, view := func() (InferLocalEngine, *InferCatalog) {
 		self.stateLock.Lock()
@@ -235,18 +236,22 @@ func (self *inferRouter) local(ctx context.Context) *InferCatalog {
 	if view != nil {
 		return view
 	}
+	var capabilities *InferDeviceCapabilities
 	switch {
 	case self.manifestErr != nil:
 		return self.emptyCatalog("this build's release manifest does not read: " + self.manifestErr.Error())
-	case engine == nil:
+	case engine != nil:
+		var err error
+		if capabilities, err = engine.Capabilities(ctx); err != nil {
+			// not kept: a later call asks again
+			return self.emptyCatalog("the local engine does not say what this device can run: " + err.Error())
+		}
+	case self.settings.BrowserTab:
+		capabilities = &InferDeviceCapabilities{Platform: inferBrowserPlatform}
+	default:
 		return self.emptyCatalog("no local engine runs on this host")
 	}
-	capabilities, err := engine.Capabilities(ctx)
-	if err != nil {
-		// not kept: a later call asks again
-		return self.emptyCatalog("the local engine does not say what this device can run: " + err.Error())
-	}
-	view, err = NewInferLocalCatalog(self.manifest, capabilities, self.settings)
+	view, err := NewInferLocalCatalog(self.manifest, capabilities, self.settings)
 	if err != nil {
 		return self.emptyCatalog("the local view does not build: " + err.Error())
 	}
@@ -374,6 +379,19 @@ type inferDispatchedCall struct {
 	entry         *InferCatalogEntry
 	requestSha256 [sha256.Size]byte
 	requestHashed bool
+	// The request as rendered, where the live check put a marker in it before the dispatch (§37.8).
+	masked         bool
+	renderedSha256 [sha256.Size]byte
+}
+
+// Notes the request that was rendered, where checked, the one dispatched, is the live check's masked form of it.
+func (self *inferDispatchedCall) maskedFrom(rendered *InferRequest, checked *InferRequest) {
+	if self == nil || rendered == checked {
+		return
+	}
+	if hash, err := SessionRequestSha256Of(rendered); err == nil {
+		self.masked, self.renderedSha256 = true, hash
+	}
 }
 
 // Runs the existing call path and optionally captures its resolved identity and logical request before dispatch.
