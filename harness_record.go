@@ -799,6 +799,9 @@ type harnessRecorderArgs struct {
 	Cost *RecordCostSettings
 	// The catalog a model_call's entry is read from, at the call.
 	Catalog func(ctx context.Context) (*InferCatalog, error)
+	// The person's redaction list, read at use, whose values a coverage entry counts. Nil, and an answer of nil, count
+	// none.
+	List func() *RedactionList
 }
 
 // One run as the recorder follows it.
@@ -1088,6 +1091,10 @@ func (self *harnessRecorder) observe(agentId Id, event *HarnessEvent, receipt *h
 		if file := event.File(); file != nil {
 			self.countFileWithLock(ctx, runId, run, file.Action)
 		}
+	case HarnessEventHumanInput:
+		if input := event.HumanInput(); input != nil {
+			self.countHumanInputWithLock(ctx, runId, run, input)
+		}
 	}
 }
 
@@ -1261,9 +1268,14 @@ func (self *harnessRecorder) writeIdleWithLock(ctx context.Context, runId Id, ru
 func (self *harnessRecorder) writeCoverageWithLock(ctx context.Context, runId Id, run *harnessRecordRun) []string {
 	gaps := []string{}
 	var files *protocol.FileCounts
+	var private *protocol.PrivateCounts
 	if self.args.Runs != nil {
 		if file, err := self.args.Runs.Get(runId); err == nil && file != nil {
-			files = file.Files.Coverage()
+			list := self.list()
+			if harness := self.harness.Load(); harness != nil {
+				harness.answers.follow(list, func(list *RedactionList) func() { return list.onAnswered(self.answered) })
+			}
+			files, private = file.Files.Coverage(), newRunPrivateCounts(file, list).Coverage()
 			for _, gap := range file.Gaps {
 				if _, _, ok := RecordCoverageGapParse(gap); ok {
 					gaps = append(gaps, gap)
@@ -1274,7 +1286,7 @@ func (self *harnessRecorder) writeCoverageWithLock(ctx context.Context, runId Id
 	firstSeq, lastSeq := run.firstSeq, run.lastSeq
 	self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindCoverage, Body: &protocol.Coverage{
 		RunId: runId.Bytes(), Harness: harnessRecordHarness, Version: self.args.Version,
-		Sources: []string{RecordCoverageSourceHarness}, Gaps: gaps, Files: files, FirstSeq: firstSeq, LastSeq: lastSeq,
+		Sources: []string{RecordCoverageSourceHarness}, Gaps: gaps, Files: files, Private: private, FirstSeq: firstSeq, LastSeq: lastSeq,
 	}})
 	return gaps
 }
@@ -1552,6 +1564,7 @@ func installHarnessSessionSources(sidecar *Sidecar, sources *HarnessSources) err
 			}
 			return router.Catalog(ctx)
 		},
+		List: sidecar.activeRedactions,
 	}, journal)
 	sources.Journal = journal
 	return nil

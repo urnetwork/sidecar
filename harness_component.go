@@ -284,6 +284,15 @@ func (self *harnessSidecarRuns) CountFile(ctx context.Context, runId Id, action 
 	return runs.CountFile(ctx, runId, action)
 }
 
+// CountPrivate, on the network's store.
+func (self *harnessSidecarRuns) CountPrivate(ctx context.Context, runId Id, count func(tally *RunPrivateTally)) error {
+	runs, err := self.store()
+	if err != nil {
+		return err
+	}
+	return runs.CountPrivate(ctx, runId, count)
+}
+
 // Marks, unread where there is no store.
 func (self *harnessSidecarRuns) Marks(runId Id) ([]string, error) {
 	runs, err := self.store()
