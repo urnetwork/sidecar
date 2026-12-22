@@ -68,6 +68,8 @@ type epochWorld struct {
 	view      *FakeGkmAuthView
 	config    func() sidecar.GkmAuthView
 	devices   []*epochDevice
+	// the devices' clock where a test wants their waits on the world's time, nil for epochDeviceClock
+	deviceClock sidecar.Clock
 	// called before a device's request is served, nil for none; an error fails the request as a transport would
 	intercept func(device *epochDevice, request *http.Request) error
 }
@@ -295,6 +297,10 @@ func (self *epochWorld) deviceOn(label string, store sidecar.SidecarStore, mutat
 	if config == nil {
 		config = func() sidecar.GkmAuthView { return self.currentView() }
 	}
+	clock := self.deviceClock
+	if clock == nil {
+		clock = &epochDeviceClock{clock: self.clock}
+	}
 	client, err := sidecar.NewEvsClient(&sidecar.EvsClientArgs{
 		NetworkId: self.networkId,
 		EvsUrl:    "https://evs.example",
@@ -311,7 +317,7 @@ func (self *epochWorld) deviceOn(label string, store sidecar.SidecarStore, mutat
 		Gkm:      device.gkm,
 		Store:    store,
 		Config:   config,
-		Clock:    &epochDeviceClock{clock: self.clock},
+		Clock:    clock,
 		Log:      sidecar.NewNoopLogger(),
 		Settings: settings,
 	})

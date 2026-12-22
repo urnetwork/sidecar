@@ -2,7 +2,10 @@
 
 // §5.8's hello: the first line of every local session, newline-delimited JSON with ur_local 1, naming the mode the
 // session speaks and the version of the ur that opened it. The mode selects a protocol, never a privilege (D-CORE-9).
-// A hello of another version is refused, so a just-upgraded ur restarts an old daemon rather than relaying through it.
+// A hello of another version is refused, so a just-upgraded ur restarts an old daemon rather than relaying through it,
+// in every mode but hook: between `ur update` and its restart an old daemon takes the new release's hook events, and
+// nothing else of it, so an open session's record keeps every event and a --required hook does not stop the person's
+// harness (DESIGN-COMPUTE §45.8; Daemon.dispatch).
 //
 // Like the client's file, it is on every desktop, gomobile's macOS slices included, whose binding step type-checks
 // with GOOS=ios and the macos tag (§18.10's tags; owner decisions 493, 554).
@@ -72,10 +75,12 @@ var ErrDaemonHello = errors.New("daemon hello refused")
 type DaemonHello struct {
 	// Set only by the restricted in-process container dispatcher.
 	fromContainer bool
-	UrLocal       int `json:"ur_local"`
+	// Set only by parseDaemonHello, for a hook of a ur of another version: its session reaches hook.event alone.
+	otherVersion bool
+	UrLocal      int `json:"ur_local"`
 	// mcp, control, hook, git, git-hook, socket or harness-rpc.
 	Mode string `json:"mode"`
-	// The ur's version, which must be the daemon's.
+	// The ur's version, which must be the daemon's in every mode but hook.
 	Version string `json:"version"`
 	// mcp, control and hook: who is calling, for runs and records (§16).
 	Harness string `json:"harness,omitempty"`
@@ -113,7 +118,8 @@ type daemonHelloAnswer struct {
 
 // Decodes and checks one hello line against version: exactly one JSON object of at most maxByteCount bytes
 // (SidecarLocalSettings.HelloByteCount) with ur_local 1, a known mode with the fields it takes, and version equal to
-// the daemon's. A refusal names its error code, never the line.
+// the daemon's, or mode hook, whose session then says it is of another version. A refusal names its error code, never
+// the line.
 func parseDaemonHello(line []byte, version string, maxByteCount int64) (*DaemonHello, string, error) {
 	if maxByteCount < int64(len(line)) {
 		return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: too long", ErrDaemonHello)
@@ -130,7 +136,7 @@ func parseDaemonHello(line []byte, version string, maxByteCount int64) (*DaemonH
 	if hello.UrLocal != daemonLocalProtocol {
 		return nil, DaemonHelloErrorMalformed, fmt.Errorf("%w: not ur_local %d", ErrDaemonHello, daemonLocalProtocol)
 	}
-	if hello.Version != version {
+	if hello.otherVersion = hello.Version != version; hello.otherVersion && hello.Mode != DaemonModeHook {
 		return nil, DaemonHelloErrorVersionSkew, fmt.Errorf("%w: another version", ErrDaemonHello)
 	}
 	if hello.Mode != DaemonModeSocket && (hello.Socket != "" || hello.SocketSidecarId != nil) {

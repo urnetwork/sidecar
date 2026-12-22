@@ -68,7 +68,7 @@ func (self *memberSearchHost) leaseIndex(evs *EvsClient, syncer *SearchSync, rep
 		subscription, err := evs.subscribeOnceKeyed(ctx, repoId, args)
 		if err == nil {
 			lease.keep(subscription)
-			err = evs.subscriber.dropStored(repoId, indexId, args.Paths)
+			err = evs.subscriber.dropStored(repoId, &indexId, args.Paths)
 		}
 		if err != nil && ctx.Err() == nil {
 			// the hourly resync still brings the index
@@ -78,14 +78,15 @@ func (self *memberSearchHost) leaseIndex(evs *EvsClient, syncer *SearchSync, rep
 	return lease
 }
 
-// Ends the subscriptions an earlier process left of the same ref and paths. A lease they share with a live one stays.
-func (self *evsSubscriber) dropStored(repoId Id, refId Id, paths []string) error {
+// Ends the subscriptions an earlier process left of the same ref, nil for the whole repo, and paths. A lease they share
+// with a live one stays.
+func (self *evsSubscriber) dropStored(repoId Id, refId *Id, paths []string) error {
 	stored, err := self.storedOf(repoId)
 	if err != nil {
 		return err
 	}
 	for _, subscription := range stored {
-		if evsSameRef(subscription.refId, &refId) && slices.Equal(subscription.paths, paths) {
+		if evsSameRef(subscription.refId, refId) && slices.Equal(subscription.paths, paths) {
 			self.unsubscribe(subscription.id)
 		}
 	}
