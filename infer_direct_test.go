@@ -742,6 +742,21 @@ func TestDirectSendsHashedBytesOnce(t *testing.T) {
 	}
 }
 
+// A provider's answer cut in its middle names the exit the call left by.
+func TestDirectBrokenAnswerNamesItsExit(t *testing.T) {
+	world := newTestDirectPathWorld(t, nil)
+	turn := testDirectTurn()
+	turn.CutAfterDeltas = 1
+	world.provider.Script(turn)
+	call := world.call("hello")
+	call.Egress = "exit:home"
+	_, err := world.infer(call)
+	var failure *sidecar.InferError
+	if !errors.As(err, &failure) || failure.Code != sidecar.InferErrorEngineFailed || !strings.Contains(failure.Error(), "the call left by exit:home") {
+		t.Fatalf("a cut answer reads %v", err)
+	}
+}
+
 // A receipt naming a model the policy does not give the entry is refused model_refused naming the receipt, files a
 // report, and ends the run's use of the model; an alias the gate recorded is no such receipt.
 func TestDirectReceiptOtherModelRefused(t *testing.T) {

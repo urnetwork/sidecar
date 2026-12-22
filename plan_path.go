@@ -35,7 +35,7 @@ func init() {
 		if local == nil {
 			return nil, errComputeComponentNil
 		}
-		return &planPath{settings: DefaultPlanSettings(), infer: settings, clock: local.clock, store: local.PlanStore, tokens: local.PlanTokenSource, http: local.planHttpClient}, nil
+		return &planPath{settings: local.planSettings(), infer: settings, clock: local.clock, store: local.PlanStore, tokens: local.PlanTokenSource, http: local.planHttpClient}, nil
 	})
 }
 
@@ -130,6 +130,29 @@ func planNotAllowed() *InferError {
 	return newInferError(InferErrorPlanNotAllowed, "check that you are signed in and your plan includes this model")
 }
 
+// Another device wrote a newer access token between this device's read and its call. Nothing was sent.
+var errPlanAccessMoved = errors.New("plans: a newer access token was written")
+
+// What the person reads where planId's login gives no token. Only an ended login asks for a new sign-in: where the
+// company does not let the account's plan in, signing in again changes nothing (§30.3).
+func planTokenRefused(planId string, err error) *InferError {
+	var refusal *PlanRefusal
+	if errors.As(err, &refusal) {
+		switch refusal.Code {
+		case PlanCodeSignInRequired:
+			return newInferError(InferErrorPlanNotAllowed, "your %s login ended: sign in again", planId)
+		case PlanCodeNotAllowed:
+			return planTierRefused(planId)
+		}
+	}
+	return planNotAllowed()
+}
+
+// The company answered that the account's plan is not let in.
+func planTierRefused(planId string) *InferError {
+	return newInferError(InferErrorPlanNotAllowed, "the company does not let your %s plan in, and signing in again does not change that", planId)
+}
+
 // Reads a personal Responses stream on the same route as the plan's login.
 func (self *planPath) Infer(ctx context.Context, call *InferCall, emit InferEmit) error {
 	if call.Entry.plan == nil || call.Entry.plan.path != self || self.checker == nil {
@@ -164,7 +187,8 @@ func (self *planPath) request(ctx context.Context, selection *planSelection, id 
 	if err != nil {
 		return planNotAllowed()
 	}
-	for retry := false; ; retry = true {
+	retry := false
+	for reads := 0; ; {
 		if call != nil {
 			if err := self.checker.checkPlan(ctx, call); err != nil {
 				return err
@@ -172,17 +196,39 @@ func (self *planPath) request(ctx context.Context, selection *planSelection, id 
 		}
 		access, err := source.PlanToken(ctx, id)
 		if err != nil || access == nil {
-			return planNotAllowed()
+			return planTokenRefused(id, err)
 		}
 		unauthorized, err := self.send(ctx, store, selection, id, call, body, access, consume)
 		access.Clear()
+		if errors.Is(err, errPlanAccessMoved) {
+			if reads += 1; max(0, store.settings.RenewalReadMaxCount) < reads {
+				return planNotAllowed()
+			}
+			continue
+		}
 		if !unauthorized {
 			return err
 		}
-		if source.PlanUnauthorized(ctx, access) != nil || retry {
-			return planNotAllowed()
+		if err := source.PlanUnauthorized(ctx, access); err != nil || retry {
+			return planTokenRefused(id, err)
 		}
+		retry = true
 	}
+}
+
+// Remembers that an answer's connection broke, which its parser reads as an answer of the wrong form.
+type planAnswerReader struct {
+	reader io.Reader
+	broke  bool
+}
+
+// See io.Reader.
+func (self *planAnswerReader) Read(p []byte) (int, error) {
+	n, err := self.reader.Read(p)
+	if err != nil && err != io.EOF {
+		self.broke = true
+	}
+	return n, err
 }
 
 // One attempt, fixed origin and method from the newest signed definition.
@@ -208,8 +254,11 @@ func (self *planPath) send(ctx context.Context, store *PlanStore, selection *pla
 		return false, planNotAllowed()
 	}
 	current, err := store.Get(ctx, id)
-	if err != nil || current.RepoId != selection.repoId || current.Connection.State != ConnectionStateActive || current.Connection.Plan.AccessGeneration != access.Generation {
+	if err != nil || current.RepoId != selection.repoId || current.Connection.State != ConnectionStateActive {
 		return false, planNotAllowed()
+	}
+	if current.Connection.Plan.AccessGeneration != access.Generation {
+		return false, errPlanAccessMoved
 	}
 	endpoint, limit := definition.Api.Responses, self.settings.ResponseMaxByteCount
 	if call == nil {
@@ -251,12 +300,19 @@ func (self *planPath) send(ctx context.Context, store *PlanStore, selection *pla
 	case http.StatusTooManyRequests:
 		return false, self.limited(ctx, store, definition, access, response.Body)
 	case http.StatusForbidden:
-		return false, planNotAllowed()
+		return false, planTierRefused(id)
 	case http.StatusOK:
-		reader := &io.LimitedReader{R: response.Body, N: int64(limit) + 1}
+		answer := &planAnswerReader{reader: response.Body}
+		reader := &io.LimitedReader{R: answer, N: int64(limit) + 1}
 		err := consume(reader)
 		if err == nil && reader.N > 0 {
 			return false, nil
+		}
+		if answer.broke {
+			if ctx.Err() != nil {
+				return false, newInferError(InferErrorCanceled, "the plan request ended")
+			}
+			return false, newInferError(InferErrorEngineFailed, "the plan's answer stopped before its end: %s", modelEgressLeftBy(access.Egress))
 		}
 		var refused *InferError
 		if errors.As(err, &refused) {
