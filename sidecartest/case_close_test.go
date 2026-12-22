@@ -804,6 +804,34 @@ func TestCaseCloseLeftoversFindsEachKindOfThingLeft(t *testing.T) {
 	}
 }
 
+func TestCaseCloseLeftoversTakesASharedWorkerOnlyAtRest(t *testing.T) {
+	for _, check := range []struct {
+		name   string
+		shared *CaseSharedGoroutine
+		want   []string
+	}{
+		{"at rest", &CaseSharedGoroutine{Frame: "sidecartest.caseTestParked", Rest: "chan receive", Reason: "a worker"}, nil},
+		{"anywhere", &CaseSharedGoroutine{Frame: "sidecartest.caseTestParked", Reason: "a worker"}, nil},
+		{"still at work", &CaseSharedGoroutine{Frame: "sidecartest.caseTestParked", Rest: "select", Reason: "a worker"}, []string{"1 left, goroutine"}},
+		{"another's", &CaseSharedGoroutine{Frame: "sidecartest.anotherWorker", Rest: "chan receive", Reason: "a worker"}, []string{"1 left, goroutine"}},
+	} {
+		settings := caseTestLeftoversSettings(t)
+		settings.Leftovers.SharedGoroutines = append(settings.Leftovers.SharedGoroutines, check.shared)
+		started, release := make(chan struct{}), make(chan struct{})
+		recorder := caseCloseOf(t, settings, CaseCheckLeftovers, func(caseClose *CaseClose) {
+			go caseTestParked(started, release)
+			<-started
+			caseClose.TurnOn(CaseCheckLeftovers)
+		})
+		close(release)
+		requireCaseErrors(t, check.name, recorder, check.want...)
+	}
+	waited := "goroutine 7 [chan receive, 2 minutes]:\nmodel.worker()"
+	if shared := (&CaseSharedGoroutine{Frame: "model.worker", Rest: "chan receive"}); !shared.owns(waited) {
+		t.Error("a worker that has waited for minutes is not at rest")
+	}
+}
+
 func TestCaseCloseLeftoversNeedsRoots(t *testing.T) {
 	settings := caseTestLeftoversSettings(t)
 	settings.Leftovers.RootDirectories = nil

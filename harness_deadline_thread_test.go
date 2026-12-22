@@ -22,6 +22,9 @@ func TestHarnessLaterListBecomesOneThread(t *testing.T) {
 	agent := world.agent(t, nil).(*harnessAgent)
 	world.router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan}), harnessTextCall("The stalls are next."))
 	harnessPromptIdle(t, agent, "Plan the market in 20 minutes")
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	later := func() []*Thread {
 		t.Helper()
 		versions, err := store.List(t.Context())

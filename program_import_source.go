@@ -87,6 +87,15 @@ type importCheckout struct {
 	refused map[string]string
 }
 
+// The refusal of this device's own way out, or nil: no exit opened, or its network has none yet. Such a read says nothing
+// of the source, so nobody is told that its files are wrong or have changed.
+func importUnreached(err error) error {
+	if refusal := (*SidecarEgressError)(nil); errors.As(err, &refusal) {
+		return refusal
+	}
+	return nil
+}
+
 // Fails closed on a mismatched source, even when the same branch has a new, valid head.
 func (self *ProgramSettings) fetchImport(ctx context.Context, reader ProgramImportReader, source *importSource, pin string) (*importCheckout, error) {
 	if reader == nil || source == nil {
@@ -100,10 +109,19 @@ func (self *ProgramSettings) fetchImport(ctx context.Context, reader ProgramImpo
 		if pin == "" {
 			result.commit, err = reader.ResolvePublicRef(ctx, source.address, source.ref)
 		}
+		if errors.Is(err, ErrProgramImportPrivate) {
+			return nil, ErrProgramImportPrivate
+		}
+		if unreached := importUnreached(err); unreached != nil {
+			return nil, unreached
+		}
 		if err != nil || !importCommit(result.commit) {
 			return nil, ErrProgramImportTree
 		}
 		data, root, host, err := reader.PublicArchive(ctx, source.address, result.commit, self.CompressedMaxByteCount)
+		if unreached := importUnreached(err); unreached != nil {
+			return nil, unreached
+		}
 		if err != nil || !importPublicHost(host, false) {
 			return nil, ErrProgramImportTree
 		}
@@ -120,6 +138,9 @@ func (self *ProgramSettings) fetchImport(ctx context.Context, reader ProgramImpo
 			address = "https://" + source.host + "/.well-known/agent-skills/index.json"
 		}
 		data, err := reader.PublicResource(ctx, address, self.CompressedMaxByteCount)
+		if unreached := importUnreached(err); unreached != nil {
+			return nil, unreached
+		}
 		if err != nil || int64(len(data)) > self.CompressedMaxByteCount {
 			if source.kind == "site" {
 				return nil, ErrProgramImportSite
@@ -149,6 +170,8 @@ func (self *ProgramSettings) fetchImport(ctx context.Context, reader ProgramImpo
 }
 
 var (
+	// The host shows this repository to no reader without a sign-in. A host answers the same for one that isn't there.
+	ErrProgramImportPrivate = errors.New("Only public repos for now")
 	// A site needs a nonempty digest-bearing index.
 	ErrProgramImportSite = errors.New("No skills found at this address.")
 	// A previously reviewed source is no longer the same pinned pack.
@@ -199,6 +222,9 @@ func (self *ProgramSettings) readImportIndex(ctx context.Context, reader Program
 			checkout.hosts[target.Host] = "indexed skill"
 		}
 		payload, err := reader.PublicResource(ctx, target.String(), limit)
+		if unreached := importUnreached(err); unreached != nil {
+			return nil, unreached
+		}
 		limit -= int64(len(payload))
 		if err != nil || limit < 0 || sha256.Sum256(payload) != expected {
 			return nil, fmt.Errorf("%w: %s", ErrProgramImportTree, entry.Name)

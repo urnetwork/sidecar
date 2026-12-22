@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -58,8 +59,27 @@ func (self *Sidecar) ImportModelPrice(ctx context.Context, model string) (Progra
 	}, nil
 }
 
+// See ApprovalImportPrices.
+func (self *Sidecar) ApprovalImportPrice(ctx context.Context, model string) (string, error) {
+	price, err := importModelPrice(ctx, self, model)
+	if err != nil {
+		return "", err
+	}
+	return price.Text() + " per million tokens", nil
+}
+
+// The model's rates with every digit, as an enclave's is (EnclavePriceText): in cents, a small model's cached input
+// would show as free. One with no cached rate shows two.
+func (self ProgramImportModelPrice) Text() string {
+	cached := ""
+	if 0 < self.CachedInputNanoUsdPerMillion {
+		cached = EnclavePriceText(uint64(self.CachedInputNanoUsdPerMillion)) + " cached input, "
+	}
+	return EnclavePriceText(uint64(self.InputNanoUsdPerMillion)) + " input, " + cached + EnclavePriceText(uint64(self.OutputNanoUsdPerMillion)) + " output"
+}
+
 // Refuse missing prices before displaying a machine-only quote.
-func importModelPrice(ctx context.Context, gate ProgramImportGate, model string) (ProgramImportModelPrice, error) {
+func importModelPrice(ctx context.Context, gate any, model string) (ProgramImportModelPrice, error) {
 	reader, ok := gate.(ProgramImportPriceReader)
 	if !ok || model == "" {
 		return ProgramImportModelPrice{}, ErrProgramImportUnavailable
@@ -75,7 +95,11 @@ func importModelPrice(ctx context.Context, gate ProgramImportGate, model string)
 	return price, nil
 }
 
-// A review is useful only while both quoted prices are available from this network.
+// What a review says where this device has no provider to run the import on.
+const importNoProviderNotice = "This device has no enclave provider, so there is no price to show and it can't be imported from here yet."
+
+// Prices the review, whose two quoted prices both come from this network. With no enclave provider the review stands
+// without an offer and says so, and no Get takes it.
 func (self *ProgramPackReview) quote(ctx context.Context, gate ProgramImportGate) error {
 	if self == nil || self.Reference == nil || self.Reference.Fields == nil || gate == nil {
 		return ErrProgramImportUnavailable
@@ -83,6 +107,10 @@ func (self *ProgramPackReview) quote(ctx context.Context, gate ProgramImportGate
 	self.Offer = nil
 	ctx = context.WithValue(ctx, programImportAttemptKey{}, &programImportAttempt{detail: self.Reference.detail()})
 	action, err := gate.EnclaveOffer(ctx, self.Reference.Fields.Size)
+	if errors.Is(err, ErrEnclaveNoProvider) {
+		self.Notices = append(self.Notices, importNoProviderNotice)
+		return nil
+	}
 	if err != nil {
 		return err
 	}

@@ -132,7 +132,8 @@ func TestAuditWebhookSinkTakesOnlyWhatVerifies(t *testing.T) {
 	}
 }
 
-// The chain check finds a changed field, a missing event, an event moved to another network and a second story.
+// The chain check finds a changed field, a missing event, an event moved to another network, a first event that is not
+// the first, and a second story.
 func TestSiemSinkChecksTheChain(t *testing.T) {
 	networkId := sidecar.NewId().String()
 	start := DefaultClockStart()
@@ -163,6 +164,9 @@ func TestSiemSinkChecksTheChain(t *testing.T) {
 			sink.TakeAudit(networkId, append(copies()[:2], copies()[3:]...))
 		}, err: ErrSiemGap},
 		{change: func(sink *SiemSink) { sink.TakeAudit(sidecar.NewId().String(), copies()) }, err: ErrSiemChain},
+		{change: func(sink *SiemSink) {
+			sink.TakeAudit(networkId, testAuditEvents(t, networkId, start, 1, 2, strings.Repeat("ab", 32)))
+		}, err: ErrSiemChain},
 		{change: func(sink *SiemSink) {
 			sink.TakeAudit(networkId, copies())
 			second := copies()

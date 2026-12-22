@@ -162,6 +162,14 @@ func (self *SidecarHostListEntry) Address() string {
 	return net.JoinHostPort(self.Host, strconv.Itoa(self.Tcp))
 }
 
+// https://<host>, with :<tcp> unless it is 443: where the host's urls start.
+func (self *SidecarHostListEntry) Origin() string {
+	if self.Tcp == 443 {
+		return "https://" + self.Host
+	}
+	return "https://" + self.Address()
+}
+
 // The SHA-256 digests IssuerSpkiSha256 carries.
 func (self *SidecarHostListEntry) IssuerSpkiDigests() ([][sha256.Size]byte, error) {
 	digests := [][sha256.Size]byte{}

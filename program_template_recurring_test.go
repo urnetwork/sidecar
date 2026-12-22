@@ -157,11 +157,12 @@ func TestProgramTemplateRecurringSuites(t *testing.T) {
 		added       int
 		unsupported []string
 	}{
-		{template: "mutation", files: []string{"go.mod", "build.gradle.kts"}, suites: []string{"Go", "Gradle"}, added: 1},
+		{template: "mutation", files: []string{"go.mod", "build.gradle.kts"}, suites: []string{"Go", "Gradle"}, added: 2},
 		{template: "mutation", files: []string{"go.mod", "package.json", "pyproject.toml", "Cargo.toml"}, suites: []string{"Go", "Vitest", "cargo-nextest", "pytest"}, added: 4},
 		{template: "properties", files: []string{"go.mod", "build.gradle.kts"}, suites: []string{"Kotest", "rapid"}},
 		{template: "ci-gate", files: []string{"go.mod"}, suites: []string{"Go"}},
-		{template: "dead-code", files: []string{"go.mod", "build.gradle.kts"}, suites: []string{"Go"}, added: 1, unsupported: []string{"Kotlin"}},
+		{template: "dead-code", files: []string{"go.mod", "build.gradle.kts"}, suites: []string{"Go", "Gradle"}, added: 2, unsupported: []string{"Kotlin"}},
+		{template: "guardrails", files: []string{"Package.swift", "build.gradle.kts"}, suites: []string{"Gradle", "Swift"}, added: 2},
 	} {
 		preview := &ProgramTemplatePreview{}
 		repository := repo(row.files...)

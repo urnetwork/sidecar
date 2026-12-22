@@ -34,10 +34,12 @@ type ProgramImportRemovalHost interface {
 
 // The display can name what is removed without revealing other imports.
 type ProgramImportRemoval struct {
-	Name    string        `json:"name"`
-	Commit  string        `json:"commit"`
-	Enclave string        `json:"enclave"`
-	Digest  ProgramSha256 `json:"digest"`
+	Name    string `json:"name"`
+	Commit  string `json:"commit"`
+	Enclave string `json:"enclave"`
+	// What is deleted and what is kept, as each surface shows it before its one question (§43.16).
+	Line   string        `json:"line"`
+	Digest ProgramSha256 `json:"digest"`
 }
 
 // The current approval and a sealed reference resolve independently to the
@@ -88,7 +90,8 @@ func (self *ProgramSettings) removal(ctx context.Context, name string) (*Program
 	if err != nil {
 		return nil, nil, nil, Id{}, err
 	}
-	return &ProgramImportRemoval{Name: name, Commit: ref.Fields.Commit, Enclave: ref.Enclave, Digest: sha256.Sum256(raw)}, ref, action, target.EntryId, nil
+	return &ProgramImportRemoval{Name: name, Commit: ref.Fields.Commit, Enclave: ref.Enclave, Digest: sha256.Sum256(raw),
+		Line: "This deletes the enclave and its snapshot. Your program history, branches and open pull requests stay."}, ref, action, target.EntryId, nil
 }
 
 // Show the person exactly which installation is affected before confirmation.

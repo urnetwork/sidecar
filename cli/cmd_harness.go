@@ -18,7 +18,8 @@
 // which taints the run it reaches (§7.10's origin); with no terminal, lines come from stdin, unconfirmed: an unknown
 // run's. A line is a prompt while the agent is idle and a steer while it runs; /follow <text> queues a follow-up,
 // /abort ends the turn, /model <name> shows what changing the model costs the run's cache and /model <name> again
-// changes it at the next call (DESIGN-SECOND-PASS.md entry 25 §50.6), /close ends the run, and /quit or the end of
+// changes it at the next call (DESIGN-SECOND-PASS.md entry 25 §50.6), /compact [focus] replaces the idle agent's earlier
+// turns with a summary that keeps the focus in view (DESIGN-UI Q-UI-37), /close ends the run, and /quit or the end of
 // input leaves the view, the run open. /work earlier reads a page of the run's previous goals. After a mail_summary card
 // (§23.4's Seen row), /read marks the messages the summary cites read, and no other: the person's own act through the
 // daemon's mail.flags, sent confirmed (sidecar.HarnessMailMarkRead), never an agent's tool; a view whose input is not
@@ -621,7 +622,7 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 		return urHarnessLeave, nil
 	case trimmed == "/help":
 		help := "a line prompts the agent, or steers it while it works; /follow <text> queues a follow-up; " +
-			"/cache-longer [auto|off] shows or changes provider retention. /abort ends the turn; /model <name> shows what changing the model costs, and again changes it; /close ends the run; " +
+			"/cache-longer [auto|off] shows or changes provider retention. /compact [focus] replaces the earlier turns with a summary; /abort ends the turn; /model <name> shows what changing the model costs, and again changes it; /close ends the run; " +
 			"/redact asks privately for text to mask; /quit leaves it open"
 		if self.work != nil {
 			help += "\n/work earlier [before] shows earlier goals"
@@ -649,6 +650,9 @@ func (self *urHarnessView) line(ctx context.Context, input urHarnessInputLine, c
 			return urHarnessDrainClose, nil
 		}
 		return urHarnessLeave, nil
+	case trimmed == "/compact" || strings.HasPrefix(trimmed, "/compact "):
+		params := &sidecar.HarnessCompactParams{Network: self.network, Agent: agentId, Instructions: strings.TrimSpace(strings.TrimPrefix(trimmed, "/compact"))}
+		return urHarnessContinue, self.call(ctx, sidecar.HarnessDaemonMethodCompact, params, nil)
 	case trimmed == "/cache-longer" || strings.HasPrefix(trimmed, "/cache-longer "):
 		return urHarnessContinue, self.cacheLonger(ctx, strings.TrimSpace(strings.TrimPrefix(trimmed, "/cache-longer")))
 	case trimmed == "/read":
