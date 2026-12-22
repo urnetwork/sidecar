@@ -217,20 +217,24 @@ func (self *indexEvsStore) fileVersions(ctx context.Context, refId Id, paths []s
 	return files, indexHeadOfEvs(result.head), nil
 }
 
+// The sealed fields of a verified entry version: its size, its mode and its digest.
+func (self *indexEvsStore) openFields(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath) (*protocol.EvsSealedFields, error) {
+	entry := verified.Entry
+	manifest, err := result.keys.manifest(ctx, verified.Statement.Push.GetGeneration())
+	if err != nil {
+		return nil, err
+	}
+	if entry.GetVersioning() == 0 {
+		return EvsOpenFields(manifest, entry.GetSealedFields())
+	}
+	return EvsOpenFieldsFormat2(manifest, entry.GetSealedFields(), entry.GetVersioning())
+}
+
 // One verified entry version as the index reads it.
 func (self *indexEvsStore) fileVersion(ctx context.Context, result *evsReadResult, path string, verified *EvsVerifiedPath) (*indexFileVersion, error) {
 	entry := verified.Entry
 	push := verified.Statement.Push
-	manifest, err := result.keys.manifest(ctx, push.GetGeneration())
-	if err != nil {
-		return nil, err
-	}
-	var fields *protocol.EvsSealedFields
-	if entry.GetVersioning() == 0 {
-		fields, err = EvsOpenFields(manifest, entry.GetSealedFields())
-	} else {
-		fields, err = EvsOpenFieldsFormat2(manifest, entry.GetSealedFields(), entry.GetVersioning())
-	}
+	fields, err := self.openFields(ctx, result, verified)
 	if err != nil {
 		return nil, err
 	}

@@ -16,8 +16,8 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Coalesced until the next turn. The version and path remain guarded until
-// just before the message enters the context.
+// Coalesced until the next turn. The path remains guarded until just before
+// the message enters the context.
 type fileAgentNotice struct {
 	owner *Sidecar
 	path  string
@@ -140,7 +140,9 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 }
 
 // Check access once more after a suspension. An older notice cannot
-// clear a newer one. On journal failure the next attempt retries it.
+// clear a newer one. On journal failure the next attempt retries it. A write
+// since the save, the agent's own that waited for the editor among them,
+// takes nothing from what the person changed, so the save is told all the same.
 func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 	pending := func() []*fileAgentNotice {
 		self.stateLock.Lock()
@@ -159,8 +161,7 @@ func (self *harnessAgent) deliverFileNotices(ctx context.Context) error {
 		key, _ := fileLinkIdentity(notice.link)
 		target, err := notice.owner.fileTarget(self.id.String(), notice.path, DefaultFileEditorSettings())
 		if err == nil {
-			live, err := target.read(ctx, notice.path)
-			if err == nil && live.token == notice.token {
+			if _, err := target.read(ctx, notice.path); err == nil {
 				self.stateLock.Lock()
 				leaf := self.leafNodeId
 				current := self.fileNotices[key] == notice

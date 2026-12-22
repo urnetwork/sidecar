@@ -100,6 +100,9 @@ func (self *harnessWorkspace) rescanNamesWith(held string, progress func(int)) e
 	if err != nil {
 		return harnessWorkspaceError(err)
 	}
+	if progress != nil {
+		progress(passed)
+	}
 	inside := func(name string) bool { return held == "." || name == held || strings.HasPrefix(name, held+"/") }
 	type fingerprint struct {
 		size    int64

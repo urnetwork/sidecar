@@ -1179,10 +1179,14 @@ func (self *Sidecar) cloudInviteAnchor() (*CloudInviteAnchor, error) {
 	return result, nil
 }
 
-// Whether the installed authority admits the sidecar.
+// Whether the installed authority admits the sidecar. A revoked one keeps its row there, and is admitted no more.
 func (self *Sidecar) cloudAdmitted(sidecarId Id) bool {
 	authority := self.authority()
-	return authority != nil && authority.Admission(sidecarId) != nil
+	if authority == nil {
+		return false
+	}
+	admission := authority.Admission(sidecarId)
+	return admission != nil && admission.Row != nil && admission.Row.GetRevokedAt() == 0
 }
 
 // The store indexer of the newest verified state.

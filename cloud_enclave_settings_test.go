@@ -122,9 +122,21 @@ func TestCloudEnclaveNameIsTheMembersOwn(t *testing.T) {
 	}
 }
 
+// The enclave world's authority, whose admissions are the net's own too, so a revoke the net takes ends them.
+type testCloudEnclaveAdmissions struct {
+	*testCloudEnclaveAuthority
+}
+
+func (self *testCloudEnclaveAdmissions) Admission(sidecarId Id) *AclSidecar {
+	return self.net.log.State().Sidecar(sidecarId)
+}
+
 // Deleting the stack takes the enclave off the member's list, whatever a device changed in its file meanwhile.
 func TestCloudEnclaveDeleteRemovesItsSettings(t *testing.T) {
 	world := newTestCloudEnclaveDaemonWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	t.Cleanup(world.admit.sidecar.InstallAuthority(&testCloudEnclaveAdmissions{
+		testCloudEnclaveAuthority: &testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: world.admit.net},
+	}))
 	record := world.createAgents(t, "build1")
 	read, err := world.files.Read(t.Context(), *record.EnclaveId)
 	if err != nil {
