@@ -49,7 +49,7 @@ func (self *urCli) fileConsole(console *urHarnessConsole) *urHarnessConsole {
 			if errors.Is(err, errUrFileDetach) {
 				return true, nil
 			}
-			if err != nil {
+			if err != nil && !errors.Is(err, errUrFilePrompt) {
 				request.notice = urSearchSafe(err.Error())
 			}
 		}
@@ -72,7 +72,7 @@ func (self *urCli) openConsoleFile(ctx context.Context, network, agent, words st
 			return nil, err
 		}
 		return &answer, nil
-	}}
+	}, clear: func(ctx context.Context) error { return self.clearConsoleDraft(ctx, network, agent) }}
 	selection := sidecar.FileOpenArgs{Path: words, AgentId: agent}
 	if strings.HasPrefix(words, "ur://") || strings.HasPrefix(words, "/") {
 		selection.AgentId = ""
@@ -206,6 +206,9 @@ func (self *urFileEditor) consoleConflict(ctx context.Context, result *sidecar.F
 				}
 				continue
 			}
+		}
+		if key == 3 {
+			self.clearPrompt(ctx)
 		}
 		if choice, done, err := menu.key(key, sequence); done {
 			return choice, err

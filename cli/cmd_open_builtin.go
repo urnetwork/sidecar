@@ -160,6 +160,7 @@ func (self *urFileEditor) editKeys(ctx context.Context, reader *bufio.Reader, in
 		case 25:
 			changed = view.history(true)
 		case 3:
+			self.clearPrompt(ctx)
 			if view.find {
 				view.query = nil
 				view.locate(false)
@@ -290,8 +291,7 @@ func urFilePaste(reader *bufio.Reader, limit int) ([]rune, error) {
 // Write an explicit copy and report the disclosure only on completion.
 func (self *urFileEditor) export(ctx context.Context) error {
 	name := filepath.Base(filepath.FromSlash(self.opened.Path))
-	fmt.Fprintf(self.tty, "%s\nExport to [%s] ", sidecar.FileExportWarning, urSearchSafe(name))
-	selection, err := self.tty.readLine()
+	selection, err := self.ask(ctx, fmt.Sprintf("%s\nExport to [%s] ", sidecar.FileExportWarning, urSearchSafe(name)))
 	if err != nil {
 		return err
 	}
@@ -303,8 +303,7 @@ func (self *urFileEditor) export(ctx context.Context) error {
 		if !info.Mode().IsRegular() {
 			return errors.New("select a regular file")
 		}
-		fmt.Fprintf(self.tty, "Replace %s? [y/N] ", urSearchSafe(name))
-		consent, err := self.tty.readLine()
+		consent, err := self.ask(ctx, fmt.Sprintf("Replace %s? [y/N] ", urSearchSafe(name)))
 		if err != nil || !strings.EqualFold(consent, "y") {
 			return err
 		}

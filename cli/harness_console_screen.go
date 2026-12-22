@@ -14,7 +14,9 @@ import (
 
 // One attended view, its active run and the terminal's current input focus.
 type urHarnessLiveScreen struct {
-	fileCommand    string
+	fileCommand string
+	// The prompt's own lines under an /open, which the person comes back to.
+	fileDraft      string
 	settings       urHarnessConsoleSettings
 	view           *urHarnessView
 	input          urHarnessConsoleInputView
@@ -209,6 +211,7 @@ func (self *urHarnessLiveScreen) receive(ctx context.Context, event *urHarnessCo
 		} else {
 			input.frame.draft = ""
 			input.frame.draftCursor = 0
+			input.frame.insertPaste(self.fileDraft)
 			self.scrollback = urHarnessConsoleScrollback{}
 		}
 	case urHarnessIntentOpenPill:
@@ -257,7 +260,13 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 	case line == "/open":
 		return fmt.Errorf("Use /open <path or words>")
 	case strings.HasPrefix(line, "/open "):
-		self.fileCommand = strings.TrimSpace(strings.TrimPrefix(line, "/open "))
+		// the lines under the command stay the prompt's, for when the person is back from the file
+		command, kept, _ := strings.Cut(line, "\n")
+		words := strings.TrimSpace(strings.TrimPrefix(command, "/open "))
+		if words == "" {
+			return fmt.Errorf("Use /open <path or words>")
+		}
+		self.fileCommand, self.fileDraft = words, kept
 		return nil
 	case line == "/threads":
 		return self.threadOpen(ctx)
