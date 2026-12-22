@@ -22,8 +22,6 @@ type ProgramSettings struct {
 	TemplateHost ProgramTemplateHost `json:"-"`
 	// Maximum output bytes read for each check. Zero refuses all machine output.
 	TemplateOutputMaxByteCount int
-	// Bounds of the branch and pull request a template's run delivers (§41.12). Nil delivers nothing.
-	TemplateDelivery *ProgramTemplateDeliverySettings
 	// Maximum bytes of one pinned executable. Zero disables all tools.
 	TemplateToolMaxByteCount int64
 	// Bytes of canonical template definition including its install files. Zero refuses templates.
@@ -51,6 +49,8 @@ type ProgramSettings struct {
 	// Bytes of one run input's value, a file input's text included, which the run's first prompt carries. Zero allows
 	// no value, so a program that asks an input cannot run.
 	RunInputMaxByteCount int
+	// Bounds of the branch and pull request a template's run delivers (§41.12). Nil is their defaults.
+	TemplateDelivery *ProgramTemplateDeliverySettings `settings:"zero"`
 	// Age a program can appear in Recent. Zero disables Recent.
 	RecentWindow time.Duration
 	// Bytes in a compressed archive. Zero allows no archive data.
@@ -173,7 +173,6 @@ func DefaultProgramSettings() *ProgramSettings {
 		TemplateOutputMaxByteCount: 8 * 1024 * 1024,
 		TemplateToolMaxByteCount:   512 * 1024 * 1024,
 		TemplateMaxByteCount:       1024 * 1024,
-		TemplateDelivery:           DefaultProgramTemplateDeliverySettings(),
 		TemplateGoalMaxCharCount:   1000,
 		TemplateDoneMaxCharCount:   2000,
 		NameMaxCharCount:           80,

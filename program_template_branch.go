@@ -87,6 +87,14 @@ func DefaultProgramTemplateDeliverySettings() *ProgramTemplateDeliverySettings {
 	}
 }
 
+// The delivery's bounds, §41.12's own where the owner set none.
+func (self *ProgramSettings) templateDelivery() *ProgramTemplateDeliverySettings {
+	if self.TemplateDelivery == nil {
+		return DefaultProgramTemplateDeliverySettings()
+	}
+	return self.TemplateDelivery
+}
+
 // The checkout's objects, each held to the id it was asked by. Safe for one run's serial use.
 type templateObjects struct {
 	guest    ProgramTemplateRepositoryGuest
