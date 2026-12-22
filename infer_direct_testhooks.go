@@ -18,10 +18,11 @@ import (
 
 // The private fixture boundaries attached to an enrolled device.
 type EnrolledDirectInferTestArgs struct {
-	Device        *Sidecar
-	Policy        *ComputePolicyGate
-	PolicyStore   *ComputePolicyStore
-	BrokerHttp    *http.Client
+	Device      *Sidecar
+	Policy      *ComputePolicyGate
+	PolicyStore *ComputePolicyStore
+	BrokerHttp  *http.Client
+	// Nil takes the device's own route, where the person's choice and the network's policy pick the exit.
 	Egress        ServiceEgressDialer
 	ProviderRoots *x509.CertPool
 	Settlement    InferDirectSettlement
@@ -122,11 +123,15 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		}
 		settlement = keeper
 	}
-	path, err := NewInferDirectPath(&InferDirectPathArgs{
+	direct := &InferDirectPathArgs{
 		Settings: settings, Broker: broker, Gate: args.Policy,
 		Salts: &inferSidecarDirectSalts{sidecar: device}, Egress: args.Egress, RootCAs: args.ProviderRoots,
 		Settlement: settlement, Reporter: args.Reporter, Clock: clock, Log: device.log,
-	})
+	}
+	if args.Egress == nil {
+		direct.ModelEgress = device.ModelEgressDialer()
+	}
+	path, err := NewInferDirectPath(direct)
 	if err != nil {
 		return nil, err
 	}
@@ -146,6 +151,11 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 	}
 	if args.DirectPath != nil {
 		paths[InferCatalogKindDirect] = args.DirectPath
+	}
+	// as the registered path is, so a plan's calls take the device's own store, renewal, exit and checks
+	if plans := device.planSettings(); plans.SignInOn {
+		paths[InferCatalogKindPlan] = &planPath{settings: plans, infer: settings, clock: clock, store: device.PlanStore,
+			tokens: device.PlanTokenSource, http: device.planHttpClient}
 	}
 	// the device's own book of cached shares, as the shipped router keeps it
 	shares := newInferCacheShareBook(settings.CacheShare, device.clock, func() (SidecarStore, error) {

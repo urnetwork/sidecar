@@ -75,7 +75,7 @@ func (self *Sidecar) modelEnclaveNames(ctx context.Context, state *ConfigState, 
 
 // Report only unambiguous names a choice can actually resolve.
 func (self *Sidecar) modelEnclaveChoices(state *ConfigState, deviceId Id, policy AclComputeModelEgress) []ModelEgressChoice {
-	ctx, cancel := context.WithTimeout(context.Background(), DefaultPlanSettings().EgressWaitMax)
+	ctx, cancel := context.WithTimeout(context.Background(), self.planSettings().EgressWaitMax)
 	defer cancel()
 	names, err := self.modelEnclaveNames(ctx, state, deviceId)
 	if err != nil {
