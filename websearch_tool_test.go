@@ -394,7 +394,7 @@ func TestWebSearchToolStubRecorded(t *testing.T) {
 	value, counts, err := sessionApplyExceptions(map[string]any{"message": map[string]any{"role": "toolResult",
 		"toolCallId": "call-1", "content": []any{map[string]any{"type": "text", "text": ran.result.Text}},
 		"details": json.RawMessage(ran.result.Details)}},
-		&SessionToolResult{Name: WebSearchToolName, BuiltIn: true, KeepFalse: !ran.keep, SearchStub: ran.result.SearchStub}, redactor)
+		&SessionToolResult{Name: WebSearchToolName, BuiltIn: true, KeepFalse: !ran.keep, SearchStub: ran.result.SearchStub}, redactor, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

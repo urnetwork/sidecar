@@ -176,7 +176,8 @@ type threadDropLocal struct {
 	settings *ThreadSettings
 }
 
-// Resolve the original registered folder again and refuse paths through replacement links.
+// Resolve the original registered folder, or the attached session's repository, again and refuse paths through
+// replacement links.
 func (self *threadDropLocal) registered(ctx context.Context, t *Thread) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -187,6 +188,9 @@ func (self *threadDropLocal) registered(ctx context.Context, t *Thread) error {
 		return err
 	}
 	folders := slices.Collect(maps.Keys(monitor.folders))
+	if t.Source.Kind == ThreadSourceSession {
+		folders = append(folders, threadSessionRoots(ctx, t, self.settings.Scan)...)
+	}
 	for _, name := range []string{t.Where.Repository, t.Where.Worktree} {
 		if name == "" {
 			continue
@@ -218,6 +222,34 @@ func (self *threadDropLocal) registered(ctx context.Context, t *Thread) error {
 		return ErrThreadNeedsOwner
 	}
 	return nil
+}
+
+// The repository the attached session of t works in, which the scanner reads though nobody added its folder (§36.8), and
+// with it the linked worktree the session is in. None where t names another repository, one inside the session's
+// included, since only an added folder covers those.
+func threadSessionRoots(ctx context.Context, t *Thread, settings *ThreadScanSettings) []string {
+	directories, err := threadSessionRepositories(ctx, t.Source.Folder)
+	if err != nil || len(directories) != 1 || t.Where.Repository == "" {
+		return nil
+	}
+	directory := directories[0]
+	if directory == t.Where.Repository {
+		return directories
+	}
+	view, err := openThreadGitFileSystem(directory, settings)
+	if err != nil {
+		return nil
+	}
+	defer view.Close()
+	if view.commonPath != filepath.Join(t.Where.Repository, ".git") || filepath.Dir(view.gitDirPath) != filepath.Join(view.commonPath, "worktrees") {
+		return nil
+	}
+	// a .git file can name any repository, so the repository must name this worktree too
+	named, err := threadReadSmall(view.gitDir, "gitdir", settings.GitDirFileByteCount)
+	if err != nil || strings.TrimSpace(string(named)) != filepath.Join(directory, ".git") {
+		return nil
+	}
+	return []string{t.Where.Repository, directory}
 }
 
 // Read-only proof of the branch, the unmerged commits found nowhere else and the original stash order.

@@ -370,3 +370,42 @@ func TestMailRecordsObservationAuthority(t *testing.T) {
 		t.Fatal("member inherited admin detail or lost public recovery", err)
 	}
 }
+
+// A pass of the mail component that binds the same repos, state and routes again while an admin reads takes nothing from
+// what they are shown. Other routes, and a role lost meanwhile, do.
+func TestMailRecordsReadSurvivesAPass(t *testing.T) {
+	world := newMailClientTestWorld(t)
+	client := world.client
+	client.settings.Profile = MailHostProfileAndroid
+	binding := *client.binding
+	api := &mailObservationApi{mailRecordsTestApi: &mailRecordsTestApi{mailClientTestApi: world.api}}
+	binding.Api = api
+	client.Bind(&binding)
+	testMailRecordRole(t, world, bridge.MemberRole_MEMBER_ROLE_ADMIN)
+	reads := func(during func()) bool {
+		t.Helper()
+		api.onRead = during
+		result, err := client.GetMailRecords(t.Context(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.Domains[0].VerifiedSince != 0 && len(result.Domains[0].History) == 5
+	}
+	if !reads(func() { client.Bind(&binding) }) {
+		t.Error("a pass during the read showed an admin a member's view")
+	}
+	if reads(func() {
+		other := binding
+		other.Api = &mailObservationApi{mailRecordsTestApi: api.mailRecordsTestApi}
+		client.Bind(&other)
+	}) {
+		t.Error("a read over other routes than the client's own kept an admin's view")
+	}
+	client.Bind(&binding)
+	if reads(func() {
+		client.Bind(&binding)
+		testMailRecordRole(t, world, bridge.MemberRole_MEMBER_ROLE_MEMBER)
+	}) {
+		t.Error("a member kept an admin's view past a pass")
+	}
+}

@@ -64,6 +64,24 @@ func urBridgeAutoApprover(running *sidecar.Sidecar) sidecar.ApprovalAutoEvidence
 	return approver
 }
 
+// Hosts running's team directory on its evs client until ctx ends, and logs why where it cannot: the bridge and every
+// other surface of the network run on without one.
+func followUrDirectory(ctx context.Context, running *sidecar.Sidecar, config *sidecar.ConfigClient, grants *sidecar.AclGrantFiler,
+	rules func(ctx context.Context) ([]*sidecar.BridgeLedgerRule, error), log sidecar.Logger) {
+	if urDaemonEvsClient == nil {
+		return
+	}
+	evs, err := urDaemonEvsClient(running)
+	if err == nil {
+		err = running.FollowDirectory(ctx, &sidecar.DirectoryHostArgs{
+			Config: config, Evs: evs, Grants: grants, Worker: sidecar.DirectoryWorkerHostDaemon, Rules: rules, Sync: true,
+		})
+	}
+	if err != nil && ctx.Err() == nil && log != nil {
+		log.Warningf("[ur]a network hosts no team directory: %s", err)
+	}
+}
+
 // Both control and MCP reach this network's own signer and verified log. The effect lookups retire with the wire.
 func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient, harness *mcp.HarnessEvidenceStore) (*urBridgeNetwork, error) {
 	identity := running.Identity()
@@ -126,7 +144,8 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 	removeForward := running.RegisterEffectLookup(sidecar.SidecarActionForward, grants.Lookup)
 	removeRules := filer.Register()
 	gate, removeGate, err := running.InstallApprovalGateIfAbsent(&sidecar.ApprovalGateSources{
-		Grants: engine,
+		Grants:      engine,
+		Activations: sidecar.NewAclGrantActivations(engine, client),
 		States: func() (sidecar.ApprovalStates, error) {
 			return follower.ApprovalStates(client)
 		},
@@ -162,7 +181,11 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 		wire.args.Log.Warningf("[discovery]%s discovery did not start: %v", wire.args.NetworkId, err)
 	}
 	network.discovery = discovery
+	// §16.11's directory beside the gate that endorses its agents' requests and the filer its reach is granted through
+	directoryCtx, endDirectory := context.WithCancel(wire.host.ctx)
+	go followUrDirectory(directoryCtx, running, client, grants, filer.ListRules, wire.args.Log)
 	network.close = func() {
+		endDirectory()
 		if discovery != nil {
 			discovery.close()
 		}

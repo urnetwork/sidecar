@@ -475,6 +475,9 @@ func (self *urCli) printAclPlan(reply *urAclPlanReply) {
 // ur acl push: a person on a terminal, a config writer's preview, a yes, then the save of exactly that preview.
 func runUrAclPush(ctx context.Context, cli *urCli, path string) error {
 	source, err := cli.readAclPolicy(path)
+	if errors.Is(err, sidecar.ErrAclPolicyInvalid) {
+		return fmt.Errorf("nothing saved: %w; correct %s and push it again", err, path)
+	}
 	if err != nil {
 		return err
 	}

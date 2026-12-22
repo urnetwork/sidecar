@@ -317,8 +317,15 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 		return decision, decision.leftover(self, choice)
 	}
 	if t.Kind == ThreadKindWork && t.What == ThreadWhatPullRequest {
-		if choice.Verb == ThreadFinish || t.Unverified || v.Pending || t.Where.PullRequest == "" {
+		if choice.Verb == ThreadFinish || t.Unverified || t.Where.PullRequest == "" {
 			return nil, ErrThreadNeedsOwner
+		}
+		if v.Pending {
+			landed, err := store.land(ctx, t.Id, v.EntryId)
+			if err != nil {
+				return nil, err
+			}
+			v, t, decision.version = landed, landed.Thread, landed
 		}
 		if choice.Verb == ThreadRestore {
 			decision.preview.Lines = append(decision.preview.Lines, "Reopen this thread without changing the pull request on its host.")
@@ -475,10 +482,18 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 		return self.threads.work.drops.applyBatch(ctx, decision.batch)
 	}
 	if decision.work != nil {
-		return decision.applyWork(ctx, self, choice)
+		if choice.Verb == ThreadFinish {
+			return self.threads.work.carries.carry(ctx, digest, func(ctx context.Context, tell func(error)) error {
+				return decision.applyWork(ctx, self, choice, tell)
+			})
+		}
+		return decision.applyWork(ctx, self, choice, nil)
 	}
 	if decision.draft != nil {
-		if choice.Verb == ThreadRestore {
+		switch choice.Verb {
+		case ThreadFinish:
+			return decision.draft.finish(ctx, decision.version.Thread)
+		case ThreadRestore:
 			return decision.draft.restore(ctx, decision.version.Thread)
 		}
 		return decision.draft.drop(ctx, decision.version.Thread)

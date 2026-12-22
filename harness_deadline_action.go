@@ -166,31 +166,25 @@ func (self *harnessAgent) laterCall(tool HarnessTool, args []byte) bool {
 	if reading.Revision == 0 {
 		return false
 	}
-	if !reading.FirstReady.IsZero() || self.spec != nil && self.spec.laterStep {
+	if self.laterWork(reading) {
 		return true
 	}
 	plan, _ := self.run.work.deadlinePlan()
 	if plan == nil {
 		return false
 	}
-	first, later := false, false
 	keys := harnessCallKeys(tool, args)
 	for _, step := range plan.Steps {
-		if step.State != AgentWorkDoing {
+		if step.State != AgentWorkDoing || step.Pass != AgentWorkLater {
 			continue
 		}
-		if step.Pass != AgentWorkLater {
-			first = true
-			continue
-		}
-		later = true
 		for _, name := range step.Makes {
 			if _, matches := harnessCallsConflict(keys, []HarnessToolKey{harnessWorkspaceKey(name, true)}); matches {
 				return true
 			}
 		}
 	}
-	return later && !first
+	return false
 }
 
 // A native entry on a side branch remains outside the model's context.
@@ -299,11 +293,15 @@ func (self *harnessParkedCalls) withdrawLater(entry *harnessParkedCall) {
 // also has its withdrawal timer, which covers rechecking keys and jobs.
 type harnessParkedDeadlineKey struct{}
 
+// Marks the wait for a stopped command to end, which begins as the run's limit is reached and has a bound of its own.
+type harnessPastRunLimitKey struct{}
+
 // Apply the run limit to cancellable waits. A parked approval can extend
 // its call alone. Streams already decoding finish before the next boundary.
 // Journal writes must finish their durable append or return their own error.
 func (self *harnessAgent) waitLimit(ctx context.Context, wait *HarnessWait, interrupt func(error)) (<-chan struct{}, *harnessTimedAction) {
-	if ctx.Value(harnessParkedDeadlineKey{}) != nil || ctx.Value(harnessCheckoutSaveKey{}) != nil || wait.Cause == HarnessWaitApproval {
+	if ctx.Value(harnessParkedDeadlineKey{}) != nil || ctx.Value(harnessCheckoutSaveKey{}) != nil ||
+		ctx.Value(harnessPastRunLimitKey{}) != nil || wait.Cause == HarnessWaitApproval {
 		return nil, nil
 	}
 	switch wait.Row {

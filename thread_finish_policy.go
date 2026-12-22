@@ -40,6 +40,7 @@ type threadFinishPolicies struct {
 func (self *harnessThreads) installWorkHost() {
 	self.work.policy.local, _ = self.store.(threadFoldersLocal)
 	self.work.reader = threadRepositoryReader(self.store)
+	self.work.carries.log = self.harness.log
 	if host, ok := self.store.(*harnessSidecarThreads); ok {
 		self.work.member = func() ThreadFinishRunner {
 			return &threadMemberFinish{settings: host.settings, access: self.memberAccess}
@@ -60,6 +61,7 @@ func (self *harnessThreads) installWorkHost() {
 		self.work.approve = func(ctx context.Context, action *SidecarAction) error {
 			return host.sidecar.Authorize(ctx, action, nil)
 		}
+		self.work.approvals, self.work.clock = &harnessSidecarApprovals{sidecar: host.sidecar}, host.sidecar.settings.ClockOrReal()
 	}
 }
 

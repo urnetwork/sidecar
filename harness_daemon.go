@@ -159,7 +159,9 @@ type HarnessEventsParams struct {
 // harness.events' reply.
 type HarnessEventsReply struct {
 	RunActivity *HarnessRunActivity `json:"run_activity,omitempty"`
-	Events      []json.RawMessage   `json:"events"`
+	// The model the run is on now, which a fallback or another view may have changed since this view opened the agent.
+	Model  string            `json:"model,omitempty"`
+	Events []json.RawMessage `json:"events"`
 	// The seq to send as after next.
 	Next   uint64 `json:"next"`
 	Gap    bool   `json:"gap,omitempty"`
@@ -737,6 +739,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 								activity, hasPlan := harnessDaemonWorkActivity(harness, agent)
 								reply.Activity = activity
 								reply.RunActivity, _ = harness.RunActivityState(agent.Id(), agent.Run().Id())
+								reply.Model = HarnessAgentModel(agent)
 								if hasPlan && params.After != 0 && !read.gap && !read.closed &&
 									(waitExpired || len(events) != 0) &&
 									view.allowWorkEstimate(call.SessionDone, agent.Run().Id(), harness.clock.Now()) {

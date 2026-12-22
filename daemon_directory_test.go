@@ -3,7 +3,9 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -328,6 +330,68 @@ type testAccessGate struct {
 func (self *testAccessGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	self.actions = append(self.actions, action)
 	return self.err
+}
+
+// A gate that spends decision on every action and makes its effect, as the approval gate does.
+type testEndorsingGate struct {
+	decision []byte
+}
+
+func (self *testEndorsingGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	if self.decision != nil {
+		ctx = withApprovalSpend(ctx, &ApprovalSpend{ApprovalId: NewId(), Decisions: [][]byte{self.decision}, Action: action.Canonical})
+	}
+	reference, err := action.Effect.Run(ctx, nil)
+	if err != nil {
+		return err
+	}
+	action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: reference}
+	return nil
+}
+
+// An endorsement's use names the decision it spent, its channel and the hash of its Signed, which the request entry
+// carries; the kind's Lookup reads the same from the ledger's spend after a restart; and a use with no decision
+// endorses nothing.
+func TestAccessRequestEndorsementNamesItsDecision(t *testing.T) {
+	sidecar := newSidecarBase(nil, cheapKeychainSettings())
+	repoId := NewId()
+	access, _, err := DirectoryAccessAction(&DirectoryAccess{
+		Target: &protocol.RequestTarget{RepoId: repoId.Bytes()}, Subject: NewId(), Role: uint32(protocol.RepoGrantRole_REPO_GRANT_ROLE_READER),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	action := buildTestAction(t, access)
+	request, err := ParseStoredApprovalRequest(testRecordStored(t, testRecordRequest(t, action.Bytes)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decision := testConfigMarshal(t, testRecordSignDecision(t, testRecordDecisionBody(request, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE)))
+	digest := sha256.Sum256(decision)
+	gate := &testEndorsingGate{decision: decision}
+	sidecar.InstallGate(gate)
+	outcome, err := sidecar.endorseAccessRequest(t.Context(), action, SidecarRiskNormal, SidecarRiskNormal, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	channel, decisionSha256, ok := sidecarEndorsementOf(outcome)
+	if !ok || channel != protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE || !bytes.Equal(decisionSha256, digest[:]) {
+		t.Fatalf("the endorsement names channel %d, %x", channel, decisionSha256)
+	}
+
+	lookup := sidecarAccessRequestLookup(nil)
+	spendCtx := withApprovalSpend(t.Context(), &ApprovalSpend{ApprovalId: NewId(), Decisions: [][]byte{decision}, Action: action.Bytes})
+	if found, err := lookup(spendCtx, action.Bytes, nil); err != nil || found.State != ApprovalOutcomeDone || !bytes.Equal(found.EffectRef, outcome.EffectRef) {
+		t.Fatalf("the lookup answered %+v, %v", found, err)
+	}
+	if found, err := lookup(t.Context(), action.Bytes, nil); err != nil || found.State != ApprovalOutcomeUncertain {
+		t.Fatalf("a lookup with no decision answered %+v, %v", found, err)
+	}
+
+	gate.decision = nil
+	if _, err := sidecar.endorseAccessRequest(t.Context(), action, SidecarRiskNormal, SidecarRiskNormal, nil, nil, nil); !errors.Is(err, ErrSidecarEffectNotDone) {
+		t.Fatalf("an endorsement with no decision answered %v", err)
+	}
 }
 
 // §16.11's endorse row: a directory request passes §5.4's gate as a version-3 access_request, its stored bytes what

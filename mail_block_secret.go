@@ -314,8 +314,27 @@ func mailBlockDigest(key []byte, senders []mailBlockSender, readers []mailBlockR
 	return digest.Sum(nil)
 }
 
-// Rotates on departure, conditionally writes the versionless file and updates local delivery.
+// Brings the receivers' set to the mailbox's decisions. Done publishes, and so does each pass of each of her devices, so
+// two may write at once: the one that lost takes the decisions and the set as the other left them and goes again.
 func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBook) error {
+	return publishMailBlockBook(ctx, book, func(book *mailBlockBook) error { return self.publishMailBlocksOnce(ctx, book) })
+}
+
+// Runs publish, and again with the decisions read anew after each write that lost, up to the vault's WriteRetryCount.
+func publishMailBlockBook(ctx context.Context, book *mailBlockBook, publish func(book *mailBlockBook) error) error {
+	for attempt := 0; ; attempt++ {
+		err := publish(book)
+		if err == nil || !errors.Is(err, errDeviceSealConflict) && !errors.Is(err, ErrMailStoreConflict) || book.vault.settings.WriteRetryCount <= attempt {
+			return err
+		}
+		if book, err = book.vault.blockBook(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// Rotates on departure, conditionally writes the versionless file and updates local delivery.
+func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlockBook) error {
 	mailbox, err := self.mailboxId()
 	if err != nil {
 		return err
@@ -401,6 +420,13 @@ func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBo
 			return nil
 		}
 	}
+	// The decisions as they stand now that the set's version is read. A choice finished before this is in them, and one
+	// finished after it is published by a write that follows this one or makes it lose, so no set drops a new block.
+	if book, err = book.vault.blockBook(ctx); err != nil {
+		return err
+	}
+	senders = book.blocks()
+	digest = mailBlockDigest(key, senders, readers)
 	version := write.IfVersion + 1
 	set, err := newMailBlockSet(self.settings.Vault.blockSettings(), mailbox, key, version, senders)
 	if err != nil {
@@ -430,37 +456,25 @@ func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBo
 
 // Trusted state supplies the repo and mailbox owners. The envelope cannot
 // nominate a mailbox. An unreadable update leaves the last good set in use.
+// Barrier mail.block.load.before, keyed by this device's sidecar, sits before
+// the read, so a schedule can bring mail to a receiver that knows of a new
+// set and has not read it.
 func (self *MailClient) loadMailBlocks(ctx context.Context, state *AclState) {
 	if self.sidecar == nil {
 		return
 	}
+	testHookBarrier("mail.block.load.before", self.sidecarId.String())
 	sealer, err := newSidecarDeviceSealer(self.sidecar)
 	if err != nil {
 		return
 	}
 	store := deviceSealSidecarStore{sidecar: self.sidecar}
-	for repo, row := range state.repos {
-		if row.kind != protocol.RepoKind_REPO_KIND_SECRET || row.deleted {
-			continue
-		}
-		reader := state.ConsentedFor(self.sidecarId, row.ownerId)
-		for _, share := range row.shares {
-			if share.valid && share.subject == self.sidecarId && (share.expiresMs == 0 || self.clock.Now().UnixMilli() < share.expiresMs) {
-				reader = true
-			}
-		}
-		if !reader {
-			continue
-		}
-		mailbox, _, found := mailRepoOfKind(state, protocol.RepoKind_REPO_KIND_MAILBOX, func(record *protocol.AclRepo) bool { return mailRepoOwnedBy(record, row.ownerId) })
-		if !found {
-			continue
-		}
-		file, err := store.readFile(ctx, repo, mailBlockFile, self.settings.Vault.blockSettings().FileMaxByteCount)
+	for _, source := range mailBlockSources(state, self.sidecarId, self.clock.Now()) {
+		file, err := store.readFile(ctx, source.repo, mailBlockFile, self.settings.Vault.blockSettings().FileMaxByteCount)
 		if err != nil || file == nil {
 			continue
 		}
-		set, err := mailBlockOpen(self.settings.Vault.blockSettings(), sealer, self.sidecarId, repo, mailbox, file.Content)
+		set, err := mailBlockOpen(self.settings.Vault.blockSettings(), sealer, self.sidecarId, source.repo, source.mailbox, file.Content)
 		if err == nil {
 			_ = self.blocks.install(set)
 		}
@@ -481,10 +495,12 @@ func (self *MailClient) loadFirstMailBlocks(ctx context.Context) {
 	}
 }
 
-// Watch evs head-change pushes without doing storage work in the callback.
+// Watch evs head-change pushes without doing storage work in the callback: those of a mailbox this device reads, whose
+// owner's devices publish. The sets shared with this device are leased (mail_block_watch.go). The answer ends both.
 func (self *MailClient) watchMailBlocks(run *mailComponentRun) func() {
+	stop := func() { self.stopMailBlockWatches(run) }
 	if run.env == nil || run.env.Subprotocol == nil {
-		return func() {}
+		return stop
 	}
 	remove, err := run.env.Subprotocol.Subscribe(PushTopicEvsPrefix, func(notice PushNotice) {
 		if !notice.Resync && notice.Kind != uint32(protocol.MessageType_EVS_HEAD_CHANGED) {
@@ -499,12 +515,15 @@ func (self *MailClient) watchMailBlocks(run *mailComponentRun) func() {
 			return
 		}
 		row := state.repos[repo]
-		if row != nil && (row.kind == protocol.RepoKind_REPO_KIND_SECRET || (row.kind == protocol.RepoKind_REPO_KIND_MAILBOX && state.ConsentedFor(self.sidecarId, row.ownerId))) {
+		if row != nil && row.kind == protocol.RepoKind_REPO_KIND_MAILBOX && state.ConsentedFor(self.sidecarId, row.ownerId) {
 			self.changedMailBlocks()
 		}
 	})
 	if err != nil {
-		return func() {}
+		return stop
 	}
-	return remove
+	return func() {
+		remove()
+		stop()
+	}
 }

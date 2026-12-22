@@ -10,6 +10,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
 	"strings"
@@ -77,6 +78,55 @@ func (self *Sidecar) attachRedactionsWithLock() {
 	}
 }
 
+// The list as the person reads it, with the names of its runs' agents (§37.7's card and again rows).
+func (self *Sidecar) RedactionsView() (*RedactionListView, error) {
+	list, err := self.Redactions()
+	if err != nil {
+		return nil, err
+	}
+	view, err := list.List()
+	if err != nil {
+		return nil, err
+	}
+	runs, err := self.Runs()
+	if err != nil {
+		// the ids still say which run each is
+		return view, nil
+	}
+	name := func(runId Id) {
+		run, err := runs.Get(runId)
+		if err != nil || run == nil || run.AgentName == "" {
+			return
+		}
+		// a name is a person's or a parent agent's words, so it may hold what the list keeps out of view, or what a
+		// terminal acts on
+		if strings.ContainsFunc(run.AgentName, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			return
+		}
+		if clean, _, err := (scrubHistory{RedactionList: list}).projectHistory([]byte(run.AgentName)); err != nil || string(clean) != run.AgentName {
+			return
+		}
+		if view.RunNames == nil {
+			view.RunNames = map[string]string{}
+		}
+		view.RunNames[runId.String()] = run.AgentName
+	}
+	for _, ask := range view.Asks {
+		if ask.RunId != nil {
+			name(*ask.RunId)
+		}
+	}
+	for _, entry := range view.Entries {
+		if entry.FirstSeenRunId != nil {
+			name(*entry.FirstSeenRunId)
+		}
+		for _, runId := range entry.SeenAgainRunIds {
+			name(runId)
+		}
+	}
+	return view, nil
+}
+
 // Whether this sidecar is the person's own, so their list applies: false only where its standing config tags it.
 func (self *Sidecar) RedactionsPersonal() bool {
 	return !listenersSidecarTagged(self)
@@ -92,6 +142,20 @@ func (self *Sidecar) activeRedactions() *RedactionList {
 		return nil
 	}
 	return list
+}
+
+// The secrets a write to a repo other people read is refused for (DESIGN §16.7, DESIGN-COMPUTE §37.21's shared row):
+// every match the person has not kept, and each value of their list no rule would find. A list that does not read
+// answers a match for any text, so the write is refused.
+func (self *Sidecar) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
+	redactor, err := NewRedactor(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	if list := self.activeRedactions(); list != nil {
+		redactor.SetList(list, self.RedactionsPersonal)
+	}
+	return redactor.Scan(text), nil
 }
 
 // Counts the bodies this device may read: what the vault took since its last
@@ -136,6 +200,7 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 		return nil, err
 	}
 	preview.PlacesCounted = preview.PlacesCounted && readErr == nil
+	preview.scanFileNames(readCtx, value, list.Settings(), harnessFindRepos(readCtx, &harnessSidecarNetwork{sidecar: self}, self.clock))
 	if len(preview.fileNames) != 0 {
 		current := record.writer.auth()
 		config, ok := current.(*configRecordAuth)
@@ -154,7 +219,35 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 	if !record.writer.auth().Reads(route.logId, record.writer.sidecarId) {
 		return nil, ErrRecordNotReader
 	}
+	preview.NeverLeft = preview.NeverLeft && preview.PlacesCounted
 	return preview, nil
+}
+
+// Adds the repos where a file's own name holds value, which no history need
+// have linked (DESIGN-COMPUTE §39.18). It reads the names this person may read
+// and no file. A repo whose names do not answer in ctx's time is left out, as
+// its history is, and the next preview asks it again.
+func (self *RedactionPreview) scanFileNames(ctx context.Context, value []byte, settings *ScrubSettings, repos []*FileFindRepo) {
+	temporary, err := NewRedactionList(&RedactionListArgs{Settings: settings})
+	if err != nil {
+		return
+	}
+	if _, err := temporary.Redact(value); err != nil {
+		return
+	}
+	projection := scrubHistory{RedactionList: temporary, preview: true}
+	for _, repo := range repos {
+		names, err := repo.Names(ctx, nil, repo.Remote.RefMode == "git")
+		if err != nil {
+			continue
+		}
+		if slices.ContainsFunc(names.Files, func(file *FileName) bool {
+			// the rules of a short value, which stands alone, are the list's to apply
+			return strings.Contains(file.Path, string(value)) && indexNameAllowed(file.Path) && repo.Allow(file.Path) && projection.historyName(file.Path) != file.Path
+		}) {
+			self.fileNames[names.RepoId] = true
+		}
+	}
 }
 
 // Sends what this device's writer still holds, then reads what logId has past
@@ -207,6 +300,27 @@ func (self *Sidecar) RedactValue(ctx context.Context, value []byte) (*RedactionD
 		decided.FileRepositories = preview.FileRepositories
 		decided.Caveats = preview.Caveats
 		decided.Exports = preview.Exports
+		decided.NeverLeft = preview.NeverLeft
 	}
 	return decided, nil
+}
+
+// Text an app drew earlier as it may draw it now, each value the person's list redacts as its marker (§37.11): what an
+// app asks for the text it holds when a redaction event reaches it. Nothing of text is kept.
+func (self *Sidecar) RedactedDisplay(text []byte) (*RedactionDisplay, error) {
+	if !self.RedactionsPersonal() {
+		return nil, ErrRedactionsTagged
+	}
+	list, err := self.Redactions()
+	if err != nil {
+		return nil, err
+	}
+	masked, err := list.RedactedDisplay(text)
+	if err != nil {
+		return nil, err
+	}
+	if masked == nil {
+		masked = text
+	}
+	return &RedactionDisplay{Text: string(masked)}, nil
 }

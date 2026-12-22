@@ -8,7 +8,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -24,6 +23,8 @@ type FileNames struct {
 	RefId       Id
 	Files       []*FileName
 	Coverage    string
+	// When this device last knew the names were current, as its person reads it. Empty while the ref's holder answers.
+	OfflineSince string
 }
 
 // The manifest points directly to the shard paths. Feed those files alone
@@ -96,10 +97,14 @@ func (self *EvsRepo) heldFileNames(refId Id, reason string) (*FileNames, error) 
 	if reason == "offline" {
 		if cached := self.cachedFileNames(pin, auth); cached != nil {
 			cached.Coverage = fmt.Sprintf("offline, last pin %d (%s old)", pin.Version, age)
+			cached.OfflineSince = fileAsOf(pin.PinnedAt, self.client.clock.Now())
 			return cached, nil
 		}
 	}
 	held := &FileNames{HeadVersion: pin.Version, RepoId: self.repoId, RefId: refId, Coverage: fmt.Sprintf("%s, last pin %d (%s old), verified reads only", reason, pin.Version, age)}
+	if reason == "offline" {
+		held.OfflineSince = fileAsOf(pin.PinnedAt, self.client.clock.Now()) + ", only the files opened here"
+	}
 	pins.stateLock.Lock()
 	defer pins.stateLock.Unlock()
 	if repo := pins.repoIdRepos[self.repoId]; repo != nil {
@@ -135,11 +140,10 @@ func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*
 		return nil, err
 	}
 	head, err := content.Head(ctx)
+	if harnessStoreAway(err) {
+		return self.heldFileNames(refId, "offline")
+	}
 	if err != nil {
-		var offline *EvsHolderOfflineError
-		if errors.As(err, &offline) {
-			return self.heldFileNames(refId, "offline")
-		}
 		return nil, err
 	}
 	contentVersion := head.version
@@ -170,9 +174,6 @@ func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*
 	if view.head.chain != head.chain || view.erasureSetUnreadable || view.newerFormat || view.writeRoot().off() {
 		return nil, ErrEvsIndexExcluded
 	}
-	if view.writeRoot().namesManifestFile == nil {
-		return self.heldFileNames(refId, "indexing")
-	}
 	key, err := self.client.args.Gkm.CurrentRepoKey(ctx, self.repoId)
 	if err != nil {
 		return nil, err
@@ -185,9 +186,54 @@ func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*
 	if err != nil {
 		return nil, err
 	}
+	after, covered := view.namesThrough(), (func(uint64, Id) bool)(nil)
+	if git {
+		// the companion commits on its own ref, and says in its rows what it holds of this one
+		horizon, writers := indexCoverageRows(view.writeRoot(), refId)
+		after = horizon
+		covered = func(version uint64, signer Id) bool { return version <= writers[signer] }
+	}
+	since, err := self.namesSince(ctx, refId, refKey, after, contentVersion, covered)
+	if err != nil {
+		return nil, err
+	}
 	out := &FileNames{HeadVersion: contentVersion, RepoId: self.repoId, RefId: refId}
+	if !since.complete {
+		if view.writeRoot().namesManifestFile == nil {
+			if out, err = self.heldFileNames(refId, "indexing"); err != nil {
+				return nil, err
+			}
+		} else {
+			out.Coverage = fmt.Sprintf("indexing, names through version %d and the newest pushes since", after)
+		}
+	}
+	held := out.Files
+	out.Files = nil
 	for docKey, file := range names {
 		if !git || indexNameKey(refKey, refId, file.Path) == docKey {
+			held = append(held, file)
+		}
+	}
+	changed := map[string]*FileName{}
+	for _, file := range since.files {
+		changed[file.Path] = file
+	}
+	for _, file := range held {
+		current := changed[file.Path]
+		switch {
+		case since.gone(file.Path):
+		case current == nil || current.Version <= file.Version:
+			delete(changed, file.Path)
+			out.Files = append(out.Files, file)
+		default:
+			row := *current
+			row.FileId = since.identity(file, current)
+			delete(changed, file.Path)
+			out.Files = append(out.Files, &row)
+		}
+	}
+	for _, file := range since.files {
+		if changed[file.Path] != nil {
 			out.Files = append(out.Files, file)
 		}
 	}
@@ -203,15 +249,40 @@ func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*
 	if len(auth) == 0 || !bytes.Equal(auth, state.Pin().GetChain()) {
 		return nil, ErrEvsIndexExcluded
 	}
-	self.cacheFileNames(out, contentHead, store.refId, head, auth)
+	if since.complete {
+		self.cacheFileNames(out, contentHead, store.refId, head, auth)
+	}
 	return out, nil
+}
+
+// What this device holds of a ref's names, without asking the store: for a find that has just met the store out of
+// reach, so it waits for that once and not once a repo.
+func (self *EvsRepo) HeldFileNames(ctx context.Context, refName []byte) (*FileNames, error) {
+	row, err := self.repoRow()
+	if err != nil {
+		return nil, err
+	}
+	if row.GetKind() != protocol.RepoKind_REPO_KIND_GENERAL || AclRepoIsInbox(row) {
+		return nil, ErrEvsIndexExcluded
+	}
+	refId, err := newIndexEvsStore(self, refName, false).refId(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return self.heldFileNames(refId, "offline")
 }
 
 // A caller must supply both the authenticated repo handle and its path guard.
 type FileFindRepo struct {
 	Remote EvsRepoRemote
 	Names  func(context.Context, []byte, bool) (*FileNames, error)
-	Allow  func(string) bool
+	// The names this device holds, for a store known to be out of reach. Nil asks the store again.
+	Held  func(context.Context, []byte) (*FileNames, error)
+	Allow func(string) bool
+	// Says where the device lacks the ref's names, "on this phone", and notes that a find named the ref. Nil on a
+	// device that keeps every name.
+	Away     func(context.Context, []byte) string
+	Searched func(context.Context, []byte)
 }
 
 // Select a path only under a supplied canonical remote. A missing or refused
@@ -219,15 +290,28 @@ type FileFindRepo struct {
 func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo) ([]*fileNameSet, []string, error) {
 	sets := []*fileNameSet{}
 	coverage := []string{}
+	offline := []string{}
+	repos = slices.DeleteFunc(slices.Clone(repos), func(repo *FileFindRepo) bool {
+		return repo.Remote.Url == "" || repo.Names == nil || repo.Allow == nil || !repo.Allow("")
+	})
+	// Asked of every repo before any is read. Reading one can put another away on a full device, and that one is no repo
+	// the person asked for with Search more.
+	notHeld := map[*FileFindRepo]string{}
+	for _, repo := range repos {
+		if repo.Away == nil || args.Path != "" {
+			continue
+		}
+		if where := repo.Away(ctx, nil); where != "" {
+			notHeld[repo] = where
+		}
+	}
+	away, awayWhere := 0, ""
 	selected := false
 	for _, repo := range repos {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
 		remote := repo.Remote.Url
-		if remote == "" || repo.Names == nil || repo.Allow == nil || !repo.Allow("") {
-			continue
-		}
 		var ref []byte
 		prefix := ""
 		if args.Path != "" {
@@ -253,7 +337,20 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 			}
 		}
 		selected = true
-		snapshot, err := repo.Names(ctx, ref, repo.Remote.RefMode == "git")
+		if where := notHeld[repo]; where != "" && !args.More {
+			away, awayWhere = away+1, where
+			continue
+		} else if (where != "" || args.Path != "" || repo.Away == nil) && repo.Searched != nil {
+			repo.Searched(ctx, ref)
+		}
+		var snapshot *FileNames
+		var err error
+		if 0 < len(offline) && repo.Held != nil {
+			// every repo of a network is on the one store
+			snapshot, err = repo.Held(ctx, ref)
+		} else {
+			snapshot, err = repo.Names(ctx, ref, repo.Remote.RefMode == "git")
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil, nil, ctx.Err()
@@ -264,7 +361,9 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 			coverage = append(coverage, "A repo was unavailable")
 			continue
 		}
-		if snapshot.Coverage != "" {
+		if snapshot.OfflineSince != "" {
+			offline = append(offline, remote+" as of "+snapshot.OfflineSince)
+		} else if snapshot.Coverage != "" {
 			coverage = append(coverage, snapshot.Coverage)
 		}
 		under := prefix
@@ -288,6 +387,13 @@ func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo)
 	if !selected && args.Path != "" {
 		return nil, nil, errHarnessDesignNotAllowed
 	}
+	if 0 < away {
+		coverage = append(coverage, fileReposAway(away, awayWhere))
+	}
+	if 0 < len(offline) {
+		slices.Sort(offline)
+		coverage = append([]string{fileOfflinePrefix + strings.Join(offline, ", ")}, coverage...)
+	}
 	return sets, coverage, nil
 }
 
@@ -308,6 +414,13 @@ func FindRepoFiles(ctx context.Context, args FileFindArgs, repos []*FileFindRepo
 	return out, nil
 }
 
+// A repo whose names a device may have put away (file_names_cache.go).
+type fileNamesHolder interface {
+	NamesAway(ctx context.Context, refName []byte) string
+	NamesSearched(ctx context.Context, refName []byte)
+	HeldFileNames(ctx context.Context, refName []byte) (*FileNames, error)
+}
+
 // Re-evaluate access to each result after opening its partition.
 func harnessFindRepos(ctx context.Context, network harnessDesignNetwork, clock Clock) []*FileFindRepo {
 	kinds := map[Id]protocol.RepoKind{}
@@ -324,13 +437,17 @@ func harnessFindRepos(ctx context.Context, network harnessDesignNetwork, clock C
 		if !ok || kinds[id] != protocol.RepoKind_REPO_KIND_GENERAL {
 			continue
 		}
-		repos = append(repos, &FileFindRepo{Remote: remote, Names: reader.FileNames, Allow: func(name string) bool {
+		repo := &FileFindRepo{Remote: remote, Names: reader.FileNames, Allow: func(name string) bool {
 			operation := harnessRepoRead
 			if name == "" {
 				operation = harnessRepoName
 			}
 			return harnessGuard([]harnessGuardTarget{harnessEvsTarget(ctx, network, id, operation, name)}) == nil && harnessDesignAllow(network, clock.Now(), harnessDesignRepoAccess(id, protocol.AclAction_ACL_ACTION_READ)) == nil
-		}})
+		}}
+		if held, ok := reader.(fileNamesHolder); ok {
+			repo.Away, repo.Searched, repo.Held = held.NamesAway, held.NamesSearched, held.HeldFileNames
+		}
+		repos = append(repos, repo)
 	}
 	return repos
 }

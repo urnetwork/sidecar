@@ -290,7 +290,7 @@ func TestConnectAndroidGoogleFromUserinfo(t *testing.T) {
 		t.Fatalf("userinfo read %d times", count)
 	}
 	if _, err := phone.Connector.Begin(ctx, &sidecar.ConnectArgs{Origin: sidecar.SidecarActConfirmed, ServiceId: "google", Features: []string{"calendar"},
-		Label: "other"}); !errors.Is(err, sidecar.ErrConnectRefused) {
+		Label: "other"}); !errors.Is(err, sidecar.ErrConnectRefused) || !errors.Is(err, sidecar.ErrConnectAuthorizationClient) {
 		t.Fatalf("a redirect flow for Google on Android: %v", err)
 	}
 	bare := connect.world.Device(&sidecar.ConnectDeviceArgsForTest{Platform: sidecar.DeviceSealPlatformAndroid})

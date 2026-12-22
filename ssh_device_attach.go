@@ -79,6 +79,14 @@ func (self *Sidecar) sshAttachIdentity() (*sshDeviceIdentity, error) {
 	}, nil
 }
 
+// Wait for a configuration this device was told of before its own key is
+// judged: until it has followed that, no key of its log is known to stand.
+func (self *Sidecar) followSshConfig(ctx context.Context) {
+	if authority, ok := self.authority().(*ConfigAuthority); ok && authority != nil && self.settings != nil {
+		sshFollowConfig(ctx, authority.client, self.settings.Ssh)
+	}
+}
+
 // Both registrations and the caller's identity must stand at one pin.
 type sshDeviceGrant struct {
 	// An enclave grant uses the independently admitted host key and role.
@@ -148,33 +156,31 @@ func (self *sshDeviceGrant) verify() error {
 // of. So a check that meets one waits for it, for a bounded time, and is made
 // again. Only a configuration that stands refuses.
 func (self *sshDeviceGrant) verifyFollowed(ctx context.Context) error {
-	if self == nil || self.local == nil || self.local.registry == nil || self.local.settings == nil {
+	if self == nil {
 		return ErrSshDeviceKeyRefused
 	}
-	client := self.local.registry.client
+	return self.local.checkFollowed(ctx, self.verify)
+}
+
+// Make a check of the configuration, and make it again after each change
+// this device was told of, until it holds or a standing one refuses.
+func (self *sshDeviceIdentity) checkFollowed(ctx context.Context, check func() error) error {
+	if self == nil || self.registry == nil || self.settings == nil {
+		return ErrSshDeviceKeyRefused
+	}
+	client := self.registry.client
 	for {
 		before := sshKeyConfigState(client)
-		err := self.verify()
+		err := check()
 		if err == nil || ctx.Err() != nil {
 			return err
 		}
 		// A change that arrived since the check is as good as one waited for.
-		followed := sshFollowConfig(ctx, client, self.local.settings)
+		followed := sshFollowConfig(ctx, client, self.settings)
 		if after := sshKeyConfigState(client); !followed && (after == nil || after == before) {
 			return err
 		}
 	}
-}
-
-// Wait until this device has followed the newest configuration it was told of.
-// The answer is false where there was none to wait for, or it never came.
-func sshFollowConfig(ctx context.Context, client *ConfigClient, settings *SshSettings) bool {
-	if client == nil || settings == nil {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(ctx, settings.ConfigWaitTimeout)
-	defer cancel()
-	return client.waitHinted(ctx)
 }
 
 // Verify a presented device host key against its live row. Include the

@@ -74,6 +74,10 @@ func addFileFind(catalog *McpCatalog) {
 				return nil, err
 			}
 		}
+		if runs, err := call.Network.Runs(); err == nil {
+			// a session that joined no run has no coverage to count it in
+			_ = runs.CountFind(ctx, call.RunId, out)
+		}
 		if include {
 			for _, file := range out.Files {
 				file.Path = result.Fence(file.Path)

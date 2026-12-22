@@ -140,6 +140,16 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	return self.putProgramVersion(ctx, args)
 }
 
+// Puts a version and answers once every reader has it (SidecarRecord.Land). A setting of a program's answers after this:
+// a run reads published versions alone, so one started right after the answer would still take what the person replaced.
+func (self *ProgramStore) PutLanded(ctx context.Context, args *ProgramPutArgs) error {
+	ref, err := self.Put(ctx, args)
+	if err != nil {
+		return err
+	}
+	return self.record.Land(ctx, []*RecordEntryRef{ref})
+}
+
 // Shared storage checks for graph changes and verified import results.
 func (self *ProgramStore) putProgramVersion(ctx context.Context, args *ProgramPutArgs) (*RecordEntryRef, error) {
 	return self.put(ctx, args, nil)
@@ -399,6 +409,36 @@ func (self *ProgramStore) versionPath(ctx context.Context, id Id) ([]*ProgramVer
 		versions = append(versions, version)
 	}
 	return versions, self.checkReadVault(ctx, scope.vaultId)
+}
+
+// Whether no version of id was ever recorded: the vault's whole history and this writer's journal were read, every
+// program record in them reads, and none is id's. A gap, an erased record or an unreadable one could be, so it is no.
+func (self *ProgramStore) neverRecorded(ctx context.Context, id Id) bool {
+	scope, err := self.readableVaultScope()
+	if err != nil {
+		return false
+	}
+	// the journal first, as put reads it: a push after this only moves an entry into the reader's view
+	pending, err := self.pendingJournal(scope.vaultId)
+	if err != nil {
+		return false
+	}
+	if err := self.record.Reader().Sync(ctx, scope.vaultId); err != nil {
+		return false
+	}
+	// the definition view is taken only where no writer's chain has a gap, a retained one and one before a pin included
+	view := &programDefinitionView{}
+	history, complete, err := self.readProgramHistory(ctx, scope.vaultId, pending, view)
+	if err != nil || view.log == nil || !complete || !history.journalProved || history.journalPinned ||
+		len(history.unavailable) != 0 || len(history.missing) != 0 {
+		return false
+	}
+	for _, entry := range history.entries {
+		if entry == nil || entry.version == nil || entry.version.Program.Id == id {
+			return false
+		}
+	}
+	return self.checkReadVault(ctx, scope.vaultId) == nil
 }
 
 // Reads each program's newest verified version, in program-id order.
