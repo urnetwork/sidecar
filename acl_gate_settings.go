@@ -63,3 +63,18 @@ func DefaultAclGateSettings() *AclGateSettings {
 		ListPageCount:   1000,
 	}
 }
+
+// A copy of settings, nil for the defaults, for the gate of a network's own store, whose log runs §16.6's spend check
+// as every host's gate does, so a grant a person approved is in force at the store too. The given settings stay as they
+// are.
+func StorageAclGateSettings(settings *AclGateSettings) *AclGateSettings {
+	if settings == nil {
+		settings = DefaultAclGateSettings()
+	}
+	gateSettings := *settings
+	gateSettings.ConfigLog = ConfigLogSettingsWithSpendCheck(settings.ConfigLog)
+	if gateSettings.ConfigLog.Log == nil {
+		gateSettings.ConfigLog.Log = settings.Log
+	}
+	return &gateSettings
+}

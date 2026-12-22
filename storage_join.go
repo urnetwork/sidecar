@@ -1472,7 +1472,7 @@ func (self *Sidecar) storageJoinLogSettings() *ConfigLogSettings {
 	if follower := self.ConfigFollower(); follower != nil {
 		return follower.logSettings()
 	}
-	settings := DefaultConfigLogSettings()
+	settings := ConfigLogSettingsWithSpendCheck(nil)
 	settings.Log = self.log
 	return settings
 }
