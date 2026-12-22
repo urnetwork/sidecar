@@ -9,8 +9,10 @@ package sidecar
 // writing 0; and the gate read from core's answer, false with no source.
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
+	"net/http"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -165,9 +167,9 @@ func TestEvsVersioningForRefusesNoSettingAndKeepsWhatItCannotRead(t *testing.T) 
 }
 
 // Format2Admitted reads core's gates through the composition's source: false with none, true only while the gates
-// list format2.
+// list format2, and false at once while the client reaches a held store, whose holder keeps format 2 off.
 func TestEvsFormat2AdmittedReadsCoresGates(t *testing.T) {
-	client := &EvsClient{}
+	client := &EvsClient{http: &evsHttp{baseUrl: "https://evs.example"}}
 	if client.Format2Admitted() {
 		t.Error("admitted with no source")
 	}
@@ -183,6 +185,21 @@ func TestEvsFormat2AdmittedReadsCoresGates(t *testing.T) {
 	core = &SidecarSyncCore{Version: 2, Gates: []string{"evs", EvsFormat2GateName, "gkm"}}
 	if !client.Format2Admitted() {
 		t.Error("not admitted while the gates list format2")
+	}
+	hosted := StorageEndpoint{Url: "https://evs.example", Transport: http.DefaultTransport,
+		Token: func(ctx context.Context, resource string, scopes []string) (string, error) { return "", nil }}
+	held := StorageEndpoint{Url: "https://holder.example", Transport: http.DefaultTransport, PeerAuthenticated: true}
+	if err := client.SetStoreEndpoint(held); err != nil {
+		t.Fatal(err)
+	}
+	if admitted, known := client.Format2Gate(); admitted || !known {
+		t.Errorf("a held store's gate reads %v, known %v", admitted, known)
+	}
+	if err := client.SetStoreEndpoint(hosted); err != nil {
+		t.Fatal(err)
+	}
+	if !client.Format2Admitted() {
+		t.Error("not admitted once back on the hosted store")
 	}
 	client.SetFormat2Source(nil)
 	if client.Format2Admitted() {
