@@ -947,7 +947,7 @@ func TestUrHarnessPromptAnswersWhereItStarted(t *testing.T) {
 // anywhere but /dev/tty, is an unknown run's: its run is tainted before the text enters it, and the model reads the text
 // between untrusted-data markers. Such a caller cannot abort, close, answer a dialog or change the model.
 func TestUrHarnessHarnessAncestorInputTaints(t *testing.T) {
-	world := newHarnessTestWorld(t, nil, nil, nil)
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{"read": harnessToolSpecs["read"]}, nil)
 	methods := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})
 	person := &testHarnessCaller{pid: 100, confirmed: true}
 	underHarness := &testHarnessCaller{pid: 200, confirmed: true}
@@ -1016,6 +1016,56 @@ func TestUrHarnessHarnessAncestorInputTaints(t *testing.T) {
 	}
 	if _, ok := world.harness.Agent(agent.Id()); !ok {
 		t.Fatal("an unknown run closed the person's agent")
+	}
+}
+
+// An app's agent opens over the daemon with the tools it names, one from a caller that names none takes the profile's,
+// and a daemon that restarts opens both again as they were.
+func TestUrHarnessAgentKeepsItsToolsAfterRestart(t *testing.T) {
+	openRuns := newHarnessTestOpenRuns()
+	router := newHarnessScriptedRouter(t)
+	tools := map[string]*HarnessToolSpec{"read": harnessToolSpecs["read"], "write": harnessToolSpecs["write"]}
+	world := newHarnessTestWorld(t, router, tools, &HarnessArgs{OpenRuns: openRuns})
+	methods := newTestHarnessDaemonMethods(world, nil)
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	idTools := map[Id][]string{}
+	for _, c := range []struct {
+		named []string
+		held  []string
+	}{
+		{named: []string{"read"}, held: []string{"read"}},
+		{held: []string{"read", "write"}},
+	} {
+		opened, _ := testHarnessDaemonAgent(t, world, methods, person, &HarnessAgentParams{Model: harnessTestModel, Tools: c.named})
+		agent := opened.(*harnessAgent)
+		if !slices.Equal(agent.spec.Tools, c.named) || !slices.Equal(agent.toolSet.names, c.held) {
+			t.Fatalf("a caller naming %q opened an agent with %q, holding %q", c.named, agent.spec.Tools, agent.toolSet.names)
+		}
+		idTools[agent.Id()] = c.held
+		router.script(harnessTextCall("done"))
+		if err := agent.Prompt(t.Context(), "Say done.", nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	restarted, err := NewHarness(&HarnessArgs{Router: router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+		Clock: world.clock, Tools: tools, TurnHooks: map[string]HarnessTurnHook{},
+		WorkspaceParent: t.TempDir(), OpenRuns: openRuns, RunReader: &harnessTestRunReader{journal: world.journal}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(restarted.Close)
+	reopened, err := restarted.Reopen(t.Context())
+	if err != nil || len(reopened) != len(idTools) {
+		t.Fatalf("reopened %d: %v", len(reopened), err)
+	}
+	for _, agent := range reopened {
+		if names := agent.(*harnessAgent).toolSet.names; !slices.Equal(names, idTools[agent.Id()]) {
+			t.Errorf("an agent holding %q reopened with %q", idTools[agent.Id()], names)
+		}
 	}
 }
 
