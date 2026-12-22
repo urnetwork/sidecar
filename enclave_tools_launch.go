@@ -330,7 +330,7 @@ func (self *enclaveToolLaunchEffect) withLaunchReview(ctx context.Context, gate 
 func (pin *enclaveToolInvocation) present(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, current func() bool, spend func(Id) error) error {
 	gate := pin.gate
 	if pin.id == (Id{}) {
-		filed, err := gate.router.findOrFile(ctx, action, stored, pin.tainted)
+		filed, err := gate.router.findOrFile(ctx, action, stored, pin.tainted, nil)
 		if err != nil {
 			return err
 		}

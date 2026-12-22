@@ -97,7 +97,11 @@ func TestFileEditorAttachEnclaveOriginAndDeparture(t *testing.T) {
 		t.Fatal(err)
 	}
 	request.Path = "notes.txt"
-	if cards, err := device.Sidecar().FileCards(ctx, request); !errors.Is(err, sidecar.ErrFileHostAway) || cards != nil || link.received != 4 {
-		t.Fatalf("lost guest %v %v after %d", cards, err, link.received)
+	cards, err := device.Sidecar().FileCards(ctx, request)
+	if err != nil || len(cards.Cards) != 1 || cards.Cards[0].Path != request.Path || cards.Cards[0].ReadOnly != "studio is offline" || link.received != 4 {
+		t.Fatalf("lost guest %+v %v after %d", cards, err, link.received)
+	}
+	if opened, err := device.Sidecar().FileOpen(ctx, request); !errors.Is(err, sidecar.ErrFileHostAway) || opened != nil || link.received != 4 {
+		t.Fatalf("opened on a lost guest %v %v after %d", opened, err, link.received)
 	}
 }

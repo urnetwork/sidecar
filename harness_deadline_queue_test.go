@@ -51,16 +51,40 @@ func TestHarnessDeadlineBesideFirstPass(t *testing.T) {
 	}
 }
 
-// DUE-13. The queued first pass takes a core at a response boundary.
+// DUE-13 and DUE-3. The queued first pass takes a core at a response boundary, from a later step's own agent and from a
+// weak one that took a later step of its own first.
 func TestHarnessDeadlineAdmitsFirstPassAtBoundary(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		testHarnessDeadlineBoundary(t, own)
+	}
+}
+
+// Has a first pass wait for the one core that later work holds.
+func testHarnessDeadlineBoundary(t *testing.T, own bool) {
+	t.Helper()
 	settings := DefaultHarnessSettings()
 	settings.AgentConcurrentCount = 1
 	world, value := newHarnessWorkEventWorld(t, &HarnessArgs{Settings: settings})
 	first := value.(*harnessAgent)
-	later := world.agent(t, &HarnessAgentSpec{Name: "docs", laterStep: true}).(*harnessAgent)
+	later := world.agent(t, &HarnessAgentSpec{Name: "docs", laterStep: !own}).(*harnessAgent)
 	for _, agent := range []*harnessAgent{first, later} {
 		agent.startDeadline(&harnessInput{requested: world.clock.Now()})
 		defer agent.releaseWorkSlot()
+	}
+	if own {
+		later.strength = HarnessStrengthWeak
+		steps := func(fix AgentWorkState) {
+			later.run.work.stateLock.Lock()
+			defer later.run.work.stateLock.Unlock()
+			later.run.work.current = &agentWorkGoal{goal: "login", steps: []agentWorkStepState{
+				{step: AgentWorkStep{Id: "1", Title: "Fix", State: fix, Makes: []string{"auth/login.go"}}},
+				{step: AgentWorkStep{Id: "4", Title: "Docs", Pass: AgentWorkLater, State: AgentWorkDoing, Makes: []string{"docs"}}},
+			}}
+		}
+		if steps(AgentWorkDoing); later.workRank().later {
+			t.Fatal("a first-pass step under way ranks as later work")
+		}
+		steps(AgentWorkTodo)
 	}
 	if err := later.takeWorkSlot(t.Context()); err != nil {
 		t.Fatal(err)

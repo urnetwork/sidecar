@@ -104,6 +104,11 @@ type TlsComponentArgs struct {
 	// What §13.10's publishes need beyond the Sidecar: the grant filer, the client names and the daemon's ports
 	// (tls_publish.go). nil leaves every publish refused.
 	Publish *TlsPublishArgs
+	// The network's record writer, which the reach receipts of the component's publishes and app listeners go through
+	// (§16.8). nil writes none.
+	Record func() (RecordWriter, error)
+	// The record's settings, whose ReachReceiptCoalesce is a receipt's window. nil takes the defaults.
+	RecordSettings *SidecarRecordSettings
 	// The Sidecar the publishes run on, which Sidecar.TlsComponentArgs sets. nil runs no publisher.
 	sidecar *Sidecar
 }
@@ -126,6 +131,9 @@ type TlsComponent struct {
 	closeCtSources func()
 	// §13.10's publishes; nil for a component made without its Sidecar
 	publisher *tlsPublisher
+	// what the fronts' reach receipts are written through and by; nil for a component that writes none
+	record         func() (RecordWriter, error)
+	recordSettings *SidecarRecordSettings
 
 	stateLock sync.Mutex
 	// raised for each generation attached, so an older one's end does not detach a newer one's api
@@ -307,7 +315,15 @@ func (self *Sidecar) tlsComponentArgs(watchCt bool) (*TlsComponentArgs, error) {
 		},
 		ForgetServiceToken: self.ForgetServiceToken,
 		SetSource:          self.setTlsCertificateSource,
-		sidecar:            self,
+		Record: func() (RecordWriter, error) {
+			record, err := self.Record()
+			if err != nil {
+				return nil, err
+			}
+			return record.Writer(), nil
+		},
+		RecordSettings: self.settings.Record,
+		sidecar:        self,
 	}
 	if !watchCt {
 		return args, nil
@@ -367,6 +383,8 @@ func NewTlsComponent(ctx context.Context, args *TlsComponentArgs) (*TlsComponent
 		setSource:          args.SetSource,
 		setCtWatch:         args.SetCtWatch,
 		closeCtSources:     args.CloseCtSources,
+		record:             args.Record,
+		recordSettings:     args.RecordSettings,
 		listeners:          map[*TlsListener]bool{},
 	}
 	if args.sidecar != nil {
@@ -578,6 +596,19 @@ func (self *tlsPublisher) listings() []*TlsPublishListing {
 		return a.Port - b.Port
 	})
 	return listings
+}
+
+// The writer of a new front's reach receipts, nil for a component that writes none. A network's record that does not
+// open is an error, and the front is refused with it: who visited is what its people are owed (owner decision 25).
+func (self *TlsComponent) recordWriter() (RecordWriter, error) {
+	if self.record == nil {
+		return nil, nil
+	}
+	writer, err := self.record()
+	if err != nil {
+		return nil, fmt.Errorf("tls: no record for the visitors' receipts: %w", err)
+	}
+	return writer, nil
 }
 
 // GET /sidecar/limits on the newest generation's api: the network's tier, which an app listener's front reads for
@@ -810,6 +841,10 @@ func (self *TlsComponent) listen(ctx context.Context, address string, settings *
 	listenSettings.Weight = settings.Weight
 	listenSettings.Decision = settings.Decision
 	listenSettings.Expires = settings.Expires
+	record, err := self.recordWriter()
+	if err != nil {
+		return nil, err
+	}
 	registration, err := parts.Register(ctx, address, listenSettings)
 	if err != nil {
 		return nil, err
@@ -831,11 +866,13 @@ func (self *TlsComponent) listen(ctx context.Context, address string, settings *
 			// an issued certificate alone: a visitor is never shown the self-signed leaf
 			return self.manager.PublishCertificate([]string{serverName})
 		},
-		Secrets:   parts.Secrets,
-		IssuerUrl: parts.IssuerUrl,
-		Limits:    self.limits,
-		Clock:     parts.Clock,
-		Log:       parts.Log,
+		Secrets:        parts.Secrets,
+		IssuerUrl:      parts.IssuerUrl,
+		Limits:         self.limits,
+		Record:         record,
+		RecordSettings: self.recordSettings,
+		Clock:          parts.Clock,
+		Log:            parts.Log,
 	}, registration, self.untrack)
 	if err != nil {
 		registration.Close()

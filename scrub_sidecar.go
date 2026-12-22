@@ -219,6 +219,7 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 	if !record.writer.auth().Reads(route.logId, record.writer.sidecarId) {
 		return nil, ErrRecordNotReader
 	}
+	preview.NeverLeft = preview.NeverLeft && preview.PlacesCounted
 	return preview, nil
 }
 
@@ -299,6 +300,7 @@ func (self *Sidecar) RedactValue(ctx context.Context, value []byte) (*RedactionD
 		decided.FileRepositories = preview.FileRepositories
 		decided.Caveats = preview.Caveats
 		decided.Exports = preview.Exports
+		decided.NeverLeft = preview.NeverLeft
 	}
 	return decided, nil
 }

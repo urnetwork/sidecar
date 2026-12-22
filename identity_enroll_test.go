@@ -440,6 +440,32 @@ func TestRestoreReplacesOneRecordedClientAtATime(t *testing.T) {
 	}
 }
 
+// A daemon starts a network's mail as its enrollment returns, when only the keychain names the identity: mail takes that
+// one. Here the run loop has ended, so it never installs it. A restored copy's identity stays unused.
+func TestMailStartsBeforeTheRunLoopHoldsTheEnrollment(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	ctx := context.Background()
+	if err := world.enroll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	enrolled := world.sidecar.Identity()
+	if err := world.sidecar.CloseAndWait(ctx); err != nil {
+		t.Fatal(err)
+	}
+	world.sidecar.setIdentity(nil, nil)
+	if world.sidecar.Identity() != nil || world.sidecar.BoundGeneration() != 1 {
+		t.Fatal("the sidecar is not as an enrollment leaves it")
+	}
+	client, err := world.sidecar.Mail()
+	if err != nil {
+		t.Fatalf("mail right after the enrollment: %v", err)
+	}
+	if client.sidecarId != enrolled.SidecarId || client.networkId != enrolled.NetworkId {
+		t.Errorf("mail works as %s in %s", client.sidecarId, client.networkId)
+	}
+}
+
 // An enrollment starts the new client's generation: the request sends the bearer with both marks and no egress,
 // the binding names the new client at generation 1, and the keychain and sidecar.json hold the result.
 func TestEnrollRunsTheNewGeneration(t *testing.T) {

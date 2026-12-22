@@ -115,7 +115,7 @@ func TestUrOpenExportOffersTheFolder(t *testing.T) {
 					exports++
 					return &sidecar.FileEditorAnswer{Export: &sidecar.FileExportData{Ticket: "ticket", Content: []byte(c.content)}}, nil
 				}
-				if method != "files.disclose" || args.Destination == nil || args.Destination.Kind != "folder" {
+				if method != "files.disclose" || args.Destination == nil || args.Destination.Kind != "folder" || args.Destination.Target != filepath.Base(filepath.Dir(target)) {
 					return nil, errors.New("wrong operation")
 				}
 				return &sidecar.FileEditorAnswer{}, nil

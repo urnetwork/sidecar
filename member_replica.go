@@ -398,6 +398,7 @@ func (self *MemberReplica) open() error {
 	if err := self.follower.followIdentity(&self.identity); err != nil {
 		return err
 	}
+	self.hostDirectory()
 	return self.bindSearchRequester()
 }
 

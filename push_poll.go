@@ -99,6 +99,12 @@ type SidecarSyncCore struct {
 	bearerExpires time.Time
 }
 
+// One device a core answer names as bound under a member: where to look, never authority.
+type SidecarSyncCoreDevice struct {
+	SidecarId Id
+	MemberId  Id
+}
+
 // The sidecars a core answer lists as lacking a feature the services implement (DESIGN-COMPUTE §16.6's turn on row).
 type SidecarSyncCoreLacking struct {
 	// In sidecar id order, each with what its last core sync stated; one that never stated reads as stating none.

@@ -1024,16 +1024,17 @@ func (self *ApprovalRouter) FindOrFile(ctx context.Context, action *SidecarActio
 		return nil, err
 	}
 	tainted := action.readerTarget || action.RunId != nil && self.args.Runs.RunTainted(*action.RunId)
-	return self.findOrFile(ctx, action, stored, tainted)
+	return self.findOrFile(ctx, action, stored, tainted, nil)
 }
 
-// FindOrFile, with the action parsed and the run's taint read.
-func (self *ApprovalRouter) findOrFile(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool) (*StoredApprovalRequest, error) {
-	return self.fileVersion(ctx, action, stored, tainted, approvalRequestVersion2)
+// FindOrFile, with the action parsed and the run's taint read. Where no request waits, answered, nil for none, is asked
+// before one is filed, and its error ends the call: the caller's look for a decision that came since its last.
+func (self *ApprovalRouter) findOrFile(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool, answered func() error) (*StoredApprovalRequest, error) {
+	return self.fileVersion(ctx, action, stored, tainted, approvalRequestVersion2, answered)
 }
 
 // Version 3 always gets a new id. Nothing else can join a person's in-memory action.
-func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool, version uint32) (*StoredApprovalRequest, error) {
+func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool, version uint32, answered func() error) (*StoredApprovalRequest, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1057,6 +1058,11 @@ func (self *ApprovalRouter) fileVersion(ctx context.Context, action *SidecarActi
 				self.fileToLog(waiting.request)
 			}
 			return waiting.request, nil
+		}
+		if answered != nil {
+			if err := answered(); err != nil {
+				return nil, err
+			}
 		}
 	}
 	request, err := self.newRequest(action, stored, tainted, uses, version)

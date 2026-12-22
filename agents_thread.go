@@ -149,8 +149,9 @@ func (self *AgentsClient) sendFrom(ctx context.Context, place *agentsPlace, args
 }
 
 // The repo a thread to name lands in and the address it names: its own agent repo, or a child's nearest ancestor's; the
-// person's where there is neither, the agents repo (personMessageRepo).
-func (self *AgentsClient) recipient(ctx context.Context, place *agentsPlace, name AgentName, person bool) (Id, *AgentAddress, error) {
+// person's where there is neither, the agents repo (personMessageRepo). A message that continues a thread lands where the
+// thread lives, so its recipient needs no repo and the answer names none.
+func (self *AgentsClient) recipient(ctx context.Context, place *agentsPlace, name AgentName, person bool, continues bool) (Id, *AgentAddress, error) {
 	read, err := self.readCard(ctx, place, name)
 	if err != nil {
 		return Id{}, nil, err
@@ -159,9 +160,11 @@ func (self *AgentsClient) recipient(ctx context.Context, place *agentsPlace, nam
 		return Id{}, nil, fmt.Errorf("%w: %s", ErrAgentCardAbsent, name)
 	}
 	var repoId Id
-	if person {
+	switch {
+	case continues:
+	case person:
 		repoId, err = self.personMessageRepo(ctx, place, name, read.Card.AgentRepo)
-	} else {
+	default:
 		repoId, err = self.AgentRepo(ctx, name)
 	}
 	if err != nil {
@@ -358,7 +361,7 @@ func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, 
 		if args.ToAddress != nil {
 			name = args.ToAddress.Name
 		}
-		landing, address, err := self.recipient(ctx, place, name, args.Person)
+		landing, address, err := self.recipient(ctx, place, name, args.Person, args.Thread != (AgentThreadId{}))
 		if err != nil {
 			return nil, err
 		}
