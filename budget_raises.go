@@ -5,6 +5,8 @@
 // answer: from the use as it completes, and after a restart from the approval ledger's outcomes. A raise lifts its
 // subject's budgets of its period until that period ends. A run's and a grant's are not the ledger's to lift.
 //
+// filedBudgetRaises is what a raise asked for again is matched to: the approvals that can still answer it.
+//
 // ComputeBudgets is the device's view for `ur compute budget`: each budget this device counts, its cap and its room.
 
 package sidecar
@@ -45,6 +47,78 @@ func computeBudgetRaisesOf(answer *protocol.ComputeBudgetRaiseAnswer, sidecarId 
 		})
 	}
 	return raises
+}
+
+// Whether action's raise, taken at taken, has ended by now: a day's or a month's with its UTC period. A gateway grant
+// keeps the amount it was raised to, and a run's budget ends with the run.
+func budgetRaiseEnded(action *StoredCanonicalAction, taken time.Time, now time.Time) bool {
+	budget := action.Action.GetBudget()
+	period := ComputeBudgetPeriod(budget.GetPeriod())
+	if len(budget.GetAgentId()) == 0 || (period != ComputeBudgetPeriodDay && period != ComputeBudgetPeriodMonth) {
+		return false
+	}
+	_, endsMs := budgetLedgerWindow(&ComputeBudget{Period: period}, taken)
+	return endsMs <= now.UnixMilli()
+}
+
+// Whether the raise a use of action answered, completed at completed, has ended by now.
+func budgetRaiseAnswerEnded(action *StoredCanonicalAction, effectRef []byte, completed time.Time, now time.Time) bool {
+	// nil for a reference that does not read, which says no time of its own
+	answer, _ := ParseComputeBudgetRaiseReference(effectRef)
+	return budgetRaiseEnded(action, computeBudgetRaiseTime(answer, completed), now)
+}
+
+// The raises filed for args' run and agent that can still answer args, newest first. One approval lifts a budget once:
+// an ask made again after the raise ended, or after it came to nothing, is a new one, which a person decides. An ask
+// that names the approval it waits for reads that one however it came out.
+func (self *ApprovalGate) filedBudgetRaises(args *ComputeBudgetRaiseArgs) []*StoredCanonicalAction {
+	now := self.args.Clock.Now()
+	actions := []*StoredCanonicalAction{}
+	for _, request := range self.inbox.filedRequests(SidecarActionComputeBudgetRaise, args.RunId, args.RunAgentId) {
+		approvalId := request.ApprovalId()
+		if args.ApprovalId != nil {
+			if approvalId == *args.ApprovalId {
+				actions = append(actions, request.Action)
+			}
+			continue
+		}
+		// a file that does not read answers nothing (D-CORE-15)
+		state, err := self.args.Ledger.State(approvalId)
+		if err == nil && budgetRaiseAnswers(state, request, self.inbox.logCancelled(approvalId), args, now) {
+			actions = append(actions, request.Action)
+		}
+	}
+	return actions
+}
+
+// Whether request, as state holds it, can still answer args at now.
+func budgetRaiseAnswers(state *ApprovalLedgerState, request *StoredApprovalRequest, logCancelled bool, args *ComputeBudgetRaiseArgs, now time.Time) bool {
+	status := approvalStatusOf(state, request, logCancelled, now)
+	asked := args.RunId != nil || args.RunAgentId != nil
+	actionId := request.Action.ActionId(request.ApprovalId())
+	if state.FindReserve(actionId[:]) != nil {
+		outcome := state.Outcome(actionId[:])
+		if outcome == nil || !outcome.State.final() {
+			// the gate finishes this use, unless whatever it came to has ended: the broker takes it before its expiry
+			return !budgetRaiseEnded(request.Action, status.NotAfter, now)
+		}
+		if outcome.State != ApprovalOutcomeDone {
+			return false
+		}
+		if ComputeBudgetPeriod(request.Action.Action.GetBudget().GetPeriod()) == ComputeBudgetPeriodRun {
+			// which run a person's own ask raised, nothing here says
+			return asked
+		}
+		return !budgetRaiseAnswerEnded(request.Action, outcome.EffectRef, time.UnixMilli(outcome.Millis), now)
+	}
+	switch status.State {
+	case ApprovalStatusPending, ApprovalStatusApproved:
+		return true
+	case ApprovalStatusDenied, ApprovalStatusCancelled:
+		// a person's no stops a run's or an agent's ask, and never the person's own next one
+		return asked
+	}
+	return false
 }
 
 // Every raise the ledger's finished kind-21 uses answered. A file that does not read lifts nothing.

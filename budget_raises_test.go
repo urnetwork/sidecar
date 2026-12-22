@@ -3,6 +3,8 @@
 package sidecar
 
 import (
+	"context"
+	"errors"
 	"maps"
 	"slices"
 	"testing"
@@ -11,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Starts subject's budgets alone, over instance's store of the network.
@@ -152,6 +155,252 @@ func TestBudgetRaiseEndsWithTheDayTheBrokerTookIt(t *testing.T) {
 	if got := testBudgetCaps(t, restarted, laterId, before); got["agent day"] != testBudgetUsd(20) {
 		t.Errorf("the raise's own day: %v", got)
 	}
+}
+
+// A compute client's host whose raises go through a real approval gate.
+type testRaiseGateHost struct {
+	*testComputeHost
+	world *testApprovalWorld
+}
+
+// See SidecarGate.
+func (self *testRaiseGateHost) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
+	return self.world.gate.Authorize(ctx, action, decision)
+}
+
+// See computeBudgetRaiseFiler.
+func (self *testRaiseGateHost) filedBudgetRaises(args *ComputeBudgetRaiseArgs) []*StoredCanonicalAction {
+	return self.world.gate.filedBudgetRaises(args)
+}
+
+// The broker's half of kind 21: each use's raise once, its answer kept by the use's key.
+type testRaiseBroker struct {
+	clock      Clock
+	keyAnswers map[string][]byte
+	// what a use answers in place of a raise, and what one answers whose raise is taken and whose answer is lost
+	refusal error
+	lost    error
+}
+
+// Kind 21's effect for one stored action.
+type testRaiseEffect struct {
+	broker *testRaiseBroker
+	action *StoredCanonicalAction
+}
+
+// See SidecarEffect.
+func (self *testRaiseEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
+	if self.broker.refusal != nil {
+		return nil, self.broker.refusal
+	}
+	reference, ok := self.broker.keyAnswers[string(effectKey)]
+	if !ok {
+		budget := self.action.Action.GetBudget()
+		var err error
+		reference, err = proto.Marshal(&protocol.ComputeBudgetRaiseAnswer{
+			SubjectId: budget.GetAgentId(), Period: budget.GetPeriod(), Amount: budget.GetAmount(),
+			CreateMs: self.broker.clock.Now().UnixMilli(), DeviceOnly: len(budget.GetAgentId()) == 0,
+		})
+		if err != nil {
+			return nil, err
+		}
+		self.broker.keyAnswers[string(effectKey)] = reference
+	}
+	if self.broker.lost != nil {
+		return nil, self.broker.lost
+	}
+	return reference, nil
+}
+
+// A person's raises through a real gate to a broker that counts them.
+type testRaiseWorld struct {
+	*testApprovalWorld
+	client *ComputeClient
+	broker *testRaiseBroker
+}
+
+func newTestRaiseWorld(t *testing.T) *testRaiseWorld {
+	t.Helper()
+	approvals := newTestApprovalWorld(t)
+	approvals.lookups[SidecarActionComputeBudgetRaise] = approvals.effect.lookup
+	broker := &testRaiseBroker{clock: approvals.clock, keyAnswers: map[string][]byte{}}
+	registered := computeBudgetRaiseEffectSource
+	t.Cleanup(func() { computeBudgetRaiseEffectSource = registered })
+	computeBudgetRaiseEffectSource = func(client *ComputeClient, action *StoredCanonicalAction) SidecarEffect {
+		return &testRaiseEffect{broker: broker, action: action}
+	}
+	host := &testRaiseGateHost{testComputeHost: newTestComputeHost(t, testComputeApi(nil)), world: approvals}
+	client, err := NewComputeClient(&ComputeClientArgs{Host: host, Clock: approvals.clock, manual: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	return &testRaiseWorld{testApprovalWorld: approvals, client: client, broker: broker}
+}
+
+// Asks for args, which must wait for a person, and answers the approval it waits on.
+func (self *testRaiseWorld) pending(args *ComputeBudgetRaiseArgs) Id {
+	self.t.Helper()
+	result, err := self.client.RaiseBudget(self.t.Context(), args)
+	if err != nil || result.Outcome != ComputeBudgetRaisePending || result.ApprovalId == nil {
+		self.t.Fatalf("not pending: %+v, %v", result, err)
+	}
+	return *result.ApprovalId
+}
+
+// The person's yes or no to approvalId, which the device then holds.
+func (self *testRaiseWorld) decide(approvalId Id, approve bool) {
+	self.t.Helper()
+	request, err := ParseStoredApprovalRequest(self.state(approvalId).Request)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	decision := self.approve(request)
+	if !approve {
+		decision = self.decision(request, self.spend.phone, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, protocol.ApprovalVerdict_APPROVAL_VERDICT_DENY, 0)
+	}
+	self.log.putDecision(approvalId, decision)
+	if err := self.inbox.Poll(self.t.Context()); err != nil {
+		self.t.Fatal(err)
+	}
+}
+
+// Asks for args, which must be done, the broker having taken raises in all.
+func (self *testRaiseWorld) done(args *ComputeBudgetRaiseArgs, raises int) {
+	self.t.Helper()
+	result, err := self.client.RaiseBudget(self.t.Context(), args)
+	if err != nil || result.Outcome != ComputeBudgetRaiseDone || len(self.broker.keyAnswers) != raises {
+		self.t.Fatalf("not done after %d raises, of which the broker took %d: %+v, %v", raises, len(self.broker.keyAnswers), result, err)
+	}
+}
+
+// Asks for args, which must be refused with want.
+func (self *testRaiseWorld) refused(args *ComputeBudgetRaiseArgs, want error) {
+	self.t.Helper()
+	if result, err := self.client.RaiseBudget(self.t.Context(), args); result != nil || !errors.Is(err, want) {
+		self.t.Fatalf("%+v, %v, want %v", result, err, want)
+	}
+}
+
+// Moves the clock to a second into the next UTC day.
+func (self *testRaiseWorld) tomorrow() {
+	now := self.clock.Now().UTC()
+	self.clock.advance(time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 1, 0, time.UTC).Sub(now))
+}
+
+// An agent's day raise from $5 to $20, asked by the person.
+func testDayRaise() *ComputeBudgetRaiseArgs {
+	agentId := NewId()
+	return &ComputeBudgetRaiseArgs{AgentId: &agentId, Period: "day", AmountNanoUsd: 20_000_000_000, CurrentNanoUsd: 5_000_000_000}
+}
+
+// The same day raise asked on another day is another raise, which its person decides. It once answered done from the
+// first day's use, with nobody asked and nothing raised.
+func TestBudgetRaiseAskedTheNextDayIsANewOne(t *testing.T) {
+	world := newTestRaiseWorld(t)
+	args := testDayRaise()
+	first := world.pending(args)
+	if again := world.pending(args); again != first {
+		t.Fatalf("a second ask filed %s beside %s", again, first)
+	}
+	world.decide(first, true)
+	world.done(args, 1)
+	// a retry the same day, its first answer lost, say
+	world.clock.advance(time.Second)
+	world.done(args, 1)
+
+	world.tomorrow()
+	second := world.pending(args)
+	if second == first {
+		t.Fatal("the next day's raise waits on the first day's approval")
+	}
+	// a caller that still asks about the first day's hears that it raises nothing now
+	named := *args
+	named.ApprovalId = &first
+	world.refused(&named, ErrComputeBudgetRaiseNotDone)
+	world.decide(second, true)
+	world.done(args, 2)
+}
+
+// A person who denied a raise may ask for it again, while whoever waits on the denied one hears the denial, and a run's
+// or an agent's ask stays denied.
+func TestBudgetRaiseAskedAfterADenial(t *testing.T) {
+	world := newTestRaiseWorld(t)
+	args := testDayRaise()
+	first := world.pending(args)
+	world.decide(first, false)
+	named := *args
+	named.ApprovalId = &first
+	world.refused(&named, ErrApprovalDenied)
+	if again := world.pending(args); again == first {
+		t.Fatal("a new ask waits on the denied approval")
+	}
+
+	asked := testDayRaise()
+	asked.RunId, asked.RunAgentId = &world.runId, &world.agentId
+	world.decide(world.pending(asked), false)
+	world.refused(asked, ErrApprovalDenied)
+
+	// an approval that is another raise's, or none, answers nothing and files nothing
+	filed := world.log.filedCount()
+	other := testDayRaise()
+	other.ApprovalId = &first
+	world.refused(other, ErrComputeBudgetRaiseInvalid)
+	if count := world.log.filedCount(); count != filed || len(world.broker.keyAnswers) != 0 {
+		t.Fatalf("%d requests filed after %d, %d raises", count, filed, len(world.broker.keyAnswers))
+	}
+}
+
+// A raise the broker refused can be asked for again once the broker takes it.
+func TestBudgetRaiseAskedAfterItCameToNothing(t *testing.T) {
+	world := newTestRaiseWorld(t)
+	args := testDayRaise()
+	first := world.pending(args)
+	world.decide(first, true)
+	world.broker.refusal = ErrSidecarEffectNotDone
+	world.refused(args, ErrComputeBudgetRaiseNotDone)
+	world.broker.refusal = nil
+	second := world.pending(args)
+	if second == first {
+		t.Fatal("a new ask waits on the approval already spent")
+	}
+	world.decide(second, true)
+	world.done(args, 1)
+}
+
+// A raise whose answer was lost is finished by the next ask: done while its day lasts, and once that has ended, no raise
+// of the new day, which the ask after it asks the person for.
+func TestBudgetRaiseWhoseAnswerWasLost(t *testing.T) {
+	world := newTestRaiseWorld(t)
+	for _, nextDay := range []bool{false, true} {
+		world.broker.keyAnswers = map[string][]byte{}
+		args := testDayRaise()
+		first := world.pending(args)
+		world.decide(first, true)
+		world.broker.lost = errors.New("connection lost")
+		world.refused(args, ErrComputeBudgetRaiseNotDone)
+		world.broker.lost = nil
+		if !nextDay {
+			world.done(args, 1)
+			continue
+		}
+		world.tomorrow()
+		world.refused(args, ErrComputeBudgetRaiseNotDone)
+		if again := world.pending(args); again == first || len(world.broker.keyAnswers) != 1 {
+			t.Fatalf("the new day waits on %s after %d raises", again, len(world.broker.keyAnswers))
+		}
+	}
+}
+
+// A gateway grant keeps the amount it was raised to, so making it again months later asks nobody.
+func TestBudgetRaiseOfAGrantStands(t *testing.T) {
+	world := newTestRaiseWorld(t)
+	grantId := NewId()
+	args := &ComputeBudgetRaiseArgs{GrantId: &grantId, Period: "month", AmountNanoUsd: 90_000_000_000, CurrentNanoUsd: 50_000_000_000}
+	world.decide(world.pending(args), true)
+	world.done(args, 1)
+	world.clock.advance(62 * 24 * time.Hour)
+	world.done(args, 1)
 }
 
 // The list counts an agent by the id its calls are charged to, and names it. It once listed the Harness's own id of a
