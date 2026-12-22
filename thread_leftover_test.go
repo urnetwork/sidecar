@@ -185,6 +185,33 @@ func TestThreadMentorTakesBackAWrongMark(t *testing.T) {
 	}
 }
 
+// The mentor's one delivery consult comes before the last message where the run delivered a first pass, so the result
+// that marks an ask is read too, once, and a result with no mark is not.
+func TestThreadMentorReadsAMarkMadeAfterTheFirstPass(t *testing.T) {
+	const plan = `{"goal":"Review","done":"report","asks":[{"text":"Is the retry safe?","answered":"in my last message"}],"steps":[]}`
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh), testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh))
+	store, _ := newThreadTestStore(nil)
+	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, &HarnessArgs{Threads: store})
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, &HarnessAgentSpec{Mentor: "engy-mentor-high"}).(*harnessAgent)
+	agent.stateLock.Lock()
+	agent.mentor.consults, agent.mentor.delivered = 1, true
+	agent.stateLock.Unlock()
+	log := harnessCollect(t, agent)
+	router.script(harnessTextCall("The tests pass."))
+	harnessPromptIdle(t, agent, "Run the tests.")
+	log.until(t, HarnessEventAgentSettled)
+	router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan}), harnessTextCall("There is a race."), harnessTextCall("PASS\nUNANSWERED: Is the retry safe?"))
+	harnessPromptIdle(t, agent, "Is the retry safe?")
+	left := harnessThreadTestLeftOpen(t, log.until(t, HarnessEventAgentSettled))
+	if made := router.made(); len(made) != 4 || made[3].Model != "engy-mentor-high" {
+		t.Fatalf("the runs made %d calls", len(made))
+	}
+	if len(left) != 1 || left[0].Title != "Is the retry safe?" {
+		t.Fatalf("left open %+v", left)
+	}
+}
+
 // The terminal ends a run's result with the mark of each request of the person's.
 func TestThreadTerminalShowsEachAskWithItsMark(t *testing.T) {
 	ended := NewHarnessAgentEndEvent(nil, false)

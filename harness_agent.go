@@ -943,12 +943,13 @@ func (self *harnessAgent) journalNode(ctx context.Context, entry *HarnessPiEntry
 
 // Writes a node while leaving the active path at its current leaf.
 func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessPiEntry, parentRunId *Id, untrusted bool, sender string, tool *HarnessJournalTool) error {
+	self.rememberMentions(ctx, entry)
 	marks, err := self.run.Marks()
 	if err != nil {
 		// a run whose marks do not read journals every mark
 		marks = harnessMarkAll
 	}
-	node := &HarnessJournalNode{names: self.workspaceNames(),
+	node := &HarnessJournalNode{names: self.workspaceNames(), session: self.name,
 		RunId:       self.run.Id(),
 		AgentId:     self.id,
 		Entry:       entry,
