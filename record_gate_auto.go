@@ -197,8 +197,8 @@ func (self *approvalAutoFlights) do(ctx context.Context, approvalId Id, decide f
 // The request for action found waiting or written into the ledger, never filed in the log here: what the automatic
 // decision decides before anything reaches an approver (SAFE-M13-09). Answers whether the log took it already, which
 // makes it the person's. findOrFile's rules otherwise: the same action, detail, run, agent, taint and uses find one
-// request, under the filing lock.
-func (self *ApprovalRouter) findOrRecord(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool) (*StoredApprovalRequest, bool, error) {
+// request, under the filing lock, and answered is asked before one is written.
+func (self *ApprovalRouter) findOrRecord(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool, answered func() error) (*StoredApprovalRequest, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -214,6 +214,11 @@ func (self *ApprovalRouter) findOrRecord(ctx context.Context, action *SidecarAct
 	if waiting := self.inbox.waitingFor(stored, action.Detail, action.RunId, action.AgentId, tainted, uses, self.args.Clock.Now()); waiting != nil {
 		return waiting.request, waiting.filed, nil
 	}
+	if answered != nil {
+		if err := answered(); err != nil {
+			return nil, false, err
+		}
+	}
 	request, err := self.newRequest(action, stored, tainted, uses, approvalRequestVersion2)
 	if err != nil {
 		return nil, false, err
@@ -227,8 +232,8 @@ func (self *ApprovalRouter) findOrRecord(ctx context.Context, action *SidecarAct
 
 // Step 4's automatic decision for action, which asks auto (see the file comment): the approval it decided, true, or
 // false where the person decides, the request then filed by findOrFile. An error refuses the call.
-func (self *ApprovalGate) autoRequest(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool) (Id, bool, error) {
-	request, filed, err := self.router.findOrRecord(ctx, action, stored, tainted)
+func (self *ApprovalGate) autoRequest(ctx context.Context, action *SidecarAction, stored *StoredCanonicalAction, tainted bool, answered func() error) (Id, bool, error) {
+	request, filed, err := self.router.findOrRecord(ctx, action, stored, tainted, answered)
 	if err != nil {
 		return Id{}, false, err
 	}

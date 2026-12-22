@@ -1,6 +1,7 @@
 // The approvals of a run in the console's Needs you pill (DESIGN-UI.md CN6). Each shows the whole action as the daemon
 // built it. Where this device may decide it, Deny and Approve stand under it and Enter answers, as ur approve does on the
-// terminal; elsewhere it says where to. One that comes in while the person types counts in the pill and takes over
+// terminal. Where the network's rules count no approval from this device, it offers Deny alone and names the devices to
+// approve on. One that comes in while the person types counts in the pill and takes over
 // nothing, so no key meant for the prompt can answer it.
 package main
 
@@ -68,20 +69,28 @@ func (self *urHarnessView) approvalHere(ctx context.Context, approval *urHarness
 // The action in full, then its answers. The first answer is the one that lets nothing through.
 func (self *urHarnessLiveScreen) approvalRows(ctx context.Context, approval *urHarnessWaitingApproval, add func(key, text string, enabled bool)) {
 	self.title = "Approval · " + approval.kind
-	text := sidecar.HarnessSanitize(approval.text)
-	if columns := self.threadPage.columns - 2; 0 < columns {
-		text = strings.Join(urHarnessConsoleWrap(text, columns), "\n")
+	note := func(key, text string) {
+		text = sidecar.HarnessSanitize(text)
+		if columns := self.threadPage.columns - 2; 0 < columns {
+			text = strings.Join(urHarnessConsoleWrap(text, columns), "\n")
+		}
+		for index, line := range strings.Split(text, "\n") {
+			add(key+"-"+strconv.Itoa(index), line, false)
+		}
 	}
-	for index, line := range strings.Split(text, "\n") {
-		add("action-"+strconv.Itoa(index), line, false)
-	}
+	note("action", approval.text)
 	item := self.view.approvalHere(ctx, approval)
 	if item == nil {
-		add("device", "Decide it on another of your devices, with a presence key, or with ur approve "+approval.id.String(), false)
+		note("device", "Decide it on another of your devices, with a presence key, or with ur approve "+approval.id.String())
 		return
 	}
 	if item.Channel == "presence" {
-		add("presence", "This device made the request, so your presence key signs the answer. Your other devices can answer it too.", false)
+		note("presence", "This device made the request, so your presence key signs the answer.")
+	}
+	if item.Uncounted {
+		note("elsewhere", urApproveElsewhere(item))
+	} else if 0 < len(item.Elsewhere) {
+		note("elsewhere", "Also waiting on "+strings.Join(item.Elsewhere, ", ")+".")
 	}
 	for _, answer := range []struct{ decision, text string }{{sidecar.SidecarDecisionDeny, "Deny"}, {sidecar.SidecarDecisionApprove, "Approve"}} {
 		if slices.Contains(item.Decisions, answer.decision) {

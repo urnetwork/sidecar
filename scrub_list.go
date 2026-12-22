@@ -106,12 +106,24 @@ type RedactWhere struct {
 	Place string
 }
 
-// A model call or other place a value went as written, from the live check (§37.10's reads row).
+// Each destination's kind. Format values.
+const (
+	RedactionSentToModel = "model"
+	// an attached harness's own model, which read its session before the capture did
+	RedactionSentToHarness = "harness"
+	// a git remote outside EVS
+	RedactionSentToPush = "push"
+)
+
+// A model call or other place a value went as written, from the live check or an attached session's capture (§37.10's
+// reads row).
 type RedactionSentTo struct {
-	// model for a model call
-	Kind     string `json:"kind"`
+	// model for a model call, harness for an attached harness's own model, push for a git remote outside EVS
+	Kind string `json:"kind"`
+	// the model's provider, the harness's company, or the remote as host and path
 	Provider string `json:"provider,omitempty"`
-	Model    string `json:"model,omitempty"`
+	// the model, or the harness as a person reads it
+	Model string `json:"model,omitempty"`
 	// the model's label at the time: local, A1, A2, AP or none (§4.3)
 	Label string `json:"label,omitempty"`
 	RunId *Id    `json:"run_id,omitempty"`
@@ -212,6 +224,8 @@ type RedactionDecided struct {
 	FileRepositories []string `json:"file_repositories,omitempty"`
 	// Where the value had gone by the time it was redacted, which redacting it cannot take back (§37.10).
 	Caveats []RedactionCaveat `json:"caveats,omitempty"`
+	// As RedactionPreview's.
+	NeverLeft bool `json:"never_left,omitempty"`
 	// The exports and packets that may still hold it, from the record alone (§37.9).
 	Exports []RedactionExport `json:"exports,omitempty"`
 }
@@ -234,6 +248,9 @@ type RedactionPreview struct {
 	// Prior disclosures whose export filters include a matching entry, or whose packet names one.
 	Exports []RedactionExport `json:"exports,omitempty"`
 	Caveats []RedactionCaveat `json:"caveats,omitempty"`
+	// Every local body was checked, the string stands in some, and none of them says that it left the person's devices
+	// in the clear, or could have (§37.10's not left row).
+	NeverLeft bool `json:"never_left,omitempty"`
 	// A file link whose spelling or resolved path includes this value.
 	FileRepositories []string `json:"file_repositories,omitempty"`
 	fileNames        map[Id]bool
@@ -382,6 +399,9 @@ type RedactionList struct {
 	// A successful change wakes the local monitor. No vault call under stateLock.
 	askChanged chan<- struct{}
 	asksDirty  bool
+	// told of each value the person redacts, by registration; called with no lock held
+	redactedCallbacks map[int]func()
+	redactedNext      int
 	// the session's secret-named variables, by length and fingerprint
 	variables map[int]map[uint64][]*redactionVariable
 	dirty     bool
@@ -876,6 +896,15 @@ func (self *RedactionList) entryByPrefixWithLock(prefix string) (*RedactionEntry
 // redact turns it to redact, keep to kept by you, the person's choice and never proof the value isn't secret. An ask
 // whose every value is decided closes, answered. The caller has checked that this is the person's own act.
 func (self *RedactionList) Decide(decisions []*RedactionDecision) (*RedactionDecided, error) {
+	decided, err := self.decide(decisions)
+	if err == nil && decided.HistoryRewritePending {
+		self.tellRedacted()
+	}
+	return decided, err
+}
+
+// Decide, before anyone is told.
+func (self *RedactionList) decide(decisions []*RedactionDecision) (*RedactionDecided, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
@@ -914,6 +943,7 @@ func (self *RedactionList) Decide(decisions []*RedactionDecision) (*RedactionDec
 		if answer.answer == RedactionAnswerRedact {
 			state = RedactionStateRedact
 			decided.HistoryRewritePending = true
+			decided.Caveats = append(decided.Caveats, entry.Caveats()...)
 		}
 		entry.State, entry.DecidedBy, entry.DecidedHow, entry.DecidedMs = state, RedactionDeciderYou, RedactionDecidedCard, now.UnixMilli()
 		decided.EntryIds = append(decided.EntryIds, entry.Id)
@@ -1012,6 +1042,48 @@ func (self *RedactionList) Preview(value []byte) (*RedactionPreview, error) {
 // so it is redacted wherever it is met from then on; an entry it already has turns to redact. The caller has checked
 // that this is the person's own act; value is neither kept nor logged.
 func (self *RedactionList) Redact(value []byte) (*RedactionDecided, error) {
+	decided, err := self.redact(value)
+	if err == nil {
+		self.tellRedacted()
+	}
+	return decided, err
+}
+
+// Has redacted called after each redaction the person makes, until the answer is called. The list is not locked then.
+func (self *RedactionList) onRedacted(redacted func()) (remove func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.redactedCallbacks == nil {
+		self.redactedCallbacks = map[int]func(){}
+	}
+	id := self.redactedNext
+	self.redactedNext += 1
+	self.redactedCallbacks[id] = redacted
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.redactedCallbacks, id)
+	}
+}
+
+// Tells every onRedacted callback.
+func (self *RedactionList) tellRedacted() {
+	callbacks := func() []func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		callbacks := []func(){}
+		for _, redacted := range self.redactedCallbacks {
+			callbacks = append(callbacks, redacted)
+		}
+		return callbacks
+	}()
+	for _, redacted := range callbacks {
+		redacted()
+	}
+}
+
+// Redact, before anyone is told.
+func (self *RedactionList) redact(value []byte) (*RedactionDecided, error) {
 	if len(value) == 0 {
 		return nil, errors.New("redaction: there is nothing to redact")
 	}

@@ -93,6 +93,7 @@ type threadHostAccount struct {
 	Type  string `json:"type"`
 }
 
+// Knows no host yet.
 func newThreadHosts(sidecar *Sidecar) *threadHosts {
 	return &threadHosts{sidecar: sidecar, known: map[string]*threadHost{}}
 }

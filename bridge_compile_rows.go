@@ -2,8 +2,9 @@
 // BridgeRules it builds, every repeated field in 12.2.4's order:
 //
 //	addresses  S's live address in the block, and in the previous block while it drains
-//	entries    each block's unassigned /16 and services /24; a /32 link entry for each sidecar S may dial that holds a
-//	           live address; for each subnet route in force S may use, its prefix, or its exposed prefix in the block,
+//	entries    each block's unassigned /16 and services /24; a /32 link entry for each sidecar S may dial, or whose
+//	           listed entries S reaches by the listeners rule (bridge_compile_listeners.go), that holds a live address;
+//	           for each subnet route in force S may use, its prefix, or its exposed prefix in the block,
 //	           its links the advertisers of that identical prefix (D-BRIDGE-8's replicas), a withdrawn one until its
 //	           drain's end; S may use one by a rule of via[its advertiser] whose CIDRs meet its prefix, or by one that
 //	           names no ip: destination and no autogroup:internet and whose subject destinations name the advertiser
@@ -60,7 +61,7 @@ type bridgeCompileReach struct {
 	route []AclReachRule
 	exit  []AclReachRule
 	in    bool
-	// out[X]: whether S may dial X, or X's listed entries by the listeners rule
+	// out[X]: whether S may dial X, or reaches X's listed entries by the listeners rule
 	out bool
 	// via[X]: the rules by which S routes or exits through X
 	viaRoute []AclReachRule
@@ -116,7 +117,7 @@ func (self *bridgeCompiler) reachPass() {
 		reach.in = 0 < len(reach.dial)+len(reach.route)+len(reach.exit)+len(reach.listener) || (!self.hasDocument && !reach.tagged)
 		if !self.selfDenied {
 			reach.out = 0 < len(self.acl.DialRules(self.selfSubject, subject, self.now)) || (!self.hasDocument && !self.selfTagged) ||
-				0 < len(self.listenerRules(self.selfSubject, subject))
+				self.reachesListeners(subject)
 			reach.viaRoute = self.acl.RouteRules(self.selfSubject, subject, self.now)
 			reach.viaExit = self.acl.ExitRules(self.selfSubject, subject, self.now)
 		}
@@ -338,9 +339,10 @@ type bridgeCompileEntry struct {
 	links  []*bridge.BridgeRuleLink
 }
 
-// The sender's table: each block's own entries, a /32 for each sidecar S may dial or whose listed entries it may, and each subnet route in force S may
-// use, by prefix address then length, an entry's links by target then rule id. A route entry that would collide with
-// the table's own, or that the device role would refuse inside a block, is left out and alarms block_conflict.
+// The sender's table: each block's own entries, a /32 for each sidecar S may dial or whose listed entries it reaches,
+// and each subnet route in force S may use, by prefix address then length, an entry's links by target then rule id. A
+// route entry that would collide with the table's own, or that the device role would refuse inside a block, is left out
+// and alarms block_conflict.
 func (self *bridgeCompiler) entries() []*bridge.BridgeRuleEntry {
 	entries := []*bridgeCompileEntry{}
 	find := func(prefix bridgePrefix) *bridgeCompileEntry {

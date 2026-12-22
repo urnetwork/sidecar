@@ -82,6 +82,8 @@ var (
 	ErrHarnessConfigUnavailable = errors.New("the harness config cannot be read now")
 	// The store has not answered a read a run goes on without. Nothing was read yet.
 	errHarnessConfigLate = fmt.Errorf("%w: the store has not answered yet", ErrHarnessConfigUnavailable)
+	// The follower or the instance a read began under ended before it did.
+	errHarnessConfigStopped = fmt.Errorf("%w: the network's config stopped standing during the read", ErrHarnessConfigUnavailable)
 	// The member holds no vault to write the file in, or this sidecar is one that reads none. Nothing was written.
 	ErrHarnessConfigNoVault = errors.New("the member holds no vault to keep the harness config in")
 	// The file as it stands does not read, so a change would write over bytes it cannot keep. Nothing was written.

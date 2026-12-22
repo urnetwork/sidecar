@@ -80,47 +80,6 @@ func TestListenersCompileFillsListenerRows(t *testing.T) {
 	}
 }
 
-// A listeners rule alone gives S the way to each host whose entries it opens to S, as a dial rule does, so an entry the
-// badge says S reaches is one S can open: the peer's and the other member's address, each with its link. A document
-// without the rule gives no address, and neither does one whose rule names other sources.
-func TestListenersCompileRoutesToTheHostsTheRuleOpens(t *testing.T) {
-	net := newTestBridgeCompileNet(t)
-	ruleId := testConfigId("listeners document rule")
-	hosts := []struct {
-		device  testConfigDevice
-		address *bridge.BridgeIpv4Prefix
-	}{
-		{device: net.peer, address: testBridgePrefix(100, 80, 3, 9, 32)},
-		{device: net.other, address: testBridgePrefix(100, 80, 4, 10, 32)},
-	}
-	_, rules := testBridgeCompile(t, testListenersCompileView(t, net, ruleId, true, []AclPortRange{{Protocol: aclIpProtocolTcp, First: 3000, Last: 3000}}), net.local())
-	for _, host := range hosts {
-		entry := testBridgeCompileEntry(rules, host.address)
-		if entry == nil || len(entry.GetLinks()) != 1 || Id(entry.GetLinks()[0].GetTargetSidecarId()) != host.device.sidecarId {
-			t.Errorf("the entry of %v: %v", host.address, entry)
-		}
-	}
-	narrowed := testListenersCompileView(t, net, ruleId, true, nil)
-	acl, err := NewAclState(&protocol.AclRows{HasDocument: true, Rules: []*protocol.AclRule{{
-		RuleId:   ruleId.Bytes(),
-		SrcAtoms: [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_TAGGED).Bytes()},
-		Targets:  []*protocol.AclTarget{{Listener: AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_NETWORK).Bytes()}},
-		Actions:  []uint32{uint32(protocol.AclAction_ACL_ACTION_DIAL)},
-	}}}, narrowed.state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	narrowed.acl = acl
-	for name, view := range map[string]*testBridgeCompileView{"no listeners rule": testListenersCompileView(t, net, Id{}, true, nil), "a rule for others": narrowed} {
-		_, rules := testBridgeCompile(t, view, net.local())
-		for _, host := range hosts {
-			if entry := testBridgeCompileEntry(rules, host.address); entry != nil {
-				t.Errorf("%s gave the entry %v", name, entry)
-			}
-		}
-	}
-}
-
 // The implicit document's listeners rule (Q-LSTN-8): in a network with no document it gives no row while the network's
 // acknowledgment of listeners:publish does not stand; rows with no expiry where it stands at the current version; rows
 // expiring at the grace's end where it stands only within a new version's; and a document's rule of another id is never
@@ -156,5 +115,72 @@ func TestListenersCompileHoldsTheImplicitRuleToTheNetworksAcknowledgment(t *test
 	}
 	if !bytes.Equal(implicitId.Bytes(), aclImplicitFeatureRuleId(AuthFeatureListeners, 0).Bytes()) {
 		t.Fatal("the implicit rule's id is not the fragment's first")
+	}
+}
+
+// A device the listeners rule alone lets reach another's listed entries holds a link to it at its address, and its
+// private name beside it, as to one it may dial (§26.7: any client sends to ip:port); a document with no such rule links
+// and names nobody.
+func TestListenersCompileLinksTheHostsItReaches(t *testing.T) {
+	net := newTestBridgeCompileNet(t)
+	net.namesFile = testConfigMarshal(t, &protocol.ConfigNameTable{Names: []*protocol.ConfigName{
+		{SidecarId: net.peer.sidecarId.Bytes(), Name: "desktop"},
+	}})
+	ports := []AclPortRange{{Protocol: aclIpProtocolTcp, First: 3000, Last: 3000}}
+	compiled, rules := testBridgeCompile(t, testListenersCompileView(t, net, testConfigId("listeners document rule"), true, ports), net.local())
+	entry := testBridgeCompileEntry(rules, testBridgePrefix(100, 80, 3, 9, 32))
+	if entry == nil || entry.GetKind() != bridge.BridgeRuleEntryKind_BRIDGE_RULE_ENTRY_KIND_LINK || len(entry.GetLinks()) != 1 ||
+		!bytes.Equal(entry.GetLinks()[0].GetTargetSidecarId(), net.peer.sidecarId.Bytes()) {
+		t.Errorf("the desktop's entry under the listeners rule: %v", entry)
+	}
+	if address := compiled.State.GetNames()["desktop"]; address != testBridgeIpv4(100, 80, 3, 9) {
+		t.Errorf("the desktop's name under the listeners rule: %v", compiled.State.GetNames())
+	}
+
+	compiled, rules = testBridgeCompile(t, testListenersCompileView(t, net, Id{}, true, nil), net.local())
+	if entry := testBridgeCompileEntry(rules, testBridgePrefix(100, 80, 3, 9, 32)); entry != nil {
+		t.Errorf("a document with no listeners rule linked the desktop: %v", entry)
+	}
+	if _, named := compiled.State.GetNames()["desktop"]; named {
+		t.Error("a document with no listeners rule named the desktop")
+	}
+}
+
+// A tagged device of a network with no document, which may dial nobody, holds its links by the implicit document's
+// listeners rule while the network's acknowledgment of listeners:publish stands, as the host's rows admit it.
+func TestListenersCompileLinksATaggedDeviceUnderTheNetworksAcknowledgment(t *testing.T) {
+	serverTag := testConfigId("tag server")
+	net := newTestBridgeRouteSelfNet(t, serverTag)
+	delegation := net.delegate(net.owner, "listeners server", []Id{serverTag}, 1, net.timeMs+testBridgeDayMs)
+	server := net.device("listeners server", Id{})
+	if verdict := net.postByDelegation(delegation, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.agentAdmission(delegation, server, false, delegation.notAfter)); !verdict.Accepted() {
+		t.Fatal(verdict.Refusal)
+	}
+	view := net.view()
+	implicitId := ListenersImplicitRuleId()
+	acl, err := NewAclState(&protocol.AclRows{Rules: []*protocol.AclRule{{
+		RuleId:   implicitId.Bytes(),
+		SrcAtoms: [][]byte{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_TAGGED).Bytes()},
+		Targets:  []*protocol.AclTarget{{Listener: AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_NETWORK).Bytes()}},
+		Actions:  []uint32{uint32(protocol.AclAction_ACL_ACTION_DIAL)},
+	}}}, view.state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view.acl, view.aclLocal = acl, &AclLocalPolicy{Rules: []AclLocalRule{{RuleId: implicitId}}}
+	linked := func(ack *BridgeListenersNetworkAck) bool {
+		local := net.localOf(server)
+		local.ListenersNetworkAck = ack
+		_, rules := testBridgeCompile(t, view, local)
+		return testBridgeCompileEntry(rules, testBridgePrefix(100, 80, 3, 9, 32)) != nil
+	}
+	if linked(nil) {
+		t.Error("the server is linked to the desktop with no acknowledgment")
+	}
+	if !linked(&BridgeListenersNetworkAck{}) {
+		t.Error("the server is not linked to the desktop while the acknowledgment stands")
+	}
+	if linked(&BridgeListenersNetworkAck{Until: time.UnixMilli(net.timeMs)}) {
+		t.Error("the server is linked to the desktop past the acknowledgment's grace")
 	}
 }
