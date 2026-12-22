@@ -789,7 +789,7 @@ func (self *harnessStream) messageAt(stopReason string, errorMessage string, cap
 	})
 }
 
-// Emits message_start once.
+// Emits message_start once, and for a model without a TEE its label.
 func (self *harnessStream) start() {
 	if self.started {
 		return
@@ -799,6 +799,10 @@ func (self *harnessStream) start() {
 		start := NewHarnessMessageStartEvent(self.message(HarnessPiStopPending, ""))
 		start.turnReceipt = self.receipt
 		self.agent.emit(start)
+		if self.label.Valid() && !self.label.Tee() {
+			// no result will come for a model without a TEE, so its message shows its label alone (§7.6)
+			self.agent.emit(NewHarnessAttestationEvent(self.model, self.label, nil))
+		}
 	}
 }
 
@@ -1145,7 +1149,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			move = route.moveNotice(winner.hedge, winner.selection.Entry.Provider, resolution.Entry.Provider)
 			resolution = winner.selection
 			model = resolution.Name
-			stream.model, stream.provider = model, resolution.Entry.Provider
+			stream.model, stream.provider, stream.label = model, resolution.Entry.Provider, resolution.Entry.Label
 		}
 		toolAdmission.taught = self.taughtPack(resolution)
 		winner.relay(ctx, self, first, receive)
