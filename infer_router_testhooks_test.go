@@ -52,7 +52,9 @@ func TestInferRouterAroundKeepsTheSelection(t *testing.T) {
 	if seen != 2 || len(inner.admitted) != 1 || inner.admitted[0] != selection || inner.observed[0] != dispatched {
 		t.Fatalf("%d calls passed the test and the router admitted %d under another selection", seen, len(inner.admitted))
 	}
-	if _, err := NewInferRouterAroundForTest(struct{ InferRouter }{inner}, nil); err == nil {
+	if _, err := NewInferRouterAroundForTest(struct{ InferRouter }{inner}, func(ctx context.Context, request *InferRequest, open InferOpenForTest) (<-chan *InferEvent, error) {
+		return open(ctx, request)
+	}); err == nil {
 		t.Fatal("a router that binds no selection was taken")
 	}
 }
