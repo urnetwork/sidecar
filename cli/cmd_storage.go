@@ -5,6 +5,7 @@
 //	                           device's cache, the queue and the migrations waiting (storage.status); then, for a
 //	                           hosted store on credits, what it holds, what is set aside for it and why
 //	                           (DESIGN-COMPUTE.md §48.11)
+//	ur storage join [<device>] joins the network's store another device holds (cmd_storage_join.go)
 //	ur storage cap <size>|none the held store's cap, which refuses the network's writes that add payload once
 //	                           reached: asked y/N on /dev/tty, then sent confirmed (storage.cap, a Confirm method)
 //	ur storage cache <size>|none|default
@@ -36,13 +37,14 @@ func init() {
 		name: "storage",
 		usage: strings.Join([]string{
 			"  ur storage status [--network=<name>]",
+			"  ur storage join [<device>] [--network=<name>]",
 			"  ur storage cap <size> [--network=<name>]",
 			"  ur storage cache <size> [--network=<name>]",
 			"  ur storage export <dir> [--network=<name>]",
 			"  ur storage import <dir> [--network=<name>]",
 			"  ur storage migrate [--resolve=<clash>] [<choice>] [--network=<name>]",
 		}, "\n"),
-		summary: "show where the network's content lives, cap or export the store this device holds, set this device's cache, or move the store",
+		summary: "show where the network's content lives, join its store, cap or export the store this device holds, set this device's cache, or move the store",
 		run:     runUrStorage,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urStorageMethods)
@@ -78,6 +80,8 @@ func runUrStorage(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return printUrStorageReserve(ctx, cli, network)
 		}
 		return nil
+	case urOptionBool(options, "join"):
+		return runUrStorageJoin(ctx, cli, network, urOptionString(options, "<device>"))
 	case urOptionBool(options, "cap"):
 		return runUrStorageCap(ctx, cli, network, urOptionString(options, "<size>"))
 	case urOptionBool(options, "cache"):
