@@ -565,6 +565,15 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		tracked()
 		return nil, inferErrorOf(err)
 	}
+	if lead := call.Request.cacheLead; lead != nil {
+		others := release
+		release = func() {
+			if others != nil {
+				others()
+			}
+			lead.release()
+		}
+	}
 	if call.Request != nil && call.Request.cachePing != nil {
 		ping := call.Request.cachePing
 		if !ping.admitted(callCtx, self, call) {
