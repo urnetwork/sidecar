@@ -23,6 +23,11 @@ type HarnessRemotePersonAct struct {
 	Params json.RawMessage `json:"params"`
 }
 
+// Whether operation is an act only the run's own person has.
+func harnessRemotePersonOperation(operation string) bool {
+	return operation == HarnessRpcDeadline || operation == HarnessRpcQuestions
+}
+
 // Reads the command's argument into dst, refusing any field dst does not have.
 func (self *HarnessRpcCommand) personParams(dst any) bool {
 	raw := self.Field("params")
@@ -39,7 +44,7 @@ func (self *HarnessRpcCommand) personParams(dst any) bool {
 
 // Submits one act and returns the receiver's reading. An act is never sent twice.
 func (self *HarnessRemoteSession) personAct(ctx context.Context, id Id, operation string, params json.RawMessage) (json.RawMessage, error) {
-	if self == nil || self.codec.Mode() != HarnessRpcModeManage || !harnessSponsorPerson(self.codec.link) || operation != HarnessRpcDeadline && operation != HarnessRpcQuestions {
+	if self == nil || self.codec.Mode() != HarnessRpcModeManage || !harnessSponsorPerson(self.codec.link) || !harnessRemotePersonOperation(operation) {
 		return nil, ErrHarnessRpcRefused
 	}
 	command := NewHarnessRpcCommand(self.codec.newId(), operation)
