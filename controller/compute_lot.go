@@ -269,6 +269,23 @@ func ComputeCreditLot(env operator.Env, ctx context.Context, settings *model.Com
 	return computeCreditLotWithPeriod(env, ctx, settings, request, nil)
 }
 
+// As ComputeCreditLot for a store's month: the period it paid for is the network's tier from the same commit, so the
+// device that reported the purchase shows the plan it bought before the store's own notice of it arrives, and no other
+// device is sold a second one meanwhile. The notice, which alone knows whether the plan renews, still sets that.
+func ComputeCreditTierPeriod(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCreditRequest, period *ComputeTierChange) (*ComputeCreditAnswer, error) {
+	ledger := settings
+	if ledger == nil {
+		ledger = model.DefaultComputeLedgerSettings()
+	}
+	if period == nil || period.PeriodEnd.IsZero() || request == nil || period.NetworkId != request.NetworkId || period.Market != request.Market {
+		return nil, fmt.Errorf("%w: a month's credit names the period it paid for, of its own network and market", ErrComputeLedgerArgs)
+	}
+	if err := period.check(ledger); err != nil {
+		return nil, err
+	}
+	return computeCreditLotWithPeriod(env, ctx, settings, request, period)
+}
+
 // Keeps a paid period with its grant under the same network fence. A replay must not clear a later billing retry.
 func computeCreditLotWithPeriod(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, request *ComputeCreditRequest, period *ComputeTierChange) (*ComputeCreditAnswer, error) {
 	if err := computeCreditCheck(request); err != nil {
@@ -304,7 +321,7 @@ func computeCreditLotWithPeriod(env operator.Env, ctx context.Context, settings 
 		if err != nil {
 			return err
 		}
-		if monthly != nil && monthly.Enabled && (monthly.StripeSubscriptionId == nil || *monthly.StripeSubscriptionId != period.MarketRef) {
+		if !computeMonthlyLeavesTier(monthly, period) {
 			// Another subscription owns the network's tier.
 			return nil
 		}
