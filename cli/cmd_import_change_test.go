@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
@@ -101,6 +102,41 @@ func TestUrImportChanges(t *testing.T) {
 	if strings.Join(applied, ",") != "import.update,import.remove,import.keep" || !strings.Contains(tty.written.String(), "Unsafe script") ||
 		!strings.Contains(tty.written.String(), "branches and open pull requests stay") || !strings.Contains(tty.written.String(), "Accept the changed licences") {
 		t.Fatal(applied, tty.written.String())
+	}
+}
+
+// A removal the person approves later than a call may take still ends well: only its connection is under CallTimeout
+// (§43.17; IMP-14).
+func TestUrImportRemoveOutlastsTheCallTimeout(t *testing.T) {
+	const callTimeout = 2 * time.Second
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for name, handler := range map[string]func(ctx context.Context) (any, error){
+			sidecar.DaemonMethodPackRemoval: func(ctx context.Context) (any, error) {
+				return &sidecar.ProgramImportRemoval{Name: "folding", Commit: strings.Repeat("a", 40), Enclave: "enclave",
+					Line: "This deletes the enclave and its snapshot.", Digest: sidecar.ProgramSha256{1}}, nil
+			},
+			sidecar.DaemonMethodPackRemove: func(ctx context.Context) (any, error) {
+				// it starts after the caller's own timeout did, so the answer comes when that has passed
+				select {
+				case <-time.After(callTimeout + callTimeout/2):
+					return true, nil
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+			},
+		} {
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				return handler(ctx)
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, _, stderr := newTestUrCli(started.socketPath)
+	cli.settings.CallTimeout = callTimeout
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"y"}}, nil }
+	if code := cli.main(t.Context(), []string{"ur", "import", "remove", "folding"}); code != urExitOk {
+		t.Fatal(code, stderr.String())
 	}
 }
 

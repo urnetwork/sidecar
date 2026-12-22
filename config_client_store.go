@@ -300,13 +300,31 @@ func (self *ConfigClient) restoreFromStore() error {
 		rowsOnly = !held
 	}
 	// The genesis byte slice belongs only to this log. A restart from
-	// entry 1 must judge every head. A later start uses the newest base.
-	log := newConfigLog(self.logSettings, genesis, self.args.GenesisChain, signedGenesis)
-	log.rowsOnly = rowsOnly
+	// entry 1 judges every head it can read. A later start uses the newest base.
+	newLog := func() *ConfigLog {
+		log := newConfigLog(self.logSettings, genesis, self.args.GenesisChain, signedGenesis)
+		log.rowsOnly = rowsOnly
+		return log
+	}
+	restoreNewest := func(log *ConfigLog) error {
+		return log.restoreEntries(count, source.entryAt, configRetainedRowsSource{next: source, privateRestart: true}, nil)
+	}
+	log := newLog()
 	if first.GetN() == 1 {
 		err = source.replayFromGenesis(log, count)
+		if errors.Is(err, ErrConfigHeadUnavailable) || errors.Is(err, ErrConfigRowsUnavailable) {
+			// with its store away the device reads no older base's head, and it keeps the rows of two bases alone: the
+			// newest base's head it verified before (the file header's full tail row). Where that is not held either,
+			// the replay's own reason stands
+			newest := newLog()
+			if newestErr := restoreNewest(newest); newestErr == nil {
+				log, err = newest, nil
+			} else {
+				err = fmt.Errorf("%w; from its newest base: %w", err, newestErr)
+			}
+		}
 	} else {
-		err = log.restoreEntries(count, source.entryAt, configRetainedRowsSource{next: source, privateRestart: true}, nil)
+		err = restoreNewest(log)
 	}
 	if err != nil {
 		// the kept 64 KiB rarely reach a base's tail: the first follow reads the rest from api, held to the pin

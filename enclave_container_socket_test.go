@@ -16,10 +16,12 @@ import (
 	"errors"
 	"io"
 	"net"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // The container as the socket asks it: the pids inside, by their pid there, and the uids it maps.
@@ -622,6 +624,132 @@ func TestEnclaveContainerSocketImportCallWaitsAlone(t *testing.T) {
 	close(test.host.decided)
 	if _, code := session.answer(); code != 0 {
 		t.Fatalf("the call answered %d", code)
+	}
+}
+
+// A host whose mcp mode takes requests side by side and writes their answers one at a time, as the daemon's does: each
+// request reports its method, then waits for that method's gate.
+type enclaveSocketTestStreamHost struct {
+	*enclaveSocketTestHost
+	arrived chan string
+	gates   map[string]chan struct{}
+}
+
+func (self *enclaveSocketTestStreamHost) ServeMcp(ctx context.Context, hello *DaemonHello, stream io.ReadWriter) error {
+	reader := bufio.NewReader(stream)
+	writeLock := sync.Mutex{}
+	waitGroup := sync.WaitGroup{}
+	defer waitGroup.Wait()
+	for {
+		line, err := reader.ReadBytes('\n')
+		if err != nil {
+			return nil
+		}
+		request := &enclaveContainerRpcMessage{}
+		if err := json.Unmarshal(line, request); err != nil {
+			return err
+		}
+		waitGroup.Add(1)
+		go func() {
+			defer waitGroup.Done()
+			self.arrived <- request.Method
+			<-self.gates[request.Method]
+			answer, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": request.Id, "result": request.Method})
+			writeLock.Lock()
+			defer writeLock.Unlock()
+			stream.Write(append(answer, '\n'))
+		}()
+	}
+}
+
+// A parked call's answer holds its session's stream, so it never waits behind a hook event that itself waits for
+// another request of the session, whose own answer needs that stream.
+func TestEnclaveContainerSocketParkedAnswerPassesAWaitingHook(t *testing.T) {
+	test := newEnclaveSocketTest(t, nil, nil)
+	host := &enclaveSocketTestStreamHost{enclaveSocketTestHost: test.host, arrived: make(chan string),
+		gates: map[string]chan struct{}{"tools/call": make(chan struct{}), "tools/list": make(chan struct{})}}
+	test.host.imported = true
+	test.socket.host = host
+	waiting := make(chan ProcessIdentity, 1)
+	test.socket.onLockWait = func(harness ProcessIdentity) {
+		waiting <- harness
+	}
+	session, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestRelay), map[string]any{"mode": DaemonModeMcp})
+	if refusal != "" {
+		t.Fatalf("the session was refused: %s", refusal)
+	}
+	hook, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestHook), map[string]any{"mode": DaemonModeHook, "harness": "claude"})
+	if refusal != "" {
+		t.Fatalf("the hook's session was refused: %s", refusal)
+	}
+	// a deadlock fails the read rather than the whole package's bound
+	for _, client := range []*enclaveSocketTestClient{session, hook} {
+		if err := client.conn.SetReadDeadline(time.Now().Add(ScaledForTest(30 * time.Second))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	session.send(1, "tools/call", enclaveSocketTestTool("ask", nil))
+	<-host.arrived
+	session.send(2, "tools/list", nil)
+	<-host.arrived
+	hook.send(1, enclaveContainerHookMethod, map[string]any{"payload": "synthetic"})
+	<-waiting
+	// until the event is queued for the lock, which refuses every new holder from then on
+	lock, release := test.socket.harnessLock(test.harness)
+	defer release()
+	for lock.lock.TryRLock() {
+		lock.lock.RUnlock()
+		runtime.Gosched()
+	}
+	for _, method := range []string{"tools/call", "tools/list"} {
+		close(host.gates[method])
+		if result, code := session.answer(); code != 0 || string(result) != `"`+method+`"` {
+			t.Fatalf("%s answered %s, %d", method, result, code)
+		}
+	}
+	if _, code := hook.answer(); code != 0 {
+		t.Fatalf("the hook answered %d", code)
+	}
+}
+
+// A parked call's answer waits for a hook event that runs, so a run the event opened is tainted before the answer
+// reaches the harness.
+func TestEnclaveContainerSocketParkedAnswerWaitsForARunningHook(t *testing.T) {
+	test := newEnclaveSocketTest(t, nil, nil)
+	test.host.imported, test.host.asked, test.host.decided = true, make(chan struct{}), make(chan struct{})
+	test.host.hookOpened, test.host.hookGate = make(chan Id), make(chan struct{})
+	waiting := make(chan ProcessIdentity, 1)
+	test.socket.onLockWait = func(harness ProcessIdentity) {
+		waiting <- harness
+	}
+	session, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestRelay), map[string]any{"mode": DaemonModeMcp})
+	if refusal != "" {
+		t.Fatalf("the session was refused: %s", refusal)
+	}
+	hook, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestHook), map[string]any{"mode": DaemonModeHook, "harness": "claude"})
+	if refusal != "" {
+		t.Fatalf("the hook's session was refused: %s", refusal)
+	}
+	session.send(1, "tools/call", enclaveSocketTestTool("ask", nil))
+	<-test.host.asked
+	hook.send(1, enclaveContainerHookMethod, map[string]any{"payload": "synthetic"})
+	opened := <-test.host.hookOpened
+	close(test.host.decided)
+	if harness := <-waiting; harness != test.harness {
+		t.Errorf("the answer waited on %v", harness)
+	}
+	if test.runs.TaintRecorded(opened) {
+		t.Fatal("the answer tainted the event's run while the event ran")
+	}
+	close(test.host.hookGate)
+	if _, code := hook.answer(); code != 0 {
+		t.Fatalf("the hook answered %d", code)
+	}
+	if _, code := session.answer(); code != 0 {
+		t.Fatalf("the call answered %d", code)
+	}
+	if !test.runs.TaintRecorded(opened) {
+		t.Error("the event's run is not tainted at the answer")
 	}
 }
 

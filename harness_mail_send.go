@@ -252,7 +252,7 @@ func harnessMailDraftRequest(call *HarnessCall, draft *MailSendArgs, origin harn
 	effect.replan = func(ctx context.Context) (*mailSendPlan, error) {
 		current, plan, stored, err := planDraft(ctx, call, draft)
 		if err != nil || current != origin || !bytes.Equal(stored.Bytes, action.Bytes) ||
-			call.reviewRequired && (call.review == nil || !call.review.files.matches(call.agent.workspace)) ||
+			call.reviewRequired && (call.review == nil || !call.review.stands(ctx, call.agent)) ||
 			call.tier == HarnessToolTierWrite && !harnessMailWriteAllowed(ctx, call, origin.client, draft, plan) ||
 			!call.currentReview(ctx, action) {
 			return nil, errHarnessMailSend

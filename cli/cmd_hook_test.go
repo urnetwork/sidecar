@@ -50,9 +50,9 @@ func testHookWaits(t *testing.T) (context.Context, context.CancelFunc) {
 }
 
 // A ur for a hook test on newTestUrCli's seams, its hook bounds ending past t's deadline, so neither passes while the
-// test runs unless the test sets it. HookPathTimeout and HookTaskTimeout are twice HookExitTimeout, further apart than the test can run,
-// so the deadline the hook sets on its call tells which bound it took. With no deadline, both are as long as a
-// duration that doubles runs.
+// test runs unless the test sets it. HookPathTimeout and HookTaskTimeout are twice HookExitTimeout, further apart than
+// the test can run, so the deadline the hook sets on its call tells which bound it took. With no deadline, both are as
+// long as a duration that doubles runs.
 func newTestHookCli(t *testing.T, socketPath string) (*urCli, *bytes.Buffer, *bytes.Buffer) {
 	cli, stdout, stderr := newTestUrCli(socketPath)
 	exitTimeout := time.Duration(math.MaxInt64 / 2)
@@ -62,7 +62,44 @@ func newTestHookCli(t *testing.T, socketPath string) (*urCli, *bytes.Buffer, *by
 	cli.ingest.HookExitTimeout = exitTimeout
 	cli.ingest.HookPathTimeout = 2 * exitTimeout
 	cli.ingest.HookTaskTimeout = 2 * exitTimeout
+	cli.ingest.HookTaskAskTimeout = exitTimeout
 	return cli, stdout, stderr
+}
+
+// One dial of a hook's: the deadline it was under, which is its call's too, and when.
+type testHookDial struct {
+	deadline    time.Time
+	hasDeadline bool
+	dialTime    time.Time
+}
+
+// Records each dial cli makes, in order.
+func recordTestHookDials(cli *urCli) chan *testHookDial {
+	dials := make(chan *testHookDial, 8)
+	dial := cli.dialDaemon
+	cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
+		deadline, hasDeadline := ctx.Deadline()
+		dials <- &testHookDial{deadline: deadline, hasDeadline: hasDeadline, dialTime: time.Now()}
+		return dial(ctx, socketPath, hello)
+	}
+	return dials
+}
+
+// Checks that the next dial, whose call the daemon took, ends bound after the hook's start: between the run's start
+// plus the bound and the dial's time plus it.
+func checkTestHookBound(t *testing.T, dials chan *testHookDial, startTime time.Time, bound time.Duration) {
+	t.Helper()
+	var dial *testHookDial
+	select {
+	case dial = <-dials:
+	default:
+		t.Fatal("the daemon took the call of a hook that never dialed")
+	}
+	if !dial.hasDeadline {
+		t.Error("the hook's call has no deadline")
+	} else if dial.deadline.Before(startTime.Add(bound)) || dial.dialTime.Add(bound).Before(dial.deadline) {
+		t.Errorf("the hook's call ends %s after the run started, not %s after the hook did", dial.deadline.Sub(startTime), bound)
+	}
 }
 
 // A daemon whose hook.event a test controls: each call is handed to calls, and answered once the test closes its
@@ -154,6 +191,20 @@ func (self *testHookDaemon) next(t *testing.T, finished chan int) *testHookCall 
 		t.Fatal("the daemon took no hook")
 	}
 	return nil
+}
+
+// Takes the question a turn's end asks before its event, whether a task waits for session, and answers it.
+func (self *testHookDaemon) answerTask(t *testing.T, finished chan int, session string, waits bool) {
+	t.Helper()
+	call := self.next(t, finished)
+	if request := call.params.Attached; request == nil || !request.Ask || request.Version != 1 || request.Wait || request.Session != session ||
+		len(call.params.Payload) != 0 || call.params.ByteCount != 0 {
+		t.Fatalf("a turn's end sent %+v before its question", call.params)
+	}
+	if waits {
+		call.taskReply = &mcp.HookTaskReply{Version: 1, Session: session, Kind: "waiting"}
+	}
+	close(call.release)
 }
 
 // Runs `ur hook` with args under ctx, payload on stdin, answering its exit code on the channel.
@@ -285,44 +336,25 @@ func TestHookRejectsFormerCursorIdentity(t *testing.T) {
 	}
 }
 
-// A daemon that never answers holds the hook no longer than HookExitTimeout: the hook bounds its call by it, and once
-// it passes with the daemon holding the event, the hook exits 0, failing open.
+// A daemon that never answers holds the hook no longer than HookExitTimeout, at the end of a turn no task waits for as
+// at any other event: the hook bounds its calls by it, and once it passes with the daemon holding one, the hook exits
+// 0, failing open.
 func TestHookExitsWithinBound(t *testing.T) {
 	directory := shortTestDirectory(t)
 	hookDaemon := startTestHookDaemon(t, directory)
 	cli, _, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
-	// the deadline the hook set on its call, as its dial took it, and when
-	type testHookDial struct {
-		deadline    time.Time
-		hasDeadline bool
-		dialTime    time.Time
-	}
-	dials := make(chan *testHookDial, 1)
-	dial := cli.dialDaemon
-	cli.dialDaemon = func(ctx context.Context, socketPath string, hello *sidecar.DaemonHello) (*sidecar.DaemonClient, error) {
-		deadline, hasDeadline := ctx.Deadline()
-		dials <- &testHookDial{deadline: deadline, hasDeadline: hasDeadline, dialTime: time.Now()}
-		return dial(ctx, socketPath, hello)
-	}
+	dials := recordTestHookDials(cli)
 	deadline := newTestHookDeadline(t)
 	startTime := time.Now()
-	finished := runTestHook(deadline, cli, `{"session_id":"s1","hook_event_name":"SubagentStop"}`, "claude")
+	finished := runTestHook(deadline, cli, `{"session_id":"s1","hook_event_name":"Stop"}`, "claude")
+	hookDaemon.answerTask(t, finished, "s1", false)
 	call := hookDaemon.next(t, finished)
 	defer close(call.release)
-	var hookDial *testHookDial
-	select {
-	case hookDial = <-dials:
-	default:
-		t.Fatal("the daemon took the event of a hook that never dialed")
+	if call.params.Attached != nil || len(call.params.Payload) == 0 {
+		t.Errorf("a turn no task waits for sent %+v", call.params)
 	}
-	// between the run's start plus the bound and the dial's time plus it: the hook's start plus the bound
-	exitTimeout := cli.ingest.HookExitTimeout
-	if !hookDial.hasDeadline {
-		t.Error("the hook's call has no deadline")
-	} else if hookDial.deadline.Before(startTime.Add(exitTimeout)) || hookDial.dialTime.Add(exitTimeout).Before(hookDial.deadline) {
-		t.Errorf("the hook's call ends %s after the run started, not HookExitTimeout's %s after the hook did",
-			hookDial.deadline.Sub(startTime), exitTimeout)
-	}
+	checkTestHookBound(t, dials, startTime, cli.ingest.HookTaskAskTimeout)
+	checkTestHookBound(t, dials, startTime, cli.ingest.HookExitTimeout)
 	deadline.pass()
 	if code := awaitTestHook(t, finished); code != urExitOk {
 		t.Fatalf("exit %d", code)
@@ -436,6 +468,7 @@ func TestHookRequiredExitsTwoWhenTheDaemonCannotTakeIt(t *testing.T) {
 	hookDaemon := startTestHookDaemon(t, directory)
 	answered, _, _ := newTestHookCli(t, filepath.Join(directory, "s"))
 	finished := runTestHook(t.Context(), answered, payload, "claude", "--required")
+	hookDaemon.answerTask(t, finished, "s1", false)
 	call := hookDaemon.next(t, finished)
 	close(call.release)
 	if code := awaitTestHook(t, finished); code != urExitOk {
@@ -445,11 +478,27 @@ func TestHookRequiredExitsTwoWhenTheDaemonCannotTakeIt(t *testing.T) {
 	stalled, _, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
 	deadline := newTestHookDeadline(t)
 	finished = runTestHook(deadline, stalled, payload, "claude", "--required")
+	hookDaemon.answerTask(t, finished, "s1", false)
 	held := hookDaemon.next(t, finished)
 	defer close(held.release)
 	deadline.pass()
 	if code := awaitTestHook(t, finished); code != urExitHookRequired || !strings.Contains(stderr.String(), "no answer in time") {
 		t.Errorf("a daemon that did not answer in time, required: exit %d; stderr %q", code, stderr.String())
+	}
+}
+
+// A required hook stops its harness when it gives up, so it waits for a busy daemon under HookPathTimeout:
+// HookExitTimeout has passed by the time this one starts, and its event is still taken and answered.
+func TestHookRequiredWaitsForABusyDaemon(t *testing.T) {
+	directory := shortTestDirectory(t)
+	hookDaemon := startTestHookDaemon(t, directory)
+	cli, _, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
+	cli.ingest.HookExitTimeout = 0
+	finished := runTestHook(t.Context(), cli, `{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}`, "claude", "--required")
+	call := hookDaemon.next(t, finished)
+	close(call.release)
+	if code := awaitTestHook(t, finished); code != urExitOk || stderr.Len() != 0 {
+		t.Fatalf("a required hook of a busy daemon: exit %d; stderr %q", code, stderr.String())
 	}
 }
 

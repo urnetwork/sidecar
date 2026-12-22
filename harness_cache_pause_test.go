@@ -196,6 +196,54 @@ func TestHarnessCachePausePayment(t *testing.T) {
 	}
 }
 
+// A read such as job_wait starts while the answer that asks for it still comes, before the run holds that answer's head.
+// The wait renews the head once the answer has ended, timed from its request. An answer that leaves no head renews
+// nothing, and the wait ends as it would have.
+func TestHarnessCachePauseEarlyWait(t *testing.T) {
+	for _, kept := range []bool{true, false} {
+		fixture := newTestHarnessCachePause(t)
+		clock, harness, agent := fixture.clock, fixture.harness, fixture.agent
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		agent.stateLock.Lock()
+		head := agent.warmHead
+		agent.clearCacheHeadWithLock()
+		agent.stateLock.Unlock()
+		answered := agent.openAnswer()
+		finish := harness.renewWhileWaiting(ctx, &HarnessWait{RunId: fixture.runId, AgentId: agent.id, Row: "K-24", Holds: HarnessWaitHoldsAgent,
+			Cause: HarnessWaitJob, On: "requested jobs", Deadline: clock.Now().Add(30 * time.Minute)})
+		if finish == nil {
+			t.Fatal("the wait gave up on the head its answer was still to leave")
+		}
+		clock.Advance(time.Minute)
+		want := 0
+		if kept {
+			want = 1
+			agent.keepCacheHead(head, &InferUsage{InputTokens: 9000, CacheWriteTokens: 6000})
+		}
+		answered()
+		if kept {
+			if err := clock.AwaitTimers(ctx, 1); err != nil {
+				t.Fatalf("no renewal was timed for the head the answer left: %v", err)
+			}
+			clock.Advance(210 * time.Second)
+			select {
+			case charge := <-fixture.paid:
+				if charge != 15 {
+					t.Fatalf("the renewal charged %d", charge)
+				}
+			case <-ctx.Done():
+				t.Fatal("the head was not renewed 270 seconds after its request")
+			}
+		}
+		clock.Advance(time.Minute)
+		finish(true)
+		if gaps := agent.cacheWaits[HarnessWaitJob]; len(gaps) != want || kept && gaps[0] != 330*time.Second || fixture.world.dispatched() != want || clock.TimerCount() != 0 {
+			t.Fatalf("kept %t: the wait was kept as %v after %d renewals, with %d timers left", kept, gaps, fixture.world.dispatched(), clock.TimerCount())
+		}
+	}
+}
+
 // A run ends with its call parked for the person (Q-PAR-8), and their decision resumes it on the same head. The head is
 // renewed while the call waits, as an approval that holds the agent is, and the run's next call ends the series and
 // keeps the wait's length. A run with nothing parked keeps no head.

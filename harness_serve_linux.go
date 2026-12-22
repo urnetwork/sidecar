@@ -125,6 +125,7 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 
 // Step 8 transfers cards immediately. Waiting for old lease terms must
 // neither hold up readiness nor outlive this exact measured service.
+// The join calls this again while a key is missing.
 func (self *EnclaveSshBinding) TakeOverCards(ctx context.Context) error {
 	if self == nil || self.bridge == nil || self.bridge.owner == nil || ctx.Err() != nil {
 		return ErrEnclaveDaemonUnavailable
@@ -142,8 +143,8 @@ func (self *EnclaveSshBinding) TakeOverCards(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	transfers := map[AgentName]enclaveCardTransfer{}
-	if _, err := agents.takeOverEnclaveCards(ctx, transfers); err != nil {
+	transfers, err := self.cards.take(ctx, agents)
+	if err != nil {
 		return err
 	}
 	if len(transfers) == 0 {
