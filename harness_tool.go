@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -162,6 +163,9 @@ type HarnessCall struct {
 	agent *harnessAgent
 	// The approvals a parked call made again already announced, which approval_pending does not show twice.
 	announcedApprovals []Id
+	// The action a parked call made again asked its approval for, nil otherwise. A tool that seals part of its action
+	// presents this one where it would do the same, since no seal repeats its bytes.
+	parkedAction *StoredCanonicalAction
 	// Only this parked native call may resume its sealed machine review.
 	enclaveLaunch *EnclaveToolPending
 	// A native dialog encountered during preflight, and a single answer to the identical preflight on replay.
@@ -183,6 +187,30 @@ type HarnessCall struct {
 	tier string
 	// Whether the call presented an action to the gate: the O tier's before-hook, or the tool's own Authorize.
 	gated atomic.Bool
+	// orders the call's taints with its end
+	readLock sync.Mutex
+	// whether the call runs, so that what it returns is registered with the safety classifier's inputs as it ends
+	reading bool
+	// whether the running call tainted its run
+	read bool
+}
+
+// Takes one untrusted read of the running call, whose result is registered as it ends: false once it ended, when
+// nothing registers what it reads, so the run's inputs no longer read as whole.
+func (self *HarnessCall) beginRead() bool {
+	self.readLock.Lock()
+	defer self.readLock.Unlock()
+	self.read = self.read || self.reading
+	return self.reading
+}
+
+// Starts the call's reads, or ends them, answering whether it had any.
+func (self *HarnessCall) setReading(reading bool) bool {
+	self.readLock.Lock()
+	defer self.readLock.Unlock()
+	read := self.read
+	self.reading, self.read = reading, false
+	return read
 }
 
 // What a call is built from.
@@ -382,8 +410,25 @@ type harnessToolCallResult struct {
 
 // Runs one tool call as the file header says: the profile checked, the tier read, an O call's action authorized in
 // the before-hook, Execute run with the call in its context, and an untrusted result's run tainted before it returns.
-// An error fails the call: the model reads it as the tool's error.
+// An error fails the call: the model reads it as the tool's error. What a call that tainted its run gives the model, its
+// result or its error, is one of the safety classifier's inputs from then on (§27.6).
 func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToolSpec, tool HarnessTool, args []byte, update func(*HarnessToolUpdate)) (*harnessToolCallResult, error) {
+	call.setReading(true)
+	ran, err := harnessExecuteToolCall(ctx, call, spec, tool, args, update)
+	if read := call.setReading(false); !read {
+		return ran, err
+	}
+	// a parked call gave the model nothing yet
+	if parked := (*harnessParkedError)(nil); err == nil {
+		call.run.registerRead(ran.result.Text)
+	} else if !errors.As(err, &parked) {
+		call.run.registerRead(err.Error())
+	}
+	return ran, err
+}
+
+// See harnessRunToolCall.
+func harnessExecuteToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToolSpec, tool HarnessTool, args []byte, update func(*HarnessToolUpdate)) (*harnessToolCallResult, error) {
 	// Refusals and failed executions leave no file activity behind.
 	call.files.Store(nil)
 	defer call.files.Store(nil)
@@ -546,7 +591,7 @@ func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToo
 			return nil, fmt.Errorf("%w: an untrusted result with no run to taint", ErrHarnessRunInvalid)
 		}
 		if result.commandTainted != call.run || !call.run.Tainted() {
-			if err := call.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+			if err := call.run.Taint(harnessCallContext(ctx, call), RunTaintUntrustedData); err != nil {
 				return nil, fmt.Errorf("the run's taint did not persist, so the result is withheld: %w", err)
 			}
 		}

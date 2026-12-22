@@ -175,6 +175,8 @@ type testEgressWorld struct {
 	clock   *sidecartest.FakeClock
 	links   *testEgressLinks
 	network *testEgressNetwork
+	// what every egress of the world logged, with every level on
+	logged *sidecartest.PrivacyCapture
 	// Where to route approved non-DoH dials, when not using the fake web.
 	publicDial func(ctx context.Context, network, address string) (net.Conn, error)
 
@@ -199,6 +201,7 @@ func newTestEgressWorld(t *testing.T) *testEgressWorld {
 		doh:     newTestEgressDoh(t),
 		clock:   sidecartest.NewFakeClock(sidecartest.DefaultClockStart()),
 		network: &testEgressNetwork{known: true},
+		logged:  sidecartest.NewPrivacyCapture(),
 	}
 	world.links = &testEgressLinks{world: world, exits: []sidecar.Id{sidecar.NewId()}}
 	return world
@@ -223,6 +226,7 @@ func (self *testEgressWorld) egress(edit func(settings *sidecar.FetchSettings), 
 		ExitDialer:          func() sidecar.SidecarEgressExitDialer { return exitDialer },
 		DnsResolverSettings: resolverSettings,
 		Clock:               self.clock,
+		Log:                 self.logged.Logger("the egress"),
 	})
 	if err != nil {
 		self.t.Fatal(err)
@@ -491,6 +495,34 @@ func TestEgressThroughExit(t *testing.T) {
 	}
 	if requests := world.web.Requests(); len(requests) != 1 || requests[0].Host != "page.example" || requests[0].Path != "/" {
 		t.Errorf("the site's requests: %d", len(requests))
+	}
+}
+
+// A device's log names no host its egress looked up and no address it dialed, even with every level on (IMP-2).
+func TestEgressLogNamesNoHost(t *testing.T) {
+	world := newTestEgressWorld(t)
+	const name = "read.example"
+	open, closed := netip.MustParseAddr("192.0.2.81"), netip.MustParseAddr("192.0.2.82")
+	world.site(name, open, "read through the exit")
+	session, err := world.egress(nil, nil).Session(t.Context(), &sidecar.SidecarEgressSessionArgs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	response, err := world.client(session).Get("https://" + name + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	response.Body.Close()
+	if connection, err := session.DialPinned(t.Context(), name, 443, []netip.Addr{closed}); err == nil {
+		// the exit accepts and then finds nothing there
+		connection.Close()
+	}
+	world.logged.Forbid("the host", []byte(name))
+	world.logged.Forbid("its address", []byte(open.String()))
+	world.logged.Forbid("the address that serves nothing", []byte(closed.String()))
+	for _, finding := range world.logged.Scan() {
+		t.Errorf("%s stands in the log of %s", finding.Needle, finding.Source)
 	}
 }
 

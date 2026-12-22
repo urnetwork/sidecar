@@ -314,7 +314,8 @@ func (self HarnessDeadline) CardLine(at time.Time) string {
 	first := fmt.Sprintf("first pass %d of %d", self.FirstChecked, self.FirstCount)
 	switch {
 	case self.Phase == "Overdue" && !self.Due.IsZero():
-		return fmt.Sprintf("Overdue %d min · %s · %s", harnessDueMinutes(at.Sub(self.Due)), first, due)
+		// whole minutes past it, as the agent's own meter line counts them
+		return fmt.Sprintf("Overdue %d min · %s · %s", int(max(0, at.Sub(self.Due))/time.Minute), first, due)
 	case !self.FirstReady.IsZero():
 		first = "First pass ready"
 		if self.LaterCount > 0 {

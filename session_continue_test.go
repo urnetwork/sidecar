@@ -201,6 +201,15 @@ func newTestSessionHarnessHost(t *testing.T, world *testRecordWorld, mobile bool
 // The same record and journal with the host's registration and device or enclave profile.
 func newTestSessionHostWithSkill(t *testing.T, world *testRecordWorld, mobile bool, skill sidecar.HarnessSkill, container sidecar.HarnessContainer) *testSessionHarnessHost {
 	t.Helper()
+	router := newTestSessionRouter(t)
+	host := newTestSessionHostWithRouter(t, world, mobile, skill, container, router)
+	host.router = router
+	return host
+}
+
+// The same host, its calls answered by router.
+func newTestSessionHostWithRouter(t *testing.T, world *testRecordWorld, mobile bool, skill sidecar.HarnessSkill, container sidecar.HarnessContainer, router sidecar.InferRouter) *testSessionHarnessHost {
+	t.Helper()
 	device := world.device(true)
 	files := sidecartest.NewFakeStore()
 	runs, err := sidecar.NewRunStore(files.Root(), sidecar.DefaultSidecarSettings().Mcp, world.clock)
@@ -220,7 +229,6 @@ func newTestSessionHostWithSkill(t *testing.T, world *testRecordWorld, mobile bo
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := newTestSessionRouter(t)
 	sources := sidecar.NewSessionHarnessSources(&sidecar.SessionHarnessSourcesArgs{
 		Journal: journal, Writer: record.Writer(), Redactor: redactor, Runs: runs, Version: "1.0.0", Clock: world.clock, Catalog: router.Catalog,
 	})
@@ -239,7 +247,7 @@ func newTestSessionHostWithSkill(t *testing.T, world *testRecordWorld, mobile bo
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testSessionHarnessHost{t: t, device: device, record: record, journal: journal, runs: runs, router: router, harness: harness,
+	return &testSessionHarnessHost{t: t, device: device, record: record, journal: journal, runs: runs, harness: harness,
 		live: live, continues: continues}
 }
 
@@ -530,6 +538,94 @@ func TestSessionForkNotRefusedWhileLive(t *testing.T) {
 	}
 	if _, err := desktop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: source.run.RunId, Act: sidecar.SessionContinueActFork}); !errors.Is(err, sidecar.ErrSessionContinueInvalid) {
 		t.Fatalf("a fork naming no node: %v", err)
+	}
+}
+
+// A forked or continued run's call through a Sidecar's own router is recorded with the context it took from the run
+// before, and rebuilds across the runs to the request that was sent (§24.6, §24.7): forked on the device that wrote the
+// run, continued on another, and continued again from a continuation. No run counts a missed event.
+func TestSessionForkRecordsCallsWithInheritedContext(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	host := func(answers ...string) (*testSessionHarnessHost, string) {
+		router, model := sidecar.NewHarnessReceiptRouterForTest(t, answers...)
+		return newTestSessionHostWithRouter(t, world.world, false, testSessionSkill{}, nil, router), model
+	}
+	desktop, model := host("Two deliveries came.", "Every delivery matched its manifest.")
+	laptop, _ := host("The second came late.", "Tell the carrier.")
+	source, err := desktop.harness.NewAgent(t.Context(), &sidecar.HarnessAgentSpec{Model: model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// an outside sender's words keep their mark in the context the next run takes
+	if err := source.PromptAs(t.Context(), sidecar.HarnessUnknownOrigin("a forwarded note"), "List the deliveries.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := source.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := desktop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	take := func(host *testSessionHarnessHost, runId sidecar.Id, act sidecar.SessionContinueAct, prompt string) sidecar.Id {
+		t.Helper()
+		taken, err := host.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: runId, Act: act})
+		if err != nil {
+			t.Fatal(err)
+		}
+		agent, ok := host.harness.Agent(taken.AgentId)
+		if !ok {
+			t.Fatal("the new run has no agent")
+		}
+		host.prompt(agent, prompt)
+		if err := host.record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return taken.NewRunId
+	}
+	sourceId := source.Run().Id()
+	forkedId := take(desktop, sourceId, sidecar.SessionContinueActClone, "Summarize the checks.")
+	continuedId := take(laptop, sourceId, sidecar.SessionContinueActContinue, "Was either late?")
+	againId := take(laptop, continuedId, sidecar.SessionContinueActClone, "What should I do?")
+
+	sessions := world.world.device(true).open().SessionReader()
+	otherRun := func(ctx context.Context, runId sidecar.Id) (*sidecar.SessionRunView, error) {
+		return sessions.Open(ctx, world.world.vaultId, runId)
+	}
+	for _, run := range []struct {
+		host  *testSessionHarnessHost
+		runId sidecar.Id
+		// the runs its call's path crosses, its own included
+		runCount int
+	}{{desktop, sourceId, 1}, {desktop, forkedId, 2}, {laptop, continuedId, 2}, {laptop, againId, 3}} {
+		view, err := sessions.Open(t.Context(), world.world.vaultId, run.runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call, ok := view.Call(1)
+		if !ok || len(view.Calls) != 1 {
+			t.Fatalf("the run across %d runs recorded %d calls, want 1", run.runCount, len(view.Calls))
+		}
+		rebuilt, err := sidecar.SessionRebuild(t.Context(), &sidecar.SessionRebuildArgs{Run: view, Call: call, OtherRun: otherRun})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rebuilt.Check != sidecar.SessionCheckVerified || !rebuilt.Exact {
+			t.Fatalf("the call across %d runs rebuilds %s (%s), exact %t", run.runCount, rebuilt.Check, rebuilt.Fault, rebuilt.Exact)
+		}
+		crossed := map[sidecar.Id]bool{}
+		for _, node := range rebuilt.Path {
+			crossed[node.RunId] = true
+		}
+		if len(crossed) != run.runCount {
+			t.Fatalf("the call's path crosses %d runs, want %d", len(crossed), run.runCount)
+		}
+		file, err := run.host.runs.Get(run.runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(file.Gaps) != 0 {
+			t.Fatalf("the run across %d runs holds gaps %q", run.runCount, file.Gaps)
+		}
 	}
 }
 

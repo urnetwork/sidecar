@@ -39,12 +39,21 @@ func templateWorkflowFile(preview *ProgramTemplatePreview, files map[string]stri
 // The repository's one workflow that runs on a pull request, and its gate jobs
 // in their order: all but those kept to a push, a tag or a branch. Two such workflows have no job that could wait for both, and a
 // workflow whose trigger filters by path can report nothing at all, so the
-// gate stays in its own file, which the preview shows.
+// gate stays in its own file, which the preview shows. Another template's
+// workflow is none of the repository's, and a gate that has its own file keeps
+// it.
 func templateGateWorkflow(files map[string]string) (string, []string, bool) {
 	found, jobs := "", []string(nil)
 	for name, text := range files {
 		if path.Dir(name) != ".github/workflows" || path.Ext(name) != ".yml" && path.Ext(name) != ".yaml" {
 			continue
+		}
+		if id, ok := strings.CutPrefix(strings.TrimSuffix(path.Base(name), ".yml"), "ur-"); ok {
+			if _, installed := files[".ur/"+id+"/manifest.json"]; installed && id == "ci-gate" {
+				return "", nil, false
+			} else if installed {
+				continue
+			}
 		}
 		var workflow struct {
 			On   yaml.Node `yaml:"on"`

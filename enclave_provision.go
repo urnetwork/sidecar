@@ -369,6 +369,30 @@ func (self *enclaveAttempt) admitted() (bool, error) {
 	return true, nil
 }
 
+// api answers an admission before this device's own follower applies its
+// entry, so wait to read it there. A proposal waits for its cosign too,
+// until it expires.
+func (self *enclaveAttempt) awaitAdmitted(ctx context.Context, admission *EnclaveAdmission) error {
+	clock, settings := self.host.device.clock, self.host.store.settings
+	timeout := clock.After(settings.AttestingTimeout)
+	for {
+		ok, err := self.admitted()
+		if ok || err != nil {
+			return err
+		}
+		if admission == nil || len(admission.ProposalId) != 0 && !clock.Now().Before(admission.NotAfter) {
+			return ErrEnclaveAdmitSigner
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timeout:
+			return ErrEnclaveLaunchPending
+		case <-clock.After(settings.ReadinessPollInterval):
+		}
+	}
+}
+
 // The guest's sealed auth key is one-use and short-lived. No caller
 // carries its text, the sponsor's harness configuration or a credential.
 func (self *enclaveAttempt) admit(ctx context.Context) error {
@@ -382,25 +406,8 @@ func (self *enclaveAttempt) admit(ctx context.Context) error {
 	if err != nil && (!errors.Is(err, ErrSidecarActPending) || admission == nil) {
 		return err
 	}
-	timeout := p.device.clock.After(p.store.settings.AttestingTimeout)
-	for {
-		ok, err := self.admitted()
-		if err != nil {
-			return err
-		}
-		if ok {
-			break
-		}
-		if admission == nil || len(admission.ProposalId) == 0 || !p.device.clock.Now().Before(admission.NotAfter) {
-			return ErrEnclaveAdmitSigner
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timeout:
-			return ErrEnclaveLaunchPending
-		case <-p.device.clock.After(p.store.settings.ReadinessPollInterval):
-		}
+	if err = self.awaitAdmitted(ctx, admission); err != nil {
+		return err
 	}
 	if err = self.current(ctx); err != nil {
 		return err

@@ -36,8 +36,10 @@ func (self *HarnessRemoteSession) Watch(ctx context.Context, options *HarnessWat
 }
 
 // A session command never names an agent: the authenticated agent is
-// read back from the fixed session before enabling replay.
-func (self *HarnessRemoteSession) WatchSession(ctx context.Context, after uint64, deliver func(*HarnessEvent)) error {
+// read back from the fixed session before enabling replay. A nil after
+// asks for no replay: a view that has shown nothing yet starts at the
+// next event, while an app's Harness holds none before its first view.
+func (self *HarnessRemoteSession) WatchSession(ctx context.Context, after *uint64, deliver func(*HarnessEvent)) error {
 	if self == nil || self.codec.Mode() != HarnessRpcModeSession || (!sshAgentManagement(self.codec.link) && !sshJoinLink(self.codec.link, self.sessionId)) ||
 		sshRequestedManagement(self.codec.link) || deliver == nil {
 		return ErrHarnessRpcRefused
@@ -47,11 +49,15 @@ func (self *HarnessRemoteSession) WatchSession(ctx context.Context, after uint64
 		return err
 	}
 	cmd := NewHarnessRpcCommand(self.codec.newId(), HarnessRpcSubscribe)
-	if cmd.SetField("from_seq", after) != nil {
-		return ErrHarnessRpcRefused
-	}
 	agent := row.Id.String()
-	return self.watchCommand(ctx, cmd, &HarnessWatchOptions{Agents: []string{agent}, From: map[string]uint64{agent: after}}, deliver)
+	opts := &HarnessWatchOptions{Agents: []string{agent}}
+	if after != nil {
+		if cmd.SetField("from_seq", *after) != nil {
+			return ErrHarnessRpcRefused
+		}
+		opts.From = map[string]uint64{agent: *after}
+	}
+	return self.watchCommand(ctx, cmd, opts, deliver)
 }
 
 // Resolve the concrete agent chosen by the receiving session, not the

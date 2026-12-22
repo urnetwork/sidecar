@@ -63,11 +63,8 @@ func urProgramTemplateText(preview *sidecar.ProgramTemplatePreview) string {
 		if file.Action == "adopt" {
 			return
 		}
-		for line := range strings.Lines(file.Before) {
-			fmt.Fprintf(&text, "- %s\n", strings.TrimSuffix(line, "\n"))
-		}
-		for line := range strings.Lines(file.After) {
-			fmt.Fprintf(&text, "+ %s\n", strings.TrimSuffix(line, "\n"))
+		for _, line := range file.DiffLines() {
+			fmt.Fprintln(&text, line)
 		}
 	}
 	for _, file := range preview.Changes {

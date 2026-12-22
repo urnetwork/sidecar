@@ -154,8 +154,9 @@ func (self *sshDeviceGrant) verifyFollowed(ctx context.Context) error {
 		if err == nil || ctx.Err() != nil {
 			return err
 		}
-		after := sshKeyConfigState(client)
-		if after != nil && after == before || after == nil && !sshFollowConfig(ctx, client, self.local.settings) {
+		// A change that arrived since the check is as good as one waited for.
+		followed := sshFollowConfig(ctx, client, self.local.settings)
+		if after := sshKeyConfigState(client); !followed && (after == nil || after == before) {
 			return err
 		}
 	}
