@@ -1,18 +1,108 @@
 //go:build !ios_extension && !sidecar_http
 
-// The strengths a signed policy gives a plan's models, on synthetic definitions and lists (HSTR-1, HSTR-4).
 package sidecar
 
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
 
-// provider's definition with a literal models member.
-func testPlanStrengthLine(provider, models string) []byte {
-	return []byte("[" + strings.TrimSuffix(provider, "}") + `,"models":` + models + "}]")
+// A provider fixture with a literal signed member added to it.
+func testPlanStrengthLine(provider, rows string) []byte {
+	return []byte("[" + strings.TrimSuffix(provider, "}") + `,"model_strengths":` + rows + "}]")
+}
+
+// The line is optional and strict, a copy's rows are its own, and a whole-task plan has none.
+func TestPlanModelStrengthDefinition(t *testing.T) {
+	const row = `{"model_id":"Plain","frontier":true}`
+	for _, provider := range []string{testPlanGrokDefinition, testPlanChatGptDefinition} {
+		set, err := ParsePlanDefinitions(testPlanStrengthLine(provider, "["+row+`,{"model_id":"other","frontier":true,"harness":"strong","measured":true,"measured_on":"2026-12-14"}]`), testPlanPolicyVersion, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		definition := set.List()[0]
+		if definition.modelStrength("Plain") != (PlanModelStrength{ModelId: "Plain", Frontier: true}) || definition.modelStrength("plain") != (PlanModelStrength{}) {
+			t.Errorf("%s reads %+v", definition.Id, definition.ModelStrengths)
+		}
+		definition.ModelStrengths[0].Frontier = false
+		if !set.Get(definition.Id).ModelStrengths[0].Frontier {
+			t.Error("a copy changed the signed row")
+		}
+	}
+	for _, rows := range []string{"null", "{}", "[null]", "[{}]", `[{"model_id":"X"}]`, `[{"frontier":true}]`,
+		`[{"model_id":"X","harness":"weak"}]`, `[{"model_id":"X","harness":"strong"}]`, `[{"model_id":"X","frontier":true,"harness":"strong"}]`,
+		`[{"model_id":"X","harness":"lean","measured":true}]`, `[{"model_id":"X","measured":true}]`,
+		`[{"model_id":"X","harness":"weak","measured":true,"measured_on":"2026-02-30"}]`, `[{"model_id":"X","frontier":true,"measured_on":"2026-12-14"}]`,
+		`[{"model_id":"X","frontier":true,"price":1}]`, `[{"model_id":"X","model_id":"Y","frontier":true}]`, `[{"model_id":"bad id","frontier":true}]`,
+		"[" + row + "," + row + "]", "[" + row + `,{"model_id":"plain","frontier":true}]`,
+		`[{"model_id":"` + strings.Repeat("a", DefaultAttestSettings().PolicyMaxIdByteCount+1) + `","frontier":true}]`,
+	} {
+		if set, err := ParsePlanDefinitions(testPlanStrengthLine(testPlanGrokDefinition, rows), testPlanPolicyVersion, nil); set != nil || !errors.Is(err, ErrPlanDefinitionRefused) {
+			t.Errorf("a definition took the rows %s: %v", rows, err)
+		}
+	}
+	const managed = `{"id":"google","on":true,"runtime":"agy","least_version":"1.5.22","text":"plan:google"}`
+	for _, rows := range []string{"[]", "[" + row + "]"} {
+		if set, err := ParsePlanDefinitions(testPlanStrengthLine(managed, rows), testPlanPolicyVersion, nil); set != nil || !errors.Is(err, ErrPlanDefinitionRefused) {
+			t.Errorf("a whole-task plan took the rows %s: %v", rows, err)
+		}
+	}
+}
+
+// A plan's model runs in the harness the signed definition gives its exact id: weak for a frontier mark, the bench's
+// measurement over it, and strong for any other. A changed copy of a row claims nothing.
+func TestPlanModelStrengthDecidesTheHarness(t *testing.T) {
+	settings := DefaultInferSettings()
+	list := func(rows string) []*InferCatalogEntry {
+		t.Helper()
+		definitions, err := ParsePlanDefinitions(testPlanStrengthLine(testPlanGrokDefinition, rows), testPlanPolicyVersion, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := &planPath{infer: settings}
+		return path.entries(&planSelection{path: path, version: testPlanPolicyVersion}, definitions.Get(PlanIdGrok), &PlanLogin{ModelsAtMs: 1, Models: []planListedModel{
+			{Id: "Plain", Visible: true, ContextWindow: 8192}, {Id: "other", Visible: true, ContextWindow: 8192},
+		}})
+	}
+	claims := func(entries []*InferCatalogEntry) []string {
+		t.Helper()
+		catalog, err := newInferCatalog(entries, nil, "", settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		said := []string{}
+		for _, entry := range catalog.Entries() {
+			said = append(said, fmt.Sprintf("%s %s frontier=%t measured=%t %s", entry.Model, entry.HarnessStrength, entry.Frontier, entry.Measured, entry.MeasuredOn))
+		}
+		return said
+	}
+	const other = "other strong frontier=false measured=false "
+	for _, test := range []struct{ rows, want string }{
+		{rows: "[]", want: "plain strong frontier=false measured=false "},
+		{rows: `[{"model_id":"plain","frontier":true}]`, want: "plain strong frontier=false measured=false "},
+		{rows: `[{"model_id":"Plain","frontier":true}]`, want: "plain weak frontier=true measured=false "},
+		{rows: `[{"model_id":"Plain","frontier":true,"harness":"strong","measured":true,"measured_on":"2026-12-14"}]`, want: "plain strong frontier=true measured=true 2026-12-14"},
+		{rows: `[{"model_id":"Plain","harness":"weak","measured":true,"measured_on":"2026-12-14"}]`, want: "plain weak frontier=false measured=true 2026-12-14"},
+	} {
+		if said := strings.Join(claims(list(test.rows)), "\n"); said != test.want+"\n"+other {
+			t.Errorf("with %s the catalog says\n%s", test.rows, said)
+		}
+	}
+	for _, change := range []func(*InferCatalogEntry){
+		func(entry *InferCatalogEntry) { entry.HarnessStrength = HarnessStrengthStrong },
+		func(entry *InferCatalogEntry) { entry.Measured = true },
+		func(entry *InferCatalogEntry) { entry.Family = "maker-1" },
+		func(entry *InferCatalogEntry) { entry.plan = nil },
+	} {
+		entries := list(`[{"model_id":"Plain","frontier":true}]`)
+		change(entries[0])
+		if said := claims(entries[:1]); said[0] != "plain strong frontier=false measured=false " {
+			t.Errorf("a changed copy still claims %s", said[0])
+		}
+	}
 }
 
 const testPlanStrengthModels = `[
@@ -23,7 +113,7 @@ const testPlanStrengthModels = `[
 
 // A plan's model takes its frontier mark, measurement and swept effort from the signed definition, and one the
 // definition leaves out runs strong at the company's first effort. No copy keeps a claim the definition didn't make.
-func TestPlanModelStrength(t *testing.T) {
+func TestPlanModelStrengthSettings(t *testing.T) {
 	definitions, err := ParsePlanDefinitions(testPlanStrengthLine(testPlanGrokDefinition, testPlanStrengthModels), testPlanPolicyVersion, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -79,7 +169,7 @@ func TestPlanModelStrength(t *testing.T) {
 		t.Error("the same definition and list gave another selection")
 	}
 	unmarked := definition.clone()
-	unmarked.Models = nil
+	unmarked.ModelStrengths = nil
 	if inferModelSelectionMatches(small, resolve(catalogOf(path.entries(selection, unmarked, login)), small.Name, "")) {
 		t.Error("a selection outlived its measurement")
 	}
@@ -98,58 +188,39 @@ func TestPlanModelStrength(t *testing.T) {
 	}
 }
 
-// The member is optional and strict, on a plan that is off too, and never on a plan that takes whole tasks.
-func TestPlanModelDefinition(t *testing.T) {
-	const managed = `{"id":"google","on":true,"runtime":"agy","least_version":"1.5.22","text":"plan:google"}`
+// Settings are as strict as a provider's model line, and a copy of the definition shares none.
+func TestPlanModelStrengthSettingsDefinition(t *testing.T) {
 	set, err := ParsePlanDefinitions(testPlanStrengthLine(testPlanChatGptDefinition, testPlanStrengthModels), testPlanPolicyVersion, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	copied := set.Get(PlanIdChatGpt)
-	if len(copied.Models) != 2 || copied.Models[0].ModelId != "Top" || !copied.Models[0].Frontier {
-		t.Fatalf("the signed models %+v", copied.Models)
+	set.Get(PlanIdChatGpt).ModelStrengths[1].HarnessSettings.NoProgressTurns = 1
+	if kept := set.Get(PlanIdChatGpt).ModelStrengths[1].HarnessSettings; kept.NoProgressTurns != 34 {
+		t.Error("a copy changed the signed settings")
 	}
-	copied.Models[0].Frontier = false
-	copied.Models[1].HarnessSettings.NoProgressTurns = 1
-	if kept := set.Get(PlanIdChatGpt).Models; !kept[0].Frontier || kept[1].HarnessSettings.NoProgressTurns != 34 {
-		t.Error("a copy changed the signed models")
-	}
-	refuse := func(line []byte) {
-		t.Helper()
-		if set, err := ParsePlanDefinitions(line, testPlanPolicyVersion, nil); set != nil || !errors.Is(err, ErrPlanDefinitionRefused) {
-			t.Errorf("accepted %s", line)
+	for _, rows := range []string{
+		`[{"model_id":"X","harness_settings":{"measured_on":"2026-12-14","effort":"high"}}]`,
+		`[{"model_id":"X","harness":"weak","measured":true,"measured_on":"2026-12-14","harness_settings":{"effort":"high"}}]`,
+		`[{"model_id":"X","harness":"weak","measured":true,"measured_on":"2026-12-14","harness_settings":{"measured_on":"2026-12-14","effort":"hardest"}}]`,
+	} {
+		if set, err := ParsePlanDefinitions(testPlanStrengthLine(testPlanGrokDefinition, rows), testPlanPolicyVersion, nil); set != nil || !errors.Is(err, ErrPlanDefinitionRefused) {
+			t.Errorf("a definition took the rows %s: %v", rows, err)
 		}
 	}
-	for _, models := range []string{"null", "{}", "[null]", "[{}]", `[{"model_id":"bad id"}]`,
-		`[{"model_id":"X","price":1}]`,
-		`[{"model_id":"X","harness":"lean"}]`,
-		`[{"model_id":"X","harness":"weak"}]`,
-		`[{"model_id":"X","frontier":true,"harness":"strong"}]`,
-		`[{"model_id":"X","measured":true}]`,
-		`[{"model_id":"X","measured_on":"2026-12-14"}]`,
-		`[{"model_id":"X","harness":"weak","measured":true,"measured_on":"December"}]`,
-		`[{"model_id":"X","harness_settings":{"measured_on":"2026-12-14"}}]`,
-		`[{"model_id":"X"},{"model_id":"X"}]`,
-		`[{"model_id":"X"},{"model_id":"x"}]`,
-	} {
-		refuse(testPlanStrengthLine(testPlanGrokDefinition, models))
-	}
-	refuse(testPlanStrengthLine(strings.Replace(testPlanGrokDefinition, `"on": true`, `"on": false`, 1), "[{}]"))
-	refuse(testPlanStrengthLine(managed, `[{"model_id":"X"}]`))
 }
 
 // The pipeline signs no plan that describes its models until every release in use reads them, a plan that is off
 // included, since an older release would refuse the whole line.
-func TestPolicyBuilderHoldsPlanModels(t *testing.T) {
+func TestPolicyBuilderHoldsPlanModelStrengths(t *testing.T) {
 	builder, _, _ := newTestAttestBuilder(t, false, testAttestNow)
 	first := testAttestBuildFirst(t, builder)
 	off := strings.Replace(testPlanGrokDefinition, `"on": true`, `"on": false`, 1)
 	for _, definition := range []string{testPlanGrokDefinition, off} {
 		changes := &ComputePolicyChangeSet{Plans: json.RawMessage(testPlanStrengthLine(definition, testPlanStrengthModels))}
-		builder.settings.PlanModelsSignable = false
+		builder.settings.PlanModelStrengthsSignable = false
 		_, err := builder.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: changes})
-		testAttestWantBuildRefused(t, "plan models no older release reads", err, errComputePolicyBuildPlanModels)
-		builder.settings.PlanModelsSignable = true
+		testAttestWantBuildRefused(t, "plan models no older release reads", err, errComputePolicyBuildPlanStrengths)
+		builder.settings.PlanModelStrengthsSignable = true
 		built, err := builder.Build(&ComputePolicyBuildArgs{Previous: first.Policy, Changes: changes})
 		if err != nil {
 			t.Fatal(err)
@@ -157,11 +228,11 @@ func TestPolicyBuilderHoldsPlanModels(t *testing.T) {
 		if _, err := builder.CheckSignable(built.Document); err != nil {
 			t.Fatal(err)
 		}
-		builder.settings.PlanModelsSignable = false
+		builder.settings.PlanModelStrengthsSignable = false
 		_, err = builder.CheckSignable(built.Document)
-		testAttestWantBuildRefused(t, "sign plan models no older release reads", err, errComputePolicyBuildPlanModels)
+		testAttestWantBuildRefused(t, "sign plan models no older release reads", err, errComputePolicyBuildPlanStrengths)
 	}
-	if DefaultComputePolicyBuildSettings().PlanModelsSignable {
+	if DefaultComputePolicyBuildSettings().PlanModelStrengthsSignable {
 		t.Error("the pipeline signs plan models by default")
 	}
 }

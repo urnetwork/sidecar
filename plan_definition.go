@@ -48,8 +48,9 @@ type PlanDefinition struct {
 	Errors        PlanErrorCodes    `json:"errors"`
 	Disclosure    string            `json:"disclosure"`
 	ModelFamilies []PlanModelFamily `json:"model_families,omitempty"`
-	// The frontier marks and bench measurements of the models its company lists (§42.6, plan_strength.go).
-	Models []*PlanModel `json:"models,omitempty"`
+	// The strength and measured settings each listed model runs in (plan_strength.go). A model it does not list runs in a
+	// strong harness.
+	ModelStrengths []PlanModelStrength `json:"model_strengths,omitempty"`
 }
 
 // The public inputs for sign-in. Browser registration uses S256 and a name hint.
@@ -135,10 +136,7 @@ func (self *PlanDefinition) clone() *PlanDefinition {
 	clone.On = &on
 	clone.SignIn.Scopes = slices.Clone(self.SignIn.Scopes)
 	clone.ModelFamilies = slices.Clone(self.ModelFamilies)
-	clone.Models = nil
-	for _, model := range self.Models {
-		clone.Models = append(clone.Models, model.clone())
-	}
+	clone.ModelStrengths = clonePlanModelStrengths(self.ModelStrengths)
 	clone.Errors.Limit = slices.Clone(self.Errors.Limit)
 	clone.Errors.NotAllowed = slices.Clone(self.Errors.NotAllowed)
 	clone.Errors.Revoked = slices.Clone(self.Errors.Revoked)
@@ -255,8 +253,8 @@ func (self *PlanDefinition) check(settings *PlanSettings) (SupportLogPlanDefinit
 	if !self.validPlanReviewFamilies() {
 		return SupportLogPlanDefinitionsRefusalDefinition, errors.New("an invalid or ambiguous plan model family")
 	}
-	if !self.validModels() {
-		return SupportLogPlanDefinitionsRefusalDefinition, errors.New("an invalid or ambiguous strength of a plan's model")
+	if !self.validModelStrengths() {
+		return SupportLogPlanDefinitionsRefusalDefinition, errors.New("an invalid or ambiguous plan model strength")
 	}
 	if slices.ContainsFunc(self.SignIn.Scopes, func(scope string) bool { return !serviceScopePattern.MatchString(scope) }) ||
 		computePolicyDuplicate(self.SignIn.Scopes) {

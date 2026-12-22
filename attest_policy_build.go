@@ -27,7 +27,7 @@
 // oldest release in use reads it (QD-1794): a release from before its reader refuses a whole policy carrying it. A
 // profile taking its firmware measurement from a launch endorsement (QD-1538) is held the same way, until
 // CloudEndorsementSignable. A model row's community_build mark (QD-1882) is held the same way, until
-// CommunityBuildSignable, and so are the rows that describe a plan's models, until PlanModelsSignable.
+// CommunityBuildSignable, and so are the strengths of a plan's models, until PlanModelStrengthsSignable.
 //
 // The canonical form, the bytes the holders sign: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
@@ -94,9 +94,9 @@ var (
 	// A model row carries community_build while CommunityBuildSignable is off: a release from before the mark's reader
 	// refuses the whole policy (QD-1882, with QD-1794's rule).
 	errComputePolicyBuildCommunity = errors.New("community build signing is disabled")
-	// A plan describes its models while PlanModelsSignable is off: a release from before the rows' reader refuses the
+	// A plan carries model_strengths while PlanModelStrengthsSignable is off: a release from before the rows' reader refuses the
 	// whole plans line and lists no plan.
-	errComputePolicyBuildPlanModels = errors.New("plan model signing is disabled")
+	errComputePolicyBuildPlanStrengths = errors.New("plan model strength signing is disabled")
 	// Releases predating §43.14's policy line reject the entire document.
 	errComputePolicyBuildFeaturedDelistings = errors.New("featured withdrawals signing is disabled")
 	// The signing certificate or what came back from signing is not what the pipeline signs with.
@@ -150,10 +150,10 @@ type ComputePolicyBuildSettings struct {
 	// Off for staging and production until every supported release reads
 	// featured_delistings. An empty line still requires the new reader.
 	FeaturedDelistingsSignable bool
-	// Whether Build and CheckSignable take a plan that describes its models (§42.6): false, so both refuse one, naming
+	// Whether Build and CheckSignable take a plan that carries model_strengths (§42.6): false, so both refuse one, naming
 	// the plan, since a release from before the rows' reader refuses the whole plans line and a person on it loses their
 	// plans. A sitting turns it on once the release that reads them is the oldest one in use.
-	PlanModelsSignable bool
+	PlanModelStrengthsSignable bool
 }
 
 // The pipeline's defaults, the only place one is set.
@@ -170,7 +170,7 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		CloudEndorsementSignable:   false,
 		CommunityBuildSignable:     false,
 		FeaturedDelistingsSignable: false,
-		PlanModelsSignable:         false,
+		PlanModelStrengthsSignable: false,
 	}
 }
 
@@ -1227,26 +1227,26 @@ func (self *ComputePolicyBuilder) checkPlans(policy *ComputePolicy) error {
 	if _, err := ParsePlanDefinitions(policy.Plans, policy.Version, self.settings.Plan); err != nil {
 		return fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
 	}
-	return self.checkPlanModels(policy.Plans)
+	return self.checkPlanModelStrengths(policy.Plans)
 }
 
-// Refuses a plans line that parses while PlanModelsSignable is off if any plan of it, a disabled one included, carries
-// models, naming the first such plan.
-func (self *ComputePolicyBuilder) checkPlanModels(plans json.RawMessage) error {
-	if self.settings.PlanModelsSignable || len(plans) == 0 {
+// Refuses a plans line that parses while PlanModelStrengthsSignable is off if any plan of it, a disabled one included, carries
+// model_strengths, naming the first such plan.
+func (self *ComputePolicyBuilder) checkPlanModelStrengths(plans json.RawMessage) error {
+	if self.settings.PlanModelStrengthsSignable || len(plans) == 0 {
 		return nil
 	}
 	var definitions []struct {
-		Id     string          `json:"id"`
-		Models json.RawMessage `json:"models"`
+		Id             string          `json:"id"`
+		ModelStrengths json.RawMessage `json:"model_strengths"`
 	}
 	if err := json.Unmarshal(plans, &definitions); err != nil {
 		return fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
 	}
 	for _, definition := range definitions {
-		if definition.Models != nil {
-			return computePolicyBuildError(errComputePolicyBuildPlanModels,
-				"plan %s describes its models before every release in use reads them (PlanModelsSignable)", definition.Id)
+		if definition.ModelStrengths != nil {
+			return computePolicyBuildError(errComputePolicyBuildPlanStrengths,
+				"plan %s carries model_strengths before every release in use reads them (PlanModelStrengthsSignable)", definition.Id)
 		}
 	}
 	return nil

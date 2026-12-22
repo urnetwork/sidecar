@@ -487,20 +487,22 @@ func TestUrModelsShowsHarnessStrength(t *testing.T) {
 	}
 }
 
-// HSTR-1. A plan's list is unsigned, so its names stay marked as untrusted, but the strength of its model comes from the
-// signed policy and shows as any other.
+// A plan's list is the company's own, so its rows are unsigned: the terminal gives the strength only of a model the
+// signed policy marks.
 func TestUrModelsShowsPlanStrength(t *testing.T) {
-	listing := &sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{
-		{Name: "chatgpt-gpt-6.2-astra-high", Kind: sidecar.InferCatalogKindPlan, HarnessStrength: sidecar.HarnessStrengthWeak, Frontier: true},
-		{Name: "acme-anything-high", Kind: sidecar.InferCatalogKindDirect, HarnessStrength: sidecar.HarnessStrengthWeak},
-	}}
-	lines := urModelsListingLines(listing)
-	at := slices.Index(lines, "    harness: weak (frontier-class, not yet measured)")
-	if at < 1 || !strings.Contains(lines[at-1], sidecar.ComputeUntrustedBegin) || lines[at+1] != "    "+urHarnessStrengthExplanation {
-		t.Fatalf("the plan's model prints %q", lines)
-	}
-	if printed := strings.Join(lines, "\n"); strings.Count(printed, "harness: ") != 1 {
-		t.Fatalf("a provider's unsigned model claims a strength: %q", lines)
+	entry := &sidecar.InferModelsEntry{Name: "chatgpt-plain-off", Names: []string{"chatgpt-plain-off"}, Provider: sidecar.PlanIdChatGpt, Kind: sidecar.InferCatalogKindPlan,
+		Label: sidecar.ComputeLabelNone, PlanName: "your ChatGPT plan", HarnessStrength: sidecar.HarnessStrengthWeak, Frontier: true}
+	for _, marked := range []bool{true, false} {
+		if !marked {
+			entry.HarnessStrength, entry.Frontier = sidecar.HarnessStrengthStrong, false
+		}
+		stand := &testUrModelsStand{replies: map[string][]any{sidecar.DaemonMethodModelsList: {&sidecar.InferModelsListing{Entries: []*sidecar.InferModelsEntry{entry}}}}}
+		cli, output, _ := testUrModelsCli(t, stand)
+		code := cli.main(t.Context(), []string{"ur", "models", "show", entry.Name})
+		if printed := output.stdout.String(); code != urExitOk || !strings.Contains(printed, entry.Name) ||
+			strings.Contains(printed, "harness: weak (frontier-class, not yet measured)") != marked || strings.Contains(printed, "harness: ") != marked {
+			t.Errorf("marked %t, ur models show answered %d: %s %s", marked, code, printed, output.stderr)
+		}
 	}
 }
 

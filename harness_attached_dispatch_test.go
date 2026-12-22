@@ -374,6 +374,39 @@ func TestAttachedPromptResumes(t *testing.T) {
 	if card := d.card(t); card.finished() || card.State == "waiting" || card.Prompt != nil {
 		t.Fatalf("a run whose prompt was answered at the session reads %+v", card)
 	}
+	// a word that does not land as the tool ends is told at the host's next poll, unless the session shows another prompt
+	clock := newHarnessTestClock()
+	clock.now = d.host.clock.Now()
+	d.host.clock = clock
+	func() {
+		d.host.stateLock.Lock()
+		defer d.host.stateLock.Unlock()
+		d.host.arm()
+	}()
+	poll := func() { clock.Advance(d.local.agents.settings.WatchPassMinInterval) }
+	late, cancel := context.WithCancel(ctx)
+	cancel()
+	for _, again := range []bool{false, true} {
+		if _, _, _, err := d.host.prompt(ctx, d.relay, "session", "hook", d.sent.Message.Thread, "Bash", "Bash\nmake", false); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.host.Resumed(late, d.relay, "session"); err == nil {
+			t.Fatal("a word was sent with no time left for it")
+		}
+		if again {
+			if _, _, _, err := d.host.prompt(ctx, d.relay, "session", "hook", d.sent.Message.Thread, "Bash", "Bash\nmake test", false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if card := d.card(t); card.State != "waiting" {
+			t.Fatalf("a run nobody spoke of again reads %+v", card)
+		}
+		poll()
+		if card := d.card(t); (card.State == "waiting" && card.Prompt != nil) != again {
+			t.Fatalf("after the poll, with another prompt %t, the run reads %+v", again, card)
+		}
+	}
+	resumed()
 	_, prompt, _, err := d.host.prompt(ctx, d.relay, "session", "hook", d.sent.Message.Thread, "Bash", "Bash\nmake", true)
 	if err != nil {
 		t.Fatal(err)

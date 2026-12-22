@@ -1,43 +1,57 @@
 //go:build !ios_extension && !sidecar_http
 
-// What the signed policy says of a plan's models (DESIGN-COMPUTE §42.6, §42.12): the frontier mark that starts one in a
-// weak harness, and the strength, settings and effort the harness bench measured. The company's own list names a login's
-// models and their efforts (§30.7). A row here only describes a model of that list, and a model without a row runs in a
-// strong harness, not measured.
+// The harness strength of a plan's models (DESIGN-COMPUTE §7.4, §42.6). The company's own list names the models a login
+// may use and says nothing of a strength, and no broker or catalog lists them, so the signed policy's definition of the
+// plan carries it: the frontier mark of the company's top tier, which starts in a weak harness, or what the harness
+// bench measured, which replaces that default, with the settings it measured beside it, the model's effort first (§42.9,
+// §42.12). A model it does not list runs in a strong harness.
 package sidecar
 
 import (
 	"slices"
 )
 
-// One exact, case-sensitive Responses model id of a plan, with the members a provider's model line carries (§5.4).
-type PlanModel struct {
-	ModelId         string                `json:"model_id"`
-	HarnessStrength HarnessStrength       `json:"harness,omitempty"`
-	Measured        bool                  `json:"measured,omitempty"`
-	MeasuredOn      string                `json:"measured_on,omitempty"`
-	Frontier        bool                  `json:"frontier,omitempty"`
+// What the signed policy says of one exact, case-sensitive Responses model id.
+type PlanModelStrength struct {
+	ModelId string `json:"model_id"`
+	// The company sells it as its top tier.
+	Frontier bool `json:"frontier,omitempty"`
+	// The harness bench measured HarnessStrength, on the day MeasuredOn names. Unmeasured, the mark alone decides.
+	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	Measured        bool            `json:"measured,omitempty"`
+	MeasuredOn      string          `json:"measured_on,omitempty"`
+	// The settings the harness bench measured the model best at, nil for none.
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 }
 
-// A row of its own, sharing no settings.
-func (self *PlanModel) clone() *PlanModel {
-	clone := *self
-	clone.HarnessSettings = self.HarnessSettings.clone()
-	return &clone
+// The strength a run on the model starts in, whether the bench measured it, and whether the row is well formed. The
+// zero row is an unlisted model's: strong and not measured.
+func (self PlanModelStrength) harness() (HarnessStrength, bool, bool) {
+	return inferHarnessStrength(self.HarnessStrength, self.Measured, self.MeasuredOn, self.Frontier, "")
 }
 
-// Whether every row names a model of its own and claims a strength as a provider's model line may.
-func (self *PlanDefinition) validModels() bool {
-	ids := make([]string, 0, len(self.Models))
-	for _, model := range self.Models {
-		if model == nil || !model.HarnessSettings.valid() {
+// The definition's row for one exact model id, or the zero row.
+func (self *PlanDefinition) modelStrength(modelId string) PlanModelStrength {
+	for _, row := range self.ModelStrengths {
+		if row.ModelId == modelId {
+			return row
+		}
+	}
+	return PlanModelStrength{}
+}
+
+// Whether each row says something of a model no other row names. Two spellings that normalize to one name are refused,
+// as the company's list would be.
+func (self *PlanDefinition) validModelStrengths() bool {
+	if len(self.ModelStrengths) == 0 {
+		return true
+	}
+	ids := make([]string, 0, len(self.ModelStrengths))
+	for _, row := range self.ModelStrengths {
+		if _, _, ok := row.harness(); !ok || !row.Frontier && !row.Measured || !row.HarnessSettings.valid() {
 			return false
 		}
-		if _, _, valid := inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, ""); !valid {
-			return false
-		}
-		ids = append(ids, model.ModelId)
+		ids = append(ids, row.ModelId)
 	}
 	return planModelIdsDistinct(self.Id, ids)
 }
@@ -61,44 +75,41 @@ func planModelIdsDistinct(planId string, modelIds []string) bool {
 	})
 }
 
-// The strength and settings a plan's catalog row was given from its signed definition. Comparable, as the selection that
-// holds it is, so a call is admitted only on the claims its context was built from.
-type planModelClaims struct {
-	strength   HarnessStrength
-	measured   bool
-	measuredOn string
-	frontier   bool
-	settings   HarnessModelSettings
+// A list whose rows share no settings with rows.
+func clonePlanModelStrengths(rows []PlanModelStrength) []PlanModelStrength {
+	clones := slices.Clone(rows)
+	for i := range clones {
+		clones[i].HarnessSettings = clones[i].HarnessSettings.clone()
+	}
+	return clones
 }
 
-// What the entry claims now.
-func (self *InferCatalogEntry) planClaims() planModelClaims {
-	claims := planModelClaims{strength: self.HarnessStrength, measured: self.Measured, measuredOn: self.MeasuredOn, frontier: self.Frontier}
+// Binds what definition says of the selection's model to it, and answers the settings its row runs with: nil once the
+// company no longer offers the effort they were measured at, since they are then of another model.
+func (self *planSelection) bindStrength(definition *PlanDefinition, efforts []InferEffort) *HarnessModelSettings {
+	self.strength = definition.modelStrength(self.modelId)
+	settings := self.strength.HarnessSettings
+	// held by value beside the row, so two selections of one definition are equal
+	self.strength.HarnessSettings, self.settings = nil, HarnessModelSettings{}
+	if settings == nil || !settings.supports(efforts) {
+		return nil
+	}
+	self.settings = *settings
+	return settings.clone()
+}
+
+// Whether a plan's entry claims exactly what the signed definition says of its model, and nothing the policy signs for
+// other models alone. A caller can edit the fields of a copied entry, and its private selection it cannot.
+func (self *InferCatalogEntry) matchesPlanStrength() bool {
+	if self.Kind != InferCatalogKindPlan || self.plan == nil || self.plan.modelId == "" || self.plan.strength.ModelId != self.plan.modelId {
+		return false
+	}
+	signed := self.plan.strength
+	strength, measured, ok := signed.harness()
+	settings := HarnessModelSettings{}
 	if self.HarnessSettings != nil {
-		claims.settings = *self.HarnessSettings
+		settings = *self.HarnessSettings
 	}
-	return claims
-}
-
-// Gives a plan's row what definition says of its model.
-func (self *InferCatalogEntry) takePlanModel(definition *PlanDefinition) {
-	for _, model := range definition.Models {
-		if model.ModelId != self.plan.modelId {
-			continue
-		}
-		self.HarnessStrength, self.Measured, _ = inferHarnessStrength(model.HarnessStrength, model.Measured, model.MeasuredOn, model.Frontier, "")
-		self.MeasuredOn, self.Frontier = model.MeasuredOn, model.Frontier
-		// the company may have changed the model's efforts since the bench measured it, and then the settings are of
-		// another model
-		if model.HarnessSettings.supports(self.Efforts) {
-			self.HarnessSettings = model.HarnessSettings.clone()
-		}
-	}
-	self.plan.claims = self.planClaims()
-}
-
-// Whether the entry still claims what its signed definition gave it. A plan's row matches no provider's model line, so
-// the catalog asks this of it before it discards a strength.
-func (self *InferCatalogEntry) matchesPlanModel() bool {
-	return self.Kind == InferCatalogKindPlan && self.plan != nil && self.plan.claims.strength.valid() && self.plan.claims == self.planClaims()
+	return ok && settings == self.plan.settings && self.HarnessStrength == strength && self.Measured == measured && self.MeasuredOn == signed.MeasuredOn && self.Frontier == signed.Frontier &&
+		self.Family == "" && len(self.BenchCache) == 0 && self.Amplifiers == (InferAmplifiers{})
 }
