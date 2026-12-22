@@ -112,8 +112,8 @@ type ProgramSettings struct {
 	// Lifetime of a review. Zero expires it at once.
 	ReviewTtl time.Duration
 	// How long a review's check waits for other work that holds what it reads, a keychain write say, before it refuses.
-	// Zero refuses at once.
-	ReviewCheckTimeout time.Duration `settings:"zero"`
+	// Zero refuses every review.
+	ReviewCheckTimeout time.Duration
 	// Bytes of one request ur.io's page sends its programs (program_page_leg.go), a run's inputs included. A larger
 	// request is refused unread. Zero refuses every request.
 	PageRequestMaxByteCount int

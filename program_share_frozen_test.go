@@ -87,3 +87,19 @@ func TestShareFrozenFileWaitsForAKeychainWrite(t *testing.T) {
 	}
 	gate.Unlock()
 }
+
+// The read behind a review captures the person's scope across the device's own keychain write.
+func TestProgramExportCapturesPastAKeychainWrite(t *testing.T) {
+	fixture := newTestProgramExport(t, true, nil)
+	gate := fixture.scope.keychain.persistLock
+	gate.Lock()
+	captured := make(chan error, 1)
+	go func() {
+		_, err := fixture.host.captureSettledMemberTeamScope(t.Context(), fixture.scope.state.Sidecar(fixture.scope.owner.identity.SidecarId).MemberId)
+		captured <- err
+	}()
+	gate.Unlock()
+	if err := <-captured; err != nil {
+		t.Fatalf("a keychain write that ended refused the capture: %v", err)
+	}
+}
