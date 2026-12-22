@@ -678,6 +678,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	// support_update reaches its agents once the client can be reached (harness_support.go)
 	self.listenSupport()
+	// and the messages in its inbox (agents_harness_inbox.go)
+	if inboxes := self.inboxes(); inboxes != nil {
+		inboxes.opened(agent)
+	}
 	return agent, nil
 }
 
@@ -1052,6 +1056,7 @@ func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOri
 	self.stateLock.Lock()
 	idle := self.idle
 	self.stateLock.Unlock()
+	self.heardPerson(origin)
 	record := self.promptProgramStart(origin, text)
 	go func() {
 		// a new session's prompt program is recorded before its run journals anything more, so the record's write
@@ -1184,6 +1189,7 @@ func (self *harnessAgent) SteerAs(ctx context.Context, origin *HarnessOrigin, te
 	}()
 	steering, followUps := self.queues()
 	self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
+	self.heardPerson(origin)
 	return nil
 }
 
@@ -1202,6 +1208,7 @@ func (self *harnessAgent) FollowUpAs(ctx context.Context, origin *HarnessOrigin,
 	}()
 	steering, followUps := self.queues()
 	self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
+	self.heardPerson(origin)
 	return nil
 }
 

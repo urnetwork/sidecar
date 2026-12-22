@@ -29,7 +29,8 @@ func (self *harnessAgent) deliverResultMessage(ctx context.Context, origin *Harn
 	return self.deliverWake(ctx, &harnessQueued{origin: origin, text: text, wake: true, step: step, job: job})
 }
 
-// A wake keeps its private receipts through either the idle transition or the next steering read.
+// A wake keeps its private receipts through either the idle transition or the next steering read. An item that may not
+// wake is queued alone, for the next turn.
 func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -42,7 +43,7 @@ func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) 
 		self.stateLock.Unlock()
 		return ErrHarnessAgentClosed
 	}
-	if self.running || self.paused != nil {
+	if self.running || self.paused != nil || !item.wake {
 		self.steering = append(self.steering, item)
 		self.stateLock.Unlock()
 		steering, followUps := self.queues()
