@@ -513,9 +513,10 @@ func (self *ThreadMonitor) scan(ctx context.Context, source ThreadSource) error 
 	}
 	counted := map[string]bool{}
 	tips := map[string][]EvsGitOid{}
+	device := threadDeviceOf(self.store)
 	for _, version := range versions {
 		thread := version.Thread
-		if !thread.State.Counted() {
+		if !thread.State.Counted() || threadElsewhere(version, device) {
 			continue
 		}
 		counted[thread.Key()] = true

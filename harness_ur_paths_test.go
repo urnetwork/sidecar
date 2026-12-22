@@ -65,6 +65,32 @@ func TestHarnessUrOpenOnlyListsFiles(t *testing.T) {
 	}
 }
 
+// HSTR-18. ur open takes a path or words: a path is matched as one, and words are looked for in the files' names.
+func TestHarnessUrOpenTellsWordsFromAPath(t *testing.T) {
+	world := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr]})
+	agent := world.agent(t, harnessStrengthTestWeakModel)
+	for command, want := range map[string]harnessFindArgs{
+		"open notes/week.md": {Pattern: "notes/week.md"},
+		"open week.md":       {Pattern: "week.md"},
+		"open '*.md'":        {Pattern: "*.md"},
+		"open odd":           {Query: "odd"},
+		"open release notes": {Query: "release notes"},
+	} {
+		args, err := json.Marshal(map[string]string{"command": command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call, err := agent.urInvocation(t.Context(), harnessToolSpecs[harnessToolUr], args)
+		if err != nil {
+			t.Fatalf("%s: %v", command, err)
+		}
+		find := harnessFindArgs{}
+		if err := json.Unmarshal(call.args, &find); err != nil || find.Pattern != want.Pattern || find.Query != want.Query {
+			t.Errorf("%s asks find for %s: %v", command, call.args, err)
+		}
+	}
+}
+
 // HSTR-12. The shared source remains suitable for the installed skill. A weak run sees the command
 // spelling for benign actions, and the typed name at a boundary.
 func TestHarnessUrSkillUsesCommandsAndKeepsBoundaryNames(t *testing.T) {

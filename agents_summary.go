@@ -153,34 +153,44 @@ type AgentSummaryWrite struct {
 // Writes summary/<name>.md as a new version (see the file header): ErrAgentCardAbsent where no unretired card stands at
 // the name, ErrAgentsNotWriter where it is another sidecar's agent. An agent's own summary resets its summary clock.
 func (self *AgentsClient) WriteSummary(ctx context.Context, write *AgentSummaryWrite) error {
+	_, err := self.writeSummary(ctx, write)
+	return err
+}
+
+// See WriteSummary. Answers where the version landed.
+func (self *AgentsClient) writeSummary(ctx context.Context, write *AgentSummaryWrite) (*agentSummaryRecord, error) {
 	if write == nil || write.Summary == nil {
-		return fmt.Errorf("%w: a summary write", errInvalidSettings)
+		return nil, fmt.Errorf("%w: a summary write", errInvalidSettings)
 	}
 	place, err := self.placeWithRepo()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	read, err := self.ownCard(ctx, place, write.Name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data, err := EncodeAgentSummary(write.Summary, self.settings)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	agentId := read.Card.AgentId
-	_, err = place.agentsRepo.WritePaths(ctx, &EvsWritePathsArgs{
+	pushed, err := place.agentsRepo.WritePaths(ctx, &EvsWritePathsArgs{
 		Writes:  []*EvsPathWrite{{Path: AgentSummaryPath(write.Name), Content: bytes.NewReader(data)}},
 		AgentId: &agentId,
 		Tainted: write.Tainted,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if write.Summary.Source == AgentSummarySourceAgent {
 		agentsHarnessTurnHook.summaryWritten(agentId)
 	}
-	return nil
+	record := &agentSummaryRecord{Name: string(write.Name), RepoId: place.agentsRepoId.String(), PushId: pushed.PushId.String(), CardId: agentId.String()}
+	if len(pushed.PathVersions) == 1 {
+		record.Version = pushed.PathVersions[0]
+	}
+	return record, nil
 }
 
 // One summary path as a reader judged it.
@@ -193,6 +203,8 @@ type AgentSummaryRead struct {
 	WriterSidecarId Id
 	Provenance      *EvsPushProvenance
 	Trusted         bool
+	// For a model, a newer version is held for the sponsor's release (holdFromModel).
+	Held bool
 	// The versions passed over, newest first.
 	PassedOver []uint64
 }

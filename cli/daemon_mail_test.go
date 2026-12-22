@@ -418,6 +418,8 @@ type testUrMailInboxClient struct {
 	selections        []*sidecar.MailInboxSelect
 	lists             []*sidecar.MailListArgs
 	reads             []sidecar.MailMessageRef
+	found             *sidecar.MailSearchPage
+	searches          []*sidecar.MailSearchArgs
 	flagRefs          [][]sidecar.MailMessageRef
 	flags             []*sidecar.MailInboxFlags
 	preferences       map[string]*sidecar.MailInboxPreference
@@ -442,6 +444,13 @@ func (self *testUrMailInboxClient) ReadMessage(ctx context.Context, ref sidecar.
 
 func (self *testUrMailInboxClient) Unread(ctx context.Context) (*sidecar.MailInboxUnread, error) {
 	return self.unread, nil
+}
+
+func (self *testUrMailInboxClient) SearchMessages(ctx context.Context, args *sidecar.MailSearchArgs) (*sidecar.MailSearchPage, error) {
+	self.inboxLock.Lock()
+	defer self.inboxLock.Unlock()
+	self.searches = append(self.searches, args)
+	return self.found, nil
 }
 
 func (self *testUrMailInboxClient) InboxSettings(ctx context.Context) (map[string]*sidecar.MailInboxPreference, error) {
@@ -587,6 +596,37 @@ func TestUrMailInboxReadsTaintTheCallerFirst(t *testing.T) {
 	}
 	if err := control.Call(ctx, urMethodMailRead, map[string]any{"id": "not an id"}, false, &json.RawMessage{}); err == nil || len(client.reads) != 2 {
 		t.Errorf("a read of no id: %v, %d reads", err, len(client.reads))
+	}
+}
+
+// mail.search reaches the core as asked, and taints the caller before an outside message it found goes out, a taint that
+// fails answering nothing.
+func TestUrMailSearchTaintsTheCallerFirst(t *testing.T) {
+	found := func(trust sidecar.MailTrust) *sidecar.MailSearchPage {
+		return &sidecar.MailSearchPage{Messages: []*sidecar.MailSearchMessage{{MailInboxMessage: *testUrMailInboxMessage(1, trust), Match: sidecar.MailSearchMatchConfirmed}}}
+	}
+	client := &testUrMailInboxClient{found: found(sidecar.MailTrustMember)}
+	target := &testUrMailInboxTarget{client: client}
+	control := dialTestUrMailDaemon(t, startTestControlDaemon(t, target, nil), sidecar.DaemonModeControl)
+	params := map[string]any{"network": "acme", "text": "plans", "trash": true, "older": true, "limit": 5}
+	page := &sidecar.MailSearchPage{}
+	if err := control.Call(t.Context(), urMethodMailSearch, params, false, page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Messages) != 1 || page.Messages[0].Id != client.found.Messages[0].Id || page.Messages[0].Match != sidecar.MailSearchMatchConfirmed || len(target.taints) != 0 {
+		t.Fatalf("a member's message found %+v, taints %v", page, target.taints)
+	}
+	if args := client.searches[0]; args.Text != "plans" || !args.IncludeTrash || args.IncludeSpam || !args.More || args.PageSize != 5 {
+		t.Errorf("the search asked %+v", args)
+	}
+	client.found = found(sidecar.MailTrustUntrusted)
+	if err := control.Call(t.Context(), urMethodMailSearch, params, false, page); err != nil || len(target.taints) != 1 || target.pids[0] != os.Getpid() {
+		t.Fatalf("an outside message found: %v, taints %v by %v", err, target.taints, target.pids)
+	}
+	target.taintErr = errors.New("the run store is away")
+	raw := json.RawMessage{}
+	if err := control.Call(t.Context(), urMethodMailSearch, params, false, &raw); err == nil || strings.Contains(string(raw), "a synthetic") {
+		t.Errorf("a search with its taint failing answered %s, %v", raw, err)
 	}
 }
 

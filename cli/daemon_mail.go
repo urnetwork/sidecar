@@ -27,6 +27,8 @@
 //	                     spam reason
 //	mail.read            one message (MailClient.ReadMessage): its text, headers, attachments as links, its label's
 //	                     stated basis and the address a reply goes out from
+//	mail.search          the messages a search finds (MailClient.SearchMessages), each a mail.list message with how it
+//	                     matched
 //	mail.unread          the Inbox folder's unread counts by address and burner (MailClient.Unread). A plain read
 //	mail.flags           a person's changes to messages' seen, flagged and trash flags and their spam verdict
 //	                     (MailClient.SetMessageFlags): a Confirm method for a known caller outside the hosted networks'
@@ -35,7 +37,7 @@
 //	mail.inbox_settings.set  a person's change to one inbox (MailClient.SetInboxSettings)
 //	                         Both require a confirmed control call and the mailbox owner's consented device
 //
-// mail.list and mail.read are plain reads that sign nothing (D-CORE-13), and outside mail is untrusted (R-MAIL-10): an
+// mail.list, mail.read and mail.search are plain reads that sign nothing (D-CORE-13), and outside mail is untrusted (R-MAIL-10): an
 // answer holding any first taints, fsynced, each run whose harness process is the caller's ancestor, by the peer pid
 // the system reports and never one the caller writes (§5.8's control-mode reads, §16.7's pid ancestry), as
 // control-mode search does, and a caller whose process cannot be read gets none of it.
@@ -85,6 +87,7 @@ const (
 	urMethodMailList             = "mail.list"
 	urMethodMailRead             = "mail.read"
 	urMethodMailUnread           = "mail.unread"
+	urMethodMailSearch           = "mail.search"
 	urMethodMailFlags            = "mail.flags"
 	urMethodMailInboxSettings    = "mail.inbox_settings"
 	urMethodMailInboxSettingsSet = "mail.inbox_settings.set"
@@ -512,6 +515,7 @@ type urMailInboxClient interface {
 	ListSelected(ctx context.Context, selection *sidecar.MailInboxSelect, args *sidecar.MailListArgs) (*sidecar.MailInboxPage, error)
 	ReadMessage(ctx context.Context, ref sidecar.MailMessageRef) (*sidecar.MailInboxRead, error)
 	Unread(ctx context.Context) (*sidecar.MailInboxUnread, error)
+	SearchMessages(ctx context.Context, args *sidecar.MailSearchArgs) (*sidecar.MailSearchPage, error)
 	SetMessageFlags(ctx context.Context, refs []sidecar.MailMessageRef, flags *sidecar.MailInboxFlags) (*sidecar.MailInboxFlagsResult, error)
 }
 
@@ -583,6 +587,19 @@ type urMailListParams struct {
 	Inboxes      bool     `json:"inboxes,omitempty"`
 	// A next_cursor an earlier page answered; "" for the newest.
 	Cursor string `json:"cursor,omitempty"`
+	// The most messages; 0 for the core's page size.
+	Limit int `json:"limit,omitempty"`
+}
+
+// mail.search's params, as sidecar.MailSearchArgs names them.
+type urMailSearchParams struct {
+	Network string `json:"network,omitempty"`
+	Text    string `json:"text"`
+	// Spam and Trash, which a search leaves out unless asked.
+	Spam  bool `json:"spam,omitempty"`
+	Trash bool `json:"trash,omitempty"`
+	// The whole mailbox, which a designated indexer may answer, rather than its latest months.
+	Older bool `json:"older,omitempty"`
 	// The most messages; 0 for the core's page size.
 	Limit int `json:"limit,omitempty"`
 }
@@ -708,6 +725,31 @@ func urMailInboxMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					}
 				}
 				return &urMailReadReply{Message: read}, nil
+			},
+		},
+		{
+			Name: urMethodMailSearch,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMailSearchParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				inbox, err := client(params.Network)
+				if err != nil {
+					return nil, err
+				}
+				page, err := inbox.SearchMessages(ctx, &sidecar.MailSearchArgs{
+					Text: params.Text, IncludeSpam: params.Spam, IncludeTrash: params.Trash, More: params.Older, PageSize: params.Limit,
+				})
+				if err != nil {
+					return nil, err
+				}
+				if slices.ContainsFunc(page.Messages, func(message *sidecar.MailSearchMessage) bool { return untrusted(&message.MailInboxMessage) }) {
+					if err := taint(ctx, call, params.Network); err != nil {
+						return nil, err
+					}
+				}
+				return page, nil
 			},
 		},
 		{
