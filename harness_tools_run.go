@@ -332,19 +332,19 @@ func (self *harnessAgent) batchTurnWide(toolCalls []*HarnessPiToolCall, refusals
 }
 
 // The keys of each call the batch admitted, nil for a refused call, which touches nothing.
-func (self *harnessAgent) batchKeys(toolCalls []*HarnessPiToolCall, refusals []*harnessCallResult) [][]HarnessToolKey {
+func (self *harnessAgent) batchKeys(ctx context.Context, toolCalls []*HarnessPiToolCall, refusals []*harnessCallResult) [][]HarnessToolKey {
 	keys := make([][]HarnessToolKey, len(toolCalls))
 	for index, toolCall := range toolCalls {
 		if refusals[index] != nil {
 			continue
 		}
-		tool, _, ok := self.toolSet.tool(toolCall.Name)
+		tool, spec, ok := self.toolSet.tool(toolCall.Name)
 		if !ok {
 			continue
 		}
 		args, _, err := harnessJobArguments(toolCall)
 		if err == nil {
-			keys[index] = harnessCallKeys(tool, args)
+			keys[index] = self.commandKeys(ctx, tool, spec, args)
 		} else {
 			refusals[index] = &harnessCallResult{toolCall: toolCall, text: errHarnessAgentArguments.Error(), isError: true, keep: true}
 		}
@@ -429,7 +429,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 			result.durationMs), result.toolCall, result.commandTool))
 	}
 	early := message.earlyReads
-	keys := self.batchKeys(toolCalls, results)
+	keys := self.batchKeys(ctx, toolCalls, results)
 	// Only a parallel batch can have several starts outstanding.
 	if len(announced) <= 1 && (questionBatch || self.batchTurnWide(toolCalls, results) || harnessAllExclusive(keys)) {
 		pauseAt := func(i int, started []*harnessCallResult) error {
