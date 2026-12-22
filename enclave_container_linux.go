@@ -596,6 +596,20 @@ func (self *enclaveContainerLinuxSystem) Listen(leaderPid int, network string, a
 	return listener, nil
 }
 
+// See EnclaveContainerPacketSystem.
+func (self *enclaveContainerLinuxSystem) ListenPacket(leaderPid int, network string, address string) (net.PacketConn, error) {
+	var conn net.PacketConn
+	err := enclaveContainerInNetns(leaderPid, func() error {
+		var err error
+		conn, err = net.ListenPacket(network, address)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
 // A namespace's identity, by the device and inode of its /proc file.
 func enclaveContainerNamespaceOf(pid int, kind string) (uint64, uint64, error) {
 	var stat unix.Stat_t
