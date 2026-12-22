@@ -325,6 +325,30 @@ func (self *enclaveContainerLinuxProcess) Kill() error {
 	return errors.Join(errs...)
 }
 
+// Makes a leaf beneath cgroupPath and has process start in it. The answer closes the leaf's descriptor, once the process
+// has started or failed to; process owns the leaf itself from here.
+func (self *enclaveContainerLinuxSystem) execLeaf(cgroupPath string, process *enclaveContainerLinuxProcess) (func(), error) {
+	leaf := func() string {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.execCount += 1
+		return filepath.Join(cgroupPath, "exec-"+strconv.FormatUint(self.execCount, 10))
+	}()
+	if err := os.Mkdir(leaf, 0o755); err != nil {
+		return nil, err
+	}
+	cgroup, err := unix.Open(leaf, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		os.Remove(leaf)
+		return nil, err
+	}
+	process.cmd.SysProcAttr.UseCgroupFD = true
+	process.cmd.SysProcAttr.CgroupFD = cgroup
+	process.cgroupPath = leaf
+	process.cgroupLeaf = true
+	return func() { unix.Close(cgroup) }, nil
+}
+
 // Starts command with its own process group, a parent-death kill and, for a leaf, in a cgroup of its own.
 func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *EnclaveContainerCommand) (EnclaveContainerProcess, error) {
 	if err := ctx.Err(); err != nil {
@@ -351,25 +375,11 @@ func (self *enclaveContainerLinuxSystem) run(ctx context.Context, command *Encla
 	}
 	process := &enclaveContainerLinuxProcess{cmd: cmd, cgroupPath: command.CgroupPath}
 	if command.CgroupLeaf && command.CgroupPath != "" {
-		leaf := func() string {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.execCount += 1
-			return filepath.Join(command.CgroupPath, "exec-"+strconv.FormatUint(self.execCount, 10))
-		}()
-		if err := os.Mkdir(leaf, 0o755); err != nil {
-			return nil, err
-		}
-		cgroup, err := unix.Open(leaf, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		closeLeaf, err := self.execLeaf(command.CgroupPath, process)
 		if err != nil {
-			os.Remove(leaf)
 			return nil, err
 		}
-		defer unix.Close(cgroup)
-		cmd.SysProcAttr.UseCgroupFD = true
-		cmd.SysProcAttr.CgroupFD = cgroup
-		process.cgroupPath = leaf
-		process.cgroupLeaf = true
+		defer closeLeaf()
 	}
 	// Check again after preparing the leaf. Once started, the caller owns the process.
 	err := ctx.Err()

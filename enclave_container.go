@@ -200,6 +200,10 @@ type EnclaveContainerSettings struct {
 	Edit *EnclaveContainerRoleSettings
 	// The container socket (ENC-M14-14), which only the agents' container takes.
 	Socket *EnclaveContainerSocketSettings
+	// The user and group, in the agents' container's own ids, that a command with a person's private values runs as
+	// (DESIGN-COMPUTE §37.16): 60800, in the range systemd's uid table leaves unused, so no package, person or dynamic
+	// service of the container has it.
+	PrivateUid uint32
 }
 
 // The design's values (§11.10, §12.9): the image's tools at Debian's paths, systemd's container uid ranges, and a /30
@@ -250,7 +254,8 @@ func DefaultEnclaveContainerSettings() *EnclaveContainerSettings {
 			OomScoreAdjust:   500,
 			Devices:          []string{},
 		},
-		Socket: DefaultEnclaveContainerSocketSettings(),
+		Socket:     DefaultEnclaveContainerSocketSettings(),
+		PrivateUid: 60800,
 	}
 }
 
@@ -397,6 +402,9 @@ func (self *EnclaveContainerSettings) check() error {
 				return fail("%s's and %s's veths overlap", role.MachineName, other.MachineName)
 			}
 		}
+	}
+	if !enclavePrivateUidOk(self.PrivateUid, self.Agents) {
+		return fail("the private commands' user %d", self.PrivateUid)
 	}
 	if self.Socket == nil {
 		return fail("no container socket settings")
