@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A member's new device waits for one of their others to let it in (DESIGN §5.6; START-2). Api names the devices bound
 // under the member in its core answer, and this device checks each against the log it follows: one that log does not

@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A local store's backend (§11.13.1's backend row, D-EVS-72; owner decision 816): objects kept as files in one directory,
 // behind the same Blobs interface that hosted evs has over the file clusters. A Community holder's storage service runs

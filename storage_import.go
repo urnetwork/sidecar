@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // `ur storage import` (D-EVS-79; §11.13.1's import; owner decision 816): an export checked whole before any write, then
 // offered as a migration source.

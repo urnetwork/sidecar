@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // A member's device admits another one of the member's devices by its sidecar id, after the person compares the safety
 // number both show (§5.6's genesis and safety rows; §7.9's join and retire rows): `ur approve device <sidecar_id>`.

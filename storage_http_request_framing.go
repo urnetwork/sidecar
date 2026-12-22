@@ -1,4 +1,4 @@
-//go:build !sidecar_http && !sidecar_page && !ios_extension
+//go:build !sidecar_http && !ios_extension
 
 // Bounded raw HTTP/1.1 request framing. Recognize CRLF lines and one
 // Content-Length, skipping the payload by length. Each candidate remains
