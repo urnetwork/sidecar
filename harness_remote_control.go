@@ -630,7 +630,10 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 		if !harnessRemoteBody(p.Body, &args) || args.Response != nil {
 			return nil, ErrHarnessRpcRefused
 		}
-		reply.Questions = self.pendingQuestions(args.Agent, args.Run)
+		// a host that refuses the read still showed the watch its questions
+		if err = self.readQuestions(ctx, args.Agent, args.Run); err == nil || errors.Is(err, ErrHarnessRpcRefused) {
+			reply.Questions, err = self.pendingQuestions(args.Agent, args.Run), nil
+		}
 	case "answer_question":
 		var args HarnessRemoteQuestion
 		if !harnessRemoteBody(p.Body, &args) {

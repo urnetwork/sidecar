@@ -9,15 +9,17 @@ import (
 	"time"
 )
 
-// DUE-8. A person moves a run's deadline and reads its card from another of
-// their devices, past the same checks as beside the run.
+// DUE-8. A person moves a run's deadline, reads its card and finds a question
+// it asked before they looked, from another of their devices, past the same
+// checks as beside the run.
 func TestHarnessRemotePersonActs(t *testing.T) {
 	core, devices, name, _, _ := testHarnessRemoteControl(t)
-	world := newHarnessTestWorld(t, nil, nil, nil)
+	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
 	devices.server.target = world.harness
 	agent := world.agent(t, nil).(*harnessAgent)
 	runId := agent.run.Id()
-	world.router.script(harnessTextCall("Going on."))
+	t.Cleanup(world.harness.UiBroker().AttachPerson(runId))
+	world.router.script(harnessToolsCall([3]string{"ask", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Going on."))
 	harnessPromptIdle(t, agent, "Prepare the report in 20 minutes")
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
@@ -64,6 +66,24 @@ func TestHarnessRemotePersonActs(t *testing.T) {
 		t.Fatalf("the phone's card %+v, %v", card, err)
 	}
 
+	question, err := json.Marshal(&HarnessRemoteQuestion{Agent: agent.id, Run: runId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked, err := phone.Call(t.Context(), &HarnessRemoteParams{Operation: "questions", Harness: name, View: view.View, Body: question})
+	if err != nil || len(asked.Questions) != 1 || asked.Questions[0].RunId != runId {
+		t.Fatalf("the phone found %+v, %v", asked, err)
+	}
+
+	raw, err := json.Marshal(&HarnessRunQuestions{Run: NewId()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused, err := agent.remotePersonAct(t.Context(), harnessTestQuestions(t, agent.id, raw))
+	if !errors.Is(err, ErrHarnessRpcRefused) {
+		t.Fatalf("another run's questions read %+v, %v", refused, err)
+	}
+
 	// a stale revision, another run, another agent and anything the act does not have change nothing
 	foreign := *extend
 	foreign.Run, foreign.Change = NewId(), &HarnessDeadlineChange{Revision: clock.Revision, Extend: time.Minute}
@@ -89,4 +109,14 @@ func TestHarnessRemotePersonActs(t *testing.T) {
 	if err := send(HarnessRpcDeadline, encode(&HarnessDeadlineParams{Agent: agent.id.String()}), nil); !errors.Is(err, ErrHarnessRpcRefused) && err == nil {
 		t.Fatal("a closed view still reads the run")
 	}
+}
+
+// A read of an agent's questions as another device of the person's sends it.
+func harnessTestQuestions(t testing.TB, agentId Id, params json.RawMessage) *HarnessRpcCommand {
+	t.Helper()
+	command := NewHarnessRpcCommand("questions", HarnessRpcQuestions)
+	if command.SetField("agent", agentId.String()) != nil || command.SetField("params", params) != nil {
+		t.Fatal("the command doesn't encode")
+	}
+	return command
 }
