@@ -141,11 +141,15 @@ type enclaveLifecycleStore interface {
 type EnclaveOrchestrator struct {
 	// Only an explicitly installed broker consults the deployment
 	// registry. Resolution happens outside lifecycle transactions.
-	installation  *enclaveBrokerInstallation
+	installation *enclaveBrokerInstallation
+	// Whether an incarnation of the enclave is still admitted, true where this broker cannot tell. Nil keeps no
+	// stopping room for its own revocation.
+	admitted      func(context.Context, EnclaveIncarnation) bool
 	store         enclaveLifecycleStore
 	retention     *EnclaveStore
 	sweepCursor   *atomic.Pointer[enclaveSweepCandidate]
 	balanceCursor *atomic.Pointer[EnclaveIncarnation]
+	reviewCursor  *atomic.Pointer[EnclaveIncarnation]
 	redis         sidecar.Redis
 	provider      ComputeProvider
 	firstHold     EnclaveFirstHold
@@ -169,7 +173,8 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 		settings.Enclave.Tiers.Community == nil || settings.Enclave.Tiers.Pro == nil || settings.Enclave.Tiers.Team == nil ||
 		settings.Enclave.TryMaxCount <= 0 || settings.LeaseRenewInterval <= 0 ||
 		settings.LeaseLifetime <= settings.LeaseRenewInterval || settings.ProviderTimeout <= 0 ||
-		settings.RemovedRetention <= 0 || settings.SweepMaxCount <= 0 || settings.BalanceStopInterval <= 0 {
+		settings.RemovedRetention <= 0 || settings.SweepMaxCount <= 0 || settings.BalanceStopInterval <= 0 ||
+		settings.ReviewInterval <= 0 || settings.StopGrace < 0 {
 		return nil, ErrEnclaveInvalid
 	}
 	clock := args.Clock
@@ -197,6 +202,7 @@ func NewEnclaveOrchestrator(args *EnclaveOrchestratorArgs) (*EnclaveOrchestrator
 	return &EnclaveOrchestrator{
 		store: store, retention: store, sweepCursor: new(atomic.Pointer[enclaveSweepCandidate]),
 		balanceCursor: new(atomic.Pointer[EnclaveIncarnation]),
+		reviewCursor:  new(atomic.Pointer[EnclaveIncarnation]),
 		redis:         args.Redis, provider: args.Provider,
 		firstHold: args.FirstHold, chainStop: chainStop, monthly: monthly, clock: clock, settings: settings,
 	}, nil
@@ -391,6 +397,10 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 			}
 			if errors.Is(reserveErr, ErrEnclaveReserveUnfunded) {
 				return failed, errors.Join(ErrEnclaveReserveUnfunded, failErr)
+			}
+			var refused *enclaveHoldRefusedError
+			if errors.As(holdErr, &refused) {
+				return failed, errors.Join(refused, failErr)
 			}
 			return failed, errors.Join(ErrEnclaveFirstHold, failErr)
 		}

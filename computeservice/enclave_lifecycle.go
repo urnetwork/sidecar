@@ -107,6 +107,14 @@ func (self *EnclaveOrchestrator) expire(record *EnclaveRecord) (bool, error) {
 	return true, self.move(record, enclaveFailed, EnclaveCauseTimeout)
 }
 
+// Whether a stopping room is kept a little longer: it ran, so its incarnation holds an admission, which only it or its
+// sponsor's device can revoke, and the grace from its stop has not passed. A removal waits for nothing, since the
+// approving device revoked the incarnation first.
+func (self *EnclaveOrchestrator) awaitsRevocation(ctx context.Context, record *EnclaveRecord) bool {
+	return record.State == enclaveStopping && !record.VmGone && !record.LastSeenTime.IsZero() && self.admitted != nil &&
+		self.clock.Now().Before(record.StateTime.Add(self.settings.StopGrace)) && self.admitted(ctx, record.Ref)
+}
+
 // Releases a pre-running hold and finishes an already committed destruction intent. The store
 // checks the fence while issuing a delete against the immutable room id.
 func (self *EnclaveOrchestrator) cleanup(ctx context.Context, lease *enclaveLease, record *EnclaveRecord) (*EnclaveRecord, error) {
@@ -131,6 +139,10 @@ func (self *EnclaveOrchestrator) cleanup(ctx context.Context, lease *enclaveLeas
 		return record, releaseErr
 	}
 
+	if self.awaitsRevocation(ctx, record) {
+		// The next pass over stopping rooms asks again.
+		return record, releaseErr
+	}
 	if !record.VmGone && !self.installation.reachable(ctx) {
 		return record, errors.Join(ErrEnclaveProvider, releaseErr)
 	}

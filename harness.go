@@ -166,6 +166,12 @@ type HarnessPurchases interface {
 	MayBuy(ctx context.Context) (bool, string, error)
 }
 
+// Purchase rights that also know the plans: what the next one adds, for the person's failure choice alone. An agent
+// never reads it (§48.15).
+type HarnessPlans interface {
+	PlanLine(ctx context.Context) (string, error)
+}
+
 // What raising a budget asks (§16.3's kind 21).
 type HarnessBudgetRaise struct {
 	RunId   Id
@@ -608,6 +614,7 @@ func NewHarness(args *HarnessArgs) (*Harness, error) {
 	harness.liveCheck = liveCheck
 	harness.ui = NewHarnessUiBroker(&HarnessUiBrokerArgs{harness: harness, Emit: harness.Emit, Acks: args.Acks, Clock: harness.clock})
 	harness.questions = newHarnessQuestions(harness, args.OpenRuns, args.QuestionSafetyInputs)
+	harness.durations.log = newHarnessDurationLog(args.OpenRuns, settings.Deadline.HistoryByteCount, log)
 	harness.parked = newHarnessParkedCalls(harness)
 	if member, ok := harness.network.(*harnessSidecarNetwork); ok && member != nil && member.sidecar != nil {
 		harness.reviewSettings = member.sidecar.deliveryReviewSettings

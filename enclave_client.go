@@ -504,7 +504,7 @@ func enclaveRefusal(route string, status int, body []byte, wordMaxByteCount int)
 	var retryAfter time.Duration
 	if refusal.RetryAfterMs != nil {
 		milliseconds, err := strconv.ParseInt(string(bytes.TrimSpace(refusal.RetryAfterMs)), 10, 64)
-		if refusal.Code != "unavailable" || err != nil || milliseconds <= 0 || math.MaxInt64/int64(time.Millisecond) < milliseconds {
+		if refusal.Code != "unavailable" && refusal.Code != "held" || err != nil || milliseconds <= 0 || math.MaxInt64/int64(time.Millisecond) < milliseconds {
 			return nil
 		}
 		retryAfter = time.Duration(milliseconds) * time.Millisecond
