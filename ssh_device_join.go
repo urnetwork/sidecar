@@ -123,6 +123,10 @@ func sshJoinCommandAllowed(command *HarnessRpcCommand) bool {
 	case HarnessRpcGetState, HarnessRpcGetMessages:
 		return len(command.fields) == 0
 	case HarnessRpcSubscribe:
+		// from its next event, or past one the view has already shown
+		if len(command.fields) == 0 {
+			return true
+		}
 		var after uint64
 		return len(command.fields) == 1 && command.Decode("from_seq", &after) && string(command.Field("from_seq")) != "null"
 	case HarnessRpcPrompt:

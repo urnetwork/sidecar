@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/docopt/docopt-go"
 
@@ -65,6 +66,35 @@ func init() {
 // What the evs methods act on: the only hosted network's evs client.
 type urEvsTarget interface {
 	evsClient() (*sidecar.EvsClient, error)
+}
+
+// How long ur mount add's first call waits for the network's log to stand on this device: 20 s, as ur login waits
+// (urLoginAdmissionSettings), since a device's first log lands some seconds after its sign-in.
+type urMountSettings struct {
+	StandTimeout time.Duration
+}
+
+func defaultUrMountSettings() *urMountSettings {
+	return &urMountSettings{StandTimeout: 20 * time.Second}
+}
+
+// A target whose network's log a mount call waits for.
+type urStandingTarget interface {
+	awaitStanding(ctx context.Context, timeout time.Duration)
+}
+
+// Waits until the only hosted network's follower stands or refuses, timeout at most. What it waits for, or why it will
+// not stand, is evsClient's to say.
+func (self *urDaemonNetwork) awaitStanding(ctx context.Context, timeout time.Duration) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return
+	}
+	if follower := running.ConfigFollower(); follower != nil {
+		waitCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		_, _ = follower.WaitStanding(waitCtx)
+	}
 }
 
 // The only hosted network's evs client, which the daemon's composition builds (urDaemonEvsClient).
@@ -178,6 +208,9 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				params := &urMountRepoParams{}
 				if err := decodeUrParams(call, params); err != nil {
 					return nil, err
+				}
+				if standing, ok := target.(urStandingTarget); ok {
+					standing.awaitStanding(ctx, defaultUrMountSettings().StandTimeout)
 				}
 				client, err := evs.evsClient()
 				if err != nil {

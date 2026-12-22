@@ -205,13 +205,18 @@ func (self *McpResult) Untrusted(ctx context.Context) error {
 	if self.call == nil {
 		return errMcpNoCall
 	}
-	if err := self.call.Taint(ctx, sidecar.RunTaintUntrustedData); err != nil {
-		return errMcpTaintFailed
-	}
-	// the read the taint stands for, covered now: the envelope registers what it put in front of the model, and a
-	// call that fails from here put nothing there
-	if inputs := self.safetyInputs(); inputs != nil {
+	// the read the taint stands for, covered before the taint counts it, so an action decided meanwhile, which no text of
+	// this read can have shaped, does not find the run a read short: the envelope registers what it put in front of the
+	// model, and a call that fails from here put nothing there
+	inputs := self.safetyInputs()
+	if inputs != nil {
 		inputs.Cover(self.call.RunId, 1)
+	}
+	if err := self.call.Taint(ctx, sidecar.RunTaintUntrustedData); err != nil {
+		if inputs != nil {
+			inputs.MarkUnknown(self.call.RunId, "the taint of an untrusted read did not persist")
+		}
+		return errMcpTaintFailed
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

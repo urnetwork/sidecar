@@ -238,6 +238,18 @@ func TestMailRecordsSelectorRecovery(t *testing.T) {
 	if publisher.callCount() != count+2 {
 		t.Fatal("restore did not post missing selector")
 	}
+	// the zone's wildcard answers for a selector it does not hold: missing, never another device's key
+	values = []string{"v=spf1 -all"}
+	alarmed := len(events)
+	current()
+	if publisher.callCount() != count+3 {
+		t.Fatal("the wildcard's answer was taken for a key")
+	}
+	for _, event := range events[alarmed:] {
+		if event.Kind == SidecarEventDnsAlarm {
+			t.Fatal("the wildcard's answer raised the zone's alarm")
+		}
+	}
 	values = []string{answer}
 	held, err := keys.Current(t.Context(), testDkimBurnerDomain)
 	if err != nil {
