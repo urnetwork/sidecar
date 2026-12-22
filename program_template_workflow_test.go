@@ -1,0 +1,155 @@
+//go:build !ios_extension && !sidecar_http
+
+// The installed CI job, held by what its own text does in a shell.
+package sidecar
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+// A job as a forge reads it.
+type testTemplateJob struct {
+	If    string
+	Needs []string
+	Steps []struct{ Run string }
+}
+
+func testTemplateWorkflowJobs(t *testing.T, text string) map[string]testTemplateJob {
+	t.Helper()
+	var workflow struct {
+		Jobs map[string]testTemplateJob
+	}
+	if err := yaml.Unmarshal([]byte(text), &workflow); err != nil {
+		t.Fatalf("%v: %s", err, text)
+	}
+	return workflow.Jobs
+}
+
+// Runs a job's last step with the tools given, as a forge's runner does.
+func testTemplateStep(t *testing.T, job testTemplateJob, env []string, tools map[string]string) (string, bool) {
+	t.Helper()
+	dir := t.TempDir()
+	for name, text := range tools {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+text+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	step := filepath.Join(dir, "step.sh")
+	if err := os.WriteFile(step, []byte(job.Steps[len(job.Steps)-1].Run), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command("bash", "--noprofile", "--norc", "-eo", "pipefail", step)
+	command.Dir = dir
+	command.Env = append([]string{"PATH=" + dir + ":/usr/bin:/bin", "HOME=" + dir}, env...)
+	output, err := command.CombinedOutput()
+	return string(output), err == nil
+}
+
+// The gate goes into the repository's own workflow, beside its jobs, since no
+// job can wait for another workflow's. It fails for each job that did not
+// succeed and names it, a skipped one too, and passes only where all did.
+func TestProgramTemplateGateWorkflow(t *testing.T) {
+	preview := &ProgramTemplatePreview{Template: "ci-gate", Checks: []ProgramTemplateCheck{{Tool: "Go", Command: []string{"go", "test", "./..."}, Holds: true}}}
+	workflow := "# the team's own\nname: ci\non:\n  pull_request:\n    branches: [main]\njobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make lint # quick\n" +
+		"  unit-tests:\n    if: needs.changes.outputs.python == 'true'\n    runs-on: ubuntu-latest\n    steps:\n      - run: make test\n" +
+		"  deploy:\n    if: github.event_name == 'push'\n    runs-on: ubuntu-latest\n    steps:\n      - run: make deploy\n"
+	file := templateWorkflowFile(preview, map[string]string{".github/workflows/ci.yml": workflow, ".github/workflows/nightly.yml": "on:\n  schedule:\n    - cron: '0 1 * * *'\njobs:\n  soak:\n    steps: []\n"})
+	if file.Path != ".github/workflows/ci.yml" || file.Strategy != "merge" {
+		t.Fatalf("the gate went to %s as %s", file.Path, file.Strategy)
+	}
+	merged, ok := templateMergeConfig(workflow, file.Content)
+	if !ok || !strings.Contains(merged, "# the team's own") || !strings.Contains(merged, "# quick") {
+		t.Fatalf("the repository's workflow was not kept: %s", merged)
+	}
+	jobs := testTemplateWorkflowJobs(t, merged)
+	gate := jobs[templateGateName]
+	if len(jobs) != 5 || gate.If != "always()" || !slices.Equal(gate.Needs, []string{templateGateChecks, "lint", "unit-tests"}) {
+		t.Fatalf("the merged jobs: %+v", jobs)
+	}
+	again := templateWorkflowFile(preview, map[string]string{".github/workflows/ci.yml": merged})
+	if text, ok := templateMergeConfig(merged, again.Content); again.Path != file.Path || !ok || text != merged {
+		t.Fatalf("a second install changed the workflow it had written: %s", text)
+	}
+	for _, row := range []struct {
+		results [3]string
+		want    string
+		passes  bool
+	}{
+		{[3]string{"success", "success", "success"}, "", true},
+		{[3]string{"success", "success", "skipped"}, "::error title=ur-gate::skipped: unit-tests\n", false},
+		{[3]string{"failure", "success", "cancelled"}, "::error title=ur-gate::failure: ur-checks\n::error title=ur-gate::cancelled: unit-tests\n", false},
+	} {
+		job := gate
+		job.Steps = slices.Clone(gate.Steps)
+		for i, need := range gate.Needs {
+			job.Steps[0].Run = strings.Replace(job.Steps[0].Run, "${{ needs."+need+".result }}", row.results[i], 1)
+		}
+		if output, passed := testTemplateStep(t, job, nil, nil); output != row.want || passed != row.passes {
+			t.Errorf("%v: passed %v with %q, want %q", row.results, passed, output, row.want)
+		}
+	}
+
+	// no one workflow could wait for every job, so the gate keeps its own file
+	for name, files := range map[string]map[string]string{
+		"none":     {"main.go": ""},
+		"two":      {".github/workflows/a.yml": "on: pull_request\njobs:\n  a:\n    steps: []\n", ".github/workflows/b.yaml": "on: [push, pull_request]\njobs:\n  b:\n    steps: []\n"},
+		"filtered": {".github/workflows/a.yml": "on:\n  pull_request:\n    paths: ['api/**']\njobs:\n  a:\n    steps: []\n"},
+		"push":     {".github/workflows/a.yml": "on: push\njobs:\n  a:\n    steps: []\n"},
+		"broken":   {".github/workflows/a.yml": "on: [pull_request"},
+		"odd":      {".github/workflows/a.yml": "on: pull_request\njobs:\n  'a } b':\n    steps: []\n"},
+	} {
+		file := templateWorkflowFile(preview, files)
+		jobs := testTemplateWorkflowJobs(t, file.Content)
+		if file.Path != ".github/workflows/ur-ci-gate.yml" || file.Strategy != "beside" || !slices.Equal(jobs[templateGateName].Needs, []string{"checks"}) {
+			t.Errorf("%s: %s %s %+v", name, file.Path, file.Strategy, jobs)
+		}
+	}
+}
+
+// An advisory check leaves its findings as notes and passes until the person
+// makes it hold, and mutation testing keeps to the change's own lines. A tool
+// that isn't there fails, whoever set what.
+func TestProgramTemplateAdvisoryWorkflow(t *testing.T) {
+	survivor := `[ "$*" = "unleash --output=mutants.json --diff=origin/main" ] || exit 64
+echo "      KILLED INCREMENT_DECREMENT at queue.go:20:3"
+echo "       LIVED CONDITIONALS_BOUNDARY at queue.go:12:7"
+exit 10`
+	for _, holds := range []bool{false, true} {
+		preview := &ProgramTemplatePreview{Template: "mutation", Checks: []ProgramTemplateCheck{
+			{Tool: "Gremlins", Command: []string{"gremlins", "unleash", "--output=mutants.json"}, Holds: holds},
+			{Tool: "cargo-mutants", Command: []string{"cargo", "mutants"}, Holds: true},
+		}}
+		job := testTemplateWorkflowJobs(t, templateWorkflow(preview))["checks"]
+		tools := map[string]string{"gremlins": survivor, "git": `[ "$*" = "diff origin/main..." ] && echo "+changed"`,
+			"cargo": `[ "$1" = mutants ] && grep -q '^+changed$' "${2#--in-diff=}" && echo ran`}
+		output, passed := testTemplateStep(t, job, []string{"GITHUB_BASE_REF=main"}, tools)
+		note := "::notice file=queue.go,line=12,title=Gremlins::No test sees this change: CONDITIONALS_BOUNDARY\n"
+		if passed == holds || !strings.Contains(output, note) || strings.Count(output, "::notice file=") != 1 || strings.Contains(output, "ran\n") == holds {
+			t.Errorf("held %v: passed %v with %s", holds, passed, output)
+		}
+		delete(tools, "gremlins")
+		if output, passed := testTemplateStep(t, job, []string{"GITHUB_BASE_REF=main"}, tools); passed {
+			t.Errorf("held %v: passed without its tool: %s", holds, output)
+		}
+		// a push has no change to keep to
+		if output, passed := testTemplateStep(t, job, nil, map[string]string{"gremlins": `[ "$*" = "unleash --output=mutants.json" ]`, "cargo": `[ "$*" = mutants ]`}); !passed {
+			t.Errorf("held %v: the whole run: %s", holds, output)
+		}
+	}
+	for _, row := range ProgramTemplates() {
+		preview := &ProgramTemplatePreview{Template: row.Id, Checks: releaseTemplate(row.Id).Template.Checks}
+		steps := testTemplateWorkflowJobs(t, templateWorkflow(preview))["checks"].Steps
+		command := exec.Command("bash", "-n")
+		command.Stdin = strings.NewReader(steps[len(steps)-1].Run)
+		if output, err := command.CombinedOutput(); err != nil {
+			t.Errorf("%s's job is no shell: %v %s", row.Id, err, output)
+		}
+	}
+}

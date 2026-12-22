@@ -55,6 +55,8 @@ type ComputeBalanceState struct {
 	// nil where it has none (§9.9).
 	AtRiskEnclaveIds []operator.Id
 	IndexerDaysLeft  *int64
+	// The months that end within MonthReserveWarning and whose next available can't cover (§48.13).
+	MonthsDue []*ComputeMonthDue
 	// While the account is suspended: the earliest its hosted store may be deleted (§48.11); nil otherwise.
 	StorageDeleteTime *time.Time
 	// The hosted store's retention reserve; nil where the network has none.
@@ -131,6 +133,9 @@ func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 			state.Version = account.Version
 			state.UpdateTime = account.UpdateTime
 			state.CreditExpireTime = settings.CreditExpireTimeOf(account.CreditExpireTime)
+		}
+		if state.MonthsDue, err = computeMonthsDueInTx(env, ctx, tx, settings, networkId, state.AvailableNanoUsd, now); err != nil {
+			return err
 		}
 		if state.State == model.ComputeAccountStateSuspended {
 			suspended, err := model.ComputeStorageSuspendedInTx(env, ctx, tx, networkId, false)

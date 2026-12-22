@@ -255,7 +255,12 @@ func (self *FakeReleaseComputer) UrPath() string {
 
 // The environment of a shell on this computer: its PATH finds ur, and a snap's names the snap.
 func (self *FakeReleaseComputer) UrEnviron(more ...string) []string {
-	environ := self.Environ()
+	return self.UrEnvironOf("", more...)
+}
+
+// The same for another person of the computer's (computer.Args.Others).
+func (self *FakeReleaseComputer) UrEnvironOf(person string, more ...string) []string {
+	environ := self.EnvironOf(person)
 	folder := path.Dir(self.form.ur)
 	for i, pair := range environ {
 		if folders, ok := strings.CutPrefix(pair, "PATH="); ok && !slices.Contains(strings.Split(folders, ":"), folder) {
@@ -270,7 +275,12 @@ func (self *FakeReleaseComputer) UrEnviron(more ...string) []string {
 
 // Runs ur as the person, by its stable path and with no terminal.
 func (self *FakeReleaseComputer) Ur(ctx context.Context, arguments ...string) (*computer.Result, error) {
-	return self.Run(ctx, &computer.Command{Argv: append([]string{self.form.ur}, arguments...), Env: self.UrEnviron()})
+	return self.UrAs(ctx, "", arguments...)
+}
+
+// The same as another person of the computer's.
+func (self *FakeReleaseComputer) UrAs(ctx context.Context, person string, arguments ...string) (*computer.Result, error) {
+	return self.Run(ctx, &computer.Command{Argv: append([]string{self.form.ur}, arguments...), Person: person, Env: self.UrEnvironOf(person)})
 }
 
 // Every file under the folders an install owns (computer.Files): equal before and after what must have changed nothing.

@@ -252,6 +252,23 @@ func TestPlanConnectDisclosureFirst(t *testing.T) {
 	fixture.begin(fixture.signin)
 }
 
+// A network that cannot keep the login yet says so before the person is sent to either company.
+func TestPlanConnectAsksWhetherTheLoginCanBeKept(t *testing.T) {
+	fixture := newTestSigninWorld(t)
+	fixture.deviceA.Device.AdmitVersionlessForTest(false)
+	if _, err := fixture.signin.BeginBrowser(t.Context(), testPlanBrowserArgs()); !errors.Is(err, sidecar.ErrPlanSigninUnkept) {
+		t.Fatal(err)
+	}
+	if _, err := fixture.signin.BeginDeviceCode(t.Context(), testPlanCodeArgs()); !errors.Is(err, sidecar.ErrPlanSigninUnkept) {
+		t.Fatal(err)
+	}
+	if len(fixture.issuer.Requests())+len(fixture.browser.Requests()) != 0 {
+		t.Fatal("the company was asked for a login the network cannot keep")
+	}
+	fixture.deviceA.Device.AdmitVersionlessForTest(true)
+	fixture.begin(fixture.signin)
+}
+
 // A policy change after authorization stops the exchange on every device.
 func TestPlanSigninChecksPolicyOnEveryDevice(t *testing.T) {
 	fixture := newTestSigninWorld(t)

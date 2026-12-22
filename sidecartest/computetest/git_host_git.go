@@ -72,7 +72,7 @@ func (self *fakeGitCall) serveGitRefs() {
 	}
 	refs, err := self.host.gitWithEnv(self.r.Context(), repository, self.gitProtocol(), nil, strings.TrimPrefix(service, "git-"), "--stateless-rpc", "--advertise-refs", ".")
 	if err != nil {
-		self.gitRefuse(fakeGitRefuse(http.StatusInternalServerError, "%v", err))
+		self.refuseError(err)
 		return
 	}
 	self.gitHeaders("application/x-" + service + "-advertisement")
@@ -193,7 +193,7 @@ func (self *fakeGitCall) serveGitFetch() {
 	}
 	if err != nil {
 		cancel()
-		self.gitRefuse(fakeGitRefuse(http.StatusInternalServerError, "%v", err))
+		self.refuseError(err)
 		return
 	}
 	self.gitHeaders("application/x-git-upload-pack-result")
@@ -402,6 +402,8 @@ func (self *FakeGitHost) takePush(ctx context.Context, repository *fakeGitReposi
 			return reasons, fmt.Errorf("%w index-pack: %w: %s", ErrFakeGitProgram, err, bytes.TrimSpace(said.Bytes()))
 		}
 	}
+	// the whole push is here: a client that leaves now changes nothing of what comes of it
+	ctx = context.WithoutCancel(ctx)
 	taken := []*fakeGitRefMove{}
 	for i, move := range push.moves {
 		if reasons[i] = self.judgePush(ctx, repository, env, principal, move); reasons[i] == "" {
@@ -501,6 +503,23 @@ func (self *FakeGitHost) judgePush(ctx context.Context, repository *fakeGitRepos
 // Lays the smart protocol under a repository's address, with and without .git.
 func (self *FakeGitHost) gitRoutes(mux *http.ServeMux, site *FakeGitSite) {
 	mux.Handle("GET /{owner}/{repo}/info/refs", self.route(site, "git.refs", (*fakeGitCall).serveGitRefs))
-	mux.Handle("POST /{owner}/{repo}/git-upload-pack", self.route(site, "git.fetch", (*fakeGitCall).serveGitFetch))
-	mux.Handle("POST /{owner}/{repo}/git-receive-pack", self.route(site, "git.push", (*fakeGitCall).serveGitPush))
+	for _, service := range []struct {
+		name      string
+		operation string
+		serve     func(call *fakeGitCall)
+	}{
+		{name: "git-upload-pack", operation: "git.fetch", serve: (*fakeGitCall).serveGitFetch},
+		{name: "git-receive-pack", operation: "git.push", serve: (*fakeGitCall).serveGitPush},
+	} {
+		whole, probe := self.route(site, service.operation, service.serve), self.route(site, "git.probe", service.serve)
+		mux.Handle("POST /{owner}/{repo}/"+service.name, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			// a client whose request is larger than its buffer sends one flush alone first, which a fault for the
+			// push or the fetch must not be spent on
+			if r.ContentLength == int64(len("0000")) {
+				probe.ServeHTTP(w, r)
+				return
+			}
+			whole.ServeHTTP(w, r)
+		}))
+	}
 }

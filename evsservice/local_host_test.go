@@ -130,14 +130,64 @@ func TestLocalEnginesShareOneStoreAndRunMaintenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{EvsEvacuateTaskName, EvsNightlyTaskName, localEvsLeaseSweepTaskName, localEpochRecoveryTaskName, EvsReconcileTaskName,
-		EvsDropTaskName, EvsSweepTaskName, gkmservice.GkmReconcilerSweepTaskName} {
+		EvsDropTaskName, gkmservice.GkmReconcilerSweepTaskName} {
 		if fake.Tasks.RunCount(name) == 0 {
 			t.Errorf("%s did not run", name)
 		}
 	}
+	if fake.Tasks.RunCount(EvsSweepTaskName) != 0 {
+		t.Error("the turn-on pass ran in a store whose purge observes")
+	}
 	if len(faults.Unfired()) != 1 {
 		t.Fatal("the local host read a hosted drive-budget key")
 	}
+}
+
+// A held store whose settings turn its purge on rereads what observe mode kept, from its next open.
+func TestLocalEvsRunsTheTurnOnPassOnceItsPurgeIsOn(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	fake := sidecartest.NewFakeHost(t.Context(), clock, sidecartest.NewFaultQueue(), nil, nil)
+	sidecartest.RegisterEvsTwins(fake.Redis)
+	host := fake.ServiceHost()
+	settings := sidecar.DefaultStorageGatesSettings()
+	settings.Format2Purge = sidecar.Format2On
+	host.Gates = sidecar.NewStorageGates(testId("network"), settings)
+	var err error
+	host.Budget, err = NewLocalWriteOrder(clock, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := NewLocalEvs(t.Context(), host, nil, localTestEvsDeps(host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer evs.Close()
+	if _, err := fake.Tasks.RunDue(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if fake.Tasks.RunCount(EvsSweepTaskName) == 0 {
+		t.Fatal("the turn-on pass did not run")
+	}
+}
+
+// A device whose clock no time daemon keeps, or that stepped, still takes pushes: ClockCheck is unsure there, and the
+// request view is not (storage_clock.go).
+func TestHeldStoreTakesAPushWhileItsDeletionClockIsUnsure(t *testing.T) {
+	fixture := newPushFixture(t, nil)
+	host := fixture.host.ServiceHost()
+	host.RequestClockCheck = sidecartest.NewFakeClockCheck(sidecartest.DefaultFakeClockCheckSettings())
+	before := fixture.engine
+	before.Close()
+	var err error
+	fixture.engine, err = NewEvsEngine(fixture.ctx, host, fixture.settings, before.deps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(fixture.engine.Close)
+	fixture.host.ClockCheck.SetUnknown()
+	plan := fixture.plan()
+	fixture.create(plan, "a")
+	fixture.requireCommitted(fixture.push(plan), 1)
 }
 
 func TestLocalEvsReceiptKeysRotateWithOverlap(t *testing.T) {

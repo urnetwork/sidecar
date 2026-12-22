@@ -120,10 +120,16 @@ func (self *LocalEvs) registerJobs(ctx context.Context, host *sidecar.ServiceHos
 		if err != nil {
 			return err
 		}
+		// The turn-on's own wait is for a hosted worker, which reads its gates again: a held store's change only with its
+		// settings, so one that observes at open has none to run and would only wake the device to say so.
+		var turnOn *sidecar.TaskRequest
+		if self.format2.PurgeMode() == sidecar.Format2On {
+			turnOn = EvsSweepTurnOnTaskRequest()
+		}
 		sweep := &SweepDeps{EvsSettings: self.settings, Format2: self.format2, Holds: self.holds, Newest: self.PurgeNewest(), Log: deps.Log}
 		jobs = append(jobs,
 			localEvsJob{name: EvsDropTaskName, first: localEvsJobStart(EvsDropTaskName, now), run: drop},
-			localEvsJob{name: EvsSweepTaskName, first: EvsSweepTurnOnTaskRequest(), run: func(ctx context.Context, args []byte) error {
+			localEvsJob{name: EvsSweepTaskName, first: turnOn, run: func(ctx context.Context, args []byte) error {
 				_, err := RunSweepTask(ctx, host, sweep, args)
 				return err
 			}},

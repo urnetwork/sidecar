@@ -16,8 +16,8 @@ import (
 //go:embed compute_price_list_local.json
 var computeLocalPriceData []byte
 
-// A free model available locally. Remote use remains off until remote
-// harnesses are available in the same release.
+// A free model available locally. Remote use is off until a cut ships remote
+// harnesses and its data says so.
 type ComputeLocalModel struct {
 	Label     string                `json:"label"`
 	Devices   []*ComputeLocalDevice `json:"devices"`
@@ -34,8 +34,11 @@ type ComputeLocalDevice struct {
 
 // The price list never needs the manifest's package URLs or hashes.
 type computeLocalPriceRelease struct {
-	Label    string `json:"label"`
-	Packages []struct {
+	Label string `json:"label"`
+	// Whether the release has remote harnesses, which reach this model from
+	// the network's other devices (UI-78).
+	RemoteUse bool `json:"remote_use,omitempty"`
+	Packages  []struct {
 		Model         string `json:"model"`
 		Variant       string `json:"variant"`
 		DeviceClass   string `json:"device_class"`
@@ -71,7 +74,7 @@ func computeLocalPriceRow(data []byte) (*ComputeLocalModel, error) {
 		device.ContextWindow = max(device.ContextWindow, entry.ContextWindow)
 		device.MemoryGib = min(device.MemoryGib, entry.MemoryGib)
 	}
-	local := &ComputeLocalModel{Label: release.Label}
+	local := &ComputeLocalModel{Label: release.Label, RemoteUse: release.RemoteUse}
 	for _, class := range classes {
 		if entry := devices[class]; entry != nil {
 			local.Devices = append(local.Devices, entry)

@@ -147,14 +147,21 @@ func (self *fakeGitCall) pullObject(repository *fakeGitRepository, pull *fakeGit
 	return object, nil
 }
 
-// A pull request's commits, oldest first, and files, against where it left its base once it merged.
-func (self *fakeGitCall) pullContents(repository *fakeGitRepository, view *FakeGitPull) ([]*FakeGitCommit, []*fakeGitFileChange, error) {
-	ctx := self.r.Context()
+// What a pull request is measured against, and the commit its head left that at: its base, or once it merged, where it
+// left it.
+func (self *fakeGitCall) pullBase(repository *fakeGitRepository, view *FakeGitPull) (string, string, error) {
 	base := view.BaseCommit
 	if view.Merged {
 		base = view.mergeBase
 	}
-	meet, err := self.host.mergeBase(ctx, repository, base, view.HeadCommit)
+	meet, err := self.host.mergeBase(self.r.Context(), repository, base, view.HeadCommit)
+	return base, meet, err
+}
+
+// A pull request's commits, oldest first, and files.
+func (self *fakeGitCall) pullContents(repository *fakeGitRepository, view *FakeGitPull) ([]*FakeGitCommit, []*fakeGitFileChange, error) {
+	ctx := self.r.Context()
+	base, meet, err := self.pullBase(repository, view)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -213,9 +220,7 @@ func (self *fakeGitCall) jsonPulls(repository *fakeGitRepository, pulls []*fakeG
 func (self *fakeGitCall) jsonPull(status int, repository *fakeGitRepository, pull *fakeGitPull) {
 	object, err := self.pullObject(repository, pull, true)
 	if err != nil {
-		if !fakeGitLeft(self.r.Context(), err) {
-			self.refuseError(err)
-		}
+		self.refuseError(err)
 		return
 	}
 	self.json(status, object)
@@ -224,7 +229,7 @@ func (self *fakeGitCall) jsonPull(status int, repository *fakeGitRepository, pul
 func (self *fakeGitCall) servePull(repository *fakeGitRepository, pull *fakeGitPull) {
 	if strings.Contains(self.r.Header.Get("Accept"), "diff") {
 		view := self.host.pullView(repository, pull)
-		meet, err := self.host.mergeBase(self.r.Context(), repository, view.BaseCommit, view.HeadCommit)
+		_, meet, err := self.pullBase(repository, view)
 		if err != nil {
 			self.refuseError(err)
 			return
@@ -285,22 +290,17 @@ func (self *fakeGitCall) serveChangePull(repository *fakeGitRepository, pull *fa
 		self.serveUnscripted()
 		return
 	}
-	refusal := self.host.changePull(repository, self.principal, pull, func(pull *FakeGitPull, now time.Time) *FakeGitRefusal {
-		if body.State != nil {
-			change := fakeGitReopen
-			switch {
-			case *body.State == "closed":
-				change = fakeGitClose(self.principal.login)
-			case *body.State != "open":
-				return fakeGitInvalid("PullRequest", "a state of %q", *body.State)
-			case pull.Open:
-				change = nil
-			}
-			if change != nil {
-				if refusal := change(pull, now); refusal != nil {
-					return refusal
-				}
-			}
+	state := ""
+	if body.State != nil {
+		state = *body.State
+	}
+	change := func(pull *FakeGitPull, now time.Time) *FakeGitRefusal {
+		switch state {
+		case "", "open":
+		case "closed":
+			fakeGitClose(self.principal.login)(pull, now)
+		default:
+			return fakeGitInvalid("PullRequest", "a state of %q", state)
 		}
 		if body.Title != nil {
 			title, draft := *body.Title, pull.Draft
@@ -316,7 +316,13 @@ func (self *fakeGitCall) serveChangePull(repository *fakeGitRepository, pull *fa
 			pull.Body = *body.Body
 		}
 		return nil
-	})
+	}
+	var refusal *FakeGitRefusal
+	if state == "open" && !self.host.pullView(repository, pull).Open {
+		refusal = self.host.reopenPull(self.r.Context(), repository, self.principal, pull, change)
+	} else {
+		refusal = self.host.changePull(repository, self.principal, pull, change)
+	}
 	if refusal != nil {
 		self.refuse(refusal)
 		return
@@ -438,6 +444,13 @@ func (self *fakeGitCall) serveCreateReview(repository *fakeGitRepository, pull *
 	if state == "" {
 		self.serveUnscripted()
 		return
+	}
+	// the review and its comments are taken together or not at all
+	for _, comment := range body.Comments {
+		if comment.Path == "" || comment.Line <= 0 || comment.Body == "" {
+			self.refuse(fakeGitInvalid("PullRequestReviewComment", "path, line or body is missing"))
+			return
+		}
 	}
 	review, refusal := self.host.reviewPull(repository, self.principal, pull, state, body.Body)
 	for _, comment := range body.Comments {

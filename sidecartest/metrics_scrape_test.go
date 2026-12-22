@@ -1,11 +1,16 @@
 package sidecartest
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar"
 )
 
 const testMetricsExposition = `# HELP direct_settled_total Direct calls settled.
@@ -69,6 +74,45 @@ func TestMetricsScrapeChecks(t *testing.T) {
 	}
 	if err := after.CheckNone("glm-5.2"); !errors.Is(err, ErrMetricsScrapeLeak) {
 		t.Errorf("a value none may hold: %v", err)
+	}
+}
+
+// Each spelling and unkeyed hash of an id is found, cut short or not, and another id's is not.
+func TestIdentityForms(t *testing.T) {
+	id, other := sidecar.NewId(), sidecar.NewId()
+	sum := sha256.Sum256([]byte(id.String()))
+	for _, held := range []string{id.String(), strings.ToUpper(id.String()), hex.EncodeToString(id.Bytes()), base64.StdEncoding.EncodeToString(id.Bytes()), hex.EncodeToString(sum[:]), hex.EncodeToString(sum[:8])} {
+		scrape, err := ParseMetricsScrape(strings.NewReader(`calls_total{model="m-` + held + `"} 1` + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := scrape.CheckNone(IdentityForms(id)...); !errors.Is(err, ErrMetricsScrapeLeak) {
+			t.Errorf("an id as %q: %v", held, err)
+		}
+		if err := scrape.CheckNone(IdentityForms(other)...); err != nil {
+			t.Errorf("another id: %v", err)
+		}
+	}
+}
+
+// What a process started at a scrape reports: counters from nothing, those unmoved unseen, and a gauge as it stands.
+func TestMetricsScrapeSince(t *testing.T) {
+	scrapeOf := func(settled string, bucket string, depth string) *MetricsScrape {
+		scrape, err := ParseMetricsScrape(strings.NewReader("# TYPE calls_total counter\ncalls_total{provider=\"p\"} " + settled + "\ncalls_total{provider=\"q\"} 4\n" +
+			"# TYPE wait_seconds histogram\nwait_seconds_bucket{le=\"+Inf\"} " + bucket + "\nwait_seconds_count 7\n# TYPE depth gauge\ndepth " + depth + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return scrape
+	}
+	since := scrapeOf("5", "9", "3").Since(scrapeOf("2", "7", "3"))
+	want := []*MetricsSample{
+		{Name: "calls_total", Labels: map[string]string{"provider": "p"}, Value: 3},
+		{Name: "wait_seconds_bucket", Labels: map[string]string{"le": "+Inf"}, Value: 2},
+		{Name: "depth", Labels: map[string]string{}, Value: 3},
+	}
+	if !reflect.DeepEqual(since.Samples, want) {
+		t.Fatalf("a process started then reports %v", since.Samples)
 	}
 }
 
