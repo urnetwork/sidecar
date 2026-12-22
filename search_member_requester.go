@@ -75,7 +75,7 @@ func (self *MemberReplica) bindSearchRequester() error {
 		},
 		ConfigWatch: self.watchRequesterConfig, DeviceName: self.searchDeviceName,
 		MemberName: func(memberId Id) string { return running.configMemberEmails()[memberId] },
-		OwnIndex: local.ownIndex, Masked: local.masked, Events: running.emitEvent, Clock: running.clock, Log: running.log,
+		OwnIndex:   local.ownIndex, Masked: local.masked, Events: running.emitEvent, Clock: running.clock, Log: running.log,
 	})
 	if err != nil {
 		return err
