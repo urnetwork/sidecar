@@ -344,6 +344,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				RemoteSeenAgainCount:       1,
 				RemoteClaimCount:           20000,
 				RemotePinWaitCount:         64,
+				RemoteOpenedSearchCount:    4,
+				RemoteOpenedByteCount:      8 * 1024 * 1024,
 			}),
 		},
 		// §5.4's directory settings

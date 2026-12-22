@@ -19,6 +19,9 @@ type threadTestLog struct {
 	writer    Id
 	clock     Clock
 	versions  map[Id]*ThreadVersion
+	// Set, a version reads only once it was sent, as from the vault, and the store itself keeps it as pending until then.
+	held   bool
+	unsent map[Id]bool
 	// each body as encoded, for the check that nothing reads in the clear
 	bodies [][]byte
 }
@@ -35,6 +38,9 @@ func (self *threadTestLog) read(ctx context.Context, settings *ThreadSettings) (
 	defer self.stateLock.Unlock()
 	versions := map[Id]*ThreadVersion{}
 	for entryId, version := range self.versions {
+		if self.unsent[entryId] {
+			continue
+		}
 		copied := *version
 		copied.Thread = version.Thread.Clone()
 		versions[entryId] = &copied
@@ -63,5 +69,19 @@ func (self *threadTestLog) append(ctx context.Context, thread *Thread, replaces 
 		Thread: read, EntryId: entryId, Replaces: readReplaces, WriterSidecarId: self.writer, TimeMillis: self.clock.Now().UnixMilli(),
 	}
 	self.bodies = append(self.bodies, encoded)
+	if self.held {
+		if self.unsent == nil {
+			self.unsent = map[Id]bool{}
+		}
+		self.unsent[entryId] = true
+	}
 	return entryId, self.writer, nil
+}
+
+// Sends what waits, which every later read then has.
+func (self *threadTestLog) flush(ctx context.Context) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	clear(self.unsent)
+	return ctx.Err()
 }

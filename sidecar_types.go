@@ -119,8 +119,9 @@ type Sidecar struct {
 	// The network's config follower, which a host starts (sidecar_config_follower.go). Held as any, as search is: the
 	// forwarding-only leg builds none.
 	configFollower atomic.Value
-	// The enrolled app or browser host owns one GKM and EVS replica for its identity.
-	memberReplicaLock sync.Mutex
+	// The enrolled app or browser host owns one GKM and EVS replica for its identity. A check that only reads which
+	// replica stands holds it as a reader, so none is refused for another's sake.
+	memberReplicaLock sync.RWMutex
 	memberReplica     interface{ Close() }
 	memberReplicaWake chan struct{}
 	// The network's mail (Sidecar.Mail, mail_client.go). Held as any, as search is: the forwarding leg holds no mail.
@@ -154,6 +155,8 @@ type Sidecar struct {
 	coreSecrets SidecarSecrets
 	// Ids, generation and public keys, never a private key. Nil until the keychain holds an identity.
 	identity *SidecarIdentity
+	// An ephemeral enrollment's close capability, in memory alone (identity_ephemeral_close.go). Empty for none.
+	ephemeralClose string
 	// this device's own client once api removed it on its signed sign-out (identity_remove_api.go)
 	removedClientId *Id
 	// The network this sidecar is enrolled in: the host store's, or the one Enroll recorded. Nil before.

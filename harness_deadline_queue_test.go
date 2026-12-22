@@ -51,16 +51,40 @@ func TestHarnessDeadlineBesideFirstPass(t *testing.T) {
 	}
 }
 
-// DUE-13. The queued first pass takes a core at a response boundary.
+// DUE-13 and DUE-3. The queued first pass takes a core at a response boundary, from a later step's own agent and from a
+// weak one that took a later step of its own first.
 func TestHarnessDeadlineAdmitsFirstPassAtBoundary(t *testing.T) {
+	for _, own := range []bool{false, true} {
+		testHarnessDeadlineBoundary(t, own)
+	}
+}
+
+// Has a first pass wait for the one core that later work holds.
+func testHarnessDeadlineBoundary(t *testing.T, own bool) {
+	t.Helper()
 	settings := DefaultHarnessSettings()
 	settings.AgentConcurrentCount = 1
 	world, value := newHarnessWorkEventWorld(t, &HarnessArgs{Settings: settings})
 	first := value.(*harnessAgent)
-	later := world.agent(t, &HarnessAgentSpec{Name: "docs", laterStep: true}).(*harnessAgent)
+	later := world.agent(t, &HarnessAgentSpec{Name: "docs", laterStep: !own}).(*harnessAgent)
 	for _, agent := range []*harnessAgent{first, later} {
 		agent.startDeadline(&harnessInput{requested: world.clock.Now()})
 		defer agent.releaseWorkSlot()
+	}
+	if own {
+		later.strength = HarnessStrengthWeak
+		steps := func(fix AgentWorkState) {
+			later.run.work.stateLock.Lock()
+			defer later.run.work.stateLock.Unlock()
+			later.run.work.current = &agentWorkGoal{goal: "login", steps: []agentWorkStepState{
+				{step: AgentWorkStep{Id: "1", Title: "Fix", State: fix, Makes: []string{"auth/login.go"}}},
+				{step: AgentWorkStep{Id: "4", Title: "Docs", Pass: AgentWorkLater, State: AgentWorkDoing, Makes: []string{"docs"}}},
+			}}
+		}
+		if steps(AgentWorkDoing); later.workRank().later {
+			t.Fatal("a first-pass step under way ranks as later work")
+		}
+		steps(AgentWorkTodo)
 	}
 	if err := later.takeWorkSlot(t.Context()); err != nil {
 		t.Fatal(err)
@@ -130,5 +154,48 @@ func TestHarnessDeadlineQueuedWaitMovesWithClock(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("wait did not finish at changed deadline")
+	}
+}
+
+// DUE-1, §35.6. A command stopped at the run's limit has its own bound to end in, and is then timed out with what it
+// printed, not a command that never confirmed its end.
+func TestHarnessDeadlineStoppedCommandEnds(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	agent.startDeadline(&harnessInput{requested: world.clock.Now(), text: "in 20 minutes", origin: HarnessPersonOrigin()})
+	log := harnessCollect(t, agent)
+	process, stop, completed := newTestHarnessEnclaveProcess(100)
+	process.stdout.Write([]byte("half the build"))
+	ctx := harnessCallContext(t.Context(), agent.newLoopCall(agent.Run(), &HarnessPiToolCall{Name: harnessToolBash, Id: "build"}))
+	type answer struct {
+		outcome *harnessEnclaveProcessOutcome
+		err     error
+	}
+	result := make(chan answer, 1)
+	go func() {
+		outcome, err := process.wait(ctx, world.clock, time.Hour, 10*time.Second)
+		result <- answer{outcome, err}
+	}()
+	log.until(t, HarnessEventWait)
+	world.clock.Advance(20 * time.Minute)
+	select {
+	case <-stop:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the run's limit did not stop the command")
+	}
+	for opened := false; !opened; {
+		events := log.until(t, HarnessEventWait)
+		wait := events[len(events)-1].Wait()
+		opened = wait.Phase == HarnessWaitPhaseStart && wait.On == "the stopped command and its streams to close"
+	}
+	world.clock.Advance(5 * time.Second)
+	completed(harnessEnclaveProcessCompletion{finishedAt: world.clock.Now(), exitCode: -1, stopped: true})
+	select {
+	case got := <-result:
+		if got.err != nil || got.outcome == nil || !got.outcome.timedOut || got.outcome.stdout != "half the build" {
+			t.Fatalf("the stopped command returned %+v, %v", got.outcome, got.err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("the stopped command's wait did not end")
 	}
 }
