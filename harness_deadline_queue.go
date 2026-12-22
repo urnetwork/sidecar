@@ -225,7 +225,7 @@ func (self *harnessAgent) boundDescendants(at time.Time) []*harnessAgent {
 		if reading.Revision != 0 && !reading.Stopped {
 			switch {
 			case parent.Stopped:
-				reading.Stopped = true
+				reading.Stopped, reading.StoppedAt = true, parent.StoppedAt
 			case !state.limit.IsZero() && (reading.Due.IsZero() || state.limit.Before(reading.Due) ||
 				reading.Source == HarnessDeadlineParent && child.spec.Deadline.IsZero()):
 				reading.Due, reading.Source = state.limit, HarnessDeadlineParent

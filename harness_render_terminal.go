@@ -313,7 +313,11 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventFirstPass:
 		var first HarnessPassResult
 		if event.Decode("first_pass", &first) {
-			self.noteWithLock(prefix, "First pass ready at "+first.At.Local().Format("3:04 pm"))
+			note := "First pass ready at "
+			if first.Stage == harnessPassPartial {
+				note = "First pass still open, delivered what works at "
+			}
+			self.noteWithLock(prefix, note+first.At.Local().Format("3:04 pm"))
 		}
 	case HarnessEventLaterStep:
 		var result HarnessPassResult

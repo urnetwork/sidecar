@@ -150,7 +150,9 @@ func (self *harnessAgent) deadlineBoundary(ctx context.Context) *harnessRunEnd {
 		state.lock.Lock()
 		if state.current.Revision == reading.Revision {
 			reading.Stopped = !now.Before(grace)
-			if !reading.Stopped {
+			if reading.Stopped {
+				reading.StoppedAt = now
+			} else {
 				reading.GraceEnd = grace
 			}
 			self.setDeadlineWithLock(reading, now)
@@ -158,6 +160,9 @@ func (self *harnessAgent) deadlineBoundary(ctx context.Context) *harnessRunEnd {
 		state.lock.Unlock()
 	}
 	if err := self.journalDeadlines(ctx); err != nil {
+		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+	}
+	if err := self.deliverPartial(ctx); err != nil {
 		return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 	}
 	if self.deadlineSnapshot(now).Phase == "stop" {

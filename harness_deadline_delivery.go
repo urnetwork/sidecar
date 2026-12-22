@@ -29,7 +29,12 @@ type HarnessPassResult struct {
 	Detail     string    `json:"detail,omitempty"`
 	Review     string    `json:"review,omitempty"`
 	Notice     bool      `json:"notice,omitempty"`
+	// The titles of the first pass's open steps, in the plan's order. Only a partial delivery has them.
+	Missing []string `json:"missing,omitempty"`
 }
+
+// The stage of what an open first pass delivers when its time ends.
+const harnessPassPartial = "partial"
 
 // Owned by the turn. A later candidate is published through the deadline lock
 // for parallel native calls. Its mutable output never overwrites the base.
@@ -44,6 +49,8 @@ type harnessDelivery struct {
 	laterStep   AgentWorkStep
 	results     []HarnessPassResult
 	notified    bool
+	// What the last partial delivery held, by digest.
+	partial [sha256.Size]byte
 }
 
 // Private session branches contain output bytes. Unrelated files, authority
@@ -212,7 +219,12 @@ func (self *harnessAgent) checkpointOutputs(ctx context.Context, branch string, 
 			return "", err
 		}
 	}
-	data, err := json.Marshal(harnessCheckedFiles{Branch: branch, Commit: commit, Files: files})
+	return self.journalOutputs(ctx, harnessCheckedFiles{Branch: branch, Commit: commit, Files: files})
+}
+
+// Keep one set of checked outputs, and return its entry's id.
+func (self *harnessAgent) journalOutputs(ctx context.Context, outputs harnessCheckedFiles) (string, error) {
+	data, err := json.Marshal(outputs)
 	if err != nil {
 		return "", err
 	}
@@ -311,6 +323,91 @@ func (self *harnessAgent) checkFirstPass(ctx context.Context, report string) err
 	if result.Notice && self.harness.firstPassWake != nil {
 		self.harness.firstPassWake()
 	}
+	return nil
+}
+
+// Past the deadline an open first pass still delivers what works (§35.9): the outputs whose own checks pass now, and
+// the names of the steps still missing. A step that passed once and broke since is missing again. The grace's end
+// delivers again, where the work moved on in it.
+func (self *harnessAgent) deliverPartial(ctx context.Context) error {
+	at := self.harness.clock.Now()
+	reading := self.deadlineSnapshot(at)
+	d := &self.delivery
+	due := reading.Phase == "stop" || reading.Phase == "Overdue" && d.partial == [sha256.Size]byte{}
+	if !due || self.parent != nil || !reading.FirstReady.IsZero() || self.spec.continuousProgram {
+		return nil
+	}
+	plan, _ := self.run.work.deadlinePlan()
+	if plan == nil {
+		return nil
+	}
+	result := HarnessPassResult{At: at, Stage: harnessPassPartial, Checks: "none"}
+	files := map[string][]byte{}
+	var total int64
+	for _, step := range plan.Steps {
+		if step.Pass == AgentWorkLater {
+			continue
+		}
+		outputs := map[string][]byte{}
+		works := d.passed[step.Id]
+		for _, name := range step.Makes {
+			if !works {
+				break
+			}
+			data, held, err := self.workspace.ReadFile(name, self.workspace.CapByteCount()-total)
+			if err == nil {
+				_, err = harnessParseFile(name, data)
+			}
+			if err != nil {
+				works = false
+				break
+			}
+			outputs[held] = data
+		}
+		if !works {
+			result.Missing = append(result.Missing, HarnessSanitizeLine(step.Title))
+			continue
+		}
+		for name, data := range outputs {
+			if _, ok := files[name]; !ok {
+				total += int64(len(data))
+			}
+			files[name] = data
+		}
+	}
+	if len(result.Missing) == 0 {
+		// Each step passes alone, and the whole did not.
+		result.Missing = []string{"The checks of the whole first pass"}
+	}
+	digest := sha256.New()
+	for _, title := range result.Missing {
+		fmt.Fprintf(digest, "missing %q\n", title)
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		fmt.Fprintf(digest, "%q %x\n", name, sha256.Sum256(files[name]))
+	}
+	if held := [sha256.Size]byte(digest.Sum(nil)); held != d.partial {
+		d.partial = held
+	} else {
+		return nil
+	}
+	if 0 < len(files) {
+		result.Checks = "passed"
+		result.Branch = fmt.Sprintf("ur/%s/partial-%d", self.run.Id(), reading.Revision)
+		// The steps passed alone, not merged and checked together, so this names no commit of the checkout.
+		checkpoint, err := self.journalOutputs(ctx, harnessCheckedFiles{Branch: result.Branch, Files: files})
+		if err != nil {
+			return err
+		}
+		result.Checkpoint = checkpoint
+	}
+	if err := self.recordPass(ctx, result); err != nil {
+		return err
+	}
+	event := newHarnessEventOf(HarnessEventFirstPass, "first_pass", result)
+	event.SetField("stage", result.Stage)
+	event.SetField("run", self.run.Id())
+	self.emitClockEvent(event)
 	return nil
 }
 

@@ -13525,7 +13525,8 @@ deadline  later work stops: its jobs, children and runs in attached sessions end
           outlives the run as the next plan and as an open thread, §36.7) and what was tried and not kept:
           "Delivered at 3:40: first pass and 2 of 5 later items; 3 left for later"
 overdue   if the first pass isn't done at the deadline, the agent delivers what works, the last checkpoint
-          that passed, and names what's missing; it goes on with pass-1 work alone, marked Overdue, for a
+          that passed, and names what's missing (a first_pass event and result of stage partial, holding the
+          outputs of the steps whose checks pass, made when the run stops); it goes on with pass-1 work alone, marked Overdue, for a
           grace of 25% of the run's time, only where the first pass's remaining steps are known work, each
           with what it makes and an estimate and none of them an investigation, whose corrected critical
           path fits the grace; otherwise it stops at the deadline, as Shape Up's circuit breaker gives no
