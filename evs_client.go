@@ -533,7 +533,7 @@ func (self *EvsClient) checkRepoAuthFeatureOn(feature AuthFeature) error {
 func (self *EvsClient) placeRepo(ctx context.Context, args *EvsCreateRepoArgs) (Id, error) {
 	if args.ResumeRepoId != nil {
 		repoId := *args.ResumeRepoId
-		return repoId, self.Repo(repoId).callLifecycle(ctx, evsPlaceCall(repoId))
+		return repoId, self.placeFiledRepo(ctx, repoId)
 	}
 	for retryCount := 0; ; retryCount += 1 {
 		repoId := NewEvsRepoId()
@@ -544,11 +544,37 @@ func (self *EvsClient) placeRepo(ctx context.Context, args *EvsCreateRepoArgs) (
 		if err := self.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_CREATE, create); err != nil {
 			return Id{}, fmt.Errorf("evs: RepoCreate: %w", err)
 		}
-		err := self.Repo(repoId).callLifecycle(ctx, evsPlaceCall(repoId))
+		err := self.placeFiledRepo(ctx, repoId)
 		if args.proposedRepoId != nil || !IsEvsRepoPlaced(err) || self.settings.RepoPlacedRetryCount <= retryCount {
 			return repoId, err
 		}
 		self.log.Warningf("[evs]repo %s is placed by another creator: creating under another id", repoId)
+	}
+}
+
+// Places a repo whose RepoCreate is filed. The place call is the first to need the admin scope that entry gives its
+// filer, which api's gate may not hold yet, as STATEMENT_MISSING says evs's does not: the exchange's invalid_scope goes
+// again ReadRetryWait apart until ExchangeScopeWaitTimeout has passed since the first, the last try at its end (QD-1226).
+func (self *EvsClient) placeFiledRepo(ctx context.Context, repoId Id) error {
+	// the end of the scope's wait, zero while no exchange refused it
+	var scopeWaitEnd time.Time
+	for {
+		err := self.Repo(repoId).callLifecycle(ctx, evsPlaceCall(repoId))
+		if !errors.Is(err, errEvsNoServiceToken) || !sidecarServiceTokenRefusalOf(err).scopeRefused {
+			return err
+		}
+		now := self.clock.Now()
+		if scopeWaitEnd.IsZero() {
+			scopeWaitEnd = now.Add(self.settings.ExchangeScopeWaitTimeout)
+		}
+		if !now.Before(scopeWaitEnd) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ClockAfterAt(self.clock, earlierTime(scopeWaitEnd, now.Add(self.settings.ReadRetryWait))):
+		}
 	}
 }
 
