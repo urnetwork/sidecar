@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -312,55 +313,83 @@ func TestHarnessInboxOffersAgainWhatAnEndedRunNeverHeard(t *testing.T) {
 	}
 }
 
-// A run its person stops before it heard its message keeps it queued, so no pass starts again what was stopped. The
-// agent hears it once, at its person's next prompt.
+// A run its person stops before it heard its message, as it waits for a work slot or in a step that answers the stop with
+// an error, keeps it queued, so nothing starts again what was stopped. The agent hears it once, at its person's next
+// prompt.
 func TestHarnessInboxKeepsAStoppedRunsMessageQueued(t *testing.T) {
-	env := newTestAgentDeliverEnv(t)
-	settings := DefaultHarnessSettings()
-	settings.AgentConcurrentCount = 1
-	inboxes := newAgentsHarnessInboxes(func() (*AgentsClient, error) { return env.laptop, nil }, NewNoopLogger())
-	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Untaken: inboxes, Settings: settings})
-	ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
-	defer cancel()
-	release := make(chan struct{})
-	world.router.script(&harnessScriptedCall{events: harnessTextCall("working").events, release: release}, harnessTextCall("on it"), harnessTextCall("heard"))
-	fix, worker := world.agent(t, &HarnessAgentSpec{Name: "fix"}), world.agent(t, &HarnessAgentSpec{Name: "worker"})
-	log := harnessCollect(t, fix)
-	// the worker holds the only work slot, so the message waits before its prompt is journaled
-	if err := worker.Prompt(ctx, "work", nil); err != nil {
-		t.Fatal(err)
-	}
-	world.nextInboxCall(t, ctx, worker)
-	if _, err := env.laptop.Send(env.world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "not heard yet"}); err != nil {
-		t.Fatal(err)
-	}
-	log.until(t, HarnessEventWait)
-	fix.Abort()
-	if err := fix.WaitForIdle(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if untaken, err := env.laptop.Untaken(env.world.ctx, &AgentUntakenArgs{Agent: "fix"}); err != nil || len(untaken) != 0 {
-		t.Fatalf("a pass would start the stopped agent again: %d messages, %v", len(untaken), err)
-	}
-	if steering, _ := fix.(*harnessAgent).queues(); len(steering) != 1 || !strings.Contains(steering[0], "not heard yet") {
-		t.Fatalf("the stopped agent's queue holds %q", steering)
-	}
-	close(release)
-	if err := fix.Prompt(ctx, "go on", nil); err != nil {
-		t.Fatal(err)
-	}
-	if heard := world.nextInboxCall(t, ctx, fix); !strings.Contains(heard, "go on") {
-		t.Fatalf("the person's prompt did not come first: %q", heard)
-	}
-	if heard := world.nextInboxCall(t, ctx, fix); !strings.Contains(heard, "not heard yet") {
-		t.Fatalf("the agent heard %q", heard)
-	}
-	if err := fix.WaitForIdle(ctx); err != nil {
-		t.Fatal(err)
-	}
-	fix.Close()
-	if untaken, err := env.laptop.Untaken(env.world.ctx, &AgentUntakenArgs{Agent: "fix"}); err != nil || len(untaken) != 0 {
-		t.Fatalf("a heard message still waits: %d, %v", len(untaken), err)
+	for _, atStep := range []bool{false, true} {
+		env := newTestAgentDeliverEnv(t)
+		settings := DefaultHarnessSettings()
+		settings.AgentConcurrentCount = 1
+		inboxes := newAgentsHarnessInboxes(func() (*AgentsClient, error) { return env.laptop, nil }, NewNoopLogger())
+		world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Untaken: inboxes, Settings: settings})
+		ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+		defer cancel()
+		fix := world.agent(t, &HarnessAgentSpec{Name: "fix"})
+		log := harnessCollect(t, fix)
+		release := make(chan struct{})
+		if atStep {
+			// the stop comes as the message is journaled, and the journal answers with the stop's error
+			stopped := atomic.Bool{}
+			func() {
+				world.journal.stateLock.Lock()
+				defer world.journal.stateLock.Unlock()
+				world.journal.gate = func(node *HarnessJournalNode) error {
+					message := node.Entry.Message()
+					if message == nil || !strings.Contains(message.Text(), "not heard yet") || !stopped.CompareAndSwap(false, true) {
+						return nil
+					}
+					fix.Abort()
+					return context.Canceled
+				}
+			}()
+			world.router.script(harnessTextCall("on it"), harnessTextCall("heard"))
+		} else {
+			// the worker holds the only work slot, so the message waits before its prompt is journaled
+			world.router.script(&harnessScriptedCall{events: harnessTextCall("working").events, release: release}, harnessTextCall("on it"), harnessTextCall("heard"))
+			worker := world.agent(t, &HarnessAgentSpec{Name: "worker"})
+			if err := worker.Prompt(ctx, "work", nil); err != nil {
+				t.Fatal(err)
+			}
+			world.nextInboxCall(t, ctx, worker)
+		}
+		if _, err := env.laptop.Send(env.world.ctx, &AgentSendArgs{From: "orchestrator", To: "fix", Body: "not heard yet"}); err != nil {
+			t.Fatal(err)
+		}
+		if !atStep {
+			log.until(t, HarnessEventWait)
+			fix.Abort()
+		}
+		events := log.until(t, HarnessEventAgentSettled)
+		if stop := harnessStopReason(events[len(events)-1]); stop != HarnessStopAborted {
+			t.Fatalf("at a step %t: the stopped run ended with %q", atStep, stop)
+		}
+		if err := fix.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if untaken, err := env.laptop.Untaken(env.world.ctx, &AgentUntakenArgs{Agent: "fix"}); err != nil || len(untaken) != 0 {
+			t.Fatalf("at a step %t: a pass would start the stopped agent again: %d messages, %v", atStep, len(untaken), err)
+		}
+		if steering, _ := fix.(*harnessAgent).queues(); len(steering) != 1 || !strings.Contains(steering[0], "not heard yet") {
+			t.Fatalf("at a step %t: the stopped agent's queue holds %q", atStep, steering)
+		}
+		close(release)
+		if err := fix.Prompt(ctx, "go on", nil); err != nil {
+			t.Fatal(err)
+		}
+		if heard := world.nextInboxCall(t, ctx, fix); !strings.Contains(heard, "go on") {
+			t.Fatalf("at a step %t: the person's prompt did not come first: %q", atStep, heard)
+		}
+		if heard := world.nextInboxCall(t, ctx, fix); !strings.Contains(heard, "not heard yet") {
+			t.Fatalf("at a step %t: the agent heard %q", atStep, heard)
+		}
+		if err := fix.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		fix.Close()
+		if untaken, err := env.laptop.Untaken(env.world.ctx, &AgentUntakenArgs{Agent: "fix"}); err != nil || len(untaken) != 0 {
+			t.Fatalf("at a step %t: a heard message still waits: %d, %v", atStep, len(untaken), err)
+		}
 	}
 }
 

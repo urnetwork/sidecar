@@ -260,6 +260,11 @@ func (self *harnessAgent) Resume(ctx context.Context) error {
 // Emits agent_end and agent_settled with the run's end, keeping the run's last assistant message and stop reason for
 // agent_wait (harness_launch.go).
 func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMessage, end *harnessRunEnd) {
+	if ctx.Err() != nil && (end.stopReason == HarnessStopError || end.stopReason == HarnessStopCheckFailed && end.delivery == nil) {
+		// the step a stop cuts, such as a memory read or a compaction, answers an error. The run was stopped all the same,
+		// so what its queue holds waits for its person and starts nothing (claimRunMessageWithLock)
+		end = self.aborted()
+	}
 	if end.stopReason != HarnessStopBackgrounded && self.delivery.laterActive != 0 {
 		if err := self.finishLater(context.WithoutCancel(ctx), "", true); err != nil {
 			end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
