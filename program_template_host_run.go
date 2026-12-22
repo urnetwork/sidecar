@@ -202,12 +202,26 @@ func (self *programTemplateRun) CheckTree(ctx context.Context, tree map[string]s
 	if self.candidate != nil {
 		source = self.candidate
 	}
-	expected := self.guard.overlay(source)
+	expected := self.guard.checked(source, check)
 	if !maps.Equal(tree, expected) {
 		return nil, 0, ErrProgramStandingNotCovered
 	}
 	data, exit, err := self.private.CheckTree(ctx, expected, templateGuestCheck(check), pin, maps.Clone(env))
 	return self.output(ctx, data, exit, err)
+}
+
+// The repository's own objects, for what its history says of a finding. Nil where the guest answers none.
+func (self *programTemplateRun) history() templateObjectReader {
+	read := templateObjectsOf(self.guest, self.target)
+	if read == nil {
+		return nil
+	}
+	return func(ctx context.Context, oid string) (string, []byte, error) {
+		if self.retained || self.closed {
+			return "", nil, ErrProgramStandingNotCovered
+		}
+		return read(ctx, oid)
+	}
 }
 
 // A model never selects its own identity, price, deadline or checkout.
@@ -302,6 +316,7 @@ func (self *programTemplateRun) Retain(ctx context.Context, scope ProgramTemplat
 	copy.Candidate = maps.Clone(review.Candidate)
 	copy.Revisions = maps.Clone(review.Revisions)
 	copy.Findings = slices.Clone(review.Findings)
+	copy.Written = maps.Clone(review.Written)
 	copy.Result = review.Result.clone()
 	copy.Paused = slices.Clone(review.Paused)
 	self.retained = true

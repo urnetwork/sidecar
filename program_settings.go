@@ -30,6 +30,20 @@ type ProgramSettings struct {
 	TemplateResultTextMaxCharCount int
 	// Entries in each of its lists.
 	TemplateResultListMaxCount int
+	// How long a run fuzzes one target, and all of them together (§41.17). Where more targets share the whole than fit,
+	// each gets its part of it, and never less than the least. Zero for the first two fuzzes nothing.
+	TemplateFuzzTargetTimeout    time.Duration
+	TemplateFuzzRunTimeout       time.Duration
+	TemplateFuzzTargetMinTimeout time.Duration
+	// Places a run with nothing to fix asks properties for. Zero asks for none.
+	TemplateProposalMaxCount int
+	// How far back a commit that removed a flag still speaks for a deletion (§41.18).
+	TemplateSignalMaxAge time.Duration
+	// Commits one read of a repository's history follows, the bytes of one object it takes, and the bytes of one
+	// commit's changed files. Zero reads no history.
+	TemplateHistoryCommitMaxCount     int
+	TemplateHistoryObjectMaxByteCount int
+	TemplateHistoryCommitMaxByteCount int
 	// Bytes of canonical template definition including its install files. Zero refuses templates.
 	TemplateMaxByteCount int
 	// Maximum characters in a template's goal or reasons. Zero refuses templates.
@@ -171,12 +185,22 @@ type ProgramSettings struct {
 // A fresh set of §29's defaults.
 func DefaultProgramSettings() *ProgramSettings {
 	return &ProgramSettings{
-		EvalRunCount:                   3,
-		EvalMargin:                     0.02,
-		EvalDraftByteCount:             64 * 1024,
-		TemplateOutputMaxByteCount:     8 * 1024 * 1024,
-		TemplateToolMaxByteCount:       512 * 1024 * 1024,
-		TemplateMaxByteCount:           1024 * 1024,
+		EvalRunCount:                  3,
+		EvalMargin:                    0.02,
+		EvalDraftByteCount:            64 * 1024,
+		TemplateOutputMaxByteCount:    8 * 1024 * 1024,
+		TemplateToolMaxByteCount:      512 * 1024 * 1024,
+		TemplateMaxByteCount:          1024 * 1024,
+		TemplateFuzzTargetTimeout:     10 * time.Minute,
+		TemplateFuzzRunTimeout:        time.Hour,
+		TemplateFuzzTargetMinTimeout:  time.Minute,
+		TemplateProposalMaxCount:      12,
+		TemplateSignalMaxAge:          180 * 24 * time.Hour,
+		TemplateHistoryCommitMaxCount: 2000,
+
+		TemplateHistoryObjectMaxByteCount: 16 * 1024 * 1024,
+		TemplateHistoryCommitMaxByteCount: 32 * 1024 * 1024,
+
 		TemplateResultMaxByteCount:     32 * 1024,
 		TemplateResultTextMaxCharCount: 600,
 		TemplateResultListMaxCount:     64,

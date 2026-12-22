@@ -32,6 +32,10 @@ func (self *templateRunResult) markFixed(checks []ProgramTemplateCheck, base, ca
 			remaining[templateFindingKey(finding)]++
 		}
 		for _, finding := range before.findings {
+			if index < len(self.observations) {
+				// an earlier attempt's work may have fixed it
+				self.observations[index].Fixed = false
+			}
 			if index >= len(self.observations) || self.observations[index].Rule != templateFindingCheck(check, finding) {
 				return errTemplateReport
 			}
@@ -346,7 +350,10 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 	if err != nil {
 		return err
 	}
-	run.cell = base.Cell
+	run.cell, run.commit = base.Cell, scope.Base
+	if source, ok := work.(interface{ history() templateObjectReader }); ok {
+		run.objects = source.history()
+	}
 	run.evidence = run.cell.Measurement()
 	result, err := run.run(ctx)
 	outcome := templateRunOutcome(program.Name, result, err)
@@ -383,5 +390,6 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 	}
 	review.ObservedEntryId = observed
 	review.Result = *outcome
+	review.Written = result.written
 	return work.Retain(ctx, scope, review)
 }

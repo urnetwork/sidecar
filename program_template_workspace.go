@@ -51,6 +51,9 @@ type ProgramTemplateRunReview struct {
 	// What the run came to, as its schedule's record will hold it (§41.8): the
 	// words, counts and notes a pull request's body and an open thread are made of.
 	Result ProgramTemplateRunResult
+	// Files the Harness itself adds to the work, by path, for its branch: the mutation score (§41.16). They are no part
+	// of Candidate, which is the agent's alone.
+	Written map[string]string
 	// The agent's last words, whole. A pull request's body holds at most 500 characters of them, under their own
 	// heading (§41.12), and no record holds them.
 	Reply string

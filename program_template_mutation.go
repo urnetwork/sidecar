@@ -173,9 +173,16 @@ func templateNewTests(base, candidate []*templateMachineReport) []string {
 }
 
 // A test for a surviving mutant passes on unchanged code (§41.16), so what
-// proves it is the mutant it fails on, never a failure on the base.
-func (self ProgramTemplateFinishEvidence) checkNewTests(names []string) error {
+// proves it is the mutant it fails on, never a failure on the base. A property
+// that found nothing has the fault it catches (§41.17) for the same reason.
+func (self ProgramTemplateFinishEvidence) checkNewTests(id string, names []string) error {
 	for _, name := range names {
+		if id == "properties" {
+			if !slices.ContainsFunc(self.Properties, func(property ProgramTemplatePropertyEvidence) bool { return property.Test == name }) {
+				return fmt.Errorf("new test %s is no property that counts: nothing shows what it discards or the fault it catches", name)
+			}
+			continue
+		}
 		if !slices.ContainsFunc(self.Mutants, func(test ProgramTemplateMutantTest) bool { return test.Test == name }) {
 			return fmt.Errorf("new test %s has no mutant it fails on", name)
 		}

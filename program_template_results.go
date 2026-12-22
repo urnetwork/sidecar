@@ -26,6 +26,8 @@ type templateMachineReport struct {
 	tests    map[string]bool
 	// The tests the runner reported once, and only as skipped.
 	skips map[string]bool
+	// A mutation tool's score, nil for any other and where it covered nothing.
+	score *ProgramTemplateMutationScore
 }
 
 // Duplicate ids in a final suite mean the evidence includes a retry. A failed
@@ -273,7 +275,11 @@ func templateRunnerReport(reader string, data []byte, exit int) (*templateMachin
 			if err != nil {
 				return nil, err
 			}
-			return &templateMachineReport{findings: findings}, nil
+			report := &templateMachineReport{findings: findings}
+			if mutants, err := templateReadMutants(reader, data); err == nil {
+				report.score = templateMutantScore(mutants)
+			}
+			return report, nil
 		}
 	}
 	reader, exit = templateNextest(reader, exit)

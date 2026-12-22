@@ -247,6 +247,18 @@ func templateRunOutcome(name string, run *templateRunResult, err error) *Program
 	case templateStopWords(err) != "":
 		result.Words = name + ": " + templateStopWords(err)
 	}
+	if run != nil && err == nil && run.proposed != 0 {
+		result.Words = fmt.Sprintf("%s: %d properties added; checks pass", name, run.proposed)
+	}
+	for _, note := range result.Notes {
+		// a quiet target's own account, and a crash that didn't come back, never "no bugs" (§41.17)
+		if (note.Kind == ProgramTemplateNoteQuiet || note.Kind == ProgramTemplateNoteFlaky) && (result.State == ProgramTemplateRunQuiet || result.State == ProgramTemplateRunPassed) {
+			result.Words += "; " + note.Text
+		}
+	}
+	if result.Score != nil && (result.State == ProgramTemplateRunQuiet || result.State == ProgramTemplateRunPassed) {
+		result.Words += fmt.Sprintf("; mutation score %d%%", result.Score.Percent())
+	}
 	paused := []string{}
 	for _, check := range result.Checks {
 		if check.State == "paused" {
