@@ -40,11 +40,31 @@ func (self *planReasoning) appendTo(input []any, provider string) []any {
 }
 
 // Render a turn. In particular, never marshal the request itself: it also
-// names the run, agent, budget and gateway grant.
+// names the run, agent, budget and gateway grant. The system head is a
+// developer message, never instructions, which newer models bill uncached on
+// every request (D-CACHE-26). The effort a run starts with stays the request's
+// own, and a change of it is an item where it happened, so neither breaks the
+// prefix (D-CACHE-27).
 func planResponseBody(call *InferCall) ([]byte, error) {
 	request := call.Request
 	input := []any{}
-	for _, message := range request.Messages {
+	effort, changes := call.Effort, request.cacheEfforts
+	if count := len(changes); count > 0 {
+		if changes[count-1].next == call.Effort {
+			effort = changes[0].previous
+		} else {
+			// The call was made at an effort the journal does not end on.
+			changes = nil
+		}
+	}
+	change := func(messageCount int) {
+		for len(changes) > 0 && changes[0].afterMessages <= messageCount {
+			input = append(input, map[string]any{"type": "configuration_update", "reasoning": map[string]any{"effort": planEffort(changes[0].next)}})
+			changes = changes[1:]
+		}
+	}
+	for i, message := range request.Messages {
+		change(i)
 		if message == nil {
 			return nil, planNotAllowed()
 		}
@@ -64,7 +84,11 @@ func planResponseBody(call *InferCall) ([]byte, error) {
 			return nil, planNotAllowed()
 		}
 		if len(message.Parts) > 0 {
-			input = append(input, map[string]any{"role": message.Role, "content": message.Text()})
+			role := string(message.Role)
+			if message.Role == InferRoleSystem {
+				role = "developer"
+			}
+			input = append(input, map[string]any{"role": role, "content": message.Text()})
 		}
 		for _, tool := range message.ToolCalls {
 			if message.Role != InferRoleAssistant || tool == nil {
@@ -73,12 +97,13 @@ func planResponseBody(call *InferCall) ([]byte, error) {
 			input = append(input, map[string]any{"type": "function_call", "call_id": tool.Id, "name": tool.Name, "arguments": tool.Arguments})
 		}
 	}
+	change(len(request.Messages))
 	body := map[string]any{"model": call.Entry.planModelId(), "input": input, "store": false, "stream": true, "include": []string{"reasoning.encrypted_content"}}
 	if request.MaxOutput > 0 {
 		body["max_output_tokens"] = request.MaxOutput
 	}
-	if call.Effort != InferEffortOff {
-		body["reasoning"] = map[string]any{"effort": call.Effort}
+	if effort != InferEffortOff {
+		body["reasoning"] = map[string]any{"effort": effort}
 	}
 	if sampling := request.Sampling; sampling != nil {
 		if len(sampling.Stops) > 0 {
@@ -116,6 +141,15 @@ func planResponseBody(call *InferCall) ([]byte, error) {
 		return nil, inferRefused(call, InferRefusedRuleSource, "the plan request could not be encoded")
 	}
 	return raw, nil
+}
+
+// The API's word for an effort. A change to off has to say so, where a request
+// that starts there leaves reasoning out.
+func planEffort(effort InferEffort) string {
+	if effort == InferEffortOff {
+		return "none"
+	}
+	return string(effort)
 }
 
 // Only the fields used for stream structure, output and usage.
