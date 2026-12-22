@@ -61,6 +61,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 var (
@@ -539,6 +540,9 @@ func (self *CloudEnclaveProvider) DesignateIndexer(ctx context.Context, args *Cl
 	if err != nil {
 		return fmt.Errorf("%w: enclave_id", ErrCloudEnclaveInvalid)
 	}
+	if err := self.retireEndedIndexer(ctx, enclaveId, args.Origin, args.Check); err != nil {
+		return err
+	}
 	designation := &IndexerDesignation{
 		Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Services: slices.Clone(args.Services), Store: args.Store, EnclaveId: &enclaveId,
 	}
@@ -546,6 +550,31 @@ func (self *CloudEnclaveProvider) DesignateIndexer(ctx context.Context, args *Cl
 		designation.ConfigKey = follower.CurrentConfigKey
 	}
 	return self.args.Sidecar.DesignateIndexerSidecar(ctx, designation, args.Origin, args.Check)
+}
+
+// Retires the designation of another indexer enclave that has ended, so enclaveId's may take its place: the network has
+// one at a time, a revocation or a deleted VM ends no designation, and a replacement retires the first (§11.4's One per
+// network row). An enclave with an incarnation still standing keeps its own, and the readers refuse the new one.
+func (self *CloudEnclaveProvider) retireEndedIndexer(ctx context.Context, enclaveId Id, origin SidecarActOrigin, check SidecarPresenceCheck) error {
+	state, err := self.args.Sidecar.verifiedConfigState()
+	if err != nil {
+		return err
+	}
+	standing, ok := state.EnclaveIndexer(self.clock.Now().UnixMilli(), 0, nil)
+	if !ok || standing.EnclaveId == enclaveId || 0 < len(standing.Incarnations) {
+		return nil
+	}
+	act, err := self.args.Sidecar.newAct(origin)
+	if err != nil {
+		return err
+	}
+	if err := act.Add(bridge.SignedType_SIGNED_INDEXER_SET, &protocol.IndexerSet{
+		EnclaveId: standing.EnclaveId.Bytes(), Scope: protocol.IndexerScope_INDEXER_SCOPE_NETWORK, Retire: true,
+	}); err != nil {
+		return err
+	}
+	_, err = act.Run(ctx, check)
+	return err
 }
 
 // What NewBootstrap makes B for.

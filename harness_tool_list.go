@@ -100,7 +100,7 @@ func (self *harnessListTool) Execute(ctx context.Context, callId string, raw []b
 	if args.Enclave != "" {
 		selected = "enclave:" + args.Enclave
 	}
-	list, targets, host, err := self.sidecar.remoteHarnessList(ctx, selected)
+	list, targets, host, err := self.sidecar.remoteHarnessTargets(ctx, selected)
 	if err != nil {
 		return nil, err
 	}

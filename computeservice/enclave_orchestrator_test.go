@@ -25,6 +25,8 @@ type testEnclaveLifecycleStore struct {
 	afterCreating func(*enclaveLease)
 	reviews       int
 	monthOff      *bool
+	// Refuses every new incarnation, as the limits do; nil for none.
+	acceptErr error
 }
 
 func (self *testEnclaveLifecycleStore) accept(ctx context.Context, requested *EnclaveRecord, start bool, limits enclaveLaunchLimits) (*EnclaveRecord, error) {
@@ -44,6 +46,9 @@ func (self *testEnclaveLifecycleStore) accept(ctx context.Context, requested *En
 		}
 	} else if start {
 		return nil, ErrEnclaveNotFound
+	}
+	if self.acceptErr != nil {
+		return nil, self.acceptErr
 	}
 	copy := *requested
 	self.record = &copy

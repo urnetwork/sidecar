@@ -19,8 +19,8 @@
 // giving up stops the person's harness. A payload that could not be read is not the daemon's to take, so it fails
 // open as before.
 //
-// --tui is on the commands of Grok Build's TUI's own file, which the daemon takes a TUI's events from alone
-// (mcp's hook_grok_tui.go).
+// --tui is on the commands of Grok Build's TUI's own file, which the daemon takes a TUI's events from alone, where that
+// file is under the GROK_HOME the hook runs with (mcp's hook_grok_tui.go).
 
 package main
 
@@ -90,7 +90,7 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		fmt.Fprintf(cli.stderr, "ur hook: the payload could not be read: %s\n", err)
 		return nil
 	}
-	params := &mcp.HookEventParams{ByteCount: byteCount, Oversize: oversize, Tui: urOptionBool(options, "--tui")}
+	params := &mcp.HookEventParams{ByteCount: byteCount, Oversize: oversize, Tui: urOptionBool(options, "--tui"), GrokHome: cli.getenv("GROK_HOME")}
 	var reply *mcp.HookFileReply
 	if !oversize {
 		params.Payload = payload

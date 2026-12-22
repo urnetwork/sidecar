@@ -252,15 +252,16 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 	source := self.hostTokenSource()
 	hostRefreshes := self.handOffDpopSigner(source, signer, args.identity)
 	manager := newSidecarTokenManager(generationCtx, &sidecarTokenManagerArgs{
-		Api:           self.sidecarApi,
-		Settings:      self.settings.TokenRefreshSettings,
-		Clock:         self.clock,
-		Log:           self.log,
-		Generation:    generationNumber,
-		Child:         args.child,
-		HostRefreshes: hostRefreshes,
-		Persist:       persist,
-		Install:       install,
+		Api:                self.sidecarApi,
+		Settings:           self.settings.TokenRefreshSettings,
+		Clock:              self.clock,
+		Log:                self.log,
+		Generation:         generationNumber,
+		Child:              args.child,
+		HostRefreshes:      hostRefreshes,
+		Persist:            persist,
+		Install:            install,
+		RequestHostRefresh: hostRefreshRequest(source),
 		Refused: func(refusedGeneration int64, reason SidecarStateReason) {
 			self.tokenRefused(refusedGeneration, reason)
 			self.generationRefused(refusedGeneration)
@@ -273,11 +274,12 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 			return self.restoreRegistrations(ctx, restorers)
 		},
 	})
-	generation.tokenManager.Store(manager)
-	generation.passCredentialRefusal()
 	if hostRefreshes {
 		self.followTokenSource(generationCtx, source, generationNumber, args.identity, persist, install, manager.end)
 	}
+	// after the host's source is followed, so what comes of a refresh this asks the host for is heard
+	generation.tokenManager.Store(manager)
+	generation.passCredentialRefusal()
 	// made before the generation is published, so whoever reads the generation can wait on its repost below
 	generation.pendingDone = make(chan struct{})
 	func() {
