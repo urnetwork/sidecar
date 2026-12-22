@@ -4,11 +4,14 @@ package sidecar
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -92,6 +95,61 @@ func TestEnclaveContainerPrivateIsolation(t *testing.T) {
 	command.LeaderPid = os.Getpid()
 	if _, err := system.RunPrivate(t.Context(), plan, command); err == nil {
 		t.Fatal("a private command started in the files of a process that is no container's")
+	}
+}
+
+// What the daemon makes with a parent-death kill runs on through every other goroutine that ends its thread, as a private
+// command's look at the container's files does, and a thread that could not come back takes what it made with it.
+func TestEnclaveContainerStarterKeepsItsThread(t *testing.T) {
+	system := newEnclaveContainerLinuxSystem()
+	started, err := system.run(t.Context(), &EnclaveContainerCommand{Argv: []string{"/bin/sleep", "300"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer started.Kill()
+	if system.starter.starts == nil {
+		t.Fatal("the container's processes are not made on the system's own thread")
+	}
+	thread := func() int {
+		id := 0
+		if err := system.starter.start(func() error { id = unix.Gettid(); return nil }); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	own := thread()
+	var ending sync.WaitGroup
+	ended := make(chan int, 8*runtime.GOMAXPROCS(0))
+	for range cap(ended) {
+		ending.Go(func() {
+			if err := enclavePrivateThread(func() error { ended <- unix.Gettid(); return nil }); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	ending.Wait()
+	close(ended)
+	for other := range ended {
+		if other == own {
+			t.Error("another goroutine ended the thread that made the container's processes")
+		}
+	}
+	if again := thread(); again != own {
+		t.Errorf("the thread moved from %d to %d", own, again)
+	}
+	status, err := os.ReadFile("/proc/" + strconv.Itoa(started.Pid()) + "/status")
+	if err != nil || strings.Contains(string(status), "State:\tZ") {
+		t.Fatalf("the process ended with another goroutine's thread: %v\n%s", err, status)
+	}
+
+	if err := system.starter.start(func() error { return errors.Join(errEnclaveContainerThread, unix.EPERM) }); !errors.Is(err, unix.EPERM) {
+		t.Fatalf("a thread that could not return: %v", err)
+	}
+	if code, err := started.Wait(); code == 0 {
+		t.Errorf("a process outlived the thread the daemon gave up: %d, %v", code, err)
+	}
+	if next := thread(); next == own {
+		t.Error("the thread that was given up made another process")
 	}
 }
 

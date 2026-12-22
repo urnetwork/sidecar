@@ -88,7 +88,8 @@ func enclavePrivatePipe(uid uint32, output bool) (theirs *os.File, ours *os.File
 	return os.NewFile(uintptr(theirEnd), "private-command"), os.NewFile(uintptr(ourEnd), "private-daemon"), nil
 }
 
-// Runs work on a thread that joins nothing back: it may enter another mount namespace, and ends with its goroutine.
+// Runs work on a thread that joins nothing back: it may enter another mount namespace, and ends with its goroutine. No
+// process of the daemon's was made on it (enclaveContainerStarter), so none ends with it.
 func enclavePrivateThread(work func() error) error {
 	done := make(chan error, 1)
 	go func() {
@@ -196,16 +197,18 @@ func (self *enclaveContainerLinuxSystem) RunPrivate(ctx context.Context, plan *E
 		return nil, err
 	}
 	defer closeLeaf()
-	err = enclaveContainerInNetns(command.LeaderPid, func() error {
-		// The tree and this namespace were both opened by the leader's pid. While it is still the container's first
-		// process, neither can be another process's that took a freed pid.
-		if leaderPid, err := self.Leader(plan); err != nil || leaderPid != command.LeaderPid {
-			return errors.Join(ErrEnclaveContainerExited, err)
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		return cmd.Start()
+	err = self.privateStarter.start(func() error {
+		return enclaveContainerThreadInNetns(command.LeaderPid, func() error {
+			// The tree and this namespace were both opened by the leader's pid. While it is still the container's first
+			// process, neither can be another process's that took a freed pid.
+			if leaderPid, err := self.Leader(plan); err != nil || leaderPid != command.LeaderPid {
+				return errors.Join(ErrEnclaveContainerExited, err)
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return cmd.Start()
+		})
 	})
 	if err != nil {
 		if cmd.Process != nil {
