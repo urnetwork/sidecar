@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -335,7 +336,7 @@ func TestFakeTeeProviderFaultsAreRefused(t *testing.T) {
 		FakeInstanceFaultCertificate: sidecar.AttestTeeCheckBinding,
 	}
 	for _, fault := range FakeInstanceFaults {
-		if fault == FakeInstanceFaultGpuMissing {
+		if slices.Contains(fakeInstanceFaultsGpu, fault) {
 			// an instance with no GPUs has none to miss: TestFakeTeeProviderGpuFaultsAreServed gives it to one that has
 			if err := faulty.SetFaults(&FakeTeeInstanceFaults{Wrapper: []FakeInstanceFault{fault}}); !errors.Is(err, ErrFakeProviderInvalid) {
 				t.Fatalf("%s on an instance with no GPU: %v", fault, err)
@@ -486,6 +487,17 @@ func TestFakeTeeProviderGpuFaultsAreServed(t *testing.T) {
 	if reason, count := verify(); count != asked || !strings.Contains(reason, "carries none") ||
 		world.second.FaultCount(string(FakeInstanceFaultGpuMissing)) != 1 || world.second.GpuFaultCount(FakeGpuFaultNonce) != 1 {
 		t.Fatalf("a machine without its GPUs' evidence: %d attestations, %s", count, reason)
+	}
+	// one report short of the profile, the last GPU's, whose own fault no answer then carries
+	if err := machine.SetFaults(&FakeTeeInstanceFaults{
+		Wrapper: []FakeInstanceFault{FakeInstanceFaultGpuShort}, Gpu: map[string][]FakeGpuFault{machine.gpus[len(machine.gpus)-1]: {FakeGpuFaultRimHold}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	held := world.second.GpuFaultCount(FakeGpuFaultRimHold)
+	if reason, count := verify(); count != asked || !strings.Contains(reason, fmt.Sprintf("names %d", len(machine.gpus))) ||
+		world.second.FaultCount(string(FakeInstanceFaultGpuShort)) != 1 || world.second.GpuFaultCount(FakeGpuFaultRimHold) != held {
+		t.Fatalf("a machine one report short: %d attestations, %s", count, reason)
 	}
 	for _, faults := range []map[string][]FakeGpuFault{{"gpu-2": {"none such"}}, {"gpu-3": {FakeGpuFaultNonce}}} {
 		if err := machine.SetFaults(&FakeTeeInstanceFaults{Gpu: faults}); !errors.Is(err, ErrFakeProviderInvalid) {
