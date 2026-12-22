@@ -120,6 +120,53 @@ func TestProgramTemplateGateWorkflow(t *testing.T) {
 	}
 }
 
+// The gate leaves out only a job that no pull request runs, for a push, a tag
+// or a branch. It waits for one a pull request may run, whatever words its
+// condition holds.
+func TestProgramTemplateGateConditions(t *testing.T) {
+	for _, row := range []struct {
+		condition string
+		out       bool
+	}{
+		{condition: "github.event_name == 'push'", out: true},
+		{condition: "${{ github.event_name == 'push' }}", out: true},
+		{condition: "github.event_name != 'pull_request'", out: true},
+		{condition: "github.ref == 'refs/heads/main'", out: true},
+		{condition: "github.ref == format('refs/heads/{0}', github.event.repository.default_branch)", out: true},
+		{condition: "startsWith(github.ref, 'refs/tags/')", out: true},
+		{condition: "github.ref_name == 'main'", out: true},
+		{condition: "github.ref_type == 'tag'", out: true},
+		{condition: "success() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || inputs.force)", out: true},
+		{condition: "github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') && github.event_name == 'push'", out: true},
+		{condition: ""},
+		{condition: "needs.changes.outputs.python == 'true'"},
+		{condition: "github.event_name == 'pull_request'"},
+		{condition: "github.event_name == 'pull_request_target'"},
+		{condition: "github.event_name == 'merge_group'"},
+		{condition: "github.event_name != 'schedule'"},
+		{condition: "github.event_name == 'push' || github.event_name == 'pull_request'"},
+		{condition: "github.event_name == 'push' || needs.changes.outputs.python == 'true'"},
+		{condition: "github.event_name == 'pull_request' && github.actor != 'renovate'"},
+		{condition: "github.ref != 'refs/heads/release'"},
+		{condition: "!startsWith(github.ref, 'refs/tags/')"},
+		{condition: "startsWith(github.ref, 'refs/pull/')"},
+		{condition: "startsWith(github.ref, 'refs/')"},
+		{condition: "!(always() && github.event_name == 'push' && always())"},
+		{condition: "contains('a && github.ref == b', github.ref_name)"},
+		// GitHub reads a text with an expression in it as true
+		{condition: "${{ always() }} && github.event_name == 'push'"},
+	} {
+		text, err := yaml.Marshal(map[string]any{"on": "pull_request", "jobs": map[string]any{"integration": map[string]any{"if": row.condition}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		name, jobs, ok := templateGateWorkflow(map[string]string{".github/workflows/ci.yml": string(text)})
+		if !ok || name != ".github/workflows/ci.yml" || slices.Contains(jobs, "integration") == row.out {
+			t.Errorf("under %q the gate goes to %q, %v, and waits for %v", row.condition, name, ok, jobs)
+		}
+	}
+}
+
 // An advisory check leaves its findings as notes and passes until the person
 // makes it hold, and mutation testing keeps to the change's own lines. A tool
 // that isn't there fails, whoever set what.

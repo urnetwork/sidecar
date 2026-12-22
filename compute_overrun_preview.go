@@ -145,16 +145,32 @@ func (self *computeStopObservation) preview(ctx context.Context, provider string
 	return preview, nil
 }
 
-// Read one unfiltered catalog. Paused models still need a complete preview.
-// Only signed, usable hardware entries can appear in the separate hardware list.
-// Stop is refused without a preview, so where a person who may answer gets none
-// the device's log says what is missing.
-func (self *Sidecar) computeProviderPreviews(ctx context.Context, view *ComputeOverrunsView, state *ConfigState, tip *ConfigHeadTip) {
-	if err := self.readProviderPreviews(ctx, view, state, tip); err != nil && view.CanAnswer && 0 < len(view.Providers) {
-		self.log.Infof("[compute]a provider can't be stopped from here yet: %s", err)
+// The network's signed log took an entry while the previews were read.
+var errComputeConfigMoved = errors.New("the network's settings changed as they were read")
+
+// Sets the previews of view's providers at the settings at answers, or answers its error. Stop is refused without a
+// preview, so where a person who may answer gets none the device's log says what is missing. An entry that lands in
+// the signed log meanwhile, an agent's enrollment say, retires the read and not what the person was shown, so the
+// previews are read again where the log then ends. ctx bounds the reads, and a stop still has to match its preview.
+func (self *Sidecar) computeProviderPreviews(ctx context.Context, view *ComputeOverrunsView, at func() (*ConfigState, *ConfigHeadTip, error)) error {
+	for {
+		state, tip, err := at()
+		if err != nil {
+			return err
+		}
+		err = self.readProviderPreviews(ctx, view, state, tip)
+		if errors.Is(err, errComputeConfigMoved) && ctx.Err() == nil {
+			continue
+		}
+		if err != nil && view.CanAnswer && 0 < len(view.Providers) {
+			self.log.Infof("[compute]a provider can't be stopped from here yet: %s", err)
+		}
+		return nil
 	}
 }
 
+// Read one unfiltered catalog. Paused models still need a complete preview.
+// Only signed, usable hardware entries can appear in the separate hardware list.
 // Sets the previews that could be read, and says why one could not be.
 func (self *Sidecar) readProviderPreviews(ctx context.Context, view *ComputeOverrunsView, state *ConfigState, tip *ConfigHeadTip) error {
 	infer, err := sidecarComputeComponent[sidecarInfer](self, computeInferComponentName)
@@ -249,8 +265,11 @@ func (self *Sidecar) readProviderPreviews(ctx context.Context, view *ComputeOver
 		return errors.New("the model rules changed as they were read")
 	}
 	latestState, _, err := self.computePolicySnapshot()
-	if err != nil || latestState == nil || state == nil || state.n != latestState.n || state.chain != latestState.chain {
-		return fmt.Errorf("the network's settings changed as they were read: %v", err)
+	if err != nil || latestState == nil || state == nil {
+		return fmt.Errorf("the network's settings did not read: %v", err)
+	}
+	if state.n != latestState.n || state.chain != latestState.chain {
+		return errComputeConfigMoved
 	}
 	view.VerifiedHardware = hardware
 	for _, p := range view.Providers {

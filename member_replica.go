@@ -379,18 +379,11 @@ func (self *MemberReplica) open() error {
 	if err := running.BindSearchWrites(self.evs); err != nil {
 		return err
 	}
-	// A signed-in member without an invitation may have no stored anchor. The follower records the
-	// first self-verified genesis of this network for its admitter's safety-number comparison.
-	settings := DefaultSidecarConfigFollowerSettings()
-	settings.TrustFirstUse = self.trustFirstUse
-	settings.ConfigClient = DefaultConfigClientSettings()
-	settings.ConfigClient.LogSettings = DefaultConfigLogSettings()
-	settings.ConfigClient.LogSettings.AclSpendCheck = NewSpendCheck(nil)
 	self.follower, err = running.FollowConfig(&SidecarConfigFollowerArgs{
 		Heads:     self,
 		Gkm:       keys,
 		Hints:     self.hints,
-		Settings:  settings,
+		Settings:  self.followerSettings(),
 		RecordEvs: func() (*EvsClient, error) { return self.evs, nil },
 		HeadCheckClients: func() (*GkmGroupClient, *EvsClient) {
 			return self.group, self.evs
@@ -406,6 +399,19 @@ func (self *MemberReplica) open() error {
 		return err
 	}
 	return self.bindSearchRequester()
+}
+
+// A signed-in member without an invitation may have no stored anchor. The follower records the first self-verified
+// genesis of this network for its admitter's safety-number comparison. How much of the log it keeps is its host's
+// (SidecarSettings.RetainFullAuthLog).
+func (self *MemberReplica) followerSettings() *SidecarConfigFollowerSettings {
+	settings := DefaultSidecarConfigFollowerSettings()
+	settings.TrustFirstUse = self.trustFirstUse
+	settings.ConfigClient = DefaultConfigClientSettings()
+	settings.ConfigClient.RetainFullTail = self.running.settings.RetainFullAuthLog
+	settings.ConfigClient.LogSettings = DefaultConfigLogSettings()
+	settings.ConfigClient.LogSettings.AclSpendCheck = NewSpendCheck(nil)
+	return settings
 }
 
 // A config head's verifier may need its previously verified rows while the initial anchor check is in progress.

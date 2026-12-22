@@ -376,3 +376,28 @@ func (self *harnessEnclaveFiles) write(name string, data, expected []byte, creat
 	}
 	return info, nil
 }
+
+// Take away one regular file through its pinned parent, as write puts one
+// there. A folder, a link and a device are refused, and no folder on the way
+// is made or removed.
+func (self *harnessEnclaveFiles) remove(name string) error {
+	held, err := harnessWorkspacePath(name)
+	if err != nil || held != name || held == "." || !self.belongsTo(self.role) {
+		return fs.ErrPermission
+	}
+	if err := self.service.check(self.service.ctx); err != nil {
+		return err
+	}
+	parent, err := self.open(path.Dir(name), unix.O_DIRECTORY|unix.O_RDONLY)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	if err := self.current(name, nil); err != nil {
+		return err
+	}
+	if err := unix.Unlinkat(int(parent.Fd()), path.Base(name), 0); err != nil {
+		return err
+	}
+	return parent.Sync()
+}

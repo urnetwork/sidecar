@@ -55,7 +55,7 @@ func (self *harnessTurnRoute) openWithPair(ctx context.Context, selection *Infer
 		self.tried = append(self.tried, selection.Name)
 	}
 	watched, cacheBody := harnessWatchCacheBody(ctx)
-	child, cancel := context.WithCancel(watched)
+	child, cancel := context.WithCancel(self.agent.scheduledContext(watched))
 	attempt := &harnessTurnAttempt{charge: call.turnCharge, selection: selection, hold: hold, hedge: hedge, cancel: cancel, cacheBody: cacheBody,
 		key: harnessTiming(selection.Entry, self.tokens)}
 	attempt.key.effort = selection.Effort

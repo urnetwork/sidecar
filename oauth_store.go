@@ -1191,15 +1191,6 @@ func (self *connectionSidecarRepos) createRepo(ctx context.Context, memberId Id,
 	return repo.RepoId(), nil
 }
 
-// See connectionRepos: deleted now, so no restore brings the sealed copies back.
-func (self *connectionSidecarRepos) deleteRepo(ctx context.Context, repoId Id) error {
-	client, err := self.evs()
-	if err != nil {
-		return err
-	}
-	return client.Repo(repoId).Delete(ctx, true)
-}
-
 // See connectionRepos.
 func (self *connectionSidecarRepos) versionlessAdmitted() bool {
 	client, err := self.evs()

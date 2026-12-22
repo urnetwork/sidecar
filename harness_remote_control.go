@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -83,8 +84,10 @@ type HarnessRemoteControl struct {
 // A view's requested session is independent of its shared management
 // link. A second open creates another view, never replaces authority.
 type harnessRemoteControlView struct {
-	control   *HarnessRemoteControl
-	name      string
+	control *HarnessRemoteControl
+	name    string
+	// The target's own id where the person typed an import's name, and empty otherwise.
+	enclave   string
 	id        Id
 	link      *HarnessManagement
 	session   *HarnessRemoteSession
@@ -197,8 +200,13 @@ func harnessRemoteBody(body json.RawMessage, dst any) bool {
 // The event is already filtered to the person and this target. A bound
 // overflow ends the view's useful lifetime instead of concealing a gap.
 func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, event *HarnessEvent) {
-	if event == nil || event.Enclave != self.name {
+	if event == nil || event.Enclave != cmp.Or(self.enclave, self.name) {
 		return
+	}
+	if self.enclave != "" {
+		// the person's view knows the target only by the name they typed
+		event = event.Clone()
+		event.Enclave = self.name
 	}
 	id, ok := harnessWatchId(event.Agent)
 	if !ok || self.attached != (Id{}) && self.attached != id {
@@ -318,7 +326,10 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 	}
 	life, cancel := context.WithCancel(self.owner)
 	interrupted := context.AfterFunc(ctx, cancel)
-	name := p.Harness
+	name, harness := p.Harness, p.Harness
+	if pack == nil && !joining {
+		harness = self.core.namedRemoteHarness(life, harness)
+	}
 	var link *HarnessManagement
 	var err error
 	if joining {
@@ -328,7 +339,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 			name = pack.target.Name
 			link, err = pack.acquire(life)
 		} else {
-			link, err = self.core.OpenHarnessManagement(life, p.Harness)
+			link, err = self.core.OpenHarnessManagement(life, harness)
 		}
 		if err != nil {
 			if session != (Id{}) {
@@ -340,6 +351,9 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 		}
 	}
 	view := &harnessRemoteControlView{control: self, id: NewId(), name: name, pack: pack, link: link, joined: joining, stop: cancel, dialogs: map[string]*harnessRemoteDialog{}, questions: map[Id]*HarnessQuestionRequest{}}
+	if harness != p.Harness {
+		view.enclave = harness
+	}
 	keep := false
 	defer func() {
 		if !keep {
@@ -356,7 +370,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 			result.PackTarget = name
 			view.session, err = self.core.openRemoteHarnessChecked(life, pack.source, pack.target, session, pack.current)
 		} else {
-			view.session, err = self.core.AttachRemoteHarness(life, p.Harness, session)
+			view.session, err = self.core.AttachRemoteHarness(life, harness, session)
 		}
 		if err != nil {
 			self.notAttached(name, "it was not opened", err)

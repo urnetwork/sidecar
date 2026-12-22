@@ -346,7 +346,8 @@ func (self *evsQueue) rebuildRecord(
 		replacement.PushId = pushId
 		if plan.Deposit {
 			replacement.DepositId = placeId
-		} else {
+		} else if 0 < len(plan.Entries) {
+			// a push of held bodies alone has no slot, and each body stays at its header's n
 			replacement.SlotId = placeId
 			if record.Record.Recount {
 				counter, err := RecordStreamCounter(ctx, writer.boundStreams(), plan.LogId, writer.sidecarId)

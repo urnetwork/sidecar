@@ -303,6 +303,9 @@ func urAgentsLsLines(agent *sidecar.AgentListEntry) []string {
 	if agent.Task != "" {
 		lines = append(lines, "  task: "+agent.Task)
 	}
+	if agent.Check.Told() {
+		lines = append(lines, "  "+agent.Check.Text())
+	}
 	if agent.Summary != "" {
 		lines = append(lines, fmt.Sprintf("  summary, %s old:", time.Duration(agent.SummaryAge)*time.Second))
 		for _, line := range strings.Split(agent.Summary, "\n") {

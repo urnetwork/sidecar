@@ -49,7 +49,71 @@ func TestPreviewRedactionReadsTheNewestEntries(t *testing.T) {
 		}
 		if preview.PlacesCounted != step.counted || preview.PlaceCount != step.places || preview.RunCount != step.places {
 			t.Fatalf("with %T the person is shown %+v; reading the vault: %v", step.streams, preview,
-				record.readNewest(t.Context(), logId, host.settings.Ingest.Scrub.HistorySyncTimeout))
+				record.readNewest(t.Context(), logId))
 		}
+	}
+}
+
+// What an agent read and said is filed apart from its entry's header, and a device holds those bodies only for the runs
+// it opened. The count reads them all the same, keeps none, and is not complete where the vault withholds one
+// (HUMAN-2, SCRUB-10).
+func TestPreviewRedactionReadsSessionBodies(t *testing.T) {
+	for _, mode := range []StorageMode{StorageModeIsland, StorageModeHosted} {
+		host, record, streams := testPinFetch(t, mode)
+		record.writer.identityPublicKey = streams.world.auth.publicKey
+		for _, step := range []struct {
+			onBody  func(index int, data []byte) (*Blob, error)
+			counted bool
+		}{
+			{counted: true},
+			// the newest body is read before the one that fails
+			{onBody: func(index int, data []byte) (*Blob, error) {
+				if index == 0 {
+					return nil, ErrRecordStreamsUnavailable
+				}
+				return BlobOf(data), nil
+			}},
+		} {
+			streams.onBody = step.onBody
+			read := len(streams.bodies)
+			preview, err := host.PreviewRedaction(t.Context(), []byte("second session"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if preview.PlacesCounted != step.counted || preview.PlaceCount != 1 || preview.RunCount != 1 || len(streams.bodies) != read+2 {
+				t.Fatalf("%s: after %d body reads the person is shown %+v", mode, len(streams.bodies)-read, preview)
+			}
+			testPinFetchRows(t, record.Reader(), streams, 0, true)
+		}
+	}
+}
+
+// A redaction's result says where the value had already gone, as the preview before it does (§37.10).
+func TestRedactValueSaysWhereItWent(t *testing.T) {
+	host, record, streams := testPinFetch(t, StorageModeHosted)
+	record.writer.identityPublicKey = streams.world.auth.publicKey
+	value := []byte("second session")
+	list, err := host.Redactions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int{0, 1} {
+		decided, err := host.RedactValue(t.Context(), value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(decided.Caveats) != want {
+			t.Fatalf("the result names %d places the value went, want %d", len(decided.Caveats), want)
+		}
+		for _, caveat := range decided.Caveats {
+			if caveat.Sent.Provider != "synthetic" || caveat.Sent.Label != "AP" || caveat.Notice == "" {
+				t.Fatalf("the result says %+v", caveat)
+			}
+		}
+		func() {
+			list.stateLock.Lock()
+			defer list.stateLock.Unlock()
+			list.noteSentWithLock([]*RedactionEntry{list.lookupWithLock(value)}, &RedactionSentTo{Kind: "model", Provider: "synthetic", Model: "model", Label: "AP"})
+		}()
 	}
 }

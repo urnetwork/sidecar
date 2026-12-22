@@ -5,7 +5,8 @@
 // the servers through a FakeDnsNetwork, keeps what they say for its TTL on the test's clock, and
 // validates DNSSEC from its anchors with its own code (dns_resolver_validate.go), never the product's.
 // Secure answers carry AD, and an answer that does not validate is SERVFAIL with the extended error
-// DNSSEC Bogus.
+// DNSSEC Bogus. One whose servers, or whose chain's servers, give nothing is SERVFAIL with No Reachable
+// Authority, and is tried afresh at the next question.
 //
 // Two layers can be made to misbehave. A fault with no Server acts on what the resolver tells its
 // askers; one that names a name server acts on what that server tells the resolver, so its answer still
@@ -59,6 +60,9 @@ type FakeValidatingResolverSettings struct {
 	// how long past its TTL an answer is still given, and the TTL it then carries
 	KeepPastTtl time.Duration
 	PastTtl     time.Duration
+	// Keep nothing from one question to the next, delegations included: every question reaches the name servers,
+	// for a world whose devices must see a record as soon as it is served.
+	KeepNothing bool
 	// a denial's TTL where the server gave no SOA
 	NegativeTtl time.Duration
 
@@ -85,7 +89,9 @@ func DefaultFakeValidatingResolverSettings() *FakeValidatingResolverSettings {
 
 // One name server a resolver asks.
 type FakeResolverServer struct {
-	Name      string
+	Name string
+	// for the log and for a fault that names one; may be empty
+	Address   netip.Addr
 	Authority FakeDnsAuthority
 }
 
@@ -291,22 +297,44 @@ func (self *FakeValidatingResolver) LookupTxt(ctx context.Context, name string) 
 // See sidecar.DnsWatchDnssecForwarder: DNSSEC records asked for and checking disabled, so the device's own
 // validation decides.
 func (self *FakeValidatingResolver) ForwardDnssec(ctx context.Context, qType dnsmessage.Type, domain string) ([]byte, bool) {
-	return self.forward(ctx, uint16(qType), domain, true)
+	return self.forward(ctx, "forwarder", uint16(qType), domain, true)
 }
 
 // The DoH forwarders' plain question, validated here.
 func (self *FakeValidatingResolver) Forward(ctx context.Context, qType dnsmessage.Type, domain string) ([]byte, bool) {
-	return self.forward(ctx, uint16(qType), domain, false)
+	return self.forward(ctx, "forwarder", uint16(qType), domain, false)
 }
 
-func (self *FakeValidatingResolver) forward(ctx context.Context, rrtype uint16, domain string, dnssec bool) ([]byte, bool) {
+// The resolver as one party's DoH forwarder, whose questions the log names by from.
+type FakeResolverForwarder struct {
+	resolver *FakeValidatingResolver
+	from     string
+}
+
+var _ sidecar.DnsWatchDnssecForwarder = (*FakeResolverForwarder)(nil)
+
+func (self *FakeValidatingResolver) Forwarder(from string) *FakeResolverForwarder {
+	return &FakeResolverForwarder{resolver: self, from: from}
+}
+
+// See FakeValidatingResolver.ForwardDnssec.
+func (self *FakeResolverForwarder) ForwardDnssec(ctx context.Context, qType dnsmessage.Type, domain string) ([]byte, bool) {
+	return self.resolver.forward(ctx, self.from, uint16(qType), domain, true)
+}
+
+// See FakeValidatingResolver.Forward.
+func (self *FakeResolverForwarder) Forward(ctx context.Context, qType dnsmessage.Type, domain string) ([]byte, bool) {
+	return self.resolver.forward(ctx, self.from, uint16(qType), domain, false)
+}
+
+func (self *FakeValidatingResolver) forward(ctx context.Context, from string, rrtype uint16, domain string, dnssec bool) ([]byte, bool) {
 	query := new(dns.Msg)
 	query.SetQuestion(dns.Fqdn(domain), rrtype)
 	query.CheckingDisabled = dnssec
 	if dnssec {
 		query.SetEdns0(4096, true)
 	}
-	reply, err := self.ExchangeDns(ctx, "forwarder", query)
+	reply, err := self.ExchangeDns(ctx, from, query)
 	if err != nil || reply.Rcode != dns.RcodeSuccess && reply.Rcode != dns.RcodeNameError {
 		return nil, false
 	}
@@ -334,11 +362,15 @@ func (self *FakeValidatingResolver) answer(ctx context.Context, transport string
 	entry.Type = dns.TypeToString[question.Qtype]
 	options := query.IsEdns0()
 	entry.Dnssec = options != nil && options.Do()
-	fault := self.faults.take("", transport, from, question)
+	fault := self.faults.take("", netip.Addr{}, transport, from, question)
 	if fault != nil {
 		entry.Fault = fault.Kind
 	}
-	reply, err := fault.apply(query, func() (*dns.Msg, error) { return self.resolve(ctx, query, entry.Dnssec), nil })
+	reply, err := fault.apply(query, func() (*dns.Msg, error) {
+		reply, stale := self.resolve(ctx, query, entry.Dnssec)
+		entry.Stale = stale
+		return reply, nil
+	})
 	if err != nil {
 		entry.Rcode = "no answer"
 		return nil, err
@@ -350,17 +382,18 @@ func (self *FakeValidatingResolver) answer(ctx context.Context, transport string
 	return reply, nil
 }
 
-// Follows the question through its aliases.
-func (self *FakeValidatingResolver) resolve(ctx context.Context, query *dns.Msg, dnssec bool) *dns.Msg {
+// Follows the question through its aliases, and says whether any answer was kept past its TTL.
+func (self *FakeValidatingResolver) resolve(ctx context.Context, query *dns.Msg, dnssec bool) (*dns.Msg, bool) {
+	stale := false
 	reply := new(dns.Msg)
 	reply.SetReply(query)
 	reply.RecursionAvailable = true
 	reply.CheckingDisabled = query.CheckingDisabled
-	fail := func(code uint16, words string) *dns.Msg {
+	fail := func(code uint16, words string) (*dns.Msg, bool) {
 		reply.Rcode = dns.RcodeServerFailure
 		reply.Answer, reply.Ns = nil, nil
 		fakeDnsExtendedError(reply, code, words)
-		return reply
+		return reply, stale
 	}
 	name := dns.CanonicalName(query.Question[0].Name)
 	rrtype := query.Question[0].Qtype
@@ -371,9 +404,17 @@ func (self *FakeValidatingResolver) resolve(ctx context.Context, query *dns.Msg,
 		if err != nil {
 			return fail(dns.ExtendedErrorCodeNoReachableAuthority, err.Error())
 		}
-		verdict := self.validate(ctx, entry)
-		if verdict.reason != "" && !query.CheckingDisabled {
-			return fail(dns.ExtendedErrorCodeDNSBogus, verdict.reason)
+		stale = stale || 0 < entry.ttl && !self.clock.Now().Before(entry.storeTime.Add(entry.ttl))
+		// with checking disabled the asker validates, and no chain is asked for here
+		verdict := &fakeResolverVerdict{}
+		if !query.CheckingDisabled {
+			if verdict, err = self.validate(ctx, entry); err != nil {
+				// a chain that cannot be read says nothing about the answer: no verdict, and nothing bogus
+				return fail(dns.ExtendedErrorCodeNoReachableAuthority, err.Error())
+			}
+			if verdict.reason != "" {
+				return fail(dns.ExtendedErrorCodeDNSBogus, verdict.reason)
+			}
 		}
 		secure = secure && verdict.secure
 		ttl := self.remainingTtl(entry, settings)
@@ -397,7 +438,7 @@ func (self *FakeValidatingResolver) resolve(ctx context.Context, query *dns.Msg,
 				reply.Rcode = dns.RcodeNameError
 			}
 			reply.AuthenticatedData = secure && (dnssec || query.AuthenticatedData)
-			return reply
+			return reply, stale
 		}
 		name = alias
 	}
@@ -439,7 +480,7 @@ func (self *FakeValidatingResolver) fetch(ctx context.Context, question fakeReso
 			if entry == nil || candidate != question && entry.alias() == "" {
 				continue
 			}
-			if now.Before(entry.storeTime.Add(entry.ttl + settings.KeepPastTtl)) {
+			if !settings.KeepNothing && now.Before(entry.storeTime.Add(entry.ttl+settings.KeepPastTtl)) {
 				return entry
 			}
 		}
@@ -481,7 +522,7 @@ func (self *FakeValidatingResolver) nearestServers(question fakeResolverQuestion
 		if servers, ok := self.zoneStubs[zone]; ok {
 			return zone, servers
 		}
-		if delegation := self.zoneDelegations[zone]; delegation != nil && now.Before(delegation.expireTime) {
+		if delegation := self.zoneDelegations[zone]; delegation != nil && !self.settings.KeepNothing && now.Before(delegation.expireTime) {
 			return zone, delegation.servers
 		}
 	}
@@ -489,7 +530,7 @@ func (self *FakeValidatingResolver) nearestServers(question fakeResolverQuestion
 }
 
 func (self *FakeValidatingResolver) serverAt(name string, address netip.Addr) FakeResolverServer {
-	return FakeResolverServer{Name: name, Authority: FakeDnsAuthorityFunc(func(ctx context.Context, from string, query *dns.Msg) (*dns.Msg, error) {
+	return FakeResolverServer{Name: name, Address: address, Authority: FakeDnsAuthorityFunc(func(ctx context.Context, from string, query *dns.Msg) (*dns.Msg, error) {
 		return self.network.Exchange(ctx, from, address, query)
 	})}
 }
@@ -519,10 +560,10 @@ func (self *FakeValidatingResolver) askServers(ctx context.Context, servers []Fa
 		query.RecursionDesired = false
 		query.SetEdns0(4096, true)
 		entry := FakeDnsQuery{
-			At: self.clock.Now(), Server: server.Name, Transport: "in process", From: settings.Name,
+			At: self.clock.Now(), Server: server.Name, Address: server.Address, Transport: "in process", From: settings.Name,
 			Name: question.name, Type: dns.TypeToString[question.rrtype], Dnssec: true,
 		}
-		fault := self.serverFaults.take(dns.CanonicalName(server.Name), "udp", settings.Name, query.Question[0])
+		fault := self.serverFaults.take(dns.CanonicalName(server.Name), server.Address, "udp", settings.Name, query.Question[0])
 		if fault != nil {
 			entry.Fault = fault.Kind
 		}

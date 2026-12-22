@@ -110,10 +110,10 @@ func TestSessionVaultTotalsEnrolled(t *testing.T) {
 			t.Fatal("network callback under reader lock")
 		}
 		reader.stateLock.Unlock()
-		return 77, true, nil
+		return want + 77, true, nil
 	}
 	after := world.tick(t)
-	if after.MemberUsed != want || after.NetworkUsedEstimated || after.NetworkUsed != 77 || after.Capped() || record.writer.holdBodies(id) {
+	if after.MemberUsed != want || after.NetworkUsedEstimated || after.NetworkUsed != want+77 || after.Capped() || record.writer.holdBodies(id) {
 		t.Fatalf("reported network bytes or listing size changed: %+v", after)
 	}
 	world.fault = errors.New("limit unavailable")

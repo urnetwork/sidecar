@@ -162,6 +162,33 @@ func TestRetryingMtaCachedPolicy(t *testing.T) {
 	}
 }
 
+// The sender reads a policy file by RFC 8461 and refuses one that breaks it, and a wildcard is one label.
+func TestRetryingMtaPolicyFile(t *testing.T) {
+	policy, err := parseRetryingMtaPolicy("version: STSv1\r\nmode: enforce\r\nmode: none\r\nmx: MX1.shop.example\r\nmx: *.mail.shop.example\r\nmax_age: 86400\r\nother: x\r\n\r\n")
+	if err != nil || policy.Mode != "enforce" || policy.MaxAge != 24*time.Hour {
+		t.Fatalf("the policy was read as %+v, %v", policy, err)
+	}
+	for mxHost, matches := range map[string]bool{
+		"mx1.shop.example": true, "a.mail.shop.example": true, "A.mail.shop.example.": true,
+		"mail.shop.example": false, "a.b.mail.shop.example": false, "mx2.shop.example": false, "shop.example": false,
+	} {
+		if policy.MatchesMx(mxHost) != matches {
+			t.Errorf("%s matches: %v", mxHost, !matches)
+		}
+	}
+	for _, body := range []string{
+		"", "mode: enforce\nmx: a.example\nmax_age: 60\n", "version: STSv1\nmode: strict\nmx: a.example\nmax_age: 60\n",
+		"version: STSv1\nmode: enforce\nmax_age: 60\n", "version: STSv1\nmode: enforce\nmx: a.example\n", "<html>\n",
+	} {
+		if _, err := parseRetryingMtaPolicy(body); !errors.Is(err, ErrRetryingMtaPolicy) {
+			t.Errorf("%q gave %v", body, err)
+		}
+	}
+	if _, err := parseRetryingMtaPolicy("version: STSv1\nmode: none\nmax_age: 60\n"); err != nil {
+		t.Errorf("mode none needs no mx: %v", err)
+	}
+}
+
 // A temporary refusal is tried again on the schedule for five days, then given back; a permanent one at once;
 // and one delivered goes once.
 func TestRetryingMtaSchedule(t *testing.T) {

@@ -26,6 +26,7 @@
 //	ComputeEnclaveReserveFactsInTx      the enclave's newest incarnation as ENC's compute_enclave holds it: its role,
 //	                                    sponsor, shape, price and state, what a month is priced and checked by
 //	ComputeIndexerEnclavesInTx          the same of each of a network's indexer enclaves, newest first
+//	ComputeEnclaveMonthOffSetInTx       whether its person turned the enclave's month off, which a month's end never says
 //
 // And both (ComputeReservedInTx): what a network's open reserves have yet to pay for, which the projection and the
 // balance the states read leave out of settled (§9.7's "available = settled - unsettled charges - open holds - what open
@@ -611,6 +612,8 @@ type ComputeEnclaveReserveFacts struct {
 	// ENC's state word, its protocol's number (requested 1 to failed 11), and whether the enclave was removed.
 	State   int16
 	Removed bool
+	// Its person turned its month off, at a start or since: no renewal reserves one until they turn it on.
+	MonthOff bool
 }
 
 // ENC's role number of the network's indexer enclave (protocol's ENCLAVE_ROLE_INDEXER).
@@ -624,7 +627,7 @@ func (self *ComputeEnclaveReserveFacts) Indexer() bool {
 // networkId's enclaveId's newest incarnation in tx; nil where ENC holds none.
 func ComputeEnclaveReserveFactsInTx(env operator.Env, ctx context.Context, tx operator.DbQuerier, networkId operator.Id, enclaveId operator.Id) (*ComputeEnclaveReserveFacts, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT incarnation, role, sponsor_sidecar_id, shape, price_per_hour_nano_usd, state, removed_time IS NOT NULL
+		SELECT incarnation, role, sponsor_sidecar_id, shape, price_per_hour_nano_usd, state, removed_time IS NOT NULL, month_off
 		FROM compute_enclave
 		WHERE network_id = $1 AND enclave_id = $2
 		ORDER BY incarnation DESC
@@ -639,10 +642,31 @@ func ComputeEnclaveReserveFactsInTx(env operator.Env, ctx context.Context, tx op
 	}
 	facts := &ComputeEnclaveReserveFacts{EnclaveId: enclaveId}
 	if err := rows.Scan(&facts.Incarnation, &facts.Role, &facts.SponsorSidecarId, &facts.Shape, &facts.PricePerHourNanoUsd,
-		&facts.State, &facts.Removed); err != nil {
+		&facts.State, &facts.Removed, &facts.MonthOff); err != nil {
 		return nil, err
 	}
 	return facts, rows.Err()
+}
+
+// Whether the enclave's person turned its month reserve off (§48.13's "Defaults"), which a stop never does. A restart
+// that nobody signed keeps the last incarnation's.
+func computeEnclaveMonthMigrations() []*operator.Migration {
+	return []*operator.Migration{{
+		Id:  "compute_enclave_month_off",
+		Sql: `ALTER TABLE compute_enclave ADD COLUMN month_off boolean NOT NULL DEFAULT false`,
+	}}
+}
+
+// Records in tx whether enclaveId's person turned its month off, on its newest incarnation, which the next takes it
+// from. The caller holds the network fence, as the start that adds an incarnation does.
+func ComputeEnclaveMonthOffSetInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, enclaveId operator.Id, off bool) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE compute_enclave SET month_off = $3
+		WHERE network_id = $1 AND enclave_id = $2 AND month_off <> $3 AND incarnation = (
+			SELECT max(incarnation) FROM compute_enclave WHERE network_id = $1 AND enclave_id = $2
+		)
+	`, networkId, enclaveId, off)
+	return err
 }
 
 // The enclave's month that starts last in tx, open or ended, locked FOR UPDATE; nil where it never had one. The caller
@@ -665,10 +689,10 @@ func ComputeEnclaveReserveLatestInTx(ctx context.Context, tx operator.DbTx, netw
 // ones too, which the caller tells by their facts.
 func ComputeIndexerEnclavesInTx(ctx context.Context, tx operator.DbQuerier, networkId operator.Id) ([]*ComputeEnclaveReserveFacts, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT enclave_id, incarnation, role, sponsor_sidecar_id, shape, price_per_hour_nano_usd, state, removed
+		SELECT enclave_id, incarnation, role, sponsor_sidecar_id, shape, price_per_hour_nano_usd, state, removed, month_off
 		FROM (
 			SELECT DISTINCT ON (enclave_id) enclave_id, incarnation, role, sponsor_sidecar_id, shape,
-				price_per_hour_nano_usd, state, removed_time IS NOT NULL AS removed, create_time
+				price_per_hour_nano_usd, state, removed_time IS NOT NULL AS removed, month_off, create_time
 			FROM compute_enclave
 			WHERE network_id = $1 AND role = $2
 			ORDER BY enclave_id, incarnation DESC
@@ -683,7 +707,7 @@ func ComputeIndexerEnclavesInTx(ctx context.Context, tx operator.DbQuerier, netw
 	for rows.Next() {
 		facts := &ComputeEnclaveReserveFacts{}
 		if err := rows.Scan(&facts.EnclaveId, &facts.Incarnation, &facts.Role, &facts.SponsorSidecarId, &facts.Shape,
-			&facts.PricePerHourNanoUsd, &facts.State, &facts.Removed); err != nil {
+			&facts.PricePerHourNanoUsd, &facts.State, &facts.Removed, &facts.MonthOff); err != nil {
 			return nil, err
 		}
 		enclaves = append(enclaves, facts)

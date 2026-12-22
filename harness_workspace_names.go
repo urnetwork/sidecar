@@ -85,6 +85,14 @@ func (self *workspaceNames) installFileWithLock(candidate *fileCandidate, data [
 	}
 }
 
+// A removed file is found no more, and its ignore rules end with it.
+func (self *workspaceNames) withdrawFile(name string) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	delete(self.paths, name)
+	delete(self.ignores, name)
+}
+
 // One point-in-time image. Values are never changed after publication.
 type workspaceSnapshot struct {
 	enclave  bool
