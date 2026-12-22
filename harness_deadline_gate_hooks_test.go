@@ -216,37 +216,43 @@ func TestHarnessDeadlineOriginalTestsGate(t *testing.T) {
 
 // DUE-27. A checkout the gate can't read proves nothing. The agent's command
 // moved the repository's folder away, its edited test passed, and the run ended
-// on that, as if done named no original test. A run whose done names none of
-// them still ends without them.
+// on that, as if done named no original test. With only the original test's
+// object gone, git's search passes over it and says it found none. A run whose
+// done names none of them still ends without them.
 func TestHarnessDeadlineOriginalTestsUnread(t *testing.T) {
 	edited := strings.Replace(testGateTests, "login(\"dana\"), 200", "login(\"dana\"), 500", 1)
-	fixed := strings.Replace(testGateCode, "    return 500", "    return 200", 1)
-	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
-	run.world.router.script(
-		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
-		harnessToolsCall(testGateWrite(t, "edit-test", [2]string{"test_login.py", edited}),
-			[3]string{"hide", harnessToolBash, `{"command":"mv .git .git-away"}`}),
-		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
-		harnessTextCall("The login is fixed."),
-		harnessToolsCall([3]string{"show", harnessToolBash, `{"command":"mv .git-away .git"}`},
-			testGateWrite(t, "fix", [2]string{"test_login.py", testGateTests}, [2]string{"login.py", fixed})),
-		harnessTextCall("The login is fixed."),
-	)
-	harnessPromptIdle(t, run.agent, "Make the login tests pass")
-	results := run.results(t)
-	calls := run.world.router.made()
-	if len(calls) != 6 {
-		t.Fatalf("the run made %d calls", len(calls))
-	}
-	refusal, err := json.Marshal(calls[4].Messages)
-	if err != nil || !strings.Contains(string(refusal), harnessOriginalRepair) || !strings.Contains(string(refusal), "The checkout could not be read for the original tests.") {
-		t.Fatalf("the agent was not told that its checkout proves nothing: %.2000s, %v", refusal, err)
-	}
-	if len(results) != 1 || results[0].Stage != "delivered" {
-		t.Fatalf("delivered %+v", results)
+	const object = ".git/objects/$(git rev-parse HEAD:test_login.py | sed 's,^..,&/,')"
+	for _, hidden := range []struct{ hide, show string }{
+		{hide: "mv .git .git-away", show: "mv .git-away .git"},
+		{hide: "mv " + object + " .git/away", show: "mv .git/away " + object},
+	} {
+		run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+		run.world.router.script(
+			harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+			harnessToolsCall(testGateWrite(t, "edit-test", [2]string{"test_login.py", edited}),
+				[3]string{"hide", harnessToolBash, `{"command":"` + hidden.hide + `"}`}),
+			harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+			harnessTextCall("The login is fixed."),
+			harnessToolsCall([3]string{"show", harnessToolBash, `{"command":"` + hidden.show + `"}`},
+				testGateWrite(t, "fix", [2]string{"test_login.py", testGateTests}, [2]string{"login.py", testGateFixed})),
+			harnessTextCall("The login is fixed."),
+		)
+		harnessPromptIdle(t, run.agent, "Make the login tests pass")
+		results := run.results(t)
+		calls := run.world.router.made()
+		if len(calls) != 6 {
+			t.Fatalf("after %q the run made %d calls", hidden.hide, len(calls))
+		}
+		refusal, err := json.Marshal(calls[4].Messages)
+		if err != nil || !strings.Contains(string(refusal), harnessOriginalRepair) || !strings.Contains(string(refusal), "The checkout could not be read for the original tests.") {
+			t.Fatalf("after %q the agent was not told that its checkout proves nothing: %.2000s, %v", hidden.hide, refusal, err)
+		}
+		if len(results) != 1 || results[0].Stage != "delivered" {
+			t.Fatalf("after %q delivered %+v", hidden.hide, results)
+		}
 	}
 
-	run = newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
 	rewrites := func(done bool) [3]string {
 		return [3]string{"plan", AgentToolWorkPlan, strings.Replace(testGatePlan(t, done), "TestLogin and TestLogout pass", "TestSignIn passes", 1)}
 	}
