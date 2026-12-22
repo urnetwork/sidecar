@@ -708,6 +708,8 @@ func urStorageClashLines(migration *sidecar.DaemonStorageMigration, clash *sidec
 		lines = append(lines, fmt.Sprintf("%s: %s needs a device that may move it.", heading, urStorageClashName(clash)))
 	case sidecar.SidecarMigrationClashMismatch:
 		lines = append(lines, fmt.Sprintf("%s: %s did not check out at %s, so %s keeps it untouched.", heading, urStorageClashName(clash), destination, source))
+	case sidecar.SidecarMigrationClashRefused:
+		lines = append(lines, fmt.Sprintf("%s: %s did not take %s, so %s keeps it untouched.", heading, destination, urStorageClashName(clash), source))
 	case sidecar.SidecarMigrationClashNoRoom:
 		lines = append(lines, fmt.Sprintf("%s: %s does not fit at %s.", heading, urStorageClashName(clash), destination))
 	default:
