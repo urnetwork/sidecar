@@ -514,6 +514,15 @@ func ComputeEnclaveReservesOfNetwork(env operator.Env, ctx context.Context, netw
 	return reserves, err
 }
 
+// networkId's open months that renew and end after from, no later than to, in tx, soonest first.
+func ComputeEnclaveReservesEndingInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, from time.Time, to time.Time) ([]*ComputeReserve, error) {
+	return computeReserveQuery(ctx, tx, `
+		SELECT `+computeReserveColumns+` FROM compute_reserve
+		WHERE network_id = $1 AND kind = $2 AND end_time IS NULL AND renew AND $3 < period_end AND period_end <= $4
+		ORDER BY period_end, reserve_id
+	`, networkId, int16(ComputeReserveKindEnclaveMonth), from.UTC(), to.UTC())
+}
+
 // Only the latest month can wait for more credit. A newer month, even if it too has ended,
 // supersedes all earlier instructions. Explicit release clears renew under the same network fence.
 const computeEnclaveAwaitingRenewalSql = `r.renew AND r.end_time = r.period_end

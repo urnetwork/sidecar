@@ -271,6 +271,30 @@ func TestProgramListSearch(t *testing.T) {
 	}
 }
 
+// A removed import keeps its row, which says so. An installed one and any other program never do.
+func TestProgramListRemovedImport(t *testing.T) {
+	world := newTestProgramListWorld()
+	installed, _ := testProgramImportDefinition(t)
+	installed.Name = "Installed"
+	removed, _ := testProgramImportDefinition(t)
+	removed.Id = NewId()
+	removed.Name = "Removed"
+	removed.Import.Removed = true
+	for _, program := range []*Program{installed, removed} {
+		world.versions = append(world.versions, &ProgramVersion{Program: program, EntryId: NewId()})
+	}
+	world.program("Weekly", "entry")
+	view, err := world.list(t).List(t.Context(), &ProgramListArgs{})
+	if err != nil || len(view.All) != 3 {
+		t.Fatalf("list %+v, %v", view, err)
+	}
+	for _, row := range view.All {
+		if row.Removed != (row.Id == removed.Id) {
+			t.Errorf("%s: removed %t", row.Name, row.Removed)
+		}
+	}
+}
+
 // Agents of no program list under External, with where a running one runs; retired ones do not.
 func TestProgramListExternalAgents(t *testing.T) {
 	world := newTestProgramListWorld()
