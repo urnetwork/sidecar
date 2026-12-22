@@ -1841,6 +1841,7 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 			return nil, err
 		}
 	}
+	self.limitLaterRun(call, answer)
 	details, err := json.Marshal(answer.Data)
 	if err != nil {
 		return nil, err

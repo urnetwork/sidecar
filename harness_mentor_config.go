@@ -141,6 +141,9 @@ func (self *Sidecar) saveHarnessMentor(ctx context.Context, harness *Harness, pa
 		}
 		return []*MemberHarnessConfigEdit{edit}, nil
 	})
+	if err == nil && params.Agent != "" {
+		harness.switchMentor(ctx, params.Agent, choice.Model)
+	}
 	return err
 }
 

@@ -6,18 +6,23 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"runtime/metrics"
+	"sync"
 	"time"
 )
 
 // A local lease pins the exact execution authority and the run's origin.
 // A remote dispatch must instead resolve its own eligible target list.
 func (self *harnessAgent) localLease(ctx context.Context, work harnessHostWork) (*harnessHostLease, error) {
-	if self == nil || self.harness == nil || self.harness.hosts == nil {
+	if self == nil || self.harness == nil {
 		return nil, nil
 	}
-	pool := self.harness.hosts
+	pool := self.harness.hostPool()
+	if pool == nil {
+		return nil, nil
+	}
 	for id, source := range pool.sources {
 		if source.Local {
 			work.targets = []harnessHostTarget{{id: id}}
@@ -26,6 +31,9 @@ func (self *harnessAgent) localLease(ctx context.Context, work harnessHostWork) 
 			}
 			if source.Phone && !self.harness.inForeground() {
 				return nil, errors.New("host is in the background")
+			}
+			if source.Allowed(ctx) && !pool.measured(ctx, source) && ctx.Err() == nil {
+				return nil, nil
 			}
 			break
 		}
@@ -87,6 +95,50 @@ func (self *harnessHostLease) observeWithLock(sample HarnessHostSample) {
 	}
 }
 
+// Measure a kind this host never ran while its first runs go on, once they
+// all ran for a whole interval. The next is then admitted by what these take
+// and not only after they end, which a server or a watcher never does. What
+// they take is what the sample shows less what the measured work is known
+// to. Two such kinds at once can't be told apart and keep their margin.
+func (self *HarnessHostPool) observeKindWithLock(host *harnessHost, now time.Time) {
+	var kind string
+	var leases []*harnessHostLease
+	var known, before int64
+	var load float64
+	for lease := range host.active {
+		work := lease.request.work
+		if lease.retained || work.bounded || lease.started.IsZero() {
+			continue
+		}
+		before = max(before, lease.initialFree)
+		if memory, cpu := host.history[work.kind].measured(now, self.settings); memory > 0 {
+			known += memory
+			load += cpu
+			continue
+		}
+		if kind != "" && kind != work.kind || now.Sub(lease.started) < self.settings.SampleInterval {
+			return
+		}
+		kind = work.kind
+		leases = append(leases, lease)
+	}
+	if len(leases) == 0 {
+		return
+	}
+	count := len(leases)
+	peak := (before - host.sample.Available - known) / int64(count)
+	if peak <= 0 && known > 0 {
+		// The measured work holds less than its peak now and hides them.
+		return
+	}
+	peak = max(1, peak)
+	cpu := max(0, host.sample.Load*host.sample.cores(self.settings)-load) / float64(count)
+	self.measureWithLock(host, kind, peak, cpu, false)
+	for _, lease := range leases {
+		lease.memory, lease.cpu = harnessHostIncrease(peak, self.settings.PeakMargin), cpu
+	}
+}
+
 // Count native allocation, host samples and the verified execution
 // measurement. A missing measurement does not imply zero-cost capacity.
 func (self *harnessHostLease) completed(oom bool) {
@@ -100,14 +152,24 @@ func (self *harnessHostLease) completed(oom bool) {
 		self.pool.stateLock.Unlock()
 		return
 	}
-	self.peak = max(self.peak, heap-self.initialHeap)
+	if !self.shared {
+		// Another call's allocations are not this one's. A run that ended
+		// alone and never showed measured its kind too, as next to nothing.
+		self.peak = max(1, self.peak, heap-self.initialHeap)
+	}
 	peak := self.peak
 	cpu := self.cpuSum / float64(max(1, self.cpuSamples))
 	// The success path releases capacity before the tool batch. Its
 	// deferred cleanup must not account for the following work a second time.
 	self.started = time.Time{}
 	if (peak > 0 || oom) && self.pool.hosts[self.host.source.SidecarId] == self.host {
-		self.pool.measureWithLock(self.host, self.request.work.kind, peak, cpu, oom)
+		kind := self.request.work.kind
+		self.pool.measureWithLock(self.host, kind, peak, cpu, oom)
+		history := self.host.history[kind]
+		if now := self.pool.clock.Now(); oom && history.raised <= self.memory {
+			// What it was admitted with was a guess, or an earlier raise.
+			history.raise(self.memory, now, self.pool.settings)
+		}
 	}
 	self.pool.stateLock.Unlock()
 }
@@ -115,10 +177,13 @@ func (self *harnessHostLease) completed(oom bool) {
 // Include only the bounded native workspace tools and the already
 // approved enclave execution. Parent/child and person waits hold no capacity.
 func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte) (*harnessHostLease, error) {
-	if self.agent == nil || self.agent.harness.hosts == nil {
+	if self.agent == nil || self.agent.harness.hostPool() == nil {
 		return nil, nil
 	}
-	work := harnessHostWork{kind: self.toolName, short: true, on: HarnessWait{CallId: self.toolCallId}}
+	// The person waits on the agent they asked, so what its turn does goes on
+	// where heat pauses everything else (§35.19).
+	work := harnessHostWork{kind: self.toolName, short: true, bounded: true, waiting: self.agent.parent == nil,
+		on: HarnessWait{CallId: self.toolCallId}}
 	switch self.toolName {
 	case "read", "ls", "grep", "find", "rg":
 		work.restartable = tier == HarnessToolTierRead
@@ -126,20 +191,33 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 		work.bytes = int64(len(args))
 	case HarnessToolGit:
 	case harnessToolBash:
+		work.kind = harnessCommandKind(args)
 		work.shell = true
-		work.short = false
+		work.short, work.bounded, work.waiting = false, false, false
 		work.threads = 1
+		var named struct {
+			Command string `json:"command"`
+		}
+		if json.Unmarshal(args, &named) == nil {
+			// §35.15's restartable job is a test shard
+			work.restartable = harnessTestCommand(named.Command)
+		}
+		if self.job != nil {
+			work.held = self.job.hold
+		}
 	default:
 		return nil, nil
 	}
 	if self.job != nil && self.job.later {
-		work.rank = harnessHostLater
+		work.rank, work.waiting = harnessHostLater, false
 	}
 	return self.agent.localLease(ctx, work)
 }
 
-// A restartable read has no outward effects. A platform pressure stop
-// or first-pass preemption may authorize a fresh attempt.
+// A restartable read or test run has no outward effects. A platform pressure
+// stop or first-pass preemption may authorize a fresh attempt. A command the
+// kernel killed for memory is queued again with its figure raised (§35.15),
+// so the attempts end where no host has that much.
 func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	started := false
 	for {
@@ -154,11 +232,17 @@ func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, ar
 			}
 			started = true
 		}
+		killed := false
 		result, err := func() (*HarnessToolResult, error) {
 			execution := ctx
 			if lease != nil {
 				execution = lease.ctx
-				defer lease.completed(false)
+				defer func() {
+					peak, oom := self.memoryKill.take()
+					lease.observeKill(peak, oom)
+					lease.completed(oom)
+					killed = oom
+				}()
 			}
 			observed, done := harnessObserveToolWork(execution, self)
 			defer done()
@@ -169,7 +253,11 @@ func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, ar
 			})
 			return result, err
 		}()
-		if lease != nil && lease.interrupted() && ctx.Err() == nil && errors.Is(err, context.Canceled) {
+		if ctx.Err() == nil && (killed || lease != nil && lease.interrupted() && errors.Is(err, context.Canceled)) {
+			if self.job != nil && lease.request.work.shell {
+				self.job.requeue()
+				started = false
+			}
 			continue
 		}
 		return result, err
@@ -185,6 +273,7 @@ func (self *harnessHostLease) keepCopy(used int64) {
 	self.pool.stateLock.Lock()
 	defer self.pool.stateLock.Unlock()
 	self.retained = true
+	self.copiedAt = self.pool.clock.Now()
 	self.request.work.bytes = used
 	self.pool.changedWithLock()
 }
@@ -248,7 +337,7 @@ func (self *harnessHostLease) generated(usage *InferUsage, last time.Time) {
 // Measure the parent tree before copying. Any failure releases the
 // reservation with the new workspace's ordinary rollback path.
 func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harnessAgent) error {
-	if self.harness.hosts == nil {
+	if self.harness.hostPool() == nil {
 		return self.copyParentBranches(ctx, parent)
 	}
 	size, err := parent.workspace.Usage()
@@ -277,4 +366,39 @@ func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harne
 	volume.end(started, actual)
 	lease.keepCopy(actual)
 	return nil
+}
+
+// What the kernel did to a call's own processes. The container reports it
+// before the call returns, and the lease takes it once.
+type harnessMemoryKill struct {
+	stateLock sync.Mutex
+	killed    bool
+	peak      int64
+}
+
+// Record a kill of any process the call started.
+func (self *harnessMemoryKill) set(peak int64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.killed = true
+	self.peak = max(self.peak, peak)
+}
+
+// The most memory the killed processes held, and whether there was a kill.
+func (self *harnessMemoryKill) take() (int64, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	peak, killed := self.peak, self.killed
+	self.peak, self.killed = 0, false
+	return peak, killed
+}
+
+// A killed job's own count holds even where it did not run alone.
+func (self *harnessHostLease) observeKill(peak int64, killed bool) {
+	if !killed {
+		return
+	}
+	self.pool.stateLock.Lock()
+	defer self.pool.stateLock.Unlock()
+	self.peak = max(self.peak, peak)
 }

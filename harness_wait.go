@@ -110,6 +110,10 @@ type HarnessWait struct {
 	// When an external session has no local readiness channel, the
 	// next observation still belongs to this one wait and deadline.
 	sessionPoll *harnessSessionPoll
+	// Asked each time ready closes, on the waiting goroutine. The channel it
+	// answers goes on with this same wait, and nil ends it. A queue that
+	// wakes every waiter thus shows each of them one wait, not one per wake.
+	again func() <-chan struct{}
 }
 
 // One row of Appendix K as the code holds it (harness_wait_register.go, written from DESIGN-COMPUTE.md by go generate).
@@ -301,10 +305,10 @@ func (self *Harness) RunWaits(runId Id) *HarnessRunWaits {
 }
 
 // Some deadlines are events. A clock cannot predict a response's end, the
-// earlier holder's release, the local fsync, or the next free agent slot.
+// earlier holder's release, the local fsync, the store's return within the run, or the next free agent slot.
 func (self harnessWaitRow) eventDeadline() bool {
 	switch self.row {
-	case "K-6", "K-19", "K-20", "K-23", "K-25", "K-26", "K-33", "K-91", "K-92", "K-97":
+	case "K-6", "K-19", "K-20", "K-23", "K-25", "K-26", "K-28", "K-33", "K-91", "K-92", "K-93", "K-97":
 		return true
 	}
 	return false
@@ -315,13 +319,15 @@ func (self harnessWaitRow) allows(holds HarnessWaitHolds) bool {
 	switch self.row {
 	case "K-1":
 		return holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
-	case "K-13", "K-137":
+	case "K-13", "K-38", "K-137":
 		return holds == HarnessWaitHoldsRun
 	case "K-5", "K-24", "K-6", "K-7", "K-8", "K-17", "K-18", "K-25", "K-32", "K-33", "K-92":
 		return holds == HarnessWaitHoldsAgent
-	case "K-19", "K-20", "K-21", "K-22", "K-23", "K-26", "K-29", "K-30", "K-54", "K-56", "K-57", "K-58", "K-59", "K-65", "K-74", "K-81", "K-91", "K-102", "K-138", "K-139", "K-140":
+	case "K-19", "K-20", "K-21", "K-22", "K-23", "K-26", "K-28", "K-29", "K-30", "K-35", "K-54", "K-56", "K-57", "K-58", "K-59", "K-65", "K-74", "K-81", "K-91", "K-100", "K-102", "K-138", "K-139", "K-140":
 		return holds == HarnessWaitHoldsCall
-	case "K-55", "K-97", "K-98":
+	case "K-103":
+		return holds == HarnessWaitHoldsSession
+	case "K-40", "K-55", "K-97", "K-98":
 		return holds == HarnessWaitHoldsAgent || holds == HarnessWaitHoldsCall
 	case "K-86":
 		return holds == HarnessWaitHoldsRun || holds == HarnessWaitHoldsCall
@@ -426,6 +432,13 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 		}
 		select {
 		case <-ready:
+			if checked.again != nil && ctx.Err() == nil {
+				if next := checked.again(); next != nil {
+					ready = next
+					stopRefresh()
+					continue
+				}
+			}
 		case <-ctx.Done():
 			ended, answer = HarnessWaitCanceled, ctx.Err()
 		case <-deadline:

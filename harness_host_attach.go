@@ -89,8 +89,15 @@ func (self *HarnessHostPool) attach(source HarnessHostSource) (func(), error) {
 	if self.links == nil {
 		self.links = map[Id][]HarnessHostSource{}
 	}
-	self.links[id] = append(self.links[id], source)
-	stop := self.activateWithLock(id)
+	var stop []context.CancelFunc
+	if source.run != (Id{}) && len(self.links[id]) > 0 {
+		// The person's session stays the host's active link, with the work
+		// placed over it. The child's link takes over once it closes.
+		self.links[id] = slices.Insert(self.links[id], 0, source)
+	} else {
+		self.links[id] = append(self.links[id], source)
+		stop = self.activateWithLock(id)
+	}
 	self.stateLock.Unlock()
 	for _, end := range stop {
 		end()

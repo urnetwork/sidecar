@@ -181,18 +181,32 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 	}
 
 	goal, ready := self.run.work.readyChildren()
-	if self.harness.hosts != nil && !self.weakHarness() && len(ready) > 1 {
+	if self.harness.hostPool() != nil && !self.weakHarness() && len(ready) > 1 {
 		if plan, _ := self.run.work.deadlinePlan(); plan != nil {
-			if forecast, err := self.harness.hosts.forecast(plan, self.profile == HarnessProfileEnclave); err == nil {
+			if forecast, err := self.harness.hostPool().forecast(plan, self.profile == HarnessProfileEnclave); err == nil {
 				slices.SortStableFunc(ready, func(a, b AgentWorkStep) int {
 					return slices.Index(forecast.Order, a.Id) - slices.Index(forecast.Order, b.Id)
 				})
 			}
 		}
 	}
+	// the skeleton first, each part in the order above
+	slices.SortStableFunc(ready, func(a, b AgentWorkStep) int {
+		switch {
+		case a.Skeleton == b.Skeleton:
+			return 0
+		case a.Skeleton:
+			return -1
+		}
+		return 1
+	})
 	for _, step := range ready {
 		now := self.harness.clock.Now()
 		if self.canStartStep(step, self.deadlineSnapshot(now), now) != nil {
+			continue
+		}
+		// each launch above changed the plan, so read it again
+		if plan, _ := self.run.work.deadlinePlan(); self.checkSkeletonFirst(plan, step) != nil {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -267,9 +281,15 @@ func (self *agentWorkRun) graphReminder() string {
 	if err != nil {
 		return ""
 	}
+	// a ready child is started for the model, so it holds back nothing here
+	starts := func(id string) bool {
+		return slices.Contains(graph.Ready, id) &&
+			slices.ContainsFunc(plan.Steps, func(step AgentWorkStep) bool { return step.Id == id && step.Agent != nil })
+	}
 	ready := []string{}
 	for _, step := range plan.Steps {
-		if step.Agent == nil && slices.Contains(graph.Ready, step.Id) && !(first && step.Pass == AgentWorkLater) {
+		if step.Agent == nil && slices.Contains(graph.Ready, step.Id) && !(first && step.Pass == AgentWorkLater) &&
+			len(slices.DeleteFunc(harnessSkeletonFirst(&plan, step), starts)) == 0 {
 			ready = append(ready, step.Id)
 		}
 	}

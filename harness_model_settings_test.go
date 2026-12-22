@@ -9,6 +9,33 @@ import (
 	"testing"
 )
 
+// A signed row's deadline measurements reach the run. Their whole numbers are
+// plain ints, which the policy format once refused, so no bench correction loaded.
+func TestHarnessSettingsReadDeadlineMeasurements(t *testing.T) {
+	world := newHarnessStrengthTestWorld(t)
+	world.check.policy.setPolicy(testHarnessSettingsPolicy(t,
+		`"measured_on":"2026-12-14","deadline_estimate_percent":125,"deadline_wrap_percent":15,"deadline_drift_turns":4`), nil)
+	catalog, err := world.router.Catalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	model, err := catalog.Resolve("directtest-test-model-35b", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := model.Entry.HarnessSettings
+	if settings == nil || settings.DeadlineEstimatePercent != 125 || settings.DeadlineWrapPercent != 15 || settings.DeadlineDriftTurns != 4 {
+		t.Fatalf("read %+v", settings)
+	}
+	const pin = `"provider_model_id": "test/model-35b"`
+	for _, field := range []string{`"deadline_estimate_percent":1.5`, `"deadline_estimate_percent":"125"`, `"deadline_drift_turns":9223372036854775808`} {
+		document := testAttestPolicyEdit(t, pin, pin+`, "harness":"weak", "measured":true,"harness_settings":{"measured_on":"2026-12-14",`+field+`}`)
+		if _, err := testAttestVerifyDocument(t, document); err == nil {
+			t.Fatalf("read %s", field)
+		}
+	}
+}
+
 // A real test signature over one direct model with a measured strength and its own release settings.
 func testHarnessSettingsPolicy(t *testing.T, fields string) *ComputePolicy {
 	t.Helper()

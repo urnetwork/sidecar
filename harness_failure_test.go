@@ -82,7 +82,7 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 
 	// a buyer is offered add credit
 	router := newHarnessScriptedRouter(t)
-	purchases := &harnessTestPurchases{mayBuy: true}
+	purchases := &harnessTestPlans{harnessTestPurchases: harnessTestPurchases{mayBuy: true}, line: "Compute Pro adds 15 compute credits each month"}
 	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Purchases: purchases})
 	agent := world.agent(t, nil)
 	defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
@@ -91,7 +91,7 @@ func TestHarnessFailureChoiceOffers(t *testing.T) {
 	agent.Prompt(context.Background(), "go", nil)
 	request := asked(world, agent, log)
 	if !slices.Contains(request.Options, HarnessFailureAddCredit) || !strings.Contains(request.Title, "insufficient_quota") ||
-		!strings.Contains(request.Title, harnessTestModel) {
+		!strings.Contains(request.Title, harnessTestModel) || !strings.HasSuffix(request.Message, " Compute Pro adds 15 compute credits each month.") {
 		t.Fatalf("a buyer's choice: %+v", request)
 	}
 	retry := HarnessFailureRetry
@@ -213,6 +213,16 @@ type harnessTestPurchases struct {
 
 func (self *harnessTestPurchases) MayBuy(ctx context.Context) (bool, string, error) {
 	return self.mayBuy, self.who, nil
+}
+
+// Purchase rights that know the plans, as the compute client's do.
+type harnessTestPlans struct {
+	harnessTestPurchases
+	line string
+}
+
+func (self *harnessTestPlans) PlanLine(ctx context.Context) (string, error) {
+	return self.line, nil
 }
 
 // Kind 21's builder as a test stands it in: an action its fake gate takes, as kind 21 for the run's check.
