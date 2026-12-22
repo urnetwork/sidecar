@@ -22,6 +22,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -147,6 +148,18 @@ func (self *Sidecar) refreshStorageLimits(ctx context.Context, api *SidecarApi) 
 		return errStorageStateNoNetwork
 	}
 	self.setNetworkStorageLimits(networkId, limits)
+	return nil
+}
+
+// Asks api for the limits where no answer and no record says the mode. StorageMode reads hosted until one does, and what
+// a first device makes for its network must not go to api on that word: a Community network's Genesis is its island's.
+func (self *Sidecar) learnStorageMode(ctx context.Context) error {
+	if mode, _, _ := self.knownStorageModeAndHolder(); mode != "" {
+		return nil
+	}
+	if err := self.refreshStorageLimits(ctx, self.sidecarApi); err != nil {
+		return fmt.Errorf("where the network keeps its store is not known yet: %w", err)
+	}
 	return nil
 }
 

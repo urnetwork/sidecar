@@ -5,6 +5,7 @@ package computeservice
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -68,6 +69,37 @@ func TestEnclaveIntervalMeterGridAndDeadline(t *testing.T) {
 	recovered := slots(int(settings.OpReleaseAfter/step), now, time.Time{})
 	if recovered[0].first || !recovered[0].start.After(now.Add(-settings.OpReleaseAfter)) {
 		t.Fatal("the recovery pass reopened an expired reservation")
+	}
+}
+
+// A run that ends on the grid gives back the interval it reserved at that
+// instant, whether a stop or a funding cut ended it.
+func TestEnclaveIntervalMeterReleasesTheIntervalAtItsEnd(t *testing.T) {
+	settings := model.DefaultComputeLedgerSettings()
+	step := settings.EnclaveInterval
+	end := time.Date(2026, 11, 10, 0, 0, 0, 0, time.UTC)
+	from := end.Add(-3 * step)
+	for _, test := range []struct {
+		until time.Time
+		cut   time.Time
+		now   time.Time
+		want  []time.Time
+	}{
+		{now: end},
+		{until: end, now: end, want: []time.Time{end}},
+		{until: end, now: end.Add(step), want: []time.Time{end}},
+		{cut: end, now: end, want: []time.Time{end}},
+		{until: end, cut: end, now: end, want: []time.Time{end}},
+		{until: end, cut: end.Add(-step), now: end, want: []time.Time{end.Add(-step), end}},
+		{until: end.Add(-time.Second), now: end},
+		{cut: end.Add(step), now: end},
+		{until: end, now: end.Add(settings.OpReleaseAfter)},
+	} {
+		window := &EnclaveRunWindow{RunningFrom: from, RunningUntil: test.until}
+		got := enclaveMeterExcluded(settings, window, test.now, test.cut)
+		if !slices.EqualFunc(got, test.want, time.Time.Equal) {
+			t.Fatalf("a run to %s cut at %s releases %v at %s, want %v", test.until, test.cut, got, test.now, test.want)
+		}
 	}
 }
 

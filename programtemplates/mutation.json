@@ -103,21 +103,6 @@
         "whole": false,
         "seconds": 600,
         "holds": false
-      },
-      {
-        "language": "Kotlin",
-        "tool": "Gradle",
-        "version": "9.9.3",
-        "licence": "Apache-2.0",
-        "command": [
-          "./gradlew",
-          "test"
-        ],
-        "reader": "junit",
-        "config": [],
-        "whole": true,
-        "seconds": 600,
-        "holds": true
       }
     ],
     "install": [
@@ -149,10 +134,10 @@
         "language": "Any",
         "path": ".ur/mutation/pins.json",
         "strategy": "adopt",
-        "content": "{\n  \"Gremlins\": \"0.8.0\",\n  \"StrykerJS\": \"10.1.1\",\n  \"Cosmic Ray\": \"8.9.0\",\n  \"cargo-mutants\": \"27.1.0\",\n  \"PIT\": \"1.30.2\",\n  \"Gradle\": \"9.9.3\"\n}\n"
+        "content": "{\n  \"Gremlins\": \"0.8.0\",\n  \"StrykerJS\": \"10.1.1\",\n  \"Cosmic Ray\": \"8.9.0\",\n  \"cargo-mutants\": \"27.1.0\",\n  \"PIT\": \"1.30.2\"\n}\n"
       }
     ],
     "evals": []
   },
-  "checks": "Gremlins, StrykerJS, Cosmic Ray, cargo-mutants, PIT, Gradle."
+  "checks": "Gremlins, StrykerJS, Cosmic Ray, cargo-mutants, PIT."
 }

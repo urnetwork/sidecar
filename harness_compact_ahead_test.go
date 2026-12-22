@@ -93,6 +93,53 @@ func TestHarnessCompactionAheadRetainsNewTurns(t *testing.T) {
 	}
 }
 
+// The summary's request names the turn's call it was prepared beside, which the router sends it after, and carries that
+// call's messages and one more. The turn's end lets it go whatever the turn's outcome.
+func TestHarnessCompactionAheadFollowsItsTurn(t *testing.T) {
+	entry := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
+	entry.ContextWindow = 32768
+	router := newHarnessScriptedRouter(t, entry)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	message := NewHarnessPiUserMessage(strings.Repeat("A", 71000), nil, world.clock.Now().UnixMilli())
+	if _, err := agent.journalMessage(ctx, message, false, ""); err != nil {
+		t.Fatal(err)
+	}
+	router.script(harnessTextCall("Saved earlier work"), harnessTextCall("Saved earlier work"))
+	if err := agent.Prompt(ctx, strings.Repeat("B", 13000), nil); err != nil {
+		t.Fatal(err)
+	}
+	var turn, fork *InferRequest
+	for range 2 {
+		select {
+		case request := <-router.called:
+			if request.cacheFollows != nil {
+				fork = request
+			} else {
+				turn = request
+			}
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	}
+	if turn == nil || fork == nil || turn.cacheLead == nil || fork.cacheFollows != turn.cacheLead || fork.cacheLead != nil || fork.cacheWait == nil {
+		t.Fatal("the summary does not go after the turn's own call")
+	}
+	if len(fork.Messages) != len(turn.Messages)+1 {
+		t.Fatalf("the summary's request has %d messages beside the turn's %d", len(fork.Messages), len(turn.Messages))
+	}
+	if err := agent.WaitForIdle(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-turn.cacheLead.warm:
+	default:
+		t.Fatal("the turn ended and still holds its summary back")
+	}
+}
+
 // How many of events are of eventType.
 func harnessEventCount(events []*HarnessEvent, eventType HarnessEventType) int {
 	count := 0
