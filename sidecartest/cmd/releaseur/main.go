@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 
 	"github.com/urnetwork/sidecar/sidecartest/computetest"
@@ -36,6 +37,7 @@ func main() {
 		args.Replace[name] = stand
 		return nil
 	})
+	scripts := flag.String("scripts", "", "the folder of ur.io's install.sh and uninstall.sh, copied beside the binary")
 	flag.Parse()
 	if args.Output == "" || flag.NArg() != 0 {
 		flag.Usage()
@@ -46,5 +48,18 @@ func main() {
 	if err := computetest.BuildFakeReleaseUr(ctx, args, os.Stderr); err != nil {
 		fmt.Fprintln(os.Stderr, "releaseur:", err)
 		os.Exit(1)
+	}
+	if *scripts == "" {
+		return
+	}
+	for _, name := range []string{"install.sh", "uninstall.sh"} {
+		script, err := os.ReadFile(filepath.Join(*scripts, name))
+		if err == nil {
+			err = os.WriteFile(filepath.Join(filepath.Dir(args.Output), name), script, 0o644)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "releaseur:", err)
+			os.Exit(1)
+		}
 	}
 }
