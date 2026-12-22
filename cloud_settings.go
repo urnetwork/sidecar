@@ -9,6 +9,7 @@
 package sidecar
 
 import (
+	"context"
 	"time"
 )
 
@@ -103,6 +104,9 @@ type CloudSettings struct {
 	// price table, the Return to the app link and the role's conditions; it reads AWS's regions, shapes, disk bounds
 	// and endpoints from Clouds[CloudAws] and its session's lifetime from TokenLifetime.
 	Aws *CloudAwsSettings
+	// A test's stand-in for the connection a region read times to a cloud's own endpoint (SetRegionConnectForTest); nil
+	// for the wizard's own.
+	regionConnect func(ctx context.Context, host string) time.Duration
 }
 
 // The defaults: §11.3's offers on both clouds, AWS's enclaves in its two regions alone.

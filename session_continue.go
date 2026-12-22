@@ -140,6 +140,8 @@ type SessionContinuePlan struct {
 	Live        bool       `json:"live,omitempty"`
 	LiveState   AgentState `json:"live_state,omitempty"`
 	LiveUnknown string     `json:"live_unknown,omitempty"`
+	// The device that holds the run's claim (QD-1759), as device:<id>, as the run's row in the session list names it.
+	HeldBy string `json:"held_by,omitempty"`
 }
 
 // A continuation started.
@@ -312,6 +314,24 @@ type sessionContinueWork struct {
 	context []*sessionContinueNode
 	tip     *sessionContinueNode
 	liveErr error
+	// the device whose claim holds the run, zero for none
+	holder Id
+}
+
+// Why a continue of this plan does not start, nil where it may: its run is live, or nobody can tell. The device that
+// holds the run is named, so that the person knows where it goes on.
+func (self *sessionContinueWork) refused() error {
+	switch {
+	case self.plan.Act != SessionContinueActContinue:
+		return nil
+	case self.liveErr != nil:
+		return fmt.Errorf("%w: its agent's status could not be read: %v", ErrSessionContinueLive, self.liveErr)
+	case self.holder != (Id{}):
+		return fmt.Errorf("%w: %w", ErrSessionContinueLive, &SessionClaimHeldError{Holder: self.holder})
+	case self.plan.Live:
+		return fmt.Errorf("%w: its agent is %s", ErrSessionContinueLive, self.plan.LiveState)
+	}
+	return nil
 }
 
 // The act a spec asks, continue where it names none.
@@ -604,32 +624,34 @@ func (self *RecordReader) sessionEntryAgent(logId Id, entryId Id) (Id, bool) {
 	return Id{}, false
 }
 
-// Whether the run is live, and its state: its agent running in this Harness, else its status (SessionRunLiveness).
-func (self *SessionContinue) liveness(ctx context.Context, agentId Id, runId Id) (AgentState, error) {
+// Whether the run is live, and its state: held by a device's claim, which is named, its agent running in this Harness,
+// else its status (SessionRunLiveness).
+func (self *SessionContinue) liveness(ctx context.Context, agentId Id, runId Id) (AgentState, Id, error) {
 	if self.harness != nil {
 		if self.harness.sessionClaims != nil {
-			free, err := self.harness.sessionClaims.available(ctx, runId)
+			holder, err := self.harness.sessionClaims.holder(ctx, runId)
 			if err != nil {
-				return "", err
+				return "", Id{}, err
 			}
-			if !free {
-				return AgentStateWorking, nil
+			if holder != (Id{}) {
+				return AgentStateWorking, holder, nil
 			}
 		}
 		for _, agent := range self.harness.Agents() {
 			if agent.Run().Id() == runId && agent.Running() {
-				return AgentStateWorking, nil
+				return AgentStateWorking, Id{}, nil
 			}
 		}
 	}
 	if self.live == nil {
-		return "", errors.New("no agent status is read on this device")
+		return "", Id{}, errors.New("no agent status is read on this device")
 	}
 	if agentId == (Id{}) {
 		// a run filed under no agent has no status to show it live
-		return "", nil
+		return "", Id{}, nil
 	}
-	return self.live.RunState(ctx, agentId, runId)
+	state, err := self.live.RunState(ctx, agentId, runId)
+	return state, Id{}, err
 }
 
 // Plans spec: see the file header. Nothing is started.
@@ -760,7 +782,7 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 		}
 	}
 	if act == SessionContinueActContinue {
-		state, err := self.liveness(ctx, plan.AgentId, spec.RunId)
+		state, holder, err := self.liveness(ctx, plan.AgentId, spec.RunId)
 		switch {
 		case err != nil:
 			work.liveErr = err
@@ -768,6 +790,10 @@ func (self *SessionContinue) plan(ctx context.Context, spec *SessionContinueSpec
 		case SessionAgentStateLive(state):
 			plan.Live = true
 			plan.LiveState = state
+			if holder != (Id{}) {
+				work.holder = holder
+				plan.HeldBy = "device:" + holder.String()
+			}
 		}
 	}
 	return work, nil
@@ -795,14 +821,8 @@ func (self *SessionContinue) Continue(ctx context.Context, spec *SessionContinue
 	if err != nil {
 		return nil, err
 	}
-	plan := work.plan
-	if plan.Act == SessionContinueActContinue {
-		switch {
-		case work.liveErr != nil:
-			return nil, fmt.Errorf("%w: its agent's status could not be read: %v", ErrSessionContinueLive, work.liveErr)
-		case plan.Live:
-			return nil, fmt.Errorf("%w: its agent is %s", ErrSessionContinueLive, plan.LiveState)
-		}
+	if err := work.refused(); err != nil {
+		return nil, err
 	}
 	return self.start(ctx, spec, work)
 }
@@ -845,7 +865,7 @@ func (self *SessionContinue) start(ctx context.Context, spec *SessionContinueSpe
 	if plan.LimitedUse {
 		continuation.Marks |= HarnessMarkLimitedUse
 	}
-	continuation.AutoFlagged = self.autoFlagged(work.path)
+	continuation.AutoFlagged = self.autoFlagged(work)
 	agentSpec := &HarnessAgentSpec{Name: spec.Name, Model: plan.Model, Profile: HarnessProfileLocal, Program: work.program}
 	if work.reopen != nil {
 		continuation.reopen = work.reopen

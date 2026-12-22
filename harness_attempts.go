@@ -240,6 +240,12 @@ git rev-parse --verify HEAD`
 	if _, ok := self.attemptCommand(ctx, preflight); !ok {
 		return ctx.Err()
 	}
+	// An attempt writes under the same rule as any run (QD-2024). One held to
+	// a plan before its first write needs the tool that makes it.
+	tools := []string{harnessToolBash}
+	if self.needsFirstPlan() {
+		tools = append(tools, AgentToolWorkPlan)
+	}
 	tries := make([]*harnessAttempt, 0, count)
 	defer func() {
 		for _, item := range tries {
@@ -262,7 +268,7 @@ git rev-parse --verify HEAD`
 			return ctx.Err()
 		}
 		agent, err := self.harness.launch(ctx, self.id, &HarnessLaunchSpec{
-			Name: "attempt-" + suffix, Model: self.currentModel(), Tools: []string{harnessToolBash}, Budget: budget,
+			Name: "attempt-" + suffix, Model: self.currentModel(), Tools: tools, Budget: budget,
 			attemptDir: dir, attemptTest: test,
 		})
 		if err != nil {

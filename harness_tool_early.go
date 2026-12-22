@@ -119,13 +119,20 @@ func (self *harnessEarlyRead) journalAside(ctx context.Context, agent *harnessAg
 	if err != nil {
 		return err
 	}
-	entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), self.entryId, now, result.message(now.UnixMilli(), true))
-	return agent.harness.journal.Journal(ctx, &HarnessJournalNode{
-		names: agent.workspaceNames(),
-		RunId: agent.run.Id(), AgentId: agent.id, Entry: entry, Tainted: agent.run.Tainted(), Marks: marks,
-		Untrusted: result.untrusted, Sender: "tool " + result.toolCall.Name,
-		Tool: &HarnessJournalTool{files: files, Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub},
-	})
+	journal := func(withDetails bool) error {
+		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), self.entryId, now, result.message(now.UnixMilli(), withDetails))
+		return agent.harness.journal.Journal(ctx, &HarnessJournalNode{
+			names: agent.workspaceNames(),
+			RunId: agent.run.Id(), AgentId: agent.id, Entry: entry, Tainted: agent.run.Tainted(), Marks: marks,
+			Untrusted: result.untrusted, Sender: "tool " + result.toolCall.Name,
+			Tool: &HarnessJournalTool{files: files, Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub},
+		})
+	}
+	err = journal(true)
+	if result.detailsPastCap(err) {
+		err = journal(false)
+	}
+	return err
 }
 
 // After the first unstarted call, each complete call awaits the same response

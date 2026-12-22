@@ -8,7 +8,8 @@ package model
 import operator "github.com/urnetwork/operator-core"
 
 func init() {
-	RegisterComputeMigrationPart(ComputeMigrationGroupC3, ComputeMigrationOwnerEnc, computeEnclaveMigrations())
+	// each step's position is its version, so a month's follow the rest (compute_reserve.go)
+	RegisterComputeMigrationPart(ComputeMigrationGroupC3, ComputeMigrationOwnerEnc, append(computeEnclaveMigrations(), computeEnclaveMonthMigrations()...))
 }
 
 // Additive statements in the order server's pending migrations apply them.
@@ -145,6 +146,25 @@ func computeEnclaveMigrations() []*operator.Migration {
 					count_id smallint NOT NULL PRIMARY KEY CHECK (count_id = 1),
 					created_count bigint NOT NULL CHECK (created_count >= 0)
 				)
+			`,
+		},
+		// The idle sweep reads what still runs, marked idle-stopped or not, so a stop that did not take is made again:
+		// compute_mcp_enclave_idle, which holds the unmarked rows alone, serves no query.
+		{
+			Id: "compute_mcp_enclave_session",
+			Sql: `
+				CREATE INDEX compute_mcp_enclave_session ON compute_mcp_enclave (last_session_time)
+				WHERE NOT agent_only
+			`,
+		},
+		// The enclave a replacement left behind, named until its removal is taken.
+		{
+			Id: "compute_mcp_enclave_predecessor",
+			Sql: `
+				ALTER TABLE compute_mcp_enclave
+					ADD COLUMN predecessor_enclave_id uuid,
+					ADD COLUMN predecessor_incarnation bigint CHECK (predecessor_incarnation > 0),
+					ADD CHECK ((predecessor_enclave_id IS NULL) = (predecessor_incarnation IS NULL))
 			`,
 		},
 	}

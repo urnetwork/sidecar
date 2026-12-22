@@ -352,7 +352,8 @@ func (self *EvsMounts) Add(ctx context.Context, repoId Id, args *EvsMountArgs) (
 		return nil, err
 	}
 	if _, err := os.Stat(filepath.Join(mount.BareDir, "HEAD")); os.IsNotExist(err) {
-		_, err := self.git.Run(ctx, "", "init", "--bare", "--quiet", "--object-format=sha1",
+		// no template: git's sample hooks would lie in <state>, readable by everybody
+		_, err := self.git.Run(ctx, "", "init", "--bare", "--quiet", "--object-format=sha1", "--template=",
 			"--shared="+evsLocalSharedRepository, mount.BareDir)
 		if err != nil {
 			return nil, err

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // The app's host as a test sets it.
@@ -92,5 +93,88 @@ func TestHarnessHostBackgroundResumesFromWhereItLeft(t *testing.T) {
 	last := router.made()[0].Messages
 	if text := last[len(last)-1].Text(); text != "work" {
 		t.Fatalf("the resumed call's last message: %q", text)
+	}
+}
+
+// A call the phone's system cuts while the app is away is made again once the app is back (§6.5): the run pauses at
+// its item boundary, its wait on the app (K-13) starts, and nothing is asked until the return.
+func TestHarnessHostCallCutInTheBackgroundIsMadeAgain(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	host := &harnessTestHost{directory: t.TempDir(), mobile: true, foreground: true}
+	world.harness.SetHost(host)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "phone"})
+	log := harnessCollect(t, agent)
+	cut := &harnessScriptedCall{release: make(chan struct{}), events: []*InferEvent{
+		{Kind: InferEventStart}, {Kind: InferEventText, Text: "do"},
+		{Kind: InferEventError, Error: &InferError{Code: InferErrorEngineFailed, Message: "the stream was cut"}},
+	}}
+	router.script(cut, harnessTextCall("done"))
+	if err := agent.Prompt(context.Background(), "work", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventMessageUpdate)
+	host.setForeground(false)
+	close(cut.release)
+	log.until(t, HarnessEventAutoRetryStart)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	if err := world.clock.AwaitTimers(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	world.clock.Advance(world.harness.settings.RetryBase)
+	events := log.until(t, HarnessEventAgentSettled)
+	if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopBackgrounded || len(router.made()) != 1 {
+		t.Fatalf("away from the app: %s, %d calls", reason, len(router.made()))
+	}
+	host.setForeground(true)
+	world.harness.HostForegroundChanged(context.Background())
+	events = log.until(t, HarnessEventAgentSettled)
+	if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopEnded || len(router.made()) != 2 {
+		t.Fatalf("back in the app: %s, %d calls", reason, len(router.made()))
+	}
+	last := router.made()[1].Messages
+	if text := last[len(last)-1].Text(); text != "work" {
+		t.Fatalf("the call made again asks %q", text)
+	}
+}
+
+// harnessGlanceHost is a phone whose person looks away and is back before the run has settled: the report of the
+// return reaches the Harness while nothing is paused yet.
+type harnessGlanceHost struct {
+	harnessTestHost
+	harness *Harness
+	glance  sync.Once
+}
+
+func (self *harnessGlanceHost) Foreground() bool {
+	away := false
+	self.glance.Do(func() { away = true })
+	if away {
+		self.harness.HostForegroundChanged(context.Background())
+	}
+	return !away
+}
+
+// A return the run was too late to hear still takes it up again: with no further report, the paused run goes on once
+// it has settled.
+func TestHarnessHostReturnWhileSettlingResumes(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Name: "phone"})
+	log := harnessCollect(t, agent)
+	world.harness.SetHost(&harnessGlanceHost{harnessTestHost: harnessTestHost{directory: t.TempDir(), mobile: true}, harness: world.harness})
+	router.script(harnessTextCall("done"))
+	if err := agent.Prompt(context.Background(), "work", nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{HarnessStopBackgrounded, HarnessStopEnded} {
+		events := log.until(t, HarnessEventAgentSettled)
+		if reason := harnessStopReason(events[len(events)-1]); reason != want {
+			t.Fatalf("the run settled as %s, want %s", reason, want)
+		}
+	}
+	if len(router.made()) != 1 {
+		t.Fatalf("%d calls", len(router.made()))
 	}
 }

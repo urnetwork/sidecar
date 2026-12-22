@@ -75,6 +75,9 @@ type EnclaveSettings struct {
 	// may take. 5 seconds and 30 seconds; the role not ready by joining's timeout fails.
 	ReadinessPollInterval time.Duration
 	ReadinessPollTimeout  time.Duration
+	// §43.16: how long an import's update waits for the enclave it replaced to end, asking each ReadinessPollInterval,
+	// before it says that one may still run. 5 minutes.
+	ReplacedEndTimeout time.Duration
 	// §11.7 step 7: how long the incarnation's client's single-use auth key lasts, from its mint to the enrollment the
 	// bundle carries it to; within api's 5 minutes to 90 days (POST /network/auth-keys). 15 minutes.
 	AuthKeyDuration time.Duration
@@ -166,6 +169,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		KeeperNewMachineMaxPerWeek:  2,
 		ReadinessPollInterval:       5 * time.Second,
 		ReadinessPollTimeout:        30 * time.Second,
+		ReplacedEndTimeout:          5 * time.Minute,
 		AuthKeyDuration:             15 * time.Minute,
 		Tiers:                       DefaultEnclaveTierLimits(),
 		SettingsFileMaxByteCount:    256 * 1024,

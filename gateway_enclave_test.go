@@ -20,6 +20,8 @@ type testContainerGatewayNamespace struct {
 	binds    []string
 	refused  bool
 	departed bool
+	// An address another process of the container holds, empty for none.
+	held string
 }
 
 // The synthetic container includes the helper and its harness alone.
@@ -33,7 +35,7 @@ func (self *testContainerGatewayNamespace) OwnsUid(uid uint32) bool { return uid
 // A failed switch cannot fall back to the host.
 func (self *testContainerGatewayNamespace) ListenInNamespace(network string, address string) (net.Listener, error) {
 	self.binds = append(self.binds, network+" "+address)
-	if self.refused {
+	if self.refused || self.held != "" && self.held == address {
 		return nil, ErrEnclaveContainerCaller
 	}
 	return &testContainerGatewaySocket{done: make(chan struct{})}, nil
@@ -153,6 +155,30 @@ func TestContainerListenerOnlyInNamespace(t *testing.T) {
 	defer listener.Close()
 	if err := listener.Start(); err == nil || listener.active.Load() || len(ns.binds) == 0 {
 		t.Fatal("namespace refusal was lost")
+	}
+}
+
+// A restored snapshot's harness settings name the port of the incarnation that made them, so the next one listens there.
+func TestContainerGatewayKeepsItsPort(t *testing.T) {
+	w := newTestContainerGatewayWorld(t)
+	settings := DefaultGatewaySettings()
+	start := func(held string) int {
+		t.Helper()
+		listener := newGatewayContainerListener(&testContainerGatewayNamespace{held: held}, testNetworkId, w.network, &GatewayServerArgs{Settings: settings})
+		listener.server.SetHosts(&testGatewayHosts{networks: []GatewayHostedNetwork{{NetworkId: testNetworkId, Network: w.network}}})
+		defer listener.Close()
+		if err := listener.Start(); err != nil {
+			t.Fatal(err)
+		}
+		return listener.port
+	}
+	for range 3 {
+		if port := start(""); port != settings.PortFirst {
+			t.Fatalf("an incarnation's gateway took port %d", port)
+		}
+	}
+	if port := start(GatewayLoopbackAddresses(settings.PortFirst)[0]); port <= settings.PortFirst || settings.PortLast < port {
+		t.Fatalf("with its port held, the gateway took %d", port)
 	}
 }
 

@@ -279,7 +279,11 @@ func (self *EnclaveDaemon) Run(ctx context.Context) (runErr error) {
 	if err := joinCtx.Err(); err != nil {
 		return err
 	}
-	address, err := self.args.JoinNetwork(joinCtx)
+	var address netip.Addr
+	err := self.awaitKeys(joinCtx, func(ctx context.Context) (err error) {
+		address, err = self.args.JoinNetwork(ctx)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -466,12 +470,14 @@ func (self *EnclaveDaemon) startAgents(joinCtx, serviceCtx context.Context, addr
 	return services, nil
 }
 
-// Runs a step of the join again while this incarnation holds no key of a repo the step reads. Another device of the
-// network delivers its first wraps once it has seen the admission, which the enclave's own enrollment can outrun.
+// Runs a step of the join again while this incarnation holds no key the step can use. Another device of the network
+// delivers its first wraps once it has seen the admission, which the enclave's own enrollment can outrun. A start right
+// after a stop outruns the rotation the last incarnation's revocation asks for, which a device commits and an enclave
+// can't, and nothing is sealed to the config key before it.
 func (self *EnclaveDaemon) awaitKeys(ctx context.Context, step func(context.Context) error) error {
 	for {
 		err := step(ctx)
-		if !errors.Is(err, ErrGkmUnavailable) {
+		if !errors.Is(err, ErrGkmUnavailable) && !errors.Is(err, ErrGkmWait) && !errors.Is(err, ErrGkmKeyMissing) && !errors.Is(err, ErrGkmAuthAhead) {
 			return err
 		}
 		select {

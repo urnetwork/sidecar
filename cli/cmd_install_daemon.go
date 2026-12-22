@@ -119,6 +119,18 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 			cli.printf("nothing changed\n")
 			return nil
 		}
+		// an agent's wallet too: the daemon knows nothing of it, so no sign-out names its network
+		stateDirectory, err := cli.stateDirectory(cli.instance)
+		if err != nil {
+			return err
+		}
+		if lossConfirmed, err = confirmUrAgentWalletLoss(cli, stateDirectory); err != nil {
+			return err
+		}
+		if !lossConfirmed {
+			cli.printf("nothing changed\n")
+			return nil
+		}
 		confirmed, err := confirmOnTty(cli, fmt.Sprintf("sign instance %s out of every network, remove its clients and delete all of its state?", cli.instance))
 		if err != nil {
 			return err
@@ -150,7 +162,7 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 		if err != nil {
 			return err
 		}
-		if err := deleteUnlockItems(cli, stateDirectory); err != nil {
+		if err := deleteKeyStoreItems(cli, stateDirectory); err != nil {
 			return err
 		}
 		if err := os.RemoveAll(stateDirectory); err != nil {
@@ -161,9 +173,10 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 	return nil
 }
 
-// Deletes ur's items from the system's key store, while the state that names them is still there. The daemon has stopped
-// and signed out by then; a store that is locked or fails keeps the state, so running it again finishes.
-func deleteUnlockItems(cli *urCli, stateDirectory string) error {
+// Deletes ur's items from the system's key store, the instance's unlock key and its agent's wallet key, while the state
+// that names them is still there. The daemon has stopped and signed out by then; a store that is locked or fails keeps
+// the state, so running it again finishes.
+func deleteKeyStoreItems(cli *urCli, stateDirectory string) error {
 	backend, err := sidecar.NewSidecarOsBackend(stateDirectory)
 	if err != nil {
 		return err
@@ -172,7 +185,10 @@ func deleteUnlockItems(cli *urCli, stateDirectory string) error {
 	if err != nil {
 		// a state too broken to name its items is no reason to keep it: an item without its state opens nothing
 		cli.printf("ur's item in the system's key store could not be found from its state: %s\n", err)
-		return nil
+	}
+	// one that does not read was named to the person, who confirmed its loss
+	if wallet, err := readUrAgentWallet(urAgentFiles(stateDirectory)); err == nil && wallet != nil && wallet.KeyStoreItem != "" {
+		names = append(names, wallet.KeyStoreItem)
 	}
 	if len(names) == 0 {
 		return nil
