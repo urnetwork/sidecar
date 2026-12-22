@@ -714,7 +714,7 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		prior = self.binding
 		self.stateLock.Unlock()
 	}
-	binding := &MailBinding{Gate: sidecar}
+	binding := &MailBinding{Gate: sidecar, KeptLimits: sidecar.StorageLimits}
 	if evs := sidecar.EvsClient(); evs != nil {
 		binding.Evs = evs
 		binding.Gkm = evs.args.Gkm
@@ -733,6 +733,9 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		return sidecar.Sign(purpose, signedType, body, nil)
 	}
 	binding.RunTainted = sidecar.RunTainted
+	// an approved recipient's record counts only under the state the approval gate itself spends under
+	binding.SpendState = sidecar.approvalSpendState
+	binding.SendReserved = sidecar.approvalReserved
 	// a downgrade's grace keeps the hosted mail repos read-only until they move (mail_grace.go)
 	binding.Grace = func() *MailGrace {
 		limits, _ := sidecar.StorageLimits()
