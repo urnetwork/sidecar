@@ -302,6 +302,8 @@ func TestUrSearchExitCodes(t *testing.T) {
 	broad.Status.TooBroad = true
 	gap := testUrSearchResult()
 	gap.Coverage = append(gap.Coverage, &sidecar.SearchToolCoverage{RepoId: "repo-d", State: sidecar.SearchExcludedUnbuilt})
+	behind := testUrSearchResult()
+	behind.Coverage[0].Uncovered = 1
 	cases := []struct {
 		result *sidecar.SearchToolResult
 		err    error
@@ -313,6 +315,7 @@ func TestUrSearchExitCodes(t *testing.T) {
 		{result: waited, code: urSearchExitPartial},
 		{result: broad, code: urSearchExitPartial},
 		{result: gap, code: urSearchExitPartial},
+		{result: behind, code: urSearchExitPartial},
 	}
 	for _, c := range cases {
 		fake, cli, _, stderr := testUrSearchWorld(t, false)
@@ -320,6 +323,13 @@ func TestUrSearchExitCodes(t *testing.T) {
 		if code := testUrRun(cli, "search", "rotate keys"); code != c.code {
 			t.Errorf("exit %d, want %d: %s", code, c.code, stderr.String())
 		}
+	}
+	if line := urSearchCoverageLine(behind); !strings.HasSuffix(line, "; partial: 1 recent change not yet searchable") {
+		t.Errorf("a search behind the ref ends %q", line)
+	}
+	behind.Coverage[0].Uncovered = 12
+	if line := urSearchCoverageLine(behind); !strings.HasSuffix(line, "; partial: 12 recent changes not yet searchable") {
+		t.Errorf("a search far behind the ref ends %q", line)
 	}
 	_, cli, _, _ := testUrSearchWorld(t, false)
 	if code := testUrRun(cli, "search", "rotate", "--latest", "--more"); code != urExitUsage {

@@ -5,8 +5,9 @@
 //	context   stage 1 at a run's SessionStart, with the harness, its version where the payload names one (Cursor's
 //	          cursor_version), model, permission_mode, the newest session ids, the project and branch (`.ur`'s
 //	          project, else the worktree's top-level name; git's branch), the title where known, and the
-//	          instruction files the harness loads by scope, name, hash and size, never their text; stage 2 at a
-//	          later event where the model or mode changed, and at Claude Code's InstructionsLoaded, with the file it
+//	          instruction files the harness loads by scope, name, hash and size, never their text, and the hash of
+//	          the entries `ur install` sealed for it (HarnessConfigHashes.ConfigSha256), none where it is not
+//	          installed; stage 2 at a later event where the model or mode changed, and at Claude Code's InstructionsLoaded, with the file it
 //	          names among them
 //	title     Claude Code's session_title at SessionStart or UserPromptSubmit when set, else the first user
 //	          prompt's first line, 120 B after redaction, for the run card and the context entry
@@ -180,6 +181,7 @@ func (self *Ingest) appendContextWithLock(ctx context.Context, run *ingestRun, r
 			Branch:           string(branch),
 			Title:            state.Title,
 			InstructionFiles: files,
+			ConfigSha256:     self.server.Binder().contextConfigSha256(event.Harness, event.Cwd),
 			Truncations:      truncations,
 			Prompts:          prompts,
 		},
@@ -460,7 +462,7 @@ func (self *Ingest) captureScanResultWithLock(ctx context.Context, run *ingestRu
 	project, _ := ingestCut([]byte(run.state.Project), self.settings.ProjectByteCount)
 	body := &protocol.ChangeBody{
 		Project:    string(project),
-		BaseCommit: scan.HeadCommit,
+		BaseCommit: scan.BaseCommit,
 		Commits:    scan.Commits,
 		PathCount:  uint32(scan.PathCount),
 		Capture:    ingestChangeCaptureHooks | ingestChangeCaptureScan,
@@ -610,9 +612,17 @@ type attachedRecordTarget struct {
 	harness string
 	session string
 	taint   func(context.Context) error
+	private func(context.Context) error
 }
 
 var errAttachedRecord = errors.New("no current session record for the attached task")
+
+// The assistant's captured text of the turn, a task's result once it ended.
+func (self *attachedRecordTarget) finalAnswer() string {
+	self.run.runLock.Lock()
+	defer self.run.runLock.Unlock()
+	return self.run.threadAssistant
+}
 
 // At dispatch write one stage-2 identity entry to the ordinary record
 // writer. Do not retain task text even as a title, prompt or instruction.

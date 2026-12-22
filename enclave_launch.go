@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -576,9 +577,34 @@ func (self *EnclaveLauncher) Launch(ctx context.Context, spec EnclaveLaunchSpec,
 	return enclaveLaunchOutcome(action.Outcome)
 }
 
-// What an approved launch answers. A refusal that started nothing leaves nothing to wait for, so it says what stopped
-// it; only a launch whose effect isn't known is pending, with what kept it from being known.
+// A create's or a start's machine that never proved it runs the enclave. The provider destroyed it and the try is used.
+type EnclaveUnprovenStartError struct {
+	// Which try this was since the enclave last ran, and how many there are.
+	Try         int
+	TryMaxCount int
+	// What the device saw of it, for a log.
+	cause error
+}
+
+// What happened and what to do about it, in the person's words.
+func (self *EnclaveUnprovenStartError) Error() string {
+	next := "start the enclave again"
+	if self.TryMaxCount <= self.Try {
+		next = "remove the enclave and create a new one"
+	}
+	return fmt.Sprintf("the new machine did not prove that it runs this enclave, so it was destroyed and nothing is running (try %d of %d); %s", self.Try, self.TryMaxCount, next)
+}
+
+// What the device saw of the machine.
+func (self *EnclaveUnprovenStartError) Unwrap() error {
+	return self.cause
+}
+
+// What an approved launch answers. A refusal that started nothing and a start whose machine is gone leave nothing to
+// wait for, so each says what stopped it; only a launch whose effect isn't known is pending, with what kept it from
+// being known.
 func enclaveLaunchOutcome(outcome *SidecarOutcome) error {
+	var unproven *EnclaveUnprovenStartError
 	switch {
 	case outcome == nil:
 	case outcome.State == ApprovalOutcomeDone:
@@ -586,6 +612,8 @@ func enclaveLaunchOutcome(outcome *SidecarOutcome) error {
 	case outcome.Err == nil:
 	case outcome.State == ApprovalOutcomeNotDone:
 		return outcome.Err
+	case errors.As(outcome.Err, &unproven):
+		return unproven
 	default:
 		// in words alone: the launch is pending, whatever kept its answer away
 		return fmt.Errorf("%w: %v", ErrEnclaveLaunchPending, outcome.Err)
@@ -598,6 +626,85 @@ func enclaveLaunchOutcome(outcome *SidecarOutcome) error {
 func enclaveBalanceRefused(err error) bool {
 	var refused *ComputeServiceError
 	return errors.As(err, &refused) && refused.Code == "insufficient_quota" && refused.Reason == InferQuotaReasonBalance
+}
+
+// Which of §11.13's limits a rate_limited refusal of a create or a start names. Identifiers of the wire.
+const (
+	// The network's enclaves running or on their way.
+	EnclaveLimitReasonEnclaves = "enclaves"
+	// The enclave's starts of the day.
+	EnclaveLimitReasonStarts = "starts"
+	// The network's failed creates and starts of the day.
+	EnclaveLimitReasonFailedStarts = "failed_starts"
+)
+
+// The broker refused a create or a start at one of §11.13's limits, which left nothing behind.
+type EnclaveLimitError struct {
+	// One of the EnclaveLimitReason words.
+	Reason string
+	// When the limit ends, on the device's clock; zero where it ends once another enclave stops.
+	RetryTime time.Time
+	refused   *ComputeServiceError
+}
+
+// The limit in the person's words, with the time it ends (§43.7).
+func (self *EnclaveLimitError) Error() string {
+	switch self.Reason {
+	case EnclaveLimitReasonEnclaves:
+		return "enclave limit reached, stop another enclave or an idle import first"
+	case EnclaveLimitReasonStarts:
+		return "daily start limit reached, retry at " + self.RetryTime.UTC().Format(time.RFC3339)
+	}
+	return "daily limit of failed starts reached, retry at " + self.RetryTime.UTC().Format(time.RFC3339)
+}
+
+// The broker's own refusal.
+func (self *EnclaveLimitError) Unwrap() error {
+	return self.refused
+}
+
+// The provider has no machine a create or a start may run on, which left nothing behind: none free, or none that the
+// signed compute policy pins (QD-1698).
+type EnclaveCapacityError struct {
+	refused *ComputeServiceError
+}
+
+// What happened and what to do about it, in the person's words.
+func (self *EnclaveCapacityError) Error() string {
+	return "the provider has no machine open to a new enclave, so nothing started; try again later or choose another provider"
+}
+
+// The broker's own refusal.
+func (self *EnclaveCapacityError) Unwrap() error {
+	return self.refused
+}
+
+// err, as an *EnclaveCapacityError where the broker has no machine for the start, and as an *EnclaveLimitError where it
+// refused at a limit this build knows and said when a day's one ends.
+func enclaveLimitRefused(err error, now time.Time) error {
+	var refused *ComputeServiceError
+	if errors.As(err, &refused) && refused.Code == "capacity" {
+		return &EnclaveCapacityError{refused: refused}
+	}
+	if refused == nil || refused.Code != "rate_limited" {
+		return err
+	}
+	limit := &EnclaveLimitError{Reason: refused.Reason, refused: refused}
+	switch {
+	case refused.Reason == EnclaveLimitReasonEnclaves:
+	case (refused.Reason == EnclaveLimitReasonStarts || refused.Reason == EnclaveLimitReasonFailedStarts) && 0 < refused.RetryAfter:
+		limit.RetryTime = now.Add(refused.RetryAfter)
+	default:
+		return err
+	}
+	return limit
+}
+
+// Whether err is a refusal of the broker's that started nothing, so the same start may be asked for again.
+func enclaveStartRefused(err error) bool {
+	var limit *EnclaveLimitError
+	var capacity *EnclaveCapacityError
+	return errors.As(err, &limit) || errors.As(err, &capacity) || enclaveBalanceRefused(err)
 }
 
 // The exact review and action that reached the approval gate.
@@ -634,6 +741,8 @@ func (self *enclaveLaunchEffect) Run(ctx context.Context, effectKey []byte) ([]b
 		if self.launch.needed != nil {
 			self.launch.needed(ComputeActionEnclave)
 		}
+	}
+	if enclaveStartRefused(err) {
 		return nil, errors.Join(ErrSidecarEffectNotDone, err)
 	}
 	return ref, err

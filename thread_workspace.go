@@ -91,29 +91,78 @@ func (self *GitRepository) PreserveThreadWorkspace(ctx context.Context, args *Th
 
 // The run is idle. A failure leaves the original workspace in place for recovery, including when a
 // repository has independent branches or stashes that a snapshot of the checked-out files cannot carry.
+// Where EVS could not be reached, the Harness saves the work and removes the workspace later.
 func (self *harnessAgent) closeThreadWorkspace() error {
 	if self.harness.threads == nil || self.profile != HarnessProfileLocal {
 		return self.workspace.Remove()
 	}
+	again, err := self.saveThreadWorkspace(context.Background())
+	if err == nil {
+		return self.workspace.Remove()
+	}
+	err = fmt.Errorf("work retained locally: %w", err)
+	if again && self.harness.threads.keepWorkspace(self) {
+		return err
+	}
+	return errors.Join(err, self.workspace.closeWorkspace(false))
+}
+
+// Saves what every repository of the workspace holds and EVS does not. again tells whether a later attempt can do
+// better: the files no longer change, so one that refused the work itself refuses it always.
+func (self *harnessAgent) saveThreadWorkspace(ctx context.Context) (again bool, err error) {
 	store := self.harness.threads.store
 	settings := store.Settings()
-	ctx, cancel := context.WithTimeout(context.Background(), settings.EndCheckTimeout)
+	ctx, cancel := context.WithTimeout(ctx, settings.EndCheckTimeout)
 	defer cancel()
-	root := self.workspace.HostPath()
-	repos, err := ThreadFindRepositories(ctx, root, settings.FolderDepth, settings.Scan)
-	var held error
-	if err != nil {
-		held = err
-	}
+	repos, held := ThreadFindRepositories(ctx, self.workspace.HostPath(), settings.FolderDepth, settings.Scan)
+	again = held != nil
 	for _, repo := range repos {
 		if err := self.saveThreadWorktree(ctx, repo, store); err != nil {
 			held = errors.Join(held, err)
+			again = again || !errors.Is(err, ErrThreadInvalid)
 		}
 	}
-	if held != nil {
-		return errors.Join(fmt.Errorf("work retained locally: %w", held), self.workspace.closeWorkspace(false))
+	return again, held
+}
+
+// Tries a closed run's workspace again every WorkspaceRetry until its work is on EVS, then removes it. The Harness's end
+// leaves the files where they are. False where the Harness has ended or tries once.
+func (self *harnessThreads) keepWorkspace(agent *harnessAgent) bool {
+	retry := self.store.Settings().WorkspaceRetry
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.closed || retry <= 0 {
+		return false
 	}
-	return self.workspace.Remove()
+	if self.keptCtx == nil {
+		self.keptCtx, self.keptCancel = context.WithCancel(context.Background())
+	}
+	ctx := self.keptCtx
+	due := self.harness.clock.After(retry)
+	self.kept.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				agent.workspace.closeWorkspace(false)
+				return
+			case <-due:
+			}
+			again, err := agent.saveThreadWorkspace(ctx)
+			if err == nil {
+				err = agent.workspace.Remove()
+			} else if again {
+				due = self.harness.clock.After(retry)
+				continue
+			} else {
+				err = errors.Join(err, agent.workspace.closeWorkspace(false))
+			}
+			if err != nil {
+				self.harness.log.Warningf("[harness]a closed run's workspace did not remove: %v", err)
+			}
+			return
+		}
+	})
+	return true
 }
 
 // Recheck at cleanup, independently of the model. Only the registered git tool's client,
@@ -195,8 +244,42 @@ func (self *harnessAgent) saveThreadWorktree(ctx context.Context, path string, s
 		return err
 	}
 	source := harnessThreadSourceOf(self.run.Id(), self.id, self)
-	_, err = repo.PreserveThreadWorkspace(ctx, &ThreadWorkspaceArgs{Source: source, Store: store, Committer: &GitCommitter{ClientId: *clientId, Name: self.name}, RunTainted: self.run.Tainted() || gitWorktreeUntrusted(fileSystem)})
-	return err
+	saved, err := repo.PreserveThreadWorkspace(ctx, &ThreadWorkspaceArgs{Source: source, Store: store, Committer: &GitCommitter{ClientId: *clientId, Name: self.name}, RunTainted: self.run.Tainted() || gitWorktreeUntrusted(fileSystem)})
+	if err != nil {
+		return err
+	}
+	if err := threadsCloseSaved(ctx, store, scan.Findings, saved.Version.Thread.Where.Branch); err != nil {
+		// the work itself is safe: an earlier thread of it that stays open only names a folder that is gone
+		self.harness.log.Warningf("[harness]the threads of a saved workspace did not close: %v", err)
+	}
+	return nil
+}
+
+// Closes the threads the run's end filed for the state that is now on the saved branch, whose own thread keeps the work:
+// one leftover is one thread, and the folder the earlier ones name is about to go.
+func threadsCloseSaved(ctx context.Context, store HarnessThreads, findings []*Thread, branch string) error {
+	keys := map[string]bool{}
+	for _, finding := range findings {
+		if finding.What == ThreadWhatUncommitted || finding.What == ThreadWhatUnpushed {
+			keys[finding.Key()] = true
+		}
+	}
+	versions, err := store.List(ctx)
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, version := range versions {
+		thread := version.Thread
+		if !thread.State.Counted() || !keys[thread.Key()] {
+			continue
+		}
+		close := &ThreadClose{By: ThreadCloserEvidence, AtMillis: store.Now().UnixMilli(), Evidence: ThreadEvidenceCleared, Text: "saved on " + branch}
+		if _, err := store.Close(ctx, thread.Id, ThreadStateFinished, close, RecordSourceObserved); err != nil {
+			failed = errors.Join(failed, err)
+		}
+	}
+	return failed
 }
 
 // Connect a bundled worktree only if this agent's registered git tool permits a read.

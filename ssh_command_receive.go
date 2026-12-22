@@ -38,15 +38,18 @@ func (self *SshDeviceEndpoint) commandReach(ctx context.Context, login *sshDevic
 	if view.mode != op.egress || view.dials != op.dials {
 		return fmt.Errorf("%w: the caller reviewed another reach than egress %s, dials %t", ErrSshCommandRefused, view.mode, view.dials)
 	}
-	state, at := login.local.registry.current()
-	if state == nil {
-		return sshCommandRefusal("no newest configuration to check its sponsor under")
-	}
-	acl, err := state.Acl()
-	if err != nil || acl == nil || acl.harnessDeviceMember(login.source, at) != view.sponsor || state != sshKeyConfigState(login.local.registry.client) {
-		return sshCommandRefusal("the caller is not its sponsor's device")
-	}
-	return nil
+	// A repo made meanwhile, as the run's own agent does at its start, moves the configuration and not the sponsor.
+	return login.local.checkFollowed(ctx, func() error {
+		state, at := login.local.registry.current()
+		if state == nil {
+			return sshCommandRefusal("no newest configuration to check its sponsor under")
+		}
+		acl, err := state.Acl()
+		if err != nil || acl == nil || acl.harnessDeviceMember(login.source, at) != view.sponsor || state != sshKeyConfigState(login.local.registry.client) {
+			return sshCommandRefusal("the caller is not its sponsor's device")
+		}
+		return nil
+	})
 }
 
 // Only the private, admitted guest may supply this host. An unavailable
@@ -221,7 +224,7 @@ func (self *SshDeviceEndpoint) runCommand(ctx context.Context, link *sshDeviceLi
 	done := make(chan struct{})
 	interval := self.local.settings.CommandRecheckInterval
 	if interval <= 0 || !live() {
-		return ErrSshCommandRefused
+		return sshCommandRefusal("the caller was no longer current as it started")
 	}
 	go func() {
 		defer close(done)
@@ -266,18 +269,17 @@ func (self *SshDeviceEndpoint) runCommand(ctx context.Context, link *sshDeviceLi
 		link.read.Add(uint64(len(op.exec.Stdin)))
 	}
 	code, err := self.commands.run(life, op, streams)
-	if err == nil && live() && link.transmit != nil {
-		err = link.transmit.finish()
-	}
-	if err == nil && live() && link.channel.CloseWrite() == nil {
+	if err != nil {
+		err = fmt.Errorf("%w: its process: %w", ErrSshCommandRefused, err)
+	} else if !live() {
+		err = sshCommandRefusal("the caller was no longer current as it ended")
+	} else if link.transmit != nil && link.transmit.finish() != nil {
+		err = sshCommandRefusal("the end of its output could not be sent")
+	} else if !live() || link.channel.CloseWrite() != nil {
+		err = sshCommandRefusal("the session ended before its exit status")
+	} else if accepted, sendErr := link.channel.SendRequest("exit-status", true, op.exitStatus(code, streams.timedOut)); sendErr != nil || !accepted {
 		// Exit status describes completion, never the lookup of a claim.
-		var accepted bool
-		accepted, err = link.channel.SendRequest("exit-status", true, op.exitStatus(code, streams.timedOut))
-		if !accepted {
-			err = ErrSshCommandRefused
-		}
-	} else {
-		err = ErrSshCommandRefused
+		err = sshCommandRefusal("the caller did not take its exit status")
 	}
 	stop()
 	cancel()

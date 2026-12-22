@@ -62,6 +62,9 @@ type harnessReviewBinding struct {
 	// The person read a failed verdict in the run and chose Send anyway.
 	chosen bool
 	files  harnessReviewedFiles
+	// The workspace they were read from: the run's own, or a later item's,
+	// whose files reach the run's own when the item is delivered.
+	workspace *harnessWorkspace
 	// The enclave checkout the verdict judged, empty for a run with none.
 	tree string
 }
@@ -71,7 +74,7 @@ type harnessReviewBinding struct {
 // detail and preview releaseDelivery compares. The run's other work goes on while the action waits for them, or for an
 // approval of its own (§49.8).
 func (self *harnessReviewBinding) stands(ctx context.Context, agent *harnessAgent) bool {
-	return self.review != nil || self.chosen || self.files.matches(agent.workspace) && agent.holdsReviewTree(ctx, self.tree)
+	return self.review != nil || self.chosen || (self.files.matches(self.workspace) || self.files.matches(agent.workspace)) && agent.holdsReviewTree(ctx, self.tree)
 }
 
 // Copy available action data through the ordinary daemon renderer. Emit
@@ -310,7 +313,7 @@ func (self *harnessDeliveryReviewer) batch(ctx context.Context, message *Harness
 		return block()
 	}
 	for _, binding := range batch {
-		binding.files, binding.tree = self.files, self.tree
+		binding.files, binding.workspace, binding.tree = self.files, agent.checkingWorkspace(), self.tree
 	}
 	if end == nil && self.last.Verdict.Pass {
 		self.delivered = true

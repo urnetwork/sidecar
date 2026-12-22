@@ -202,6 +202,63 @@ func TestEnclaveAgentStartsWithoutARepo(t *testing.T) {
 	}
 }
 
+// The person's message to an enclave's agent that has no repo of its own lands in the member's shared inbox and reaches
+// that agent alone, as trusted as in a repo of its own; the person's view shows it as no thread to every agent. Another
+// agent's message to it is still refused.
+func TestEnclaveAgentWithoutARepoHearsThePerson(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	world.settings.WatchPassMinInterval = 0
+	laptop := world.client(world.laptop)
+	if _, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "local", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	enclave := testConfigId("agents enclave with no repo")
+	world.addIncarnation(enclave, &AgentsEnclave{TagIds: []Id{testConfigId("agents tag enclave")}, SponsorId: world.member})
+	refused := &SidecarApiError{Route: "POST /network/config/delta", Status: http.StatusForbidden, Code: "config_refused"}
+	world.stateLock.Lock()
+	world.createRefusals = map[Id]error{enclave: fmt.Errorf("%w: %w", ErrSidecarActRefused, refused)}
+	world.stateLock.Unlock()
+	builder, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"})
+	if err != nil || builder.Card.AgentRepo != (Id{}) {
+		t.Fatalf("an enclave's agent with no repo: %+v, %v", builder, err)
+	}
+	heard, others := newTestAgentsDelivery("builder"), newTestAgentsDelivery("local")
+	there := newTestAgentsWatch(t, world.client(enclave), &AgentWatchArgs{Agents: []AgentName{"builder"}, Delivery: heard})
+	here := newTestAgentsWatch(t, laptop, &AgentWatchArgs{Agents: []AgentName{"local"}, Delivery: others})
+	sent, err := laptop.Send(world.ctx, &AgentSendArgs{Person: true, To: "builder", Body: "build the example"})
+	if err != nil || sent.RepoId != builder.AgentsRepoId || sent.Message.To == nil ||
+		*sent.Message.To != (AgentAddress{MemberId: world.member, Name: "builder"}) {
+		t.Fatalf("the person's message: %+v, %v", sent, err)
+	}
+	delivered := []*AgentDelivery{}
+	for len(delivered) == 0 {
+		there.pass(t)
+		delivered = heard.drain()
+	}
+	if len(delivered) != 1 || delivered[0].Agent != "builder" || delivered[0].Message.Message.Body != "build the example" ||
+		delivered[0].Message.Trust.Class != AgentMessageTrustPerson || delivered[0].Taints || !delivered[0].Wake {
+		t.Fatalf("what the enclave's agent took: %+v", delivered)
+	}
+	here.watch.Poke()
+	here.pass(t)
+	if taken := others.drain(); len(taken) != 0 {
+		t.Fatalf("%d messages to another agent", len(taken))
+	}
+	if _, err := laptop.Send(world.ctx, &AgentSendArgs{From: "local", To: "builder", Body: "synthetic"}); !errors.Is(err, ErrAgentCardAbsent) {
+		t.Fatalf("an agent's message to an agent with no repo: %v", err)
+	}
+	all, err := laptop.Broadcast(world.ctx, &AgentSendArgs{Person: true, Body: "to every agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for thread, toAll := range map[AgentThreadId]bool{sent.Message.Thread: false, all.Message.Thread: true} {
+		inbox, err := laptop.PersonInbox(world.ctx, &AgentPersonInboxArgs{Thread: thread.String()})
+		if err != nil || len(inbox.Threads) != 1 || inbox.Threads[0].ToAll != toAll {
+			t.Fatalf("the person's view, to all %t: %+v, %v", toAll, inbox, err)
+		}
+	}
+}
+
 func TestTaggedVersionOutsideOwnPathsAlarmed(t *testing.T) {
 	env := newTestAgentsEnclaveEnv(t)
 	world := env.world

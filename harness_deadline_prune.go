@@ -15,11 +15,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // The title of a later item the Harness carries out itself, which names the run's own change and nothing else. Any other
 // item that starts with the word, such as pruning old sessions, is work for the agent.
-var harnessPruneItem = regexp.MustCompile(`(?i)^prun(?:e|ing) (?:the|this|my) (?:first[- ]pass(?:['’]s)?(?: (?:changes?|diff|patch|hunks))?|(?:changes?|diff|patch|hunks)(?: (?:from|in|of) the first pass)?)\.?$`)
+var harnessPruneItem = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^prun(?:e|ing) (?:the|this|my) (?:first[- ]pass(?:['’]s)?(?: (?:changes?|diff|patch|hunks))?|(?:changes?|diff|patch|hunks)(?: (?:from|in|of) the first pass)?)\.?$`)
+})
 
 // One changed place in one file, as git reports it with no context lines.
 type harnessHunk struct {

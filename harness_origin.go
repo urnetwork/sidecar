@@ -69,11 +69,23 @@ type HarnessOrigin struct {
 	// Set by an inbox's delivery alone (agents_harness_inbox.go): the message's signed provenance shows the member's
 	// person, an untainted run of the member or a support notice, and names no run id.
 	inbox bool
+	// Set for what another device's session sends alone: its person is not at this device.
+	away bool
 }
 
 // The person's origin.
 func HarnessPersonOrigin() *HarnessOrigin {
 	return &HarnessOrigin{Kind: HarnessOriginPerson}
+}
+
+// The same origin at another device, whose session sent this one the text.
+func (self *HarnessOrigin) elsewhere() *HarnessOrigin {
+	if self == nil {
+		return nil
+	}
+	origin := *self
+	origin.away = true
+	return &origin
 }
 
 // An unknown run's origin, named sender where its verifier knows more than that, else HarnessUnknownRunSender.

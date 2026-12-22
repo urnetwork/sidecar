@@ -242,7 +242,7 @@ func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepar
 	}
 	if changed > 0 {
 		// The one switch covers every selected harness, even on a dry run.
-		cli.printf("%s\n", urInstallHarnessMailSwitchLine)
+		cli.printf("%s\n%s\n", urInstallHarnessMailSwitchLine, urInstallRecordVaultLine)
 	}
 	if dryRun {
 		return errors.Join(failures...)
@@ -266,6 +266,9 @@ func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepar
 			cli.printf("Nothing set up; nothing written.\n")
 			return errors.Join(failures...)
 		}
+	}
+	if changed > 0 {
+		urInstallRecordVault(ctx, cli, urOptionString(options, "--network"))
 	}
 	var done []string
 	for i, item := range plans {

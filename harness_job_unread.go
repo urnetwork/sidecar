@@ -26,6 +26,55 @@ func (self *harnessJobs) consume(id string) *harnessCallResult {
 	return nil
 }
 
+// The model has answered, so it read every result handed over before that.
+func (self *harnessJobs) answered() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, job := range self.idJobs {
+		if job.consumed && job.result != nil {
+			job.read = true
+		}
+	}
+}
+
+// The ids of the results no model has read, in order: one that never reached the conversation, and one whose turn ended
+// before the model was asked, as a turn after the deadline's stop does.
+func (self *harnessJobs) unanswered() []string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ids := []string{}
+	for id, job := range self.idJobs {
+		if job.result != nil && !job.read {
+			ids = append(ids, id)
+		}
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+// Names the open thread that keeps one job's result.
+func (self *harnessJobs) keepThread(id string, threadId Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if job := self.idJobs[id]; job != nil {
+		job.threadId = threadId
+	}
+}
+
+// Takes the threads of the results the model has read since they were filed.
+func (self *harnessJobs) takeReadThreads() []Id {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	ids := []Id{}
+	for _, job := range self.idJobs {
+		if job.read && job.threadId != (Id{}) {
+			ids = append(ids, job.threadId)
+			job.threadId = Id{}
+		}
+	}
+	return ids
+}
+
 // A completed job's own notice, private until journaled for this run.
 type harnessUnreadJob struct {
 	id        string

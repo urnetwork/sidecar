@@ -25,6 +25,12 @@ import (
 // Runs stock git in dir, isolated from the host's config, failing the test where it fails.
 func threadTestGit(t *testing.T, dir string, args ...string) string {
 	t.Helper()
+	return threadTestGitAt(t, dir, time.Time{}, args...)
+}
+
+// As threadTestGit, a commit it makes made at at, the host's time where zero.
+func threadTestGitAt(t *testing.T, dir string, at time.Time, args ...string) string {
+	t.Helper()
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("no git on this host")
@@ -33,6 +39,10 @@ func threadTestGit(t *testing.T, dir string, args ...string) string {
 		"-c", "init.defaultBranch=main", "-c", "gc.auto=0", "-c", "commit.gpgsign=false"}, args...)...)
 	command.Dir = dir
 	command.Env = []string{"HOME=" + t.TempDir(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=" + os.DevNull, "LC_ALL=C", "PATH=" + os.Getenv("PATH")}
+	if !at.IsZero() {
+		date := at.UTC().Format(time.RFC3339)
+		command.Env = append(command.Env, "GIT_AUTHOR_DATE="+date, "GIT_COMMITTER_DATE="+date)
+	}
 	out, err := command.CombinedOutput()
 	if err != nil {
 		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, out)
@@ -365,7 +375,7 @@ func TestThreadEvidenceClosesWhatTheScanShowsDone(t *testing.T) {
 	counted, closed := threadTestState(t, store)
 	merged := closed["unmerged:pushed-unmerged"]
 	if merged == nil || merged.State != ThreadStateFinished || merged.Close.Evidence != ThreadEvidenceReachable ||
-		merged.Close.By != ThreadCloserEvidence || merged.Close.Text != "merged into main" {
+		merged.Close.By != ThreadCloserEvidence || merged.Close.Text != "merged as "+merged.Where.Oid.String()[:7]+" into main" {
 		t.Fatalf("the merged branch: %+v", merged)
 	}
 	// a stash dropped closes on evidence 12, cleared (QD-1929), shown under Recently closed with what the scan saw
