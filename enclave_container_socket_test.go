@@ -330,7 +330,9 @@ func (self *enclaveSocketTest) open(peer EnclaveContainerPeer, hello map[string]
 	session := &enclaveSocketTestClient{t: self.t, conn: client, reader: bufio.NewReader(client), done: done}
 	self.t.Cleanup(func() { client.Close() })
 	hello["ur_local"] = 1
-	hello["version"] = "v-test"
+	if hello["version"] == nil {
+		hello["version"] = "v-test"
+	}
 	line, _ := json.Marshal(hello)
 	if _, err := client.Write(append(line, '\n')); err != nil {
 		return session, "closed"
@@ -862,6 +864,12 @@ func TestEnclaveContainerSocketRefusesOtherModes(t *testing.T) {
 	})
 	if refusal != DaemonHelloErrorMode {
 		t.Errorf("git through the container socket was answered %q", refusal)
+	}
+	<-session.done
+	// the container's ur is the enclave image's, so its hooks are never of another version, as after ur update elsewhere
+	session, refusal = test.open(enclaveSocketTestPeer(enclaveSocketTestHook), map[string]any{"mode": DaemonModeHook, "version": "v-other"})
+	if refusal != DaemonHelloErrorVersionSkew {
+		t.Errorf("a hook of another version was answered %q", refusal)
 	}
 	<-session.done
 	hook, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestHook), map[string]any{"mode": DaemonModeHook})

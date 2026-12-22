@@ -234,3 +234,73 @@ func TestRecordEvsMirrorViewReadsTheDesignations(t *testing.T) {
 		t.Fatalf("ledgers %v with no state", ledgerIds)
 	}
 }
+
+// §7.9's personal network: one member, whose network-scope indexer keeps the config, which no row names, and the
+// member's own repos; a second member ends that, and a deleted repo is neither kept nor named.
+func TestEvsMirrorPlanCoversAPersonalNetworksOwnRepos(t *testing.T) {
+	net := newTestConfigNet(t)
+	vault, ledger := testConfigId("the owner's vault"), testConfigId("a ledger")
+	for repoId, kind := range map[Id]protocol.RepoKind{vault: protocol.RepoKind_REPO_KIND_VAULT, ledger: protocol.RepoKind_REPO_KIND_RECORD} {
+		net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repoId.Bytes(), Kind: kind})
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_INDEXER_SET, net.indexerSet(net.owner, protocol.IndexerScope_INDEXER_SCOPE_NETWORK, false))
+	services := (&evsMirrorTestNet{}).services
+	state := net.log.State()
+	configRepoId, err := IdFromBytes(state.Genesis().GetConfigRepoId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := EvsMirrorPlan(state, net.owner.sidecarId, services)
+	if !slices.Contains(plan, configRepoId) || !slices.Contains(plan, vault) {
+		t.Fatalf("a personal network's indexer keeps %v, want the config %s and the vault %s", plan, configRepoId, vault)
+	}
+	text := func(state *ConfigState, holderId *Id) string {
+		lines, err := EvsMirrorStatusLines(t.Context(), &EvsMirrorStatusArgs{State: state, SidecarId: net.owner.sidecarId, Services: services, StoreHolderId: holderId})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Join(lines, "\n")
+	}
+	// the store's holder keeps no mirror of its own store, so its designation covers nothing
+	held := text(state, &net.owner.sidecarId)
+	if strings.Contains(held, "coverage:") || !strings.Contains(held, "unmirrored: repo "+vault.String()) || !strings.Contains(held, "holds the network's store") {
+		t.Errorf("the store holder's lines:\n%s", held)
+	}
+	deleted := NewId()
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: net.header(), RepoId: vault.Bytes(), DeletionId: deleted.Bytes()})
+	state = net.log.State()
+	if lines := text(state, nil); slices.Contains(EvsMirrorPlan(state, net.owner.sidecarId, services), vault) || strings.Contains(lines, vault.String()) {
+		t.Errorf("a deleted repo is kept or named:\n%s", lines)
+	}
+
+	team := newEvsMirrorTestNet(t)
+	if plan := EvsMirrorPlan(team.net.log.State(), team.net.owner.sidecarId, team.services); slices.Contains(plan, team.vault) {
+		t.Errorf("a team's network indexer keeps a member's vault: %v", plan)
+	}
+}
+
+// What becomes of a mirror whose repo its designation covers no longer (sidecar_mirrors.go's table).
+func TestEvsMirrorFateNeedsTheStateToSayTheMirrorEnded(t *testing.T) {
+	test := newEvsMirrorTestNet(t)
+	net, laptop := test.net, test.laptopA.sidecarId
+	now := time.UnixMilli(net.log.State().TimeMs())
+	expect := func(what string, repoId Id, services EvsMirrorServicesFunction, at time.Time, want EvsMirrorFate) {
+		t.Helper()
+		if fate := evsMirrorFateAt(net.log.State(), laptop, repoId, services, false, at); fate != want {
+			t.Errorf("%s: fate %d, want %d", what, fate, want)
+		}
+	}
+	unopened := func(indexer ConfigIndexer) ([]protocol.IndexerService, bool) { return nil, false }
+	expect("a designation that cannot be opened", test.vault, unopened, now, EvsMirrorPaused)
+	expect("a repo the state does not hold", testConfigId("no such repo"), test.services, now, EvsMirrorPaused)
+	expect("a repo read under a designation that does not name it", test.vault, test.services, now, EvsMirrorEnded)
+	expect("a repo this device does not read", test.teamRecord, test.services, now, EvsMirrorGone)
+	if fate := evsMirrorFateAt(net.log.State(), laptop, test.vault, unopened, true, now); fate != EvsMirrorEnded {
+		t.Errorf("the store's own holder: fate %d", fate)
+	}
+	net.mustPost(test.laptopA, bridge.SignedType_SIGNED_REPO_DELETE, &protocol.RepoDelete{Header: net.header(), RepoId: test.vault.Bytes(), DeletionId: NewId().Bytes()})
+	deletedAt := time.UnixMilli(net.log.State().Repo(test.vault).GetDeletion().GetDeletedTimeMs())
+	window := DefaultAclAccessLogSettings().RepoRestoreWindow
+	expect("a deletion that can be undone", test.vault, test.services, deletedAt.Add(window), EvsMirrorPaused)
+	expect("a deletion past its window", test.vault, test.services, deletedAt.Add(window+time.Millisecond), EvsMirrorGone)
+}

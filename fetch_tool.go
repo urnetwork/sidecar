@@ -472,11 +472,9 @@ func (self *WebFetchTool) Outward(ctx context.Context, call *HarnessCall, args [
 		reasons = call.run.scheduledRequestReasons()
 	}
 	runId, agentId := view.RunId(), call.AgentId()
-	var fills *ScrubRunFills
 	filled := false
 	if run := call.Run(); run != nil {
-		fills = run.ScrubFills()
-		filled = 0 < len(fills.FilledKinds(arguments.Url))
+		filled = 0 < len(run.ScrubFills().FilledKinds(arguments.Url))
 	}
 	stored, err := FetchUnlistedUrlAction(&FetchUnlistedUrlActionArgs{
 		Url:          arguments.Url,
@@ -491,7 +489,7 @@ func (self *WebFetchTool) Outward(ctx context.Context, call *HarnessCall, args [
 	effect := &fetchUnlistedUrlEffect{
 		fetch: func(ctx context.Context) (*FetchedPage, error) {
 			// a value the action said it carries goes with the approval; one the run learned since stays back
-			return self.fetch(ctx, runId, agentId, arguments.Url, fills, !filled && view.Tainted())
+			return self.fetch(ctx, runId, agentId, arguments.Url, call.Run(), !filled && view.Tainted())
 		},
 		entries: self.entries,
 		ran: func(effect *fetchUnlistedUrlEffect) {
@@ -550,7 +548,7 @@ func (self *WebFetchTool) Execute(ctx context.Context, callId string, args []byt
 			!call.scheduledFetchAllowed(ctx, arguments.Url) {
 			return nil, ErrWebFetchAskAgain
 		}
-		page, err = self.fetch(ctx, runId, call.AgentId(), arguments.Url, call.Run().ScrubFills(), view.Tainted())
+		page, err = self.fetch(ctx, runId, call.AgentId(), arguments.Url, call.Run(), view.Tainted())
 		if err != nil {
 			return nil, err
 		}
@@ -606,8 +604,9 @@ func (self *WebFetchTool) outwardPage(outcome *SidecarOutcome, effect *fetchUnli
 }
 
 // One fetch of rawUrl for runId's agentId: the policy, the rates taken, the fetcher, and the page kept in the run
-// cache; withheld keeps every redacted value back, as FillUrl says.
-func (self *WebFetchTool) fetch(ctx context.Context, runId Id, agentId Id, rawUrl string, fills *ScrubRunFills, withheld bool) (*FetchedPage, error) {
+// cache; run's fills go with it, and withheld keeps every redacted value back, as FillUrl says. What went and what was
+// kept back is counted once the request was sent.
+func (self *WebFetchTool) fetch(ctx context.Context, runId Id, agentId Id, rawUrl string, run *HarnessRun, withheld bool) (*FetchedPage, error) {
 	route, err := self.policy.FetchRoute()
 	if err != nil {
 		return nil, err
@@ -617,14 +616,19 @@ func (self *WebFetchTool) fetch(ctx context.Context, runId Id, agentId Id, rawUr
 	}
 	// a marker's value goes only to its own service, over https, and from a tainted run only with its person's approval;
 	// the cache keeps the marker (DESIGN-COMPUTE §37.8's service and tainted rows)
-	filledUrl := rawUrl
-	if fills != nil {
-		filledUrl, _ = fills.FillUrl(rawUrl, withheld)
+	filledUrl, made, refusals := rawUrl, 0, []string(nil)
+	var fills *ScrubRunFills
+	if run != nil {
+		fills = run.ScrubFills()
+		filledUrl, made, refusals = fills.fillUrl(rawUrl, withheld)
 	}
 	if filledUrl != rawUrl {
 		ctx = context.WithValue(ctx, fetchFilledRequest{}, true)
 	}
 	page, err := self.fetcher.Fetch(ctx, filledUrl, route)
+	if err == nil || FetchSent(err) {
+		run.countFills(ctx, made, len(refusals))
+	}
 	if err != nil {
 		if filledUrl != rawUrl {
 			// A transport error can quote the request URL.

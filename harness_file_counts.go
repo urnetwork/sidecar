@@ -14,6 +14,7 @@ type harnessFileCounter interface {
 }
 
 var _ harnessFileCounter = (*RunStore)(nil)
+var _ harnessFileCounter = (*harnessSidecarRuns)(nil)
 
 // Counts one find made in the run, by its first result and by whether a link from history served any.
 func (self *RunStore) CountFind(ctx context.Context, runId Id, found *FileFindResult) error {
