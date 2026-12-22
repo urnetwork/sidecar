@@ -88,6 +88,14 @@ type DmarcMail struct {
 	Message  []byte
 }
 
+// A message as an MX took it, for its owner's receiver to judge.
+func DmarcMailOf(transaction *MxTransaction) *DmarcMail {
+	return &DmarcMail{
+		Source: transaction.Source, Helo: transaction.Helo,
+		MailFrom: strings.Trim(transaction.Sender, "<>"), Message: slices.Clone(transaction.Message),
+	}
+}
+
 // A record found where a policy was looked for and not used.
 type DmarcDiscard struct {
 	Name   string
@@ -124,16 +132,26 @@ type DmarcDiscovery struct {
 	Destinations []DmarcDestination
 }
 
+// One signature as the receiver found it: a DKIM status such as "pass", and what signed.
+type DmarcSignature struct {
+	Result   string
+	Domain   string
+	Selector string
+	// it passed, for a domain that aligns with the author's
+	Aligned bool
+}
+
 // What the receiver decided about one message.
 type DmarcVerdict struct {
 	Standard  DmarcStandard
 	Discovery *DmarcDiscovery
-	// an SPF status such as "pass", its domain, and whether it aligns with the author domain
+	// An SPF status such as "pass", its domain, and whether it aligns with the author domain. A null sender's
+	// is the EHLO name's, which never aligns under RFC 9989.
 	SpfResult  string
 	SpfDomain  string
 	SpfAligned bool
-	// each signature as "<status> d=<domain> s=<selector>", and whether one that passed aligns
-	DkimResults []string
+	// each signature, and whether one that passed aligns
+	DkimResults []DmarcSignature
 	DkimAligned bool
 	// a lookup failed for now: the receiver asks the sender to try again
 	Temporary bool
@@ -159,7 +177,7 @@ type DmarcAggregate struct {
 	SpfAligned   bool
 	SpfDomain    string
 	SpfResult    string
-	DkimResults  []string
+	DkimResults  []DmarcSignature
 	Count        int
 	FirstTime    time.Time
 	LastTime     time.Time
@@ -202,6 +220,31 @@ func (self *DmarcReceiver) Aggregates() []DmarcAggregate {
 	return aggregates
 }
 
+// The rows the receiver would send to address, a policy's rua that takes the domain's reports, as
+// MailReportsFeed.Dmarc carries them. A row has one signature: the one that aligned, else the first.
+func (self *DmarcReceiver) ReportRecords(address string) []*SmtpFixtureDmarcRecord {
+	records := []*SmtpFixtureDmarcRecord{}
+	results := map[bool]string{true: "pass", false: "fail"}
+	for _, aggregate := range self.Aggregates() {
+		if !slices.ContainsFunc(aggregate.Destinations, func(destination DmarcDestination) bool {
+			return destination.Authorized && strings.EqualFold(destination.Address, address)
+		}) {
+			continue
+		}
+		record := &SmtpFixtureDmarcRecord{
+			SourceIp: aggregate.Source.String(), Count: aggregate.Count, HeaderFrom: aggregate.AuthorDomain, Disposition: aggregate.Disposition,
+			DkimAligned: results[aggregate.DkimAligned], SpfAligned: results[aggregate.SpfAligned],
+		}
+		for i, signature := range aggregate.DkimResults {
+			if i == 0 || aggregate.DkimAligned && signature.Aligned {
+				record.DkimDomain, record.DkimSelector, record.DkimResult = signature.Domain, signature.Selector, signature.Result
+			}
+		}
+		records = append(records, record)
+	}
+	return records
+}
+
 // The TXT strings at name. A name with none is no error.
 func (self *DmarcReceiver) texts(ctx context.Context, name string) ([]string, error) {
 	records, err := self.records(ctx, name, dns.TypeTXT)
@@ -212,13 +255,22 @@ func (self *DmarcReceiver) texts(ctx context.Context, name string) ([]string, er
 	return texts, err
 }
 
-func (self *DmarcReceiver) records(ctx context.Context, name string, rrtype uint16) ([]dns.RR, error) {
+// The resolver's answer or denial; any other code is an error.
+func (self *DmarcReceiver) reply(ctx context.Context, name string, rrtype uint16) (*dns.Msg, error) {
 	reply, err := self.settings.Resolve(ctx, dns.Fqdn(name), rrtype)
 	if err != nil {
 		return nil, err
 	}
 	if reply.Rcode != dns.RcodeSuccess && reply.Rcode != dns.RcodeNameError {
 		return nil, fmt.Errorf("%s %s: %s", name, dns.TypeToString[rrtype], dns.RcodeToString[reply.Rcode])
+	}
+	return reply, nil
+}
+
+func (self *DmarcReceiver) records(ctx context.Context, name string, rrtype uint16) ([]dns.RR, error) {
+	reply, err := self.reply(ctx, name, rrtype)
+	if err != nil {
+		return nil, err
 	}
 	return slices.DeleteFunc(reply.Answer, func(rr dns.RR) bool { return rr.Header().Rrtype != rrtype }), nil
 }
@@ -394,9 +446,12 @@ func (self *DmarcReceiver) Discover(ctx context.Context, authorDomain string) (*
 		return discovery, nil
 	}
 	valid := func(policy string) bool { return policy == "none" || policy == "quarantine" || policy == "reject" }
-	discovery.PolicyTag, discovery.Policy = "p", strings.ToLower(tags["p"])
+	policyText, hasPolicy := tags["p"]
+	discovery.PolicyTag, discovery.Policy = "p", strings.ToLower(policyText)
 	if !valid(discovery.Policy) {
-		if tags["rua"] == "" {
+		// a record with no p at all reads as p=none in RFC 9989 (section 4.7); RFC 7489 requires one
+		none := !hasPolicy && self.settings.Standard == DmarcRfc9989
+		if tags["rua"] == "" && !none {
 			discovery.Discards = append(discovery.Discards, DmarcDiscard{Name: "_dmarc." + policyDomain, Text: text, Reason: "no valid policy"})
 			return discovery, nil
 		}
@@ -431,15 +486,14 @@ func (self *DmarcReceiver) Discover(ctx context.Context, authorDomain string) (*
 	return discovery, nil
 }
 
-// Whether domain has an address or takes mail (RFC 9989's non-existent domains have neither).
+// Whether domain exists: only NXDOMAIN says it does not (RFC 9989 section 3.2.13), so a name that holds
+// nothing but a TXT record exists, and so does every name a wildcard answers.
 func (self *DmarcReceiver) exists(ctx context.Context, domain string) (bool, error) {
-	for _, rrtype := range []uint16{dns.TypeA, dns.TypeAAAA, dns.TypeMX} {
-		records, err := self.records(ctx, domain, rrtype)
-		if err != nil || 0 < len(records) {
-			return 0 < len(records), err
-		}
+	reply, err := self.reply(ctx, domain, dns.TypeA)
+	if err != nil {
+		return false, err
 	}
-	return false, nil
+	return reply.Rcode != dns.RcodeNameError, nil
 }
 
 // The rua addresses, each outside the policy domain's own organization checked to accept its reports.
@@ -512,8 +566,11 @@ func (self *DmarcReceiver) Judge(ctx context.Context, received *DmarcMail) (*Dma
 		if err != nil {
 			return fmt.Errorf("sidecartest: reading the message's signatures: %w", err)
 		}
-		temporary := verdict.SpfResult == string(spf.StatusTemperror)
-		if verdict.SpfResult == string(spf.StatusPass) {
+		// RFC 9989 section 4.4.2 takes the MAIL FROM identity alone. RFC 7489 lets the EHLO name stand in for a
+		// null sender, which is what SPF then checked.
+		usableSpf := received.MailFrom != "" || self.settings.Standard == DmarcRfc7489
+		temporary := usableSpf && verdict.SpfResult == string(spf.StatusTemperror)
+		if usableSpf && verdict.SpfResult == string(spf.StatusPass) {
 			if verdict.SpfAligned, err = self.aligns(ctx, verdict.SpfDomain, discovery, discovery.StrictSpf); err != nil {
 				temporary = true
 			}
@@ -523,13 +580,15 @@ func (self *DmarcReceiver) Judge(ctx context.Context, received *DmarcMail) (*Dma
 			if signature.Sig != nil {
 				domain, selector = signature.Sig.Domain.ASCII, signature.Sig.Selector.ASCII
 			}
-			verdict.DkimResults = append(verdict.DkimResults, fmt.Sprintf("%s d=%s s=%s", signature.Status, domain, selector))
 			temporary = temporary || signature.Status == dkim.StatusTemperror
-			if signature.Status == dkim.StatusPass && !verdict.DkimAligned {
-				if verdict.DkimAligned, err = self.aligns(ctx, domain, discovery, discovery.StrictDkim); err != nil {
+			aligned := false
+			if signature.Status == dkim.StatusPass {
+				if aligned, err = self.aligns(ctx, domain, discovery, discovery.StrictDkim); err != nil {
 					temporary = true
 				}
 			}
+			verdict.DkimAligned = verdict.DkimAligned || aligned
+			verdict.DkimResults = append(verdict.DkimResults, DmarcSignature{Result: string(signature.Status), Domain: domain, Selector: selector, Aligned: aligned})
 		}
 		verdict.Pass = discovery.Record != "" && (verdict.SpfAligned || verdict.DkimAligned)
 		if discovery.Record == "" || verdict.Pass {

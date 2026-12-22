@@ -194,6 +194,49 @@ func TestHarnessParallelKeys(t *testing.T) {
 	}
 }
 
+// A call still holds its keys as the run shows its end, so no call behind it can be shown to end first.
+func TestHarnessParallelKeysPastEnd(t *testing.T) {
+	const path = `{"path":"a.txt"}`
+	ids := []string{"read", "first", "second"}
+	tools := map[string]*HarnessToolSpec{}
+	for name, tier := range map[string]string{"read": HarnessToolTierRead, "write": HarnessToolTierWrite} {
+		tools[name] = harnessLoopTool(name, "", tier, func(context.Context, []byte) (*HarnessToolResult, error) {
+			return &HarnessToolResult{Text: "done", Trust: HarnessToolTrusted}, nil
+		})
+	}
+	// called one event at a time
+	queue, held := (*harnessKeyQueue)(nil), []string{}
+	world := newHarnessTestWorld(t, nil, tools, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+		var callId string
+		if event.Type != HarnessEventToolExecutionEnd || !event.Decode("toolCallId", &callId) {
+			return
+		}
+		queue.stateLock.Lock()
+		defer queue.stateLock.Unlock()
+		if slices.ContainsFunc(queue.active, func(claim *harnessKeyClaim) bool { return claim.callId == callId }) {
+			held = append(held, callId)
+		}
+	}})
+	agent := world.agent(t, nil)
+	queue = &agent.(*harnessAgent).workspaceRef.keyQueue
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{ids[0], "read", path}, [3]string{ids[1], "write", path}, [3]string{ids[2], "write", path}),
+		harnessTextCall("done"))
+	harnessPromptIdle(t, agent, "read a file and write it twice")
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(held, ids) {
+		t.Fatalf("only %q held their keys as their ends came", held)
+	}
+	queue.stateLock.Lock()
+	defer queue.stateLock.Unlock()
+	if len(queue.active) != 0 {
+		t.Fatalf("%d calls hold keys after the turn", len(queue.active))
+	}
+}
+
 // Two overlapping questions produce distinct receipts, and an answer after settlement resumes exactly once.
 func TestHarnessParallelQuestionAfterTurn(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, testHarnessAskTools(), nil)
