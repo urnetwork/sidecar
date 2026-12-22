@@ -6,6 +6,8 @@ package sidecar
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -178,4 +180,25 @@ func templateWordIndex(line, word string) int {
 		from = at + 1
 	}
 	return -1
+}
+
+// Binds each question to the text of the line it is about, so an answer covers that line and no other. A place whose
+// line can't be read stays unbound, and its question asks nobody.
+func templateNoteLines(notes []ProgramTemplateRunNote, tree map[string]string) {
+	for i := range notes {
+		file, line, ok := templatePlaceOf(notes[i].Place)
+		if lines := strings.Split(tree[file], "\n"); ok && line <= len(lines) {
+			notes[i].Line = templateLineDigest(lines[line-1])
+		}
+	}
+}
+
+// The SHA-256, in hex, of a line without its indent and its end, "" for one that is only space.
+func templateLineDigest(line string) string {
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return ""
+	}
+	digest := sha256.Sum256([]byte(line))
+	return hex.EncodeToString(digest[:])
 }

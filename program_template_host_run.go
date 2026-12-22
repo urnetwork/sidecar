@@ -157,6 +157,9 @@ type programTemplateRun struct {
 	files     map[string]string
 	guard     *templateGuard
 	candidate map[string]string
+	// What the guest returned and the person's answers put on it, nil and none where candidate is the guest's own.
+	source    map[string]string
+	grants    []templateSuppression
 	limit     uint64
 	turns     int
 	attempts  int
@@ -253,6 +256,7 @@ func (self *programTemplateRun) Fix(ctx context.Context, request ProgramTemplate
 	}
 	self.attempts = request.Attempt
 	self.witnessed, self.finished = false, false
+	self.source, self.grants = nil, nil
 	candidate, err := self.private.Fix(ctx, request)
 	if err != nil {
 		return nil, err
@@ -274,7 +278,7 @@ func (self *programTemplateRun) Fix(ctx context.Context, request ProgramTemplate
 // Regression witnesses and final evidence cover the same immutable pair.
 func (self *programTemplateRun) pair(ctx context.Context, base, candidate map[string]string) error {
 	if self.retained || self.candidate == nil || self.guard == nil || !maps.Equal(base, self.guard.base) || !maps.Equal(candidate, self.candidate) ||
-		self.guard.review(candidate) != nil || templateEditLimit(base, candidate) != nil {
+		self.reviewed(candidate) != nil || templateEditLimit(base, candidate) != nil {
 		return ErrProgramStandingNotCovered
 	}
 	return self.current(ctx, Id{})
@@ -320,7 +324,7 @@ func (self *programTemplateRun) FinishEvidence(ctx context.Context, base, candid
 // the head. Require its precise signed successor, never a general newer tip.
 func (self *programTemplateRun) Retain(ctx context.Context, scope ProgramTemplateRunScope, review *ProgramTemplateRunReview) error {
 	if self.retained || scope != self.target.Scope || review == nil || self.guard == nil || !self.ready() ||
-		review.Attempts != self.attempts || (len(review.Findings) > 0) != (review.ObservedEntryId != (Id{})) ||
+		review.Attempts != self.attempts || len(review.Findings) > 0 && review.ObservedEntryId == (Id{}) ||
 		!maps.Equal(review.Candidate, self.candidate) || self.candidate != nil && !self.finished {
 		return ErrProgramStandingNotCovered
 	}

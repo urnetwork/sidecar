@@ -69,6 +69,8 @@ type templateRun struct {
 	start map[string]string
 	// What the one pull request still takes, nil for a new one's.
 	room *templateRunRoom
+	// The findings the person said to suppress (§41.11).
+	answers []templateAnsweredFinding
 }
 
 // How many findings and lines a run may fix and change.
@@ -314,29 +316,53 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		result.observations, result.left = nil, len(findings)
 		return result, nil
 	}
+	edits := self.answered(found, skipped)
+	var open []string
+	for i, finding := range findings {
+		if edits[i] == nil {
+			open = append(open, finding)
+		}
+	}
 	deadline, _ := ctx.Deadline()
 	request := ProgramTemplateFixRequest{Start: maps.Clone(self.start), Goal: self.template.Goal, Why: self.template.Why, Done: self.template.Done, Instructions: self.template.Goal, Deadline: deadline,
-		Failure: strings.Join(findings[:min(len(findings), room.findings)], "\n")}
+		Failure: strings.Join(open[:min(len(open), room.findings)], "\n")}
 	if evidence := self.evidence; evidence != nil && evidence.Cell == self.cell && evidence.Cell.Template == self.template.Id && evidence.Cell.Manifest == self.template.Sha256 &&
 		evidence.Cell.Model == self.template.Selection.Model && evidence.InstructionsAllowed() {
 		request.Instructions = self.instructions
 	}
 	for attempt := 1; attempt <= 3; attempt++ {
-		result.attempts = attempt
-		request.Attempt = attempt
-		request.RemainingNanoUsd, request.Turns, err = self.meter(ctx)
-		if err != nil {
-			return result, err
+		tree := maps.Clone(self.guard.base)
+		if len(open) != 0 {
+			result.attempts = attempt
+			request.Attempt = attempt
+			request.RemainingNanoUsd, request.Turns, err = self.meter(ctx)
+			if err != nil {
+				return result, err
+			}
+			request.Reply = &ProgramTemplateFixReply{}
+			tree, err = self.work.Fix(ctx, request)
+			if err != nil {
+				return result, err
+			}
+			result.reply = request.Reply.Text
+			tree = maps.Clone(tree)
+			if tree == nil {
+				return result, ErrProgramInvalid
+			}
+		} else if attempt != 1 {
+			// every finding had the person's yes, and there is no agent to try again
+			break
 		}
-		request.Reply = &ProgramTemplateFixReply{}
-		tree, err := self.work.Fix(ctx, request)
-		if err != nil {
-			return result, err
-		}
-		result.reply = request.Reply.Text
-		tree = maps.Clone(tree)
-		if tree == nil {
-			return result, ErrProgramInvalid
+		refusal := self.guard.review(tree)
+		applied := map[int]bool{}
+		if refusal == nil && len(edits) != 0 {
+			next, grants, went := templateAnswerTree(tree, edits)
+			if len(grants) != 0 {
+				if err := self.work.(templateAnswerWorkspace).answer(next, grants); err != nil {
+					return result, err
+				}
+				tree, applied = next, went
+			}
 		}
 		candidate, err := self.read(ctx, tree)
 		if err != nil {
@@ -344,13 +370,13 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		}
 		var explained bool
 		result.notes, explained = templateQuestions(self.checks, candidate, skipped, result.reply, self.settings.TemplateResultTextMaxCharCount)
+		templateNoteLines(result.notes, tree)
 		unchanged := maps.Equal(tree, self.guard.base)
 		if unchanged && explained {
 			// it changed nothing and gave a reason for each finding: they are the person's to answer (§41.11)
 			result.observations, result.left = nil, len(findings)
 			return result, nil
 		}
-		refusal := self.guard.review(tree)
 		if refusal == nil {
 			refusal = templateEditRoom(self.guard.base, tree, room.lines)
 		}
@@ -444,6 +470,14 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		}
 		for i, item := range result.observations {
 			if item.Fixed {
+				id := item.FindingId
+				described[i].Id = &id
+				if applied[i] {
+					// a suppression is no fix, for the check's health least of all
+					result.observations[i].Fixed = false
+					thread := edits[i].thread
+					described[i].Id, described[i].Thread = nil, &thread
+				}
 				result.delivered = append(result.delivered, described[i])
 			}
 		}

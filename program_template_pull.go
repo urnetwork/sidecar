@@ -154,8 +154,8 @@ type templateHostPullPage struct {
 	NodeId string `json:"node_id"`
 }
 
-// The open pull request of number from a branch of the repository itself, nil for any other.
-func (self *templatePullHost) page(ctx context.Context, number string) (*templateHostPullPage, error) {
+// The pull request of number from a branch of the repository itself, open or not, nil for a fork's.
+func (self *templatePullHost) read(ctx context.Context, number string) (*templateHostPullPage, error) {
 	if self.host == nil {
 		return nil, errTemplateNoHost
 	}
@@ -166,19 +166,29 @@ func (self *templatePullHost) page(ctx context.Context, number string) (*templat
 	if _, err := self.host.Get(ctx, "/pulls/"+number, nil, page); err != nil {
 		return nil, err
 	}
-	if page.State != "open" || page.MergedAt != nil || page.Head.Repo == nil || !strings.EqualFold(page.Head.Repo.FullName, self.host.Name) {
+	if page.Head.Repo == nil || !strings.EqualFold(page.Head.Repo.FullName, self.host.Name) {
 		return nil, nil
+	}
+	return page, nil
+}
+
+// read for one that is still open, nil for any other.
+func (self *templatePullHost) page(ctx context.Context, number string) (*templateHostPullPage, error) {
+	page, err := self.read(ctx, number)
+	if err != nil || page == nil || page.State != "open" || page.MergedAt != nil {
+		return nil, err
 	}
 	return page, nil
 }
 
 // See templatePublishHost.
 func (self *templatePullHost) Pull(ctx context.Context, number string) (*templateHostPull, error) {
-	page, err := self.page(ctx, number)
+	page, err := self.read(ctx, number)
 	if err != nil || page == nil {
 		return nil, err
 	}
-	return &templateHostPull{Branch: page.Head.Ref, Head: page.Head.Sha, Draft: page.Draft}, nil
+	return &templateHostPull{Branch: page.Head.Ref, Head: page.Head.Sha, Draft: page.Draft,
+		Closed: page.State != "open" || page.MergedAt != nil, Merged: page.MergedAt != nil}, nil
 }
 
 // See templatePublishHost.

@@ -66,6 +66,8 @@ type ProgramTemplateRunNote struct {
 	Place  string `json:"place,omitempty"`
 	Text   string `json:"text"`
 	Reason string `json:"reason,omitempty"`
+	// The SHA-256, in hex, of the line Place names, without its indent: what a question's yes covers.
+	Line string `json:"line,omitempty"`
 }
 
 // See the file header. A program's page, its checks and the schedule's record show the same one.
@@ -84,6 +86,8 @@ type ProgramTemplateRunResult struct {
 	NanoUsd  uint64                        `json:"nano_usd"`
 	// Where the program's branch and pull request stand, nil for none (§41.12).
 	Delivery *ProgramTemplateRunDelivery `json:"delivery,omitempty"`
+	// The program's earlier pull request, which this run found merged or closed, nil for none.
+	Ended *ProgramTemplateEndedPull `json:"ended,omitempty"`
 }
 
 // A problem of the run's tools or repository, in words the person reads. The run changes nothing to get past it.
@@ -358,6 +362,10 @@ func (self *ProgramTemplateRunResult) clone() ProgramTemplateRunResult {
 		result.Score = &score
 	}
 	result.Delivery = self.Delivery.clone()
+	if self.Ended != nil {
+		ended := *self.Ended
+		result.Ended = &ended
+	}
 	return result
 }
 
@@ -380,6 +388,9 @@ func programTemplateRunResult(raw []byte, settings *ProgramSettings) *ProgramTem
 		return nil
 	}
 	if !slices.Contains([]string{ProgramTemplateRunQuiet, ProgramTemplateRunPassed, ProgramTemplateRunFailed, ProgramTemplateRunRefused, ProgramTemplateRunBroken, ProgramTemplateRunStopped, ProgramTemplateRunHeld}, result.State) || result.Delivery != nil && !result.Delivery.valid() {
+		return nil
+	}
+	if result.Ended != nil && (result.Ended.Pull == "" || !templatePath(result.Ended.Branch) || !strings.HasPrefix(result.Ended.Branch, "ur/")) {
 		return nil
 	}
 	for _, note := range result.Notes {

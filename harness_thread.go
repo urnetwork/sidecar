@@ -227,6 +227,7 @@ var (
 	}
 	harnessThreadWhatNames = map[ThreadWhat]string{
 		ThreadWhatAsked: "asked", ThreadWhatProse: "last message", ThreadWhatAsk: "ask", ThreadWhatRedacted: "redacted",
+		ThreadWhatFinding:     "finding",
 		ThreadWhatUncommitted: "uncommitted", ThreadWhatUnpushed: "unpushed", ThreadWhatUnmerged: "unmerged",
 		ThreadWhatWorktree: "worktree", ThreadWhatStash: "stash", ThreadWhatPullRequest: "pull request",
 		ThreadWhatUnreadable: "unreadable", ThreadWhatLaterList: "later list", ThreadWhatParkedCall: "parked call",

@@ -29,8 +29,16 @@ var _ templateDeliveryWorkspace = (*programTemplateRun)(nil)
 func (self *programScheduleHistory) templateDelivered(head *programScheduleVersion, settings *ProgramSettings) *ProgramTemplateRunDelivery {
 	for version := head; version != nil; version = self.entries[recordIdOf(version.body.GetReplaces())] {
 		if raw := version.body.GetLastResultJson(); len(raw) != 0 {
-			if result := programTemplateRunResult(raw, settings); result != nil && result.Delivery != nil {
+			result := programTemplateRunResult(raw, settings)
+			if result == nil {
+				continue
+			}
+			if result.Delivery != nil {
 				return result.Delivery
+			}
+			if result.Ended != nil {
+				// what an older run delivered is merged or closed
+				return nil
 			}
 		}
 	}
@@ -113,6 +121,9 @@ func (self *templateDelivery) retained(ctx context.Context, run *templateRun, re
 		outcome.Words = self.words.name + ": brought its pull request up to date with " + cmp.Or(self.prior.Target, "the default branch")
 	}
 	outcome.Delivery = self.prior.clone()
+	if self.ended != nil {
+		outcome.Ended = &ProgramTemplateEndedPull{Branch: self.ended.Branch, Pull: self.ended.Pull, Merged: self.merged}
+	}
 	if tree == nil || self.objects == nil {
 		return nil
 	}
