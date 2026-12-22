@@ -374,6 +374,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	if end.errorMessage != "" {
 		settled.SetField("errorMessage", end.errorMessage)
 	}
+	if end.stopReason != HarnessStopBackgrounded {
+		self.stateLock.Lock()
+		self.leaving = true
+		self.stateLock.Unlock()
+	}
 	self.emit(settled)
 	if err := self.harness.journal.TurnEnd(context.Background(), self.run.Id()); err != nil {
 		self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
