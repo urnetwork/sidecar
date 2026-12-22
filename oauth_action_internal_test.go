@@ -108,6 +108,9 @@ func TestServiceWriteActionFields(t *testing.T) {
 		{name: "a credential in the body", edit: func(call *ServiceCall) { call.Body = `{"a":"a-credential-the-daemon-holds"}` }, want: []SafetyRule{SafetyRuleSecret}},
 		{name: "a credential in the query, encoded", edit: func(call *ServiceCall) { call.Query = "q=a%2Dcredential-the-daemon-holds" }, want: []SafetyRule{SafetyRuleSecret}},
 		{name: "a token form in the path", edit: func(call *ServiceCall) { call.Path = "/v1.0/ghp_" + strings.Repeat("aB3dE6gH9", 4) }, want: []SafetyRule{SafetyRuleSecret}},
+		// §37.20: the person's own answer, never the classifier's
+		{name: "a value only the person holds", edit: func(call *ServiceCall) { call.Body = `{"a":"⟦ask:password:GitHub⟧"}` }, want: []SafetyRule{SafetyRuleSecret}},
+		{name: "a saved value", edit: func(call *ServiceCall) { call.Body = `{"a":"⟦secret:registry⟧"}` }, want: []SafetyRule{SafetyRuleSecret}},
 		{name: "hidden text in the body", edit: func(call *ServiceCall) { call.Body = "{\"a\":\"x\u202ey\"}" }, want: []SafetyRule{SafetyRuleHiddenText}},
 		{name: "hidden text in the query", edit: func(call *ServiceCall) { call.Query = "q=%E2%80%AEx" }, want: []SafetyRule{SafetyRuleHiddenText}},
 	} {
