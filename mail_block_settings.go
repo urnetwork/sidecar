@@ -48,6 +48,8 @@ type MailBlockSettings struct {
 	PostRetryIntervals []time.Duration
 	// Most sessions to try in search of a different provider on a retry.
 	ExitAttemptMaxCount int
+	// How long a receiver waits for the block sets before it listens without them. The next pass reads them again.
+	FirstLoadTimeout time.Duration
 }
 
 // A fresh schedule per mailbox, including a private backoff slice.
@@ -57,6 +59,7 @@ func DefaultMailBlockSettings() *MailBlockSettings {
 		DecisionMaxByteCount: 256 * 1024, ListIdMaxByteCount: 255, SenderMaxCount: 5000, TagMinCount: 64, TagMaxCount: 8192,
 		FileMaxByteCount: 4 * 1024 * 1024, CountsMaxByteCount: 1024, ClaimTimeout: 10 * time.Minute, PostTimeout: 48 * time.Hour,
 		ReplyTimeout: 7 * 24 * time.Hour, RetryInterval: time.Minute, PostRetryIntervals: []time.Duration{time.Minute, 10 * time.Minute, time.Hour, 6 * time.Hour}, ExitAttemptMaxCount: 3,
+		FirstLoadTimeout: 30 * time.Second,
 	}
 }
 
@@ -74,7 +77,8 @@ func (self *MailBlockSettings) valid() bool {
 		self.SubjectMaxCount < 0 || self.ReferenceMaxCount <= 0 || self.DecisionMaxByteCount <= 0 || self.ListIdMaxByteCount <= 0 || self.SenderMaxCount <= 0 ||
 		self.TagMinCount <= 0 || self.TagMinCount&(self.TagMinCount-1) != 0 || self.TagMaxCount < self.TagMinCount || self.TagMaxCount&(self.TagMaxCount-1) != 0 ||
 		self.SenderMaxCount > self.TagMaxCount || self.FileMaxByteCount <= 0 || self.TagMaxCount > self.FileMaxByteCount/mailBlockTagSize || self.CountsMaxByteCount <= 0 ||
-		self.ClaimTimeout <= 0 || self.PostTimeout <= 0 || self.ReplyTimeout <= 0 || self.RetryInterval <= 0 || len(self.PostRetryIntervals) == 0 || self.ExitAttemptMaxCount <= 0 {
+		self.ClaimTimeout <= 0 || self.PostTimeout <= 0 || self.ReplyTimeout <= 0 || self.RetryInterval <= 0 || len(self.PostRetryIntervals) == 0 || self.ExitAttemptMaxCount <= 0 ||
+		self.FirstLoadTimeout <= 0 {
 		return false
 	}
 	for _, wait := range self.PostRetryIntervals {

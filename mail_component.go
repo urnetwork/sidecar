@@ -145,6 +145,8 @@ type mailComponentSeams struct {
 	eligible func() bool
 	// serves the receiver's MTA-STS system publish; nil serves through the client's Sidecar
 	mtaSts mailMtaStsPublisher
+	// reads the block sets a receiver starts with; nil reads them from the bound network
+	loadBlocks func(ctx context.Context)
 }
 
 // "mail".
@@ -1028,6 +1030,9 @@ func (self *MailClient) startReceiver(run *mailComponentRun, binding *MailBindin
 			}
 		}
 	}()
+	// Read before the first listen: a device that starts again would otherwise take a blocked sender's mail until the
+	// pass after this one.
+	self.loadFirstMailBlocks(receiverCtx)
 	var pending *ApprovalPendingError
 	if err := receiver.Start(receiverCtx); err != nil && !errors.As(err, &pending) && self.log.V(1).Enabled() {
 		self.log.Infof("[mail]the receiver's first listen did not go through; it asks again: %T", err)
