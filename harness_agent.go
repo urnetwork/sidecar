@@ -318,6 +318,11 @@ type harnessAgent struct {
 	remoteChildren map[Id]harnessRemoteReference
 	ordinaryPrompt bool
 	promptProgram  *harnessPromptProgram
+	// the plan the program declares, until the first prompt starts from it, and the one the person approved, until the
+	// run settles (program_kept_work.go)
+	programWork         *AgentWorkPlan
+	programWorkApproved bool
+	approvedWork        *AgentWorkPlan
 }
 
 // Starts an agent on spec: registered, its run opened, its workspace made, its tools picked within the tool budget and
@@ -375,9 +380,13 @@ func (self *Harness) Continue(ctx context.Context, spec *HarnessAgentSpec, conti
 type harnessAgentStart struct {
 	review         harnessReviewStart
 	programVersion Id
-	cacheBurst     *harnessCacheBurst
-	remoteParent   AgentName
-	remoteGroup    *Id
+	// The plan the program declares, which its entry agent's run starts from, and whether the person approved it: a
+	// trusted prompt program's, which only their Go or their edit writes.
+	programWork         *AgentWorkPlan
+	programWorkApproved bool
+	cacheBurst          *harnessCacheBurst
+	remoteParent        AgentName
+	remoteGroup         *Id
 	// Present only on a program’s checked entry.
 	programPlans map[string]string
 	// Set by the program runner only after checking consent against the live catalog.
@@ -593,9 +602,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		name:         name,
 		spec:         &specCopy,
 		programPlans: personal,
-		profile:      profile,
-		run:          run,
-		workspace:    workspaceRef.workspace, workspaceRef: workspaceRef,
+		programWork:  start.programWork, programWorkApproved: start.programWorkApproved,
+		profile:   profile,
+		run:       run,
+		workspace: workspaceRef.workspace, workspaceRef: workspaceRef,
 		toolSet:          toolSet,
 		subscribers:      newHarnessSubscribers(self.settings, self.log),
 		maxTurns:         maxTurns,

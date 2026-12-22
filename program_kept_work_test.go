@@ -1,0 +1,167 @@
+//go:build !ios_extension && !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
+
+// A program's next run starts from the graph its last approved plan left (DESIGN-COMPUTE §34.8), and a plan nobody
+// approved is not kept.
+
+package sidecar
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+)
+
+// A programs double that notes each plan it is asked to keep.
+type testHarnessKeptPrograms struct {
+	*testHarnessPrograms
+	works chan *AgentWorkPlan
+}
+
+func (self *testHarnessKeptPrograms) KeepProgramWork(ctx context.Context, programId Id, plan *AgentWorkPlan) error {
+	self.works <- plan
+	return nil
+}
+
+// A child agent for each step of testAgentReleasePlan, its first pass included.
+func testProgramReleaseWork(t *testing.T) *AgentWorkPlan {
+	t.Helper()
+	agent := func(instructions string) *AgentWorkLaunch {
+		return &AgentWorkLaunch{Instructions: instructions, Model: harnessTestModel}
+	}
+	return &AgentWorkPlan{Goal: "Cut a release", Steps: []AgentWorkStep{
+		{Id: "A", Title: "Changelog", State: AgentWorkTodo, Estimate: 2, Agent: agent("Write the changelog")},
+		{Id: "B", Title: "Version", State: AgentWorkTodo, Estimate: 4, Agent: agent("Set the version")},
+		{Id: "C", Title: "Tag", State: AgentWorkTodo, Estimate: 3, After: []string{"A", "B"}, Agent: agent("Tag it")},
+		{Id: "D", Title: "Announcement", State: AgentWorkTodo, Estimate: 2, After: []string{"A"}, Agent: agent("Announce it")},
+	}}
+}
+
+// A run of a program that declares a graph starts the ready steps before its first model call and runs the rest as
+// their needs end; the run's journal replays to the same work. A program that plans first shows the declared plan for
+// review instead, and starts nothing before Go.
+func TestProgramRunStartsFromDeclaredWork(t *testing.T) {
+	for _, planFirst := range []bool{false, true} {
+		program := testRunProgram(true)
+		if !planFirst {
+			// a prompt program whose own /plan had its Go
+			program.Kind, program.Inputs, program.startingPrompt = ProgramKindPrompt, nil, "/plan Cut a release"
+		}
+		program.DeclaredWork = testProgramReleaseWork(t)
+		program.DeclaredWork.Steps[0].State, program.DeclaredWork.Steps[0].Note = AgentWorkDone, "an earlier run's"
+		program.Agents[0].Spec.PlanFirst = planFirst
+		world := newTestProgramRunWorld(t, program, nil)
+		for range 24 {
+			world.router.script(harnessTextCall("Complete."))
+		}
+		inputs := testRunInputs()
+		if !planFirst {
+			inputs = nil
+		}
+		result := world.start(t, inputs)
+		if planFirst {
+			guard := time.After(testScaled(30 * time.Second))
+			var request *HarnessUiRequest
+			for request == nil {
+				select {
+				case event := <-world.events:
+					if event.Type == HarnessEventUiRequest {
+						request = event.UiRequest()
+					}
+				case <-guard:
+					t.Fatal("the declared plan was not shown for review")
+				}
+			}
+			if !strings.Contains(request.Title, "Critical path · B → C · 7 min") || len(world.router.made()) != 0 {
+				t.Fatalf("the review %+v after %d calls", request, len(world.router.made()))
+			}
+			choice := "Go"
+			if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Value: &choice}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		lead := world.idle(t, result.Agent).(*harnessAgent)
+		settings := world.harness.workSettings()
+		guard := time.After(testScaled(30 * time.Second))
+		for finished := false; !finished; {
+			view := lead.run.work.snapshot(world.clock.Now(), settings)
+			finished = view != nil && view.Counts.Done == 4
+			select {
+			case <-world.events:
+			case <-guard:
+				t.Fatalf("plan first %t: the graph stopped at %+v", planFirst, view)
+			}
+		}
+		world.idle(t, result.Agent)
+		said := false
+		for _, request := range world.router.made() {
+			for _, message := range request.Messages {
+				said = said || strings.Contains(message.Text(), "This program keeps the plan below")
+				if strings.Contains(message.Text(), "an earlier run's") {
+					t.Fatal("the run was told of an earlier run's progress")
+				}
+			}
+		}
+		if !said {
+			t.Fatal("the agent was not told of the plan it started from")
+		}
+		nodes, err := (&harnessTestRunReader{journal: world.journal}).Nodes(t.Context(), lead.run.Id())
+		if err != nil {
+			t.Fatal(err)
+		}
+		replayed := &HarnessRun{runId: lead.run.Id()}
+		if _, err := replayed.replayWork(t.Context(), nodes, 1, settings); err != nil {
+			t.Fatal(err)
+		}
+		if view := replayed.work.snapshot(world.clock.Now(), settings); view == nil || view.Counts.Done != 4 {
+			t.Fatalf("the journal replays to %+v", view)
+		}
+	}
+}
+
+// The plan the person's Go approved is kept with the program, and one they stopped, or a tainted run's, is not.
+func TestHarnessKeepsApprovedProgramWork(t *testing.T) {
+	for _, c := range []struct {
+		choice string
+		taint  bool
+		kept   bool
+	}{{choice: "Go", kept: true}, {choice: "Stop"}, {choice: "Go", taint: true}} {
+		router := newHarnessScriptedRouter(t)
+		programs := &testHarnessKeptPrograms{testHarnessPrograms: &testHarnessPrograms{}, works: make(chan *AgentWorkPlan, 4)}
+		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{
+			AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, &HarnessArgs{Programs: programs})
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
+		agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+		t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+		log := harnessCollect(t, agent)
+		router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan,
+			`{"goal":"Cut a release","steps":[{"id":"A","title":"Changelog","state":"doing","note":"halfway"},{"id":"B","title":"Tag","state":"todo","after":["A"]}]}`}),
+			harnessTextCall("Complete."), harnessTextCall("Complete."))
+		if err := agent.Prompt(t.Context(), "/plan Cut a release", nil); err != nil {
+			t.Fatal(err)
+		}
+		events := log.until(t, HarnessEventUiRequest)
+		if c.taint {
+			if err := agent.Run().Taint(t.Context(), RunTaintUntrustedData); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: events[len(events)-1].UiRequest().Id, Value: &c.choice}); err != nil {
+			t.Fatal(err)
+		}
+		log.until(t, HarnessEventAgentSettled)
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case plan := <-programs.works:
+			if !c.kept || len(plan.Steps) != 2 || plan.Steps[0].State != AgentWorkTodo || plan.Steps[0].Note != "" || plan.Steps[1].After[0] != "A" {
+				t.Fatalf("%+v kept %+v", c, plan)
+			}
+		default:
+			if c.kept {
+				t.Fatalf("%+v kept no plan", c)
+			}
+		}
+	}
+}
