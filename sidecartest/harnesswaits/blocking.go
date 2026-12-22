@@ -32,6 +32,7 @@ var Exceptions = map[string]string{
 	"harness_serve.go:start:service.reopening.Wait()":                              "Join the canceled enclave service's recovery worker after detaching its role.",
 	"harness_session_claim_e2e.go:Interrupt:<-self.held.done":                      "The isolated DEC-6 fixture joins the interrupted renewal service.",
 	"harness_session_claim_e2e.go:Interrupt:<-ctx.Done()":                          "The fixture can cancel teardown without publishing a release.",
+	"harness_container_process_testhooks.go:Wait:self.cmd.Wait()":                  "Reap a case's own container process for the tool call that owns its wait.",
 	"harness_compact_testhooks.go:HarnessAwaitSummaryForTest:<-running.ahead.done": "A case joins the prepared summary between prompts, when no turn waits.",
 	"harness_compact_testhooks.go:HarnessAwaitSummaryForTest:<-ctx.Done()":         "The case's own bound on that join.",
 
