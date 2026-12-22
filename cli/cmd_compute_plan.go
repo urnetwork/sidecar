@@ -193,7 +193,7 @@ func runUrComputePlan(ctx context.Context, cli *urCli, options docopt.Opts) erro
 			description = "Three seats, roles and a shared balance"
 		default:
 			if plan.Tier != "" {
-				description = fmt.Sprintf("Pro, mail enclave and %d compute credits a month", plan.ComputeCredits)
+				description = fmt.Sprintf("Includes Pro, a mail enclave and %d compute credits a month", plan.ComputeCredits)
 			}
 		}
 		cli.printf("%s %-16s %-30s %s\n", marker, plan.Name, price, description)

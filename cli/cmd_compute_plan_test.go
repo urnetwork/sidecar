@@ -138,3 +138,28 @@ func TestUrComputePlanConfirmsExactNetworkAndRate(t *testing.T) {
 		}
 	}
 }
+
+// TIER-18. The six plans keep their order, and a compute plan says it includes
+// Pro, never "Pro" alone.
+func TestUrComputePlanSaysComputePlansIncludePro(t *testing.T) {
+	stand := newTestUrComputeStand()
+	tiers := stand.replies[sidecar.DaemonMethodComputeTiers][0].(*sidecar.ComputeTiers)
+	tiers.Plans = []*sidecar.ComputePlan{
+		{Plan: "community", Name: "Community"}, {Plan: "network_pro", Name: "Pro", MonthNanoUsd: 5 * urComputeNanoUsdPerUsd},
+		{Plan: "mini", Name: "Compute Mini", Tier: "mini", MonthNanoUsd: 14_990_000_000, ComputeCredits: 5},
+		{Plan: "pro", Name: "Compute Pro", Tier: "pro", MonthNanoUsd: 29_990_000_000, ComputeCredits: 15},
+	}
+	cli, out := testUrComputeCli(t, stand)
+	if code := cli.main(t.Context(), []string{"ur", "compute", "plan"}); code != urExitOk {
+		t.Fatalf("plan: %d %s", code, out.stderr.String())
+	}
+	rows := strings.Split(strings.TrimRight(out.stdout.String(), "\n"), "\n")
+	if len(rows) != len(tiers.Plans) {
+		t.Fatalf("%d rows for %d plans: %q", len(rows), len(tiers.Plans), rows)
+	}
+	for i, plan := range tiers.Plans {
+		if includes := strings.Contains(rows[i], "Includes Pro,"); !strings.HasPrefix(rows[i], "  "+plan.Name+" ") || includes != (plan.Tier != "") {
+			t.Errorf("%s reads %q", plan.Name, rows[i])
+		}
+	}
+}
