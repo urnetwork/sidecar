@@ -1223,6 +1223,7 @@ func (self *harnessAgent) endRun() {
 	}
 	close(self.idle)
 	stopped, failed := self.lastStopReason, self.failedDelivery
+	paused := self.paused != nil && stopped == HarnessStopBackgrounded
 	self.providerChoice = nil
 	next, input := self.claimRunMessageWithLock()
 	self.stateLock.Unlock()
@@ -1246,6 +1247,12 @@ func (self *harnessAgent) endRun() {
 	self.refreshEntryWorkProgress()
 	self.workActivityChanged()
 	self.workEnded()
+	if paused && self.foreground() {
+		// the app came back while the run was still settling, when Resume finds it running and nobody asks again
+		if err := self.Resume(self.lifeCtx); err != nil && !errors.Is(err, ErrHarnessAgentRunning) && self.lifeCtx.Err() == nil {
+			self.harness.log.Warningf("[harness]an agent did not resume in the foreground: %v", err)
+		}
+	}
 }
 
 // Queues text for after the current turn, as the person's.

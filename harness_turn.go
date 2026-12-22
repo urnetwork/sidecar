@@ -562,6 +562,12 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				self.deliverWorkPlanReminder(ctx, newMessages)
 				var end *harnessRunEnd
 				message, end = self.respond(ctx)
+				if end != nil && end.stopReason == HarnessStopBackgrounded {
+					// the call was cut while the app was away: Resume makes it again from here (§6.5), the turn counted once
+					if err := self.pause(ctx, nil, nil, nil, turnCount-1, nil, nil); err != errHarnessBackgrounded {
+						return self.aborted()
+					}
+				}
 				if end != nil {
 					return end
 				}
