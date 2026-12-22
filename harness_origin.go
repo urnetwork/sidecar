@@ -66,6 +66,9 @@ type HarnessOrigin struct {
 	// How the untrusted-data markers name the writer of text that is not trusted, the sender its verifier knows; empty
 	// takes the kind's own words.
 	Sender string
+	// Set by an inbox's delivery alone (agents_harness_inbox.go): the message's signed provenance shows the member's
+	// person, an untainted run of the member or a support notice, and names no run id.
+	inbox bool
 }
 
 // The person's origin.
@@ -95,7 +98,7 @@ func (self *HarnessOrigin) Trusted() bool {
 	case HarnessOriginSchedule:
 		return self.schedule != nil && !self.Tainted && self.RunId == nil && self.AgentId == nil
 	case HarnessOriginRun:
-		return !self.Tainted && self.RunId != nil && self.AgentId != nil
+		return !self.Tainted && (self.inbox || self.RunId != nil && self.AgentId != nil)
 	}
 	return false
 }

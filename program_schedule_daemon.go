@@ -127,7 +127,7 @@ func (local *Sidecar) watchProgramSchedules(ctx context.Context, run func(contex
 	}
 	device := identity.SidecarId
 	scheduler := &ProgramScheduler{activity: activity,
-		Standing: standing, Clock: local.settings.ClockOrReal(), review: local.programStandingReview, runner: local, RunnerId: device, Run: run, Decision: local.programScheduleDecision,
+		Standing: standing, Clock: local.settings.programScheduleClock(), review: local.programStandingReview, runner: local, RunnerId: device, Run: run, Decision: local.programScheduleDecision,
 		Eligible: func(ctx context.Context, id Id) error {
 			if id != device || !currentGeneration() {
 				return ErrProgramScheduleRefused

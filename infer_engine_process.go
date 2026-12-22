@@ -9,9 +9,10 @@
 // confinement's directories before them, no descriptor but its stdio, and no key, token or keychain access: nothing the
 // daemon holds reaches it but paths, pins and the conversation it answers. Where this host cannot confine one, as a
 // Linux kernel without Landlock, Capabilities says why and the router lists no local model. One helper
-// runs one loaded model, up to InferSettings.EngineProcessMaxCount at once, the least recently used idle one stopped to
-// make room. A model's calls share its engines (infer_engine_share.go): up to one a desktop engine, two engines where
-// the device has the memory for both, the rest waiting in arrival order, each call's start sent once it holds a slot.
+// runs one loaded model, up to InferSettings.EngineProcessMaxCount at once and within the device's memory, the least
+// recently used idle ones stopped to make room. A model's calls share its engines (infer_engine_share.go): up to one a
+// desktop engine, two engines where the device has the memory for both, the rest waiting in arrival order, each call's
+// start sent once it holds a slot.
 //
 // A crash, a leak, a hostile model file or a line past its bound ends the helper, never the daemon: every call on it
 // answers engine_failed, and the model's next call starts a new helper. A canceled call returns at once; its slot is
@@ -26,6 +27,7 @@ package sidecar
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -116,6 +118,8 @@ type inferEngineModelProcess struct {
 	// calls holding or waiting for a slot, and when one last began
 	users int
 	used  uint64
+	// the device memory its engines need
+	memoryByteCount int64
 }
 
 // The desktop engine over args. Starts no helper until a call needs one.
@@ -188,12 +192,14 @@ func (self *InferEngineProcess) Capabilities(ctx context.Context) (*InferDeviceC
 	return inferEngineDeviceCapabilities()
 }
 
-// What runs one local model on this device: the backend, the model's file and the engine's files, and how many engines
-// of it the device has the memory for.
+// What runs one local model on this device: the backend, the model's file and the engine's files, how many engines of
+// it the device has the memory for, and the memory those need of the device's.
 type inferEnginePlan struct {
-	backend   string
-	instances int
-	params    *inferEngineLoadParams
+	backend               string
+	instances             int
+	memoryByteCount       int64
+	deviceMemoryByteCount int64
+	params                *inferEngineLoadParams
 }
 
 // The plan for call's model, or model_refused where its files are not on this device.
@@ -269,7 +275,10 @@ func (self *InferEngineProcess) plan(ctx context.Context, call *InferCall) (*inf
 		}
 	}
 	params.Settings.InstanceCount = instances
-	return &inferEnginePlan{backend: backend, instances: instances, params: params}, nil
+	return &inferEnginePlan{
+		backend: backend, instances: instances, params: params,
+		memoryByteCount: int64(instances) * local.MinMemoryByteCount, deviceMemoryByteCount: device.MemoryByteCount,
+	}, nil
 }
 
 // The daemon's opaque key for a call's conversation: a hash of its agent's id, else its run's, so the helper learns
@@ -290,13 +299,14 @@ func inferEngineConversationKey(request *InferRequest) string {
 }
 
 // The loaded model's helper for plan, started and loading where none runs; it counts the caller as a user until done
-// is called. Stops the least recently used idle helper past EngineProcessMaxCount, and refuses capacity where none is
-// idle. A model's helper is read only once its load has answered, which its loaded channel says.
+// is called. Stops the least recently used idle helpers until the device has room for one more, within
+// EngineProcessMaxCount and its memory, and refuses capacity where the helpers that run calls leave none. A model's
+// helper is read only once its load has answered, which its loaded channel says.
 func (self *InferEngineProcess) modelProcess(plan *inferEnginePlan) (*inferEngineModelProcess, func(), error) {
 	key := plan.params.Model.Path
 	// a helper found ended is replaced once; one that ends again at once answers its error
 	for attempt := 0; ; attempt += 1 {
-		model, start, stop, err := func() (*inferEngineModelProcess, bool, *inferEngineModelProcess, error) {
+		model, start, stops, err := func() (*inferEngineModelProcess, bool, []*inferEngineModelProcess, error) {
 			self.stateLock.Lock()
 			defer self.stateLock.Unlock()
 			if self.closed {
@@ -308,36 +318,25 @@ func (self *InferEngineProcess) modelProcess(plan *inferEnginePlan) (*inferEngin
 				model.used = self.count
 				return model, false, nil, nil
 			}
-			var stop *inferEngineModelProcess
-			if self.settings.EngineProcessMaxCount <= len(self.models) {
-				// an idle helper's load has answered, since its loader stays a user until then
-				for _, model := range self.models {
-					if model.users == 0 && (stop == nil || model.used < stop.used) {
-						stop = model
-					}
-				}
-				if stop == nil {
-					return nil, false, nil, newInferError(InferErrorCapacity, "every engine process runs a call")
-				}
-				for modelKey, model := range self.models {
-					if model == stop {
-						delete(self.models, modelKey)
-					}
-				}
+			stops, err := self.makeRoom(plan)
+			if err != nil {
+				return nil, false, nil, err
 			}
 			model := &inferEngineModelProcess{
 				share:  newInferEngineShare(plan.instances),
 				loaded: make(chan struct{}),
 				users:  1,
 				used:   self.count,
+
+				memoryByteCount: plan.memoryByteCount,
 			}
 			self.models[key] = model
-			return model, true, stop, nil
+			return model, true, stops, nil
 		}()
 		if err != nil {
 			return nil, nil, err
 		}
-		if stop != nil {
+		for _, stop := range stops {
 			stop.helper.stop(self.settings.EngineStopTimeout)
 		}
 		if start {
@@ -369,6 +368,46 @@ func (self *InferEngineProcess) modelProcess(plan *inferEnginePlan) (*inferEngin
 			return nil, nil, newInferError(InferErrorEngineFailed, "the engine process ended")
 		}
 	}
+}
+
+// Takes the idle helpers a load of plan needs gone out of the map, least recently used first, for the caller to stop: a
+// helper past EngineProcessMaxCount, and one whose model the device's memory does not hold beside plan's. A model alone
+// always has room, since the catalog refuses one the device's memory does not hold. Takes none and refuses capacity
+// where the helpers that run calls leave no room. Called with stateLock held.
+func (self *InferEngineProcess) makeRoom(plan *inferEnginePlan) ([]*inferEngineModelProcess, error) {
+	keys := []string{}
+	memoryByteCount := plan.memoryByteCount
+	for key, model := range self.models {
+		memoryByteCount += model.memoryByteCount
+		// an idle helper's load has answered, since its loader stays a user until then
+		if model.users == 0 {
+			keys = append(keys, key)
+		}
+	}
+	slices.SortFunc(keys, func(a string, b string) int {
+		return cmp.Compare(self.models[a].used, self.models[b].used)
+	})
+	count := 0
+	for left := len(self.models); ; left -= 1 {
+		full := self.settings.EngineProcessMaxCount <= left
+		if !full && (left == 0 || memoryByteCount <= plan.deviceMemoryByteCount) {
+			break
+		}
+		if count == len(keys) {
+			if full {
+				return nil, newInferError(InferErrorCapacity, "every engine process runs a call")
+			}
+			return nil, newInferError(InferErrorCapacity, "this device's memory does not hold the model beside the one that runs a call")
+		}
+		memoryByteCount -= self.models[keys[count]].memoryByteCount
+		count += 1
+	}
+	stops := []*inferEngineModelProcess{}
+	for _, key := range keys[:count] {
+		stops = append(stops, self.models[key])
+		delete(self.models, key)
+	}
+	return stops, nil
 }
 
 // Starts model's helper and loads plan's model in it, bounded by EngineLoadTimeout, then says the load answered.
@@ -412,9 +451,10 @@ func (self *InferEngineProcess) Generate(ctx context.Context, call *InferCall, e
 		done()
 		return err
 	}
+	// the call stops counting before the slot passes on, so the last of a model's calls leaves its helper idle
 	release := func() {
-		model.share.release()
 		done()
+		model.share.release()
 	}
 	request := call.Request
 	params := &inferEngineGenerateParams{

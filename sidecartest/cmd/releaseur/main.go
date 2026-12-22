@@ -37,7 +37,7 @@ func main() {
 		args.Replace[name] = stand
 		return nil
 	})
-	scripts := flag.String("scripts", "", "the folder of ur.io's install.sh and uninstall.sh, copied beside the binary")
+	scripts := flag.String("scripts", "", "the folder of ur.io's install.sh, uninstall.sh and uninstall.ps1, copied beside the binary")
 	flag.Parse()
 	if args.Output == "" || flag.NArg() != 0 {
 		flag.Usage()
@@ -52,7 +52,7 @@ func main() {
 	if *scripts == "" {
 		return
 	}
-	for _, name := range []string{"install.sh", "uninstall.sh"} {
+	for _, name := range []string{"install.sh", "uninstall.sh", "uninstall.ps1"} {
 		script, err := os.ReadFile(filepath.Join(*scripts, name))
 		if err == nil {
 			err = os.WriteFile(filepath.Join(filepath.Dir(args.Output), name), script, 0o644)

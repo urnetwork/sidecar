@@ -53,7 +53,9 @@ func (self HarnessInstallLocations) files(adapter harnessInstallAdapter, home, p
 	if self.GrokDirectory != "" {
 		files = append(files, &harnessFile{path: filepath.Join(self.GrokDirectory, "config.toml"), mode: 0o600, kind: &grokTuiConfigFile{}},
 			&harnessFile{path: filepath.Join(self.GrokDirectory, "hooks", "ur.json"), mode: 0o600, kind: &harnessGatewayOwnFile{render: func(template *harnessTemplate) ([]byte, error) {
-				value, err := (&grokHooksFile{}).template(template)
+				own := *template
+				own.grokTui = true
+				value, err := (&grokHooksFile{}).template(&own)
 				if err != nil {
 					return nil, err
 				}
