@@ -34,7 +34,7 @@ func TestAgentStatusVersioningFollowsTheFormatGate(t *testing.T) {
 		path := agentStatusPath("fix")
 		writer.server.know(path)
 		data := []byte(`{"state":"idle"}`)
-		if _, err := writer.repo.Write(t.Context(), &EvsWriteArgs{Path: path, Content: bytes.NewReader(data), Size: uint64(len(data)), Versioning: versioning}); err != nil {
+		if _, err := writer.repo.Write(t.Context(), &EvsWriteArgs{Path: path, Content: bytes.NewReader(data), Size: int64(len(data)), Versioning: versioning}); err != nil {
 			t.Fatalf("write a status with format 2 admitted %t: %v", test.admitted, err)
 		}
 		if entry := writer.entry(t, path); entry.GetVersioning() != uint32(test.kept) {
