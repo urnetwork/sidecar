@@ -548,8 +548,8 @@ blocks      1-15 coordination and directory entries; 16-47 actions, accounting a
             of class capture or bulk; 64-79 derived names, which appear only in search (field 6, SearchFilters.kinds),
             never in a header
 exception   DESIGN-COMPUTE.md's kinds from 56 take the numbers after 55 whatever their class: 56 auto_verdict and
-            57 enclave, 58 program, 59 program_schedule, 60 program_share and 61 thread,
-            all of class action, sit among the raw capture block's numbers (owner decision 802)
+            57 enclave, 58 program, 59 program_schedule, 60 program_share, 61 thread, 62 redaction and
+            63 redacted, all of class action, sit among the raw capture block's numbers (owner decision 802)
 one body    each kind has one body message and is parsed only as it; versions add fields (§16.8); a hash or signature
             over a body covers its stored bytes, so readers keep unknown fields by keeping the bytes
 unknown     an unknown kind is kept, verified and shown generically, never refused (§16.8): its number, time, writer,
@@ -628,6 +628,7 @@ Personal and Team give the log an entry lands in, by mode (section 4.2). "Route"
 | 41 | `log_settings` | log | none | T, R | a log admin's device | approver | M6 |
 | 42 | `checkpoint` | log | none | T, R | the log's checkpointer | observed | M6 |
 | 43 | `ledger_scope` | log | none | R (owner decision 454) | a log admin's device | approver | M6 |
+| 44 | `redaction_confirm` | log | V | V | the owner's daemon or sdk, or their agents' enclave | observed | second pass, entry 6 |
 | 48 | `transcript` | capture | V | V | the daemon | hook | M3 |
 | 49 | `tool_call` | capture | V | V | the daemon | hook; observed for its own MCP calls | M3 |
 | 50 | `hook_event` | capture | V | V | the daemon | hook; observed for `ur-tty-confirm` (section 5.1) | M3 |
@@ -642,13 +643,10 @@ Personal and Team give the log an entry lands in, by mode (section 4.2). "Route"
 | 59 | `program_schedule` | action | V | V | a member’s device | approver for a personal act | M13a |
 | 60 | `program_share` | action | V | V | a member’s device | approver for a personal act | M13a |
 | 61 | `thread` | action | V | V | the daemon or sdk of a member’s device | observed for a scan or an event, agent for a filing, approver for the person’s act | second pass, entry 4 |
+| 62 | `redaction` | action | V | V | the owner's daemon or sdk | observed for a rule or sighting, approver for the person's decision | second pass, entry 6 |
+| 63 | `redacted` | action | V | V | the owner's daemon or sdk | observed for a rule, approver for the person's decision | second pass, entry 6 |
 
-**Reserved for private redaction (QD-1937, QD-2021).** The following numbers are assigned ahead of their writers. Until section 6.4's publication checks are in force, the list stays sealed on this device. Show that scope. Publish neither kind, issue no reason-5 erasure and claim no earlier or cross-device purge.
-
-| No. | Kind | Body | Class | Personal | Team | Writer | Source | Since |
-|---|---|---|---|---|---|---|---|---|
-| 62 | `redaction` | RedactionBody | action | V | V | the owner's daemon or sdk | observed for a rule or sighting, approver for the person's decision | second pass, entry 6 |
-| 63 | `redacted` | RedactedBody | action | V | V | the owner's daemon or sdk | observed for a rule, approver for the person's decision | second pass, entry 6 |
+**Private redaction (QD-1937, QD-2021).** Kinds 62, 63 and 44 carry RedactionBody, RedactedBody and RedactionConfirmBody (section 6.4). They go to the owner's own vault stream alone, in both modes: never by deposit, never spooled, never to T, D or R, and never for an agent. A reader other than the owner's consented devices and their agents' enclaves holds their verified headers and shows no body, without an alarm. No search, packet, export or thread view shows one either.
 
 Derived names appear in search only, from M10: 64 `run` (a run card, or D's run announcement), 65 `worker` and 66 `repo` (D's worker and repo announcements).
 
@@ -731,7 +729,7 @@ program_share        ProgramShareBody (§16.8, the frozen share of DESIGN-COMPUT
 
 `Coverage.first_seq` and `last_seq` are the writer's chain in the log that holds the entry, so the V and T entries of one run differ there, and with several runs on a sidecar the range brackets the run without being exclusive to it. `sources` are `mcp`, `hooks`, `transcript`, `scan`, `telemetry`, `file_events`, `harness`, the Harness recording a run natively, and `gateway`, the gateway recording its model calls (DESIGN-COMPUTE.md 24.5, 24.8). `gaps` are `code` or `code:count` strings, codes `hook_failure`, `missed_event`, `config_changed`, `downtime`, `truncation`, `oversize`, `bypass_mode`, `redaction`, `no_tool_id`, `no_vault`, `run_file_missing`, `spool_drop` and `context_partial`, a model call a hook or telemetry reported whose request the gateway never saw (DESIGN-COMPUTE.md 24.8), with no path or text in them, so T's entry holds the same lists as V's. `bodies_dropped`, field 8, repeated `SeqRange{first, last}` (§16.8's fence), names the writer's seqs in this log whose session bodies its spool dropped, from 1, ascending and apart, in a coverage entry it files for the run at the drop beside gap `spool_drop`, so readers show those bodies dropped (section 5.5's `bodies` row; DESIGN-COMPUTE.md 24.10).
 
-**Redaction (QD-1937, QD-2021).** Both reserved kinds take section 6.1's class exception, class 2, and `RecordEntry.version` 1. A consented device or enclave of this vault's owner signs the header with its identity key for purpose `record-entry`. Verify its signature, chain, owner, consent and writer grant at the push, the body commitment and every referenced header and commitment in this same vault (section 5.1). Refuse deposits, team projections, audit readers, agents and `record_append`. Keep both bodies and all lookup data private, outside every `audit` block and ordinary search, export and thread views.
+**Redaction (QD-1937, QD-2021).** Kinds 62 and 63 take section 6.1's class exception, class 2, kind 44 its number's class, log, so no policy expires a confirmation before what it confirms, and all three `RecordEntry.version` 1. A consented device or enclave of this vault's owner signs the header with its identity key for purpose `record-entry`. Verify its signature, chain, owner, consent and writer grant at the push, the body commitment and every referenced header and commitment in this same vault (section 5.1). Refuse deposits, team projections, audit readers, agents and `record_append`. Keep both bodies and all lookup data private, outside every `audit` block and ordinary search, export and thread views.
 
 ```proto
 // sidecar/protocol/record.proto
@@ -741,7 +739,7 @@ message RedactionBody {                     // redaction: one version for (epoch
   uint64 epoch = 3;
   string rule = 4;
   string class = 5;
-  uint32 length = 6;                        // bytes, only for a value no rule finds again
+  uint32 length = 6;                        // bytes, only for a value its rule may not find again by its own form
   bytes fingerprint = 7;                    // then 8 B keyed rolling fingerprint
   int64 first_seen_ms = 8;
   bytes first_seen_run_id = 9;              // absent or 16 B
@@ -763,9 +761,22 @@ message RedactedBody {                      // redacted: replacement for one sig
   bytes body = 3;                           // rewritten body of original_kind
   bytes erasure_id = 4;                     // the following reason-5 erasure
 }
+message RedactionConfirmBody {              // redaction_confirm: one holder's word on a redaction, or its rewriter's
+  repeated bytes decision_ids = 1;          // <= 256 redaction entries this holder applies to all it writes after this
+  repeated bytes erasure_ids = 2;           // <= 256 reason-5 erasures no copy this holder keeps outlives
+  repeated RedactionSweep sweeps = 3;       // <= 64, by the device that rewrote
+}
+message RedactionSweep {                    // one decision's rewrite of the whole log, read past confirm_ids
+  bytes decision_id = 1;                    // the redaction entry
+  repeated bytes confirm_ids = 2;           // <= 256 holders' confirmations of it that the sweep read past
+  repeated bytes erasure_ids = 3;           // <= 256 the erasures it made
+  uint32 place_count = 4;                   // the entries it rewrote
+}
 ```
 
 For kind 62 take only schema labels for the rule, class, first place, service and posting field. Keep free text, local context, token suffixes, the value itself and unsaved human input out of the record. K_r stays in its owner-only secret repo, enveloped to each consented ReaderKey (DESIGN-COMPUTE.md 37.6). Rebuild asks by run and outward-use reports from private history. The marker's eight hex digits and the rolling fingerprint are only hints. Match the whole HMAC and epoch. An asked entry has no decider, method or decision time. Check the decision's provenance against its writer and source. Verify the exact predecessor, with the same identity, and resolve concurrent valid versions by section 5.5. A replay cannot undo a redaction or resurrect an epoch. A forgotten entry marks a dropped epoch. Ask again if the value recurs under a new one.
+
+A version follows the one it names, and versions that stand side by side resolve by strength, not by time: a redaction holds over a value kept, and a decision over a question. Every device so ends with the same state whatever order it read them in, and two devices' clocks are never compared. A predecessor whose key is gone counts by its header, which still states the commitment. A device writes an entry only while no version the vault holds decides it as strongly, and only under an epoch the shared key record holds. It writes an expired one anew, naming no predecessor. `length` and `fingerprint` are absent for a rule that finds its value by the value's own form, present for `redact` and a session variable, and either way for a rule that needs the words around the value. A device that does not know a version's rule applies nothing of it and confirms nothing of it, so the redaction stays pending there. Postings are optional: a rewrite reads the whole log, so no writer lists them yet.
 
 For kind 63 check the kind and commitment of the named original. A later rewrite names its prior replacement but keeps the first kind and one layer of body bytes. Use the signed header for who and when. Keep the original visibility, retention bounds and size limits. Never take a replacement for an approval, grant, signature or other authority. Leave immutable log structure intact. Suppress the old bytes as soon as the redaction is known. Replace every decoded occurrence with its marker, drop affected links and opaque reasoning, recompute file hashes over the rewritten bytes, and read back the sealed replacement before ERASE. File `ErasureBody.reason` 5 for that erasure and close the affected index files. Preserve the old header and verify the chain. Serve the verified view as redacted. Rebuilds count an unverifiable node without claiming its original bytes verified.
 

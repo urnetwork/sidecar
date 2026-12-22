@@ -249,6 +249,10 @@ func newSidecarRecord(args *SidecarRecordArgs, newReader recordReaderFactory) (*
 // first call to SessionJournal, so the writer needs a gate from the moment it is created.
 var recordSidecarHistoryRoom func(*Sidecar, Id) int64
 
+// Installed on compute legs by the pass that shares the person's redactions with their other devices (scrub_share.go):
+// what SidecarRecord.sharing holds.
+var recordSidecarSharing func(*Sidecar, *SidecarRecord) any
+
 // The network's record, one per Sidecar, built once its network and identity are known. Its streams stay unavailable
 // until RECORD-M3-12 binds evs, and its authorization state until TEAM's and ACL's states bind (SidecarRecord.Bind), so
 // until then every draft spools, as an unrouted one does. ErrSidecarStoreLocked before enrollment, and
@@ -366,6 +370,9 @@ func (self *Sidecar) enrolledRecord(newReader recordReaderFactory) (*SidecarReco
 	review := &scrubRuleReview{owner: self, record: record}
 	record.tendHooks = append(record.tendHooks, review.step)
 	record.reader.addSyncHook(record.wakeHistory())
+	if recordSidecarSharing != nil {
+		record.sharing = recordSidecarSharing(self, record)
+	}
 	self.records.recordPublished = true
 	self.records.record = record
 	return record, nil
