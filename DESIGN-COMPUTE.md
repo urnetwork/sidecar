@@ -17531,6 +17531,10 @@ threads    each open pull request is an open thread of the program's (§36.16), 
            findings are all gone says so, and the person closes it
 ```
 
+**How a branch is built.** The Harness builds it on the runner's daemon, and the enclave's guest pushes nothing and holds no credential for the host. The guest answers one git object at a time by its id, and the Harness holds each answer to that id, so the default branch's commit, as the host names it, fixes every file below it whatever the guest says. The branch is one commit a run: the finished files alone over the default branch's tree, each file's mode, and every link and submodule, as they were. A file the checks saw with another text than that commit holds ends the delivery. The guest stores the commit's new objects in the member's own EVS repository and moves the branch there from the head the Harness read, or refuses. The push to the host carries the commits the host lacks and only moves the branch forward, never back and never aside.
+
+**How a run takes a branch up.** The program's branch is its own only while its head is the one the program's record holds. A pull request whose head differs has someone else's commits: the program leaves it alone, says so in its result, and opens no second one. Otherwise the run starts from the branch merged with the default branch, file by file and line by line; the guard still compares with the default branch, and the whole branch stays within one pull request's findings and lines. A branch that changes a check's own files is never taken up, nor is one whose lines the default branch changed another way: an open pull request then waits for the person, and a branch nobody was asked about, or that the person refused, gives way to a new one. A branch kept in EVS gathers at most twelve commits before that.
+
 ### 41.13 Checks people act on
 
 ```text

@@ -37,6 +37,9 @@ type ProgramTemplateFixRequest struct {
 	Deadline         time.Time
 	RemainingNanoUsd uint64
 	Turns            int
+	// The complete tree the agent starts from where the run takes up the program's own open branch (§41.12), nil for the
+	// base commit's.
+	Start map[string]string
 }
 
 // The schedule owner rechecks the active approval, runner, release, base,

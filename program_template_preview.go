@@ -66,6 +66,8 @@ type ProgramTemplateRepository struct {
 	// Host policy verified by the reader. False keeps all work in the member's repository.
 	Hosted  bool
 	Actions bool
+	// The person's connection a delivered branch leaves by, zero where there is none.
+	Connection Id
 }
 
 // An exact proposal. An adopted file is shown but absent from the write set.

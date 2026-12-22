@@ -22,6 +22,8 @@ type ProgramSettings struct {
 	TemplateHost ProgramTemplateHost `json:"-"`
 	// Maximum output bytes read for each check. Zero refuses all machine output.
 	TemplateOutputMaxByteCount int
+	// Bounds of the branch and pull request a template's run delivers (§41.12). Nil delivers nothing.
+	TemplateDelivery *ProgramTemplateDeliverySettings
 	// Maximum bytes of one pinned executable. Zero disables all tools.
 	TemplateToolMaxByteCount int64
 	// Bytes of canonical template definition including its install files. Zero refuses templates.
@@ -171,6 +173,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		TemplateOutputMaxByteCount: 8 * 1024 * 1024,
 		TemplateToolMaxByteCount:   512 * 1024 * 1024,
 		TemplateMaxByteCount:       1024 * 1024,
+		TemplateDelivery:           DefaultProgramTemplateDeliverySettings(),
 		TemplateGoalMaxCharCount:   1000,
 		TemplateDoneMaxCharCount:   2000,
 		NameMaxCharCount:           80,
