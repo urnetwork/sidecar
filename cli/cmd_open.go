@@ -43,6 +43,16 @@ type urFileEditor struct {
 	selection sidecar.FileOpenArgs
 	// Drops the text the console keeps for its prompt, nil outside the console and once it is gone.
 	clear func(context.Context) error
+	// The last line said. The console paints over the terminal as it comes back, so it shows the line itself.
+	said string
+}
+
+// Tells the person how the edit ended.
+func (self *urFileEditor) say(line string) {
+	self.said = line
+	if !self.console {
+		fmt.Fprintln(self.tty, urSearchSafe(line))
+	}
 }
 
 // Only the controlling terminal, never redirected input, makes a selection.
@@ -257,7 +267,8 @@ func (self *urFileEditor) inPlace(name string) bool {
 		return false
 	}
 	local := filepath.FromSlash(self.opened.Path)
-	if self.selection.AgentId == "" {
+	if self.selection.AgentId == "" || filepath.IsAbs(local) {
+		// a folder's file has the same path in every session
 		return filepath.IsAbs(local) && (name == "" || name == self.opened.Path)
 	}
 	if !filepath.IsLocal(local) || filepath.Clean(local) != local || local == "." || strings.ContainsAny(local, ":") {
@@ -307,6 +318,7 @@ func (self *urFileEditor) external(ctx context.Context, command string) error {
 		}
 		started := time.Now()
 		editErr := editUrHarnessInstructionsOnTty(ctx, command, filepath.FromSlash(answer.Editor.Path))
+		elapsed := time.Since(started)
 		finished, err := self.call(context.WithoutCancel(ctx), "files.written", &sidecar.FileEditorCall{SessionId: id})
 		if err != nil {
 			return err
@@ -317,7 +329,7 @@ func (self *urFileEditor) external(ctx context.Context, command string) error {
 		if finished.Editor.State == "external_conflict" {
 			return errors.Join(editErr, self.displaced(ctx, finished.Editor))
 		}
-		self.report(finished.Editor.State, time.Since(started))
+		self.report(finished.Editor, elapsed)
 		return editErr
 	}
 	name := path.Base(self.opened.Path)
@@ -375,7 +387,9 @@ func (self *urFileEditor) external(ctx context.Context, command string) error {
 		return fmt.Errorf("could not read the edit. Recover it from %s: %w", urSearchSafe(file), err)
 	}
 	if text == self.opened.Text {
-		self.report("unchanged", elapsed)
+		unchanged := *self.opened
+		unchanged.State = "unchanged"
+		self.report(&unchanged, elapsed)
 		return editErr
 	}
 	if _, err := self.call(context.WithoutCancel(ctx), "files.draft", &sidecar.FileEditorCall{SessionId: id, Text: text}); err != nil {
@@ -389,11 +403,12 @@ func (self *urFileEditor) external(ctx context.Context, command string) error {
 }
 
 // Warn when an editor probably returned before its window closed.
-func (self *urFileEditor) report(state string, elapsed time.Duration) {
-	if state == "unchanged" && elapsed < time.Second {
-		fmt.Fprintln(self.tty, "Your editor returned at once. A graphical one needs to wait, as `code --wait` does.")
+func (self *urFileEditor) report(result *sidecar.FileEditorResult, elapsed time.Duration) {
+	if result.State == "unchanged" && elapsed < time.Second {
+		self.say("Your editor returned at once: a graphical one needs to wait, as `code --wait` does")
+		return
 	}
-	fmt.Fprintln(self.tty, urSearchSafe(state))
+	self.say(result.File().Line())
 }
 
 // A conflict is a human decision. Showing the diff never authorizes a
@@ -407,7 +422,7 @@ func (self *urFileEditor) save(ctx context.Context, text, choice string) error {
 		return sidecar.ErrFileVersionChanged
 	}
 	if answer.Editor.State != "conflict" {
-		fmt.Fprintf(self.tty, "%s  %s\n", urSearchSafe(answer.Editor.State), urSearchSafe(answer.Editor.Path))
+		self.say(answer.Editor.File().Line())
 		return nil
 	}
 	if self.console {
