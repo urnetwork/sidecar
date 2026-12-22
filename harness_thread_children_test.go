@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 	"time"
@@ -118,7 +119,8 @@ func TestHarnessChildThreadsWaitForTheRoot(t *testing.T) {
 			}
 		}
 		if left := harnessThreadTestLeftOpen(t, events); variant.busy && len(left) != want {
-			t.Errorf("%s: the root's result leaves open %+v, want %d", variant.name, left, want)
+			shown, _ := json.Marshal(left)
+			t.Errorf("%s: the root's result leaves open %s, want %d", variant.name, shown, want)
 		}
 	}
 }

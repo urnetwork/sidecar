@@ -418,7 +418,8 @@ type ForwarderSink interface {
 
 // One network's forwarding records, sealed, in the VPN component's own container (DESIGN-DETAILS 4.2.2's store):
 // SidecarStore's calls without its directories, so a SidecarStore is one. A name is a relative path with / between
-// segments, and the Forwarder owns the layout under it (bridge_forward_follow.go). Open answers ErrSidecarStoreAbsent,
+// segments of lowercase letters, digits and dashes, all that the app's store takes, and the Forwarder owns the layout
+// under it (bridge_forward_follow.go). Open answers ErrSidecarStoreAbsent,
 // bare or wrapped, only when nothing is stored under the name. Safe for concurrent use.
 type ForwarderStore interface {
 	Open(name string) (io.ReadCloser, error)

@@ -874,9 +874,25 @@ type forwarderBindingWant struct {
 	identityKey []byte
 }
 
-// The Forwarder's store as the binding cache writes to it: a SidecarStore with no directories.
+// The Forwarder's store as the binding cache writes to it: a SidecarStore with no directories, which keeps the cache's
+// one file under forwarderBindingsName.
 type forwarderBindingStore struct {
 	ForwarderStore
+}
+
+func (self forwarderBindingStore) Open(name string) (io.ReadCloser, error) {
+	return self.ForwarderStore.Open(forwarderBindingName(name))
+}
+
+func (self forwarderBindingStore) Create(name string) (SidecarStoreWriter, error) {
+	return self.ForwarderStore.Create(forwarderBindingName(name))
+}
+
+func forwarderBindingName(name string) string {
+	if name == bridgeBindingCacheName {
+		return forwarderBindingsName
+	}
+	return name
 }
 
 // None: the binding cache keeps one file.

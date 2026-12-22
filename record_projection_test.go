@@ -11,6 +11,7 @@ package sidecar_test
 import (
 	"bytes"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -408,6 +409,7 @@ func TestRunCoverageRows(t *testing.T) {
 	coverage := func(runId *sidecar.Id, millis int64, gaps []string) *sidecar.RecordDraft {
 		draft := testRecordDraftAt(sidecar.RecordKindCoverage, runId, millis, &protocol.Coverage{
 			RunId: runId.Bytes(), Harness: "claude", Version: "2.1", Sources: []string{"hooks"}, Gaps: gaps, FirstSeq: 1, LastSeq: 3,
+			Files: &protocol.FileCounts{Finds: []*protocol.FileFindCount{{Tier: 3, Linked: true, Count: 2}}, Opens: 1},
 		})
 		draft.Source = sidecar.RecordSourceObserved
 		return draft
@@ -429,7 +431,8 @@ func TestRunCoverageRows(t *testing.T) {
 	for _, row := range page.Rows {
 		byRun[row.RunId] = row
 	}
-	if row := byRun[runs[0]]; row == nil || !row.Ended || row.Open || row.Harness != "claude" || row.LastSeq != 3 {
+	counts := &sidecar.RunFileCounts{Finds: []sidecar.RunFindCount{{Tier: 3, Linked: true, Count: 2}}, Opens: 1}
+	if row := byRun[runs[0]]; row == nil || !row.Ended || row.Open || row.Harness != "claude" || row.LastSeq != 3 || !reflect.DeepEqual(row.Files, counts) {
 		t.Fatalf("the ended run: %+v", row)
 	}
 	if row := byRun[runs[1]]; row == nil || row.Ended || row.Open || len(row.Gaps) != 1 {
