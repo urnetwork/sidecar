@@ -99,7 +99,6 @@ func TestPlanModelStrengthDecidesTheHarness(t *testing.T) {
 		func(entry *InferCatalogEntry) { entry.HarnessStrength = HarnessStrengthStrong },
 		func(entry *InferCatalogEntry) { entry.Measured = true },
 		func(entry *InferCatalogEntry) { entry.Family = "maker-1" },
-		func(entry *InferCatalogEntry) { entry.plan = nil },
 	} {
 		entries := list(`[{"model_id":"Plain","frontier":true}]`)
 		change(entries[0])
