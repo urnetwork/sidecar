@@ -92,17 +92,39 @@ func harnessRubricOrder() []string {
 	return []string{"delivery", "shape", "faithfulness", "consistency", "usability", "finish"}
 }
 
+// What a run read and wrote for one request. A later item is a prompt of its own, so the first pass keeps its request's.
+type harnessRubricWork struct {
+	task    string
+	files   map[string]bool
+	sources map[string]string
+	pages   map[string]string
+}
+
 // Read back the actual files. A failed check precedes a rubric. Fetches
 // unrelated to the result and private tool output never enter a rubric.
 func (self *harnessAgent) rubricEvidence(report string) string {
-	settings := self.harness.settings
-	if self.memory.task.id == "" || settings.RubricCriterionCount < len(harnessRubricOrder()) || settings.RubricEvidenceByteCount <= 0 || self.spec.Test != "" || self.repositoryTest != "" {
+	if self.memory.task.id == "" {
 		return ""
 	}
-	guard, workspace := &self.amplifier, self.checkingWorkspace()
+	return self.rubricEvidenceOf(report, self.rubricWork())
+}
+
+// The work of the prompt in hand.
+func (self *harnessAgent) rubricWork() *harnessRubricWork {
+	guard := &self.amplifier
+	return &harnessRubricWork{task: self.memory.task.text, files: maps.Clone(guard.files), sources: maps.Clone(guard.rubricSources), pages: maps.Clone(guard.pages)}
+}
+
+// The evidence for report from work's files as they stand and from what it read.
+func (self *harnessAgent) rubricEvidenceOf(report string, work *harnessRubricWork) string {
+	settings := self.harness.settings
+	if settings.RubricCriterionCount < len(harnessRubricOrder()) || settings.RubricEvidenceByteCount <= 0 || self.spec.Test != "" || self.repositoryTest != "" {
+		return ""
+	}
+	workspace := self.checkingWorkspace()
 	var sources strings.Builder
-	task := strings.ToLower(self.memory.task.text)
-	for _, name := range slices.Sorted(maps.Keys(guard.files)) {
+	task := strings.ToLower(work.task)
+	for _, name := range slices.Sorted(maps.Keys(work.files)) {
 		if !strings.Contains(task, strings.ToLower(name)) && !strings.Contains(task, "file") && !strings.Contains(task, "report") {
 			continue
 		}
@@ -115,15 +137,15 @@ func (self *harnessAgent) rubricEvidence(report string) string {
 			fmt.Fprintf(&sources, "\n%s\n%s", name, content)
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(guard.rubricSources)) {
-		text := guard.rubricSources[name]
-		if !guard.files[name] && sources.Len()+len(name)+len(text)+2 <= settings.RubricEvidenceByteCount {
+	for _, name := range slices.Sorted(maps.Keys(work.sources)) {
+		text := work.sources[name]
+		if !work.files[name] && sources.Len()+len(name)+len(text)+2 <= settings.RubricEvidenceByteCount {
 			fmt.Fprintf(&sources, "\n%s\n%s", name, text)
 		}
 	}
-	for _, url := range slices.Sorted(maps.Keys(guard.pages)) {
-		if strings.Contains(report, url) && len(url)+len(guard.pages[url])+sources.Len() <= settings.RubricEvidenceByteCount {
-			fmt.Fprintf(&sources, "\n%s\n%s", url, guard.pages[url])
+	for _, url := range slices.Sorted(maps.Keys(work.pages)) {
+		if strings.Contains(report, url) && len(url)+len(work.pages[url])+sources.Len() <= settings.RubricEvidenceByteCount {
+			fmt.Fprintf(&sources, "\n%s\n%s", url, work.pages[url])
 		}
 	}
 	return sources.String()

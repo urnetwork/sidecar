@@ -340,12 +340,14 @@ type harnessPageReply struct {
 
 // An agent as the page sees it.
 type HarnessPageAgentView struct {
-	Agent   string `json:"agent"`
-	Name    string `json:"name"`
-	Run     string `json:"run"`
-	Model   string `json:"model"`
-	Created bool   `json:"created,omitempty"`
-	Running bool   `json:"running"`
+	Agent string `json:"agent"`
+	Name  string `json:"name"`
+	Run   string `json:"run"`
+	Model string `json:"model"`
+	// The strength its run started with, which the run's details name (§42.16).
+	Strength HarnessStrength `json:"harness,omitempty"`
+	Created  bool            `json:"created,omitempty"`
+	Running  bool            `json:"running"`
 	// page_closed for a run reopened after its page closed, until the person's next word; empty otherwise.
 	StopReason string `json:"stop_reason,omitempty"`
 }
@@ -734,12 +736,13 @@ func (self *HarnessPageHost) detach(runId Id) {
 func (self *HarnessPageHost) view(agent HarnessAgent, created bool) *HarnessPageAgentView {
 	running := agent.Running()
 	view := &HarnessPageAgentView{
-		Agent:   agent.Id().String(),
-		Name:    agent.Name(),
-		Run:     agent.Run().Id().String(),
-		Model:   HarnessAgentModel(agent),
-		Created: created,
-		Running: running,
+		Agent:    agent.Id().String(),
+		Name:     agent.Name(),
+		Run:      agent.Run().Id().String(),
+		Model:    HarnessAgentModel(agent),
+		Strength: HarnessAgentStrength(agent),
+		Created:  created,
+		Running:  running,
 	}
 	self.stateLock.Lock()
 	taken := self.taken[agent.Id()]
