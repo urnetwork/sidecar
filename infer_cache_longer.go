@@ -44,7 +44,7 @@ func (self *Sidecar) HarnessCacheLonger(ctx context.Context) string {
 	if err != nil {
 		return HarnessCacheLongerOff
 	}
-	config, err := store.Read(ctx)
+	config, err := store.ReadKept(ctx)
 	if err != nil {
 		return HarnessCacheLongerOff
 	}

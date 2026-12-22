@@ -75,6 +75,9 @@ type FakePlanApi struct {
 	models    []FakePlanModel
 	turns     []FakePlanTurn
 	next      uint64
+	// the refusals still to come together (RefuseTogether), and what lets them go
+	refusals int
+	refused  chan struct{}
 }
 
 // NewFakePlanApi serves this plan's API under the same test authority as its issuer.
@@ -169,6 +172,41 @@ func (self *FakePlanApi) Requests() []FakePlanRequest {
 	return self.recorder.Requests()
 }
 
+// RefuseTogether holds the next count requests whose token is not honored until all of them have come, then refuses
+// them at once: callers that each presented a token as it lapsed, before any of them could renew it.
+func (self *FakePlanApi) RefuseTogether(count int) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if count < 1 || self.refusals != 0 {
+		return fmt.Errorf("%w: refusals come together one group at a time", ErrFakePlanArgs)
+	}
+	self.refusals, self.refused = count, make(chan struct{})
+	return nil
+}
+
+// Waits for the group's other requests, or for the end of this one.
+func (self *FakePlanApi) awaitRefusals(ctx context.Context) {
+	refused := func() chan struct{} {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.refusals == 0 {
+			return nil
+		}
+		self.refusals--
+		if self.refusals == 0 {
+			close(self.refused)
+		}
+		return self.refused
+	}()
+	if refused == nil {
+		return
+	}
+	select {
+	case <-refused:
+	case <-ctx.Done():
+	}
+}
+
 func (self *FakePlanApi) serveHttp(w http.ResponseWriter, incoming *http.Request) {
 	now := self.issuer.oauth.now()
 	request, body := self.recorder.read(w, incoming, now, self.issuer.settings.BodyMaxByteCount)
@@ -184,6 +222,7 @@ func (self *FakePlanApi) serveHttp(w http.ResponseWriter, incoming *http.Request
 	auth := strings.Fields(request.Header.Get("Authorization"))
 	if len(request.Header.Values("Authorization")) != 1 || len(auth) != 2 ||
 		!strings.EqualFold(auth[0], "bearer") || !self.issuer.CheckAccessToken(auth[1]) {
+		self.awaitRefusals(incoming.Context())
 		fakePlanApiError(w, http.StatusUnauthorized, FakeOauthInvalidToken, "computetest: the plan token is not active")
 		return
 	}

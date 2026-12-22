@@ -152,6 +152,8 @@ func TestProgramScheduleListShowsAChangedProgramHeld(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// the review reads the last approval, and only what is filed now gets one of its own
+		w.gate.approvalId = sidecar.NewId()
 		filed, err := sheet.Schedule(t.Context(), preview.ReviewId)
 		if err != nil || filed.State != sidecar.ProgramPageStateFiled || filed.ScheduleId == nil {
 			t.Fatalf("filed = %+v, %v", filed, err)
@@ -172,7 +174,6 @@ func TestProgramScheduleListShowsAChangedProgramHeld(t *testing.T) {
 	w.edit(func(program *sidecar.Program) { program.Agents[0].Spec.Instructions += " Also mail the team." })
 	requireRow("changed", "paused", "approval")
 	w.records.clock.Advance(time.Second)
-	w.gate.approvalId = sidecar.NewId()
 	file(scheduleId)
 	requireRow("approved again", "active", "")
 }
