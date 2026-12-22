@@ -90,6 +90,7 @@ func (self *harnessAgent) recordStep(ctx context.Context, receipt *harnessStepRe
 	if receipt == nil {
 		return nil
 	}
+	self.delivery.endLaterItem(receipt)
 	work := &self.run.work
 	work.writeLock.Lock()
 	defer work.writeLock.Unlock()
@@ -218,6 +219,9 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 		if plan, _ := self.run.work.deadlinePlan(); self.checkSkeletonFirst(plan, step) != nil {
 			continue
 		}
+		if self.holdsLaterStep(step) {
+			continue
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -259,6 +263,9 @@ func (self *harnessAgent) launchWorkStep(ctx context.Context, receipt *harnessSt
 		Name: "step-" + receipt.Launch, Model: child.Model, Instructions: child.Instructions,
 		AnswerSchema: slices.Clone(child.AnswerSchema),
 		Tools:        slices.Clone(child.Tools), Workspace: child.Workspace, Paths: slices.Clone(step.Makes),
+	}
+	if self.separatesStep(step) {
+		return self.launchLaterItem(ctx, receipt, step, specification)
 	}
 	if placed, err := self.placeStep(ctx, receipt, step, specification); placed {
 		return err

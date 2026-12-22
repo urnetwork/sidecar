@@ -13393,6 +13393,11 @@ rank      later work is ranked by its expected value per minute, the gain it add
           it runs out (Dean & Boddy; Fang et al.); an item with little chance of passing its checks gets no
           time (Learning How Hard to Think); the agent ranks it in its plan, the mentor may reorder it, and
           the person may reorder it in the plan view (Q-DUE-6)
+mentor's  a mentor_ask answer or the delivery consult may hold one line, LATER: and a JSON list of step ids; the
+          Harness puts the pending later items it names in that order, records it in the run's journal and
+          keeps it over the agent's next reports, as it keeps the person's; the line only moves items: an
+          offer stays an offer, an item in hand keeps its place, an id the plan lacks adds nothing, and an
+          order the person gave stands against it
 strengths the strong harness's gate (§33.6) requires first_pass, and deadline unless the run has none, in
           the first plan of a new prompt, as it requires goal and done; in a weak harness they are offered in
           work_plan's description, and the bench may require them for a model (35.21); the deadline, the
@@ -13437,6 +13442,17 @@ later     each later item starts from the last checkpoint, as its own verified s
           ur/<run>/tried/<n>, reverted and listed as "tried, not kept", the later list's thread naming the
           branch (§36.7); items that ran at once are kept one at a time, in the order they finish, each
           merged onto the current checkpoint and checked there (§34.8's merged checks)
+at once   a later step that names an agent runs beside the agent's own item, in a copy of the last checkpoint
+          that nobody else writes: a clone in an agents' enclave, a copy of the files on a device; beside an
+          open first pass the clone holds the files as they stand, and only the child's own change is merged.
+          An item without an agent stays one at a time, as next says, and next passes over an item that has a
+          child or builds on one. LaterItemCount, 4, bounds the items under way or waiting to be kept, the
+          agent's own among them; a step past it, or one that needs an item not yet kept, stays ready, and one
+          that needs an item only tried fails. An item that changes the same lines as one kept since it
+          started is tried, not kept. The person's next prompt, an abort and the stop put aside what is under
+          way as tried. On a device whose files hold a clone a child has a branch of its own already (§34.7),
+          and a child that only reads shares its parent's files; a run opened again after a restart doesn't
+          take its children's items up again
 replace   an item that would change the first pass's own work is kept only when its checks pass and it is
           low-risk, within one slice and touching only what the checks exercise; otherwise it is offered as its
           own change, for the person to take or leave (Fang et al.)

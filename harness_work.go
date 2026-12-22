@@ -451,6 +451,13 @@ func (self *HarnessRun) replayWork(ctx context.Context, nodes []*HarnessJournalN
 			}
 			continue
 		}
+		if entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessPlanRankEntry {
+			var rank harnessPlanRank
+			if node.AgentId == (Id{}) || self.agentId != (Id{}) && node.AgentId != self.agentId || node.Untrusted || node.untrustedAccounting || !entry.object.decode("data", &rank) || self.work.applyPlanRank(rank, entry.Timestamp(), nil) != nil {
+				return time.Time{}, ErrHarnessWorkHistory
+			}
+			continue
+		}
 		if entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessProgramWorkEntry {
 			if err := self.replayProgramWork(ctx, entry, settings); err != nil {
 				return time.Time{}, err
