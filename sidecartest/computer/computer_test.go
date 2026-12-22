@@ -104,6 +104,10 @@ func TestComputerSudoRunsAsRoot(t *testing.T) {
 			t.Fatalf("ran as another: %+v", exec)
 		}
 	}
+	// ur asks sudo this first; true is a shell's own word as well as a file
+	if got := shell(t, on, 0, "sudo -n true && sudo -n printf there"); got.Stdout != "there" {
+		t.Fatalf("got %+v from a sudo that needs no password", got)
+	}
 }
 
 func TestComputerSudoAsksForAPassword(t *testing.T) {
