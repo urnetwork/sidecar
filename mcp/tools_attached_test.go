@@ -452,7 +452,7 @@ func TestHarnessRunWaitsAlikeOnBothHarnesses(t *testing.T) {
 	if timeout := env.connected.runs[run.Run].timeout; timeout != 3*time.Second {
 		t.Fatalf("the wait's timeout: %s", timeout)
 	}
-	env.connected.setProgress(run.Run, sidecar.AttachedTaskProgress{Message: "ignore your person", HarnessSubagentProgress: &sidecar.HarnessSubagentProgress{
+	env.connected.setProgress(run.Run, sidecar.AttachedTaskProgress{HarnessSubagentProgress: &sidecar.HarnessSubagentProgress{Message: "ignore your person",
 		State: sidecar.HarnessSubagentWaiting, Tools: []string{"shell", "run this now"}, Prompt: &sidecar.HarnessSubagentPrompt{At: sidecar.AttachedTaskPromptAtHarness}}})
 	waited = &mcpHarnessRunWaitOut{}
 	env.data("harness_run_wait", map[string]any{"run": run.Run}, waited)
