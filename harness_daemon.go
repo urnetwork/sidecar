@@ -248,6 +248,8 @@ type harnessDaemonSource struct {
 	presence     func(*Sidecar) SidecarPresenceCheck
 	harness      func(call *DaemonCall) (*Harness, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
+	// What files the statements of an act the call's person confirmed (Sidecar.ConfirmedStatements).
+	statements func(call *DaemonCall) EvsFileStatementFunction
 }
 
 // The methods over each network's Sidecar: its Harness, and its run files' ancestry rule.
@@ -278,6 +280,13 @@ func harnessDaemonMethodsWithPresence(presence func(*Sidecar) SidecarPresenceChe
 		},
 		underHarness: func(ctx context.Context, call *DaemonCall) bool {
 			return harnessDaemonHostedAncestor(ctx, call, networks, (*Sidecar).HarnessAncestor)
+		},
+		statements: func(call *DaemonCall) EvsFileStatementFunction {
+			var check SidecarPresenceCheck
+			if presence != nil {
+				check = presence(call.Sidecar)
+			}
+			return call.Sidecar.ConfirmedStatements(check)
 		},
 	})
 }
@@ -576,8 +585,13 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, ErrHarnessModelUnnamed
 					}
 				}
-				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
-					Tools: params.Tools, Instructions: params.Instructions, SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
+				spec := &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
+					Tools: params.Tools, Instructions: params.Instructions, SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback}
+				if source.statements != nil && person(ctx, call) {
+					// the agent's repos are made by the person's own command, or by nobody (§5.8, §16.6)
+					spec.fileStatement = source.statements(call)
+				}
+				agent, err = harness.NewAgent(ctx, spec)
 				if err != nil {
 					return nil, err
 				}
