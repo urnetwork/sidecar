@@ -23,12 +23,17 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The device cannot establish a current verified member scope.
 var ErrMemberTeamScopeRefused = errors.New("the current member configuration is unavailable")
+
+// The scope could not be read just now, since its owner held one of its locks. That says nothing of whether it stands.
+var errMemberTeamScopeBusy = fmt.Errorf("%w: its owner is busy", ErrMemberTeamScopeRefused)
 
 // The committed identity's name in the already open keychain.
 const memberTeamIdentityRecord = sidecarCoreSecretsNamespace + "/" + sidecarIdentityRecordName
@@ -254,16 +259,45 @@ func (self *MemberTeamScope) Current() bool {
 	return self.withCurrent(nil) == nil
 }
 
+// Rechecks as Current does, but waits out an owner that is only busy, for at most timeout. A scope that ended is
+// refused at once. The caller holds none of the owner's locks.
+func (self *MemberTeamScope) currentWhenIdle(timeout, interval time.Duration) bool {
+	err := self.withCurrent(nil)
+	if !errors.Is(err, errMemberTeamScopeBusy) {
+		return err == nil
+	}
+	if self.host.ctx == nil || timeout <= 0 || interval <= 0 {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(self.host.ctx, timeout)
+	defer cancel()
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ticker.C:
+		}
+		if err := self.withCurrent(nil); !errors.Is(err, errMemberTeamScopeBusy) {
+			return err == nil
+		}
+	}
+}
+
 // Holds the enrollment and verified configuration across a local action that takes none of their locks itself.
 func (self *MemberTeamScope) withCurrent(use func() error) error {
-	if self == nil || self.host == nil || !self.host.enrollLock.TryLock() {
+	if self == nil || self.host == nil {
 		return ErrMemberTeamScopeRefused
+	}
+	if !self.host.enrollLock.TryLock() {
+		return errMemberTeamScopeBusy
 	}
 	defer self.host.enrollLock.Unlock()
 	if use != nil {
 		// The native client publishes configuration states under followLock, including the log's atomic state swap.
 		if !self.client.followLock.TryLock() {
-			return ErrMemberTeamScopeRefused
+			return errMemberTeamScopeBusy
 		}
 		defer self.client.followLock.Unlock()
 	}
@@ -274,17 +308,26 @@ func (self *MemberTeamScope) withCurrent(use func() error) error {
 func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 	host, identity := self.host, self.owner.identity
 	instance := host.instance
-	if host.ctx == nil || host.ctx.Err() != nil || instance.ctx.Err() != nil || !instance.operationLock.TryLock() {
+	if host.ctx == nil || host.ctx.Err() != nil || instance.ctx.Err() != nil {
 		return ErrMemberTeamScopeRefused
+	}
+	if !instance.operationLock.TryLock() {
+		return errMemberTeamScopeBusy
 	}
 	defer instance.operationLock.Unlock()
 	network, opened := cachedMemberTeamNetwork(instance, identity.NetworkId)
-	if network != self.network || opened != self.keychain || !opened.persistLock.TryLock() {
+	if opened == nil {
+		return errMemberTeamScopeBusy
+	}
+	if network != self.network || opened != self.keychain {
 		return ErrMemberTeamScopeRefused
+	}
+	if !opened.persistLock.TryLock() {
+		return errMemberTeamScopeBusy
 	}
 	defer opened.persistLock.Unlock()
 	if !opened.stateLock.TryLock() {
-		return ErrMemberTeamScopeRefused
+		return errMemberTeamScopeBusy
 	}
 	record, found := opened.records[memberTeamIdentityRecord]
 	sameRecord := !opened.closed && found && sha256.Sum256(record) == self.identityHash
@@ -295,11 +338,11 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 	}
 
 	if !host.memberReplicaLock.TryLock() {
-		return ErrMemberTeamScopeRefused
+		return errMemberTeamScopeBusy
 	}
 	defer host.memberReplicaLock.Unlock()
 	if !host.stateLock.TryLock() {
-		return ErrMemberTeamScopeRefused
+		return errMemberTeamScopeBusy
 	}
 	defer host.stateLock.Unlock()
 	replica := self.owner.replica
@@ -321,17 +364,26 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 		return ErrMemberTeamScopeRefused
 	}
 	if !host.authorities.stateLock.TryLock() {
-		return ErrMemberTeamScopeRefused
+		return errMemberTeamScopeBusy
 	}
 	defer host.authorities.stateLock.Unlock()
 	if host.authorities.authority != self.authority || host.authorities.changes != self.authorityEpoch ||
-		host.configFollower.Load() != self.follower || !self.follower.stateLock.TryLock() {
+		host.configFollower.Load() != self.follower {
 		return ErrMemberTeamScopeRefused
+	}
+	if !self.follower.stateLock.TryLock() {
+		return errMemberTeamScopeBusy
 	}
 	defer self.follower.stateLock.Unlock()
 	client, changed := memberTeamFollowerClientWithLock(self.follower)
-	if client != self.client || changed != self.followerChanged || !self.log.stateLock.TryLock() {
+	if client == nil {
+		return errMemberTeamScopeBusy
+	}
+	if client != self.client || changed != self.followerChanged {
 		return ErrMemberTeamScopeRefused
+	}
+	if !self.log.stateLock.TryLock() {
+		return errMemberTeamScopeBusy
 	}
 	defer self.log.stateLock.Unlock()
 	select {
