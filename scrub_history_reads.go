@@ -10,6 +10,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -414,4 +415,11 @@ func RedactionSentToOwnModel(harness string, run Id, atMs int64) *RedactionSentT
 		reader.name = harness
 	}
 	return &RedactionSentTo{Kind: RedactionSentToHarness, Provider: reader.company, Model: reader.name, Label: "none", RunId: &run, AtMs: atMs}
+}
+
+// What a session of harness's sent to its vendor in run, kept there in the person's account (RedactionSentToSync) or
+// with their feedback (RedactionSentToFeedback). possible says that it may not have gone.
+func RedactionSentToVendor(kind string, harness string, run Id, atMs int64, possible bool) *RedactionSentTo {
+	reader := scrubHarnessReaders[harness]
+	return &RedactionSentTo{Kind: kind, Provider: reader.company, Model: cmp.Or(reader.name, harness), RunId: &run, AtMs: atMs, Possible: possible}
 }

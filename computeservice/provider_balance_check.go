@@ -34,6 +34,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -206,12 +207,25 @@ type ComputeProviderBalanceRegistry interface {
 
 var _ ComputeProviderBalanceRegistry = (*ComputeProviderRegistry)(nil)
 
+// The accounts of config the installed compute hosts read themselves, each hour, since their read is signed by K_P,
+// whose signer no other host holds (§10.5): Chutes' paid in gamma (startChutesBalance). SayGM's read is signed by K_P
+// too, and no compute host reads it before G-PROV-saygm passes, so it is not among them and pages as unreadable.
+func ComputeHostBalanceProviders(config *GammaTreasuryConfig) map[ComputeProviderId]bool {
+	ids := map[ComputeProviderId]bool{}
+	if payment := config.Payments()[ComputeProviderIdChutes]; payment != nil && payment.Method == ComputeProviderPaymentGamma {
+		ids[ComputeProviderIdChutes] = true
+	}
+	return ids
+}
+
 // The host installs Run in work.ComputeJobDeps before registering the taskworker chains.
 type ComputeProviderBalanceJob struct {
 	// The host must link the charges (MG-C1) and the providers' ledger (MG-C2).
 	Env       operator.Env
 	Config    *GammaTreasuryConfig
 	Providers ComputeProviderBalanceRegistry
+	// The accounts another process reads (ComputeHostBalanceProviders): neither read nor missed here.
+	Elsewhere map[ComputeProviderId]bool
 	// Optional, as in ComputeTreasuryForecasts.
 	Rates ComputeTreasuryEnclaveRates
 	// Required. Keyed by the observation's provider and occurrence: a delivery under a key already delivered replaces
@@ -241,7 +255,7 @@ func (self ComputeProviderBalanceJob) Run(ctx context.Context) error {
 	if self.Settings == nil {
 		self.Settings = DefaultComputeProviderBalanceSettings()
 	}
-	accounts := self.Config.Providers()
+	accounts := slices.DeleteFunc(slices.Clone(self.Config.Providers()), func(id ComputeProviderId) bool { return self.Elsewhere[id] })
 	if err := self.Settings.Validate(len(accounts)); err != nil {
 		return err
 	}
@@ -269,7 +283,7 @@ func (self ComputeProviderBalanceJob) Run(ctx context.Context) error {
 	var failures error
 	// Never silently omit an active provider or use the method of another account.
 	for _, provider := range enabled {
-		if provider == nil || (provider.Id() != ComputeProviderIdReference && payments[provider.Id()] == nil) {
+		if provider == nil || (provider.Id() != ComputeProviderIdReference && !self.Elsewhere[provider.Id()] && payments[provider.Id()] == nil) {
 			failures = fmt.Errorf("%w: a catalog provider has no treasury account", ErrGammaTreasuryConfig)
 			break
 		}

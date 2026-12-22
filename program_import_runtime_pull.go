@@ -17,9 +17,11 @@ import (
 // The request and review become immutable before the live registry
 // publishes the pointer. Completed grants allow only read-back.
 type programImportDraft struct {
-	runtime   *programImportRuntime
-	repo      programImportRepository
-	repoId    Id
+	runtime *programImportRuntime
+	repo    programImportRepository
+	repoId  Id
+	// The repository in the person's store, as the branch's thread names it.
+	store     string
 	execution ProgramImportExecution
 	branch    string
 	tip       EvsGitOid
@@ -43,9 +45,9 @@ type programImportGrantKey struct{}
 
 var _ programImportPullHost = (*programImportDraft)(nil)
 
-// A push has already committed locally. Absent a request, connection or
+// See ProgramImportBranchHost. A push has already committed locally. Absent a request, connection or
 // signed endpoint, return only the independently reconstructed fetch line.
-func (self *programImportRuntime) observeBranch(ctx context.Context, execution ProgramImportExecution, repoId Id, name string, tip EvsGitOid) string {
+func (self *programImportRuntime) ImportBranchPushed(ctx context.Context, execution ProgramImportExecution, repoId Id, name string, tip EvsGitOid) string {
 	current, err := self.CurrentImportRun(ctx)
 	if err != nil || *current != execution || !strings.HasPrefix(name, "ur/"+self.ref.Name+"/") {
 		return ""
@@ -54,12 +56,16 @@ func (self *programImportRuntime) observeBranch(ctx context.Context, execution P
 	if err != nil || state.runId != execution.RunId {
 		return ""
 	}
-	repo, err := self.owner.provider.importRepository(ctx, state.binding, repoId)
-	if err != nil || repo == nil {
+	repo, err := self.repository(ctx, repoId)
+	if err != nil {
 		return ""
 	}
 	source, connection, models, err := repo.branch(ctx, execution, name, tip)
-	if err != nil || source == nil || source.Run != execution.RunId || source.Branch != name || source.Tip != tip {
+	if err != nil || source == nil {
+		return ""
+	}
+	defer source.close()
+	if source.Run != execution.RunId || source.Branch != name || source.Tip != tip {
 		return ""
 	}
 	branch := *source
@@ -82,7 +88,7 @@ func (self *programImportRuntime) observeBranch(ctx context.Context, execution P
 	if err != nil || secrets == nil {
 		return fetch
 	}
-	host := &programImportDraft{runtime: self, repo: repo, repoId: repoId, execution: execution, branch: name, tip: tip}
+	host := &programImportDraft{runtime: self, repo: repo, repoId: repoId, store: branch.Repository, execution: execution, branch: name, tip: tip}
 	// Bind the staged text and objects before filing. The gate chooses
 	// the real request id used to derive the action and effect key.
 	review, _, err := branch.review(ctx, host, NewId(), connection, branch.Title, branch.Body, models, secrets)
@@ -147,7 +153,7 @@ func (self *programImportDraft) StageImportPull(ctx context.Context, oldTip EvsG
 			return errProgramPullParked
 		}
 	}
-	return self.repo.stage(ctx, oldTip, proposal, commits)
+	return self.repo.stage(ctx, self.execution, oldTip, proposal, commits)
 }
 
 // Resolve the actual service policy and exact serializer on every read
