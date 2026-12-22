@@ -252,7 +252,10 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.lastTypedPassed = typed
-		self.lastStopReason = end.stopReason
+		self.lastStopReason, self.lastDisclosureStop = end.stopReason, ""
+		if end.stopReason == HarnessStopDisclosureRequired {
+			self.lastDisclosureStop = end.errorMessage
+		}
 		self.meter.completed = time.Time{}
 		if end.stopReason == HarnessStopEnded {
 			self.meter.completed = self.harness.clock.Now()
