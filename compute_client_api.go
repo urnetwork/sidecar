@@ -568,6 +568,17 @@ type ComputeSpendRow struct {
 	Days    []*ComputeSpendFigures `json:"days"`
 }
 
+// The row's units over the window's days together.
+func (self *ComputeSpendRow) WindowUnits() ComputeUnits {
+	units := ComputeUnits{}
+	for _, day := range self.Days {
+		if day != nil {
+			units = units.add(day.Units)
+		}
+	}
+	return units
+}
+
 // What GET /compute/spend answers (§9.13).
 type ComputeSpend struct {
 	By ComputeSpendBy `json:"by"`
