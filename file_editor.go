@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"fmt"
+	"net/http"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -56,8 +58,10 @@ var ErrFileEditorReadOnly = errors.New("this file cannot be edited here")
 
 // A byte-preserving projection of the version the editor opened.
 type fileEditorText struct {
-	text    string
-	reason  string
+	text   string
+	reason string
+	// The media type of a file that is no text at all, such as an image, which only its card shows.
+	kind    string
 	mark    string
 	endings []string
 	newline string
@@ -72,7 +76,7 @@ func fileEditorDecode(content []byte, settings *FileEditorSettings) *fileEditorT
 		return out
 	}
 	if len(content) > settings.EditByteCount {
-		out.reason = "Read only"
+		out.reason = fmt.Sprintf("Read only: past %d MiB", settings.EditByteCount/(1024*1024))
 	}
 	var order binary.ByteOrder
 	switch {
@@ -98,6 +102,10 @@ func fileEditorDecode(content []byte, settings *FileEditorSettings) *fileEditorT
 	}
 	if bytes.IndexByte(content, 0) >= 0 || !utf8.Valid(content) {
 		out.reason = "Not UTF-8: can't be edited here yet"
+		// a kind known by its signature is no text in some other encoding
+		if kind, _, _ := strings.Cut(http.DetectContentType(content), ";"); !strings.HasPrefix(kind, "text/") && kind != "application/octet-stream" {
+			out.kind, out.reason = kind, "Can't be edited here yet"
+		}
 		return out
 	}
 	out.text, out.endings = fileEditorLines(string(content))

@@ -48,13 +48,36 @@ type HarnessShowMessage struct {
 	ToolCalls []string `json:"tool_calls,omitempty"`
 }
 
+// A model call as the record keeps it: who answered, and how hard it was asked to think (§42.12).
+type HarnessShowModelCall struct {
+	N int `json:"n"`
+	// The canonical name, its effort the last part. Empty while the call's body is not held.
+	Model  string      `json:"model,omitempty"`
+	Effort InferEffort `json:"effort,omitempty"`
+}
+
+// The call the record holds as the run's nth.
+func harnessShowModelCall(view *SessionRunView, n int) *HarnessShowModelCall {
+	call := &HarnessShowModelCall{N: n}
+	if n < 1 || len(view.Calls) < n || view.Calls[n-1].Body == nil {
+		return call
+	}
+	call.Model = HarnessSanitizeLine(view.Calls[n-1].Body.GetModel())
+	if name, err := InferParseModelName(call.Model, DefaultInferSettings()); err == nil {
+		call.Effort = name.Effort
+	}
+	return call
+}
+
 // A rebuilt call as shown.
 type HarnessShowCall struct {
-	N        int    `json:"n"`
-	Check    string `json:"check"`
-	Renderer string `json:"renderer"`
-	Exact    bool   `json:"exact"`
-	Fault    string `json:"fault,omitempty"`
+	N        int         `json:"n"`
+	Model    string      `json:"model,omitempty"`
+	Effort   InferEffort `json:"effort,omitempty"`
+	Check    string      `json:"check"`
+	Renderer string      `json:"renderer"`
+	Exact    bool        `json:"exact"`
+	Fault    string      `json:"fault,omitempty"`
 	// Why the call reads as it does where no node says: a renderer this release does not hold (QD-1631).
 	Why      string                `json:"why,omitempty"`
 	Path     []*HarnessShowPathRow `json:"path"`
@@ -80,7 +103,9 @@ type HarnessShowReply struct {
 	RunId     string                `json:"run_id"`
 	CallCount int                   `json:"call_count"`
 	Nodes     []*HarnessShowNode    `json:"nodes,omitempty"`
-	Call      *HarnessShowCall      `json:"call,omitempty"`
+	// The run's model calls in order, beside its tree.
+	Calls []*HarnessShowModelCall `json:"calls,omitempty"`
+	Call  *HarnessShowCall        `json:"call,omitempty"`
 	// The text was withheld: the caller prints to no terminal.
 	Stubbed bool `json:"stubbed,omitempty"`
 }
@@ -178,10 +203,14 @@ func HarnessShowReplyOf(view *SessionRunView, params *HarnessShowParams, rebuilt
 			}
 			reply.Nodes = append(reply.Nodes, row)
 		}
+		for index := range view.Calls {
+			reply.Calls = append(reply.Calls, harnessShowModelCall(view, index+1))
+		}
 		return reply
 	}
+	shown := harnessShowModelCall(view, params.Call)
 	call := &HarnessShowCall{
-		N: params.Call, Check: string(rebuilt.Check), Renderer: rebuilt.Renderer, Exact: rebuilt.Exact, Fault: rebuilt.Fault, Why: rebuilt.Why,
+		N: params.Call, Model: shown.Model, Effort: shown.Effort, Check: string(rebuilt.Check), Renderer: rebuilt.Renderer, Exact: rebuilt.Exact, Fault: rebuilt.Fault, Why: rebuilt.Why,
 		Redactions: rebuilt.Redactions, Stubs: rebuilt.Stubs, Omitted: rebuilt.Omitted, MailReferences: rebuilt.MailReferences,
 	}
 	for _, node := range rebuilt.Path {

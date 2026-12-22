@@ -519,6 +519,7 @@ func (self *Sidecar) BindSearchWrites(evs *EvsClient) error {
 			current := searchConditionsOf(conditions, fg, self.settings.Search.RemoteServe)
 			return current.DaemonHost || current.OnCharge() && !current.Metered() && !current.Paused()
 		},
+		committed: self.searchOf().local.commit,
 	})
 	if err != nil {
 		return err

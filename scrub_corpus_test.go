@@ -6,34 +6,12 @@ package sidecar
 
 import (
 	"bytes"
-	"encoding/base64"
-	"encoding/hex"
-	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"testing"
-)
 
-// Encodings of an ASCII specimen. Three byte alignments put the same
-// specimen at different positions inside a base64 run.
-func testScrubCorpusForms(text string) map[string][]byte {
-	data := []byte(text)
-	forms := map[string][]byte{"raw": data, "hex": []byte(hex.EncodeToString(data))}
-	for i := range 3 {
-		withPrefix := strings.Repeat(" ", i) + text
-		forms[fmt.Sprintf("base64-%d", i)] = []byte(base64.StdEncoding.EncodeToString([]byte(withPrefix)))
-	}
-	forms["base64url"] = []byte(base64.RawURLEncoding.EncodeToString(data))
-	for _, b := range data {
-		forms["percent"] = fmt.Appendf(forms["percent"], "%%%02x", b)
-		forms["unicode"] = fmt.Appendf(forms["unicode"], "\\u%04x", b)
-		forms["html"] = fmt.Appendf(forms["html"], "&#x%x;", b)
-		forms["utf16le"] = append(forms["utf16le"], b, 0)
-		forms["utf16be"] = append(forms["utf16be"], 0, b)
-	}
-	return forms
-}
+	"github.com/urnetwork/sidecar/sidecartest/scrubcorpus"
+)
 
 // A baseline marker from the clear positive must also appear when the
 // positive is encoded. A different match cannot stand in for that marker.
@@ -73,7 +51,7 @@ func TestScrubRuleCorpus(t *testing.T) {
 			return
 		}
 		stats := count(rule)
-		for form, data := range testScrubCorpusForms(text) {
+		for form, data := range scrubcorpus.Forms(text) {
 			stats.caseCount += 1
 			redacted, _ := redactor.Redact(data)
 			if !bytes.Contains(redacted, marker) || bytes.Contains(redacted, []byte(text[start:end])) {
@@ -95,7 +73,7 @@ func TestScrubRuleCorpus(t *testing.T) {
 	}
 	benignCount := 0
 	for i, text := range corpus.Negatives {
-		for form, data := range testScrubCorpusForms(text) {
+		for form, data := range scrubcorpus.Forms(text) {
 			benignCount += 1
 			_, matches := redactor.Redact(data)
 			for _, match := range matches {

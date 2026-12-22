@@ -65,8 +65,20 @@ func TestUrOpenConsoleSlash(t *testing.T) {
 	if err := screen.submit(t.Context(), "/open notes from Tuesday"); err != nil || screen.fileCommand != "notes from Tuesday" {
 		t.Fatal("wrong open selection")
 	}
-	if err := screen.submit(t.Context(), "/open"); err == nil {
-		t.Fatal("empty command accepted")
+	for _, empty := range []string{"/open", "/open \nfix the tests"} {
+		if err := screen.submit(t.Context(), empty); err == nil {
+			t.Fatalf("empty command %q accepted", empty)
+		}
+	}
+	// the prompt's other lines wait for the person, and never name a file
+	screen.settings = defaultUrHarnessConsoleSettings()
+	decoder := newUrHarnessConsoleDecoder(screen.settings.draftBytes)
+	defer decoder.close()
+	screen.input.lifetime = decoder.lifetime
+	screen.input.frame.insertPaste("/open notes/123.md\nfix the tests\nthen push")
+	decoder.feed([]byte("\r"), func(event *urHarnessConsoleInputEvent) { screen.receive(t.Context(), event) })
+	if screen.fileCommand != "notes/123.md" || screen.input.frame.draft != "fix the tests\nthen push" {
+		t.Fatalf("opening %q left the prompt %q", screen.fileCommand, screen.input.frame.draft)
 	}
 }
 

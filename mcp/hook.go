@@ -335,6 +335,8 @@ type HookEventParams struct {
 	Oversize  bool            `json:"oversize,omitempty"`
 	// The command was that of Grok Build's TUI's own file (hook_grok_tui.go).
 	Tui bool `json:"tui,omitempty"`
+	// GROK_HOME as the hook's process has it, "" for none: the TUI that runs the hook reads its own file there.
+	GrokHome string `json:"grok_home,omitempty"`
 }
 
 // What captures a hook event once it is bound, tainted and held (MCP-M3-19's Ingest). It runs after the ack's
@@ -348,8 +350,8 @@ type mcpHooks struct {
 	capture   HookCapture
 	// the network's status writer, nil for hookStatusWriterOf
 	statusWriterOf func(network McpNetwork) (HookStatusWriter, bool)
-	// whether Grok Build's TUI has its own entries, nil for never
-	grokTuiInstalled func() bool
+	// whether Grok Build's TUI has its own entries under a GROK_HOME, nil for never
+	grokTuiInstalled func(grokHome string) bool
 }
 
 // Sets what holds a PreToolUse's paths (MCP-M3-20).
@@ -473,10 +475,21 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 		// the task goes to the session as this event left it
 		attachedWait = self.settings.Ingest.HookTaskTimeout
 	}
+	var ended sidecar.AgentThreadId
+	if params.Attached == nil && HookTakesTask(event) {
+		// read before the session is noted idle, when its next task may start
+		ended = self.runningTask(hello, networkId, caller, event.SessionId)
+	}
 	self.noteAttached(ctx, networkId, hello, caller, event, params.Payload, attachedWait)
-	self.resumedAtHook(ctx, hello, networkId, event)
+	self.resumedAtHook(ctx, hello, networkId, caller, event)
 	if params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar {
-		params.reply = self.taskAtHook(ctx, hello, networkId, event, params.Payload)
+		if HookTakesContext(event) {
+			params.reply = self.contextAtHook(ctx, network, networkId, event)
+		} else {
+			params.reply = self.taskAtHook(ctx, hello, networkId, caller, event, params.Payload)
+		}
+	} else if ended != (sidecar.AgentThreadId{}) {
+		self.endedAtHook(ctx, hello, networkId, caller, event, ended)
 	}
 	return nil
 }

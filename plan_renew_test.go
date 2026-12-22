@@ -16,6 +16,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"runtime"
 	"slices"
@@ -634,6 +635,100 @@ func TestModelEgressPlanChoiceFollowsThePerson(t *testing.T) {
 		pin := current.Connection.Exit
 		if choice == "auto:ca" && (pin == nil || pin.ClientId != id) || choice == "exit:home" && pin != nil {
 			t.Fatalf("incorrect pin after choosing %s", choice)
+		}
+	}
+}
+
+// The ways out one device's plan calls took. An automatic one is a new exit each time, unless the login names its own.
+type testPlanWays struct {
+	taken []*sidecar.ServiceEgressDialArgs
+	exits []sidecar.Id
+}
+
+// See sidecar.ServiceEgressDialer.
+func (self *testPlanWays) Session(_ context.Context, args *sidecar.ServiceEgressDialArgs) (sidecar.ServiceEgressDialSession, error) {
+	window := &testPlanWindow{}
+	if args.Egress == sidecar.AclComputeEgressAuto {
+		window.exit = sidecar.NewId()
+		if args.ClientId != nil {
+			window.exit = *args.ClientId
+		}
+	}
+	self.taken, self.exits = append(self.taken, args), append(self.exits, window.exit)
+	return window, nil
+}
+
+// A window that resolves no name, so nothing leaves by it.
+type testPlanWindow struct {
+	sidecar.ServiceEgressDialSession
+	exit sidecar.Id
+}
+
+// See sidecar.ServiceEgressDialSession.
+func (self *testPlanWindow) Exit() (sidecar.Id, string) { return self.exit, "ca" }
+
+// See sidecar.ServiceEgressDialSession.
+func (self *testPlanWindow) Resolve(context.Context, string) ([]netip.Addr, error) {
+	return nil, sidecar.ErrServiceEgressUnavailable
+}
+
+// See sidecar.ServiceEgressDialSession.
+func (self *testPlanWindow) Close() error { return nil }
+
+// With nothing chosen a laptop's plan calls leave by its own address and ur.io's by URnetwork (§30.8). Calling side by
+// side, neither changes the login under the other, and ur.io keeps one exit.
+func TestModelEgressPlanPageAndDeviceShareALogin(t *testing.T) {
+	fixture := newTestPlanFixture(t)
+	laptop, page := fixture.device(nil), fixture.device(nil)
+	login := fixture.signIn(laptop, testPlanHostIdA)
+	page.Device.Sync(login.RepoId)
+	laptop.Device.Sync(login.RepoId)
+	laptopWays, pageWays := &testPlanWays{}, &testPlanWays{}
+	laptop.LeaveForTest(sidecar.ModelEgressDevice, false, laptopWays)
+	page.LeaveForTest(sidecar.ModelEgressDevice, true, pageWays)
+	ready := func(device *sidecar.PlanDeviceForTest, want sidecar.ModelEgress) *http.Client {
+		t.Helper()
+		access, err := device.Renewal.PlanToken(t.Context(), sidecar.PlanIdGrok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		access.Clear()
+		if access.Egress != want {
+			t.Fatalf("a call leaves by %s, want %s", access.Egress, want)
+		}
+		client, err := device.ClientForTest(t.Context(), sidecar.PlanIdGrok, access.Egress)
+		if err != nil {
+			t.Fatalf("a call by %s: %v", want, err)
+		}
+		return client
+	}
+	var version uint64
+	const rounds = 3
+	for round := range rounds {
+		for _, client := range []*http.Client{ready(laptop, sidecar.ModelEgressDevice), ready(page, sidecar.ModelEgressAuto)} {
+			if _, err := client.Get(fixture.issuer.TokenEndpoint()); !errors.Is(err, sidecar.ErrPlanRefused) {
+				t.Fatalf("a window that resolves nothing: %v", err)
+			}
+		}
+		kept, err := laptop.Plans.Get(t.Context(), sidecar.PlanIdGrok)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if exit := kept.Connection.Exit; kept.Connection.Plan.Egress != sidecar.ModelEgressDevice || exit == nil || exit.ClientId != pageWays.exits[0] {
+			t.Fatalf("round %d left the login by %s with the exit %+v", round, kept.Connection.Plan.Egress, exit)
+		}
+		if round == 0 {
+			version = kept.Version
+		} else if kept.Version != version {
+			t.Fatalf("round %d wrote the login again", round)
+		}
+	}
+	if len(laptopWays.taken) != rounds || len(pageWays.taken) != rounds {
+		t.Fatalf("the laptop opened %d windows and the page %d", len(laptopWays.taken), len(pageWays.taken))
+	}
+	for i := range rounds {
+		if laptopWays.taken[i].Egress != sidecar.AclComputeEgressDirect || pageWays.taken[i].Egress != sidecar.AclComputeEgressAuto || pageWays.exits[i] != pageWays.exits[0] {
+			t.Fatalf("round %d left by %+v and %+v", i, laptopWays.taken[i], pageWays.taken[i])
 		}
 	}
 }

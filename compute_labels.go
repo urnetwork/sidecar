@@ -556,7 +556,7 @@ func (self *ComputeLabeler) spendRow(by ComputeSpendBy, row *ComputeSpendRow) *C
 
 // One breakdown row with its name.
 type ComputeSpendViewRow struct {
-	// Nil where the model saw no input.
+	// By model, its cached share of input over the window's days (§50.13); nil where it saw no input in them.
 	CacheUseBasisPoints *int64              `json:"cache_use_basis_points,omitempty"`
 	Name                *ComputeDisplayName `json:"name"`
 	// The row's key and figures, as answered.
@@ -628,8 +628,8 @@ func (self *ComputeLabeler) SpendView(spend *ComputeSpend) *ComputeSpendView {
 		}
 		for _, row := range line.Rows {
 			entry := &ComputeSpendViewRow{Name: self.spendRow(spend.By, row), Row: row}
-			if spend.By == ComputeSpendByModel && line.Kind == ComputeChargeKindInference && row.Total != nil {
-				entry.CacheUseBasisPoints = row.Total.Units.CacheUseBasisPoints()
+			if spend.By == ComputeSpendByModel && line.Kind == ComputeChargeKindInference {
+				entry.CacheUseBasisPoints = row.WindowUnits().CacheUseBasisPoints()
 			}
 			viewLine.Rows = append(viewLine.Rows, entry)
 		}
