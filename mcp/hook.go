@@ -473,10 +473,17 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 		// the task goes to the session as this event left it
 		attachedWait = self.settings.Ingest.HookTaskTimeout
 	}
+	var ended sidecar.AgentThreadId
+	if params.Attached == nil && HookTakesTask(event) {
+		// read before the session is noted idle, when its next task may start
+		ended = self.runningTask(hello, networkId, event.SessionId)
+	}
 	self.noteAttached(ctx, networkId, hello, caller, event, params.Payload, attachedWait)
 	self.resumedAtHook(ctx, hello, networkId, event)
 	if params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar {
 		params.reply = self.taskAtHook(ctx, hello, networkId, event, params.Payload)
+	} else if ended != (sidecar.AgentThreadId{}) {
+		self.endedAtHook(ctx, hello, networkId, event, ended)
 	}
 	return nil
 }
