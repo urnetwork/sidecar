@@ -112,12 +112,17 @@ const (
 	RedactionSentToHarness = "harness"
 	// a git remote outside EVS
 	RedactionSentToPush = "push"
+	// a copy of a session a harness's vendor keeps in the person's account with it
+	RedactionSentToSync = "synced"
+	// what a harness's feedback command sent its vendor
+	RedactionSentToFeedback = "feedback"
 )
 
 // A model call or other place a value went as written, from the live check or an attached session's capture (§37.10's
 // reads row).
 type RedactionSentTo struct {
-	// model for a model call, harness for an attached harness's own model, push for a git remote outside EVS
+	// model for a model call, harness for an attached harness's own model, push for a git remote outside EVS, synced
+	// and feedback for what a harness's vendor holds of a session
 	Kind string `json:"kind"`
 	// the model's provider, the harness's company, or the remote as host and path
 	Provider string `json:"provider,omitempty"`
@@ -127,6 +132,8 @@ type RedactionSentTo struct {
 	Label string `json:"label,omitempty"`
 	RunId *Id    `json:"run_id,omitempty"`
 	AtMs  int64  `json:"at_ms"`
+	// it may not have gone: the harness does this by default, or at a command the person could still have left
+	Possible bool `json:"possible,omitempty"`
 }
 
 // One entry of the list (the file's comment). Never the value.
@@ -229,6 +236,9 @@ type RedactionDecided struct {
 	NeverLeft bool `json:"never_left,omitempty"`
 	// The exports and packets that may still hold it, from the record alone (§37.9).
 	Exports []RedactionExport `json:"exports,omitempty"`
+	// Each file an attached harness keeps itself that holds it, offered to the person (§37.13): none is changed by the
+	// redaction. Nil where every file known here was read and none holds it.
+	Stores *RedactionStoresView `json:"stores,omitempty"`
 }
 
 // What `redact` would do with a string, before the person confirms (§37.12): nothing of the string itself.
@@ -274,6 +284,8 @@ type RedactionListView struct {
 	// The name of the agent that ran each run the questions and entries name, by the run's id: none for a run this
 	// device no longer keeps, or whose name is a value the list redacts.
 	RunNames map[string]string `json:"run_names,omitempty"`
+	// The attached harnesses' own files the person had redacted there too, waiting or finished (§37.13).
+	Stores []*RedactionStore `json:"stores,omitempty"`
 }
 
 // A run as the person reads it: its agent's name, or its id where the view knows none.
