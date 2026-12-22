@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -370,6 +371,24 @@ func TestStorageOneChangeWaitingReadsAsOne(t *testing.T) {
 	for count, want := range map[int]string{1: "1 change waiting", 2: "2 changes waiting", 12: "12 changes waiting"} {
 		if text := urStorageWaitingText(count); text != want {
 			t.Errorf("%d reads %q, want %q", count, text, want)
+		}
+	}
+}
+
+// ur storage status names a failed payment only where the daemon says one began the grace (ST14).
+func TestUrStorageStatusNamesAFailedPayment(t *testing.T) {
+	end := time.Date(2027, 4, 1, 0, 0, 0, 0, time.UTC)
+	for reason, want := range map[string]string{
+		sidecar.StorageGraceReasonPaymentFailed: "grace:      lapse (your payment didn't go through), the hosted copies deleted at 2027-04-01T00:00:00Z\n",
+		"":                                      "grace:      lapse, the hosted copies deleted at 2027-04-01T00:00:00Z\n",
+	} {
+		storage := &testUrStorage{reply: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{
+			Mode: "hosted", GraceKind: sidecar.StorageGraceKindLapse, GraceReason: reason, GraceEndMs: end.UnixMilli(),
+		}}}
+		daemon := startTestStorageDaemon(t, storage)
+		cli, stdout, _ := newTestUrCli(daemon.socketPath)
+		if code := cli.main(t.Context(), []string{"ur", "storage", "status"}); code != urExitOk || !strings.Contains(stdout.String(), want) {
+			t.Errorf("the reason %q: exit %d, %q, want %q", reason, code, stdout.String(), want)
 		}
 	}
 }

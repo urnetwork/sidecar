@@ -76,6 +76,7 @@ type DaemonStorageState struct {
 	HolderCloud     string `json:"holder_cloud,omitempty"`
 	HolderAccount   string `json:"holder_account,omitempty"`
 	GraceKind       string `json:"grace_kind,omitempty"`
+	GraceReason     string `json:"grace_reason,omitempty"`
 	GraceEndMs      int64  `json:"grace_end_ms,omitempty"`
 	GraceWarningMs  int64  `json:"grace_warning_ms,omitempty"`
 	Clearable       bool   `json:"clearable,omitempty"`
@@ -123,6 +124,7 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		HolderCloud:     state.HolderCloud,
 		HolderAccount:   state.HolderAccount,
 		GraceKind:       state.GraceKind,
+		GraceReason:     state.GraceReason,
 		GraceEndMs:      daemonStorageMs(state.GraceEnd),
 		GraceWarningMs:  daemonStorageMs(state.GraceWarning),
 		Clearable:       state.Clearable,

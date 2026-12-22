@@ -416,7 +416,11 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 		lines = append(lines, "note:       this browser may clear this island with its site data")
 	}
 	if state.GraceKind != "" && state.GraceEndMs != 0 {
-		lines = append(lines, fmt.Sprintf("grace:      %s, the hosted copies deleted at %s", state.GraceKind,
+		grace := state.GraceKind
+		if state.GraceReason == sidecar.StorageGraceReasonPaymentFailed {
+			grace += " (your payment didn't go through)"
+		}
+		lines = append(lines, fmt.Sprintf("grace:      %s, the hosted copies deleted at %s", grace,
 			time.UnixMilli(state.GraceEndMs).UTC().Format(time.RFC3339)))
 	}
 	if 0 < state.Migrations || 0 < state.MigrationBytes {

@@ -50,6 +50,9 @@ type SidecarStorageState struct {
 	// "": none; chosen (30 days), change (90 days to move Pro stores) or lapse (90 days with mail), the hosted
 	// store read-only meanwhile; paying restores all (§20.7).
 	GraceKind string
+	// Why a lapse began, for the apps to name (DESIGN-UI.md's ST14): payment_failed, on the device of an Owner or of a
+	// Billing admin alone, as api gives it (§20.7); "" for every other reason, one not known and every other device.
+	GraceReason string
 	// When the hosted copies are deleted; else zero.
 	GraceEnd time.Time
 	// The next warning: 7 and 1 days before a chosen downgrade's end, 30, 7 and 1 for a lapse or plan change; else zero.
@@ -105,6 +108,9 @@ const (
 	StorageGraceKindChosen = "chosen"
 	StorageGraceKindChange = "change"
 )
+
+// The one reason a grace names (GraceReason): the market said a payment failed.
+const StorageGraceReasonPaymentFailed = "payment_failed"
 
 // §5.4's modes.
 const (

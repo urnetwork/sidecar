@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -201,5 +202,20 @@ func TestDaemonStorageEventCarriesTheState(t *testing.T) {
 	if wire.Kind != "storage" || wire.Storage == nil || wire.Storage.Mode != "network" || wire.Storage.Queued != 3 ||
 		wire.Storage.HolderId == nil || *wire.Storage.HolderId != holderId {
 		t.Fatalf("wire %+v", wire)
+	}
+}
+
+// storage.status and its event carry the grace's reason as the core reads it, and leave it out where there is none.
+func TestDaemonStorageStateCarriesTheGraceReason(t *testing.T) {
+	for reason, want := range map[string]string{StorageGraceReasonPaymentFailed: `"grace_reason":"payment_failed"`, "": ""} {
+		wire, err := json.Marshal(NewDaemonStorageState(&SidecarStorageState{
+			Mode: string(StorageModeHosted), GraceKind: StorageGraceKindLapse, GraceReason: reason,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if named := strings.Contains(string(wire), "grace_reason"); named != (want != "") || !strings.Contains(string(wire), want) {
+			t.Errorf("the reason %q is sent as %s", reason, wire)
+		}
 	}
 }
