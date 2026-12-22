@@ -15,7 +15,7 @@ else
 modules := . ../cli $(patsubst %/go.mod,%,$(wildcard ../smtpproof/v*/go.mod)) ../mlsinterop
 endif
 
-.PHONY: check leaktest enclave-files size page-leg-spike ios-extension-leg index-vectors proto metadata stack-test
+.PHONY: check leaktest enclave-files size page-leg-spike ios-extension-leg index-vectors proto metadata release-audit stack-test
 
 # Every module's tests, then again under sidecar_testhooks, then §4.7's rules in check/. -count=1
 # throughout: go test caches on what a test opens, and not on what a go list it runs reads, so a
@@ -99,3 +99,11 @@ metadata:
 		design/source/sections/02-TRUST.md > metadata_list.yml.new
 	test -s metadata_list.yml.new
 	mv metadata_list.yml.new metadata_list.yml
+
+# The audit of every text this release's models read (DESIGN-COMPUTE §42.19): the weak prompt's count against its
+# budget, the digest of each file read and the findings, which go into the release notes and fail nothing. The release
+# keeps the report at RELEASE_AUDIT beside what it builds:
+#
+#	make release-audit RELEASE=v2026.12.22 RELEASE_AUDIT=/path/to/prompt-audit.json
+release-audit:
+	$(GO) run ./sidecartest/cmd/releaseaudit -source . -release "$(RELEASE)" -output "$(RELEASE_AUDIT)"
