@@ -14,7 +14,8 @@
 //	auth      AUTH PLAIN on every connection, loopback included (I-17), over the one local credential IMAP takes
 //	          (MailLocalLogin, shared with IMAP, so alternating the two buys a guesser nothing): the matching secret
 //	          names the network the session submits for, and a refusal costs the client its delay. MAIL before AUTH
-//	          is refused. STARTTLS is never offered, since off loopback the connection is TLS already
+//	          is refused, and so is a transaction once the credential was replaced (MailLocalSignIn). STARTTLS is never
+//	          offered, since off loopback the connection is TLS already
 //	rcpt      a same-network recipient no record a receiver honors holds is refused at RCPT, 550 5.1.1; any other is
 //	          taken, at most RecipientMaxCount, then 452 4.5.3
 //	data      the message's From header, held to mail:<alias>#send, and the envelope's recipients make the send; the
