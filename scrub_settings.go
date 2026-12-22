@@ -71,6 +71,8 @@ type ScrubSettings struct {
 	// The hosts each kind's fill may go to (§37.8's service row), by rule id: a fill goes over https to one of these
 	// hosts, or a subdomain of a host that starts with a dot.
 	KindServiceHosts map[string][]string
+	// The search and rewrite of an attached harness's own files (§37.13): nil takes DefaultScrubStoreSettings.
+	Stores *ScrubStoreSettings
 }
 
 // The defaults, a new instance at each call.
@@ -116,6 +118,7 @@ func DefaultScrubSettings() *ScrubSettings {
 			"linear-api-key":           {"api.linear.app"},
 			"sendgrid-api-token":       {"api.sendgrid.com"},
 		},
+		Stores: DefaultScrubStoreSettings(),
 	}
 }
 
@@ -148,6 +151,9 @@ func (self *ScrubSettings) validate() error {
 	}
 	if self.ListEntryCount <= 0 || self.ListByteCount <= 0 {
 		return fmt.Errorf("%w: the list needs room for an entry", errInvalidSettings)
+	}
+	if self.Stores != nil {
+		return self.Stores.validate()
 	}
 	return nil
 }
