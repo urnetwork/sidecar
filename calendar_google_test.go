@@ -224,8 +224,8 @@ func TestCalendarGoogleGetBesideASeries(t *testing.T) {
 	fake, client, _ := newTestCalendarGoogle(t)
 	ctx := context.Background()
 	for _, event := range []string{
-		`{"id":"standup00001","summary":"Stand-up","start":{"dateTime":"2026-12-14T09:30:00Z"},"end":{"dateTime":"2026-12-14T10:00:00Z"},` +
-			`"recurrence":["RRULE:FREQ=WEEKLY;COUNT=3"],"iCalUID":"standup@studio.example"}`,
+		`{"id":"standup00001","summary":"Stand-up","start":{"dateTime":"2026-12-14T09:30:00Z","timeZone":"UTC"},` +
+			`"end":{"dateTime":"2026-12-14T10:00:00Z","timeZone":"UTC"},"recurrence":["RRULE:FREQ=WEEKLY;COUNT=3"],"iCalUID":"standup@studio.example"}`,
 		`{"id":"fitting00001","summary":"Fitting","start":{"dateTime":"2026-12-15T11:00:00Z"},"end":{"dateTime":"2026-12-15T12:00:00Z"},` +
 			`"iCalUID":"fitting@studio.example"}`,
 	} {
