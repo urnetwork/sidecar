@@ -31,6 +31,7 @@ package sidecar
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // The device's ledger of run budgets (BudgetLedger on a Sidecar): a hold of a call's worst case in each budget,
@@ -72,6 +73,32 @@ func (self *harnessAgent) runBudgetChain() []*ComputeBudget {
 		return self.run.schedule.budgets(chain)
 	}
 	return chain
+}
+
+// The run budgets a web search of the agent's spends (R-SRCH-2, §21.9): the ones its model calls spend, in the same
+// ledger, so neither spends past what the other left. None for a call no agent's loop makes.
+func (self *harnessAgent) searchBudgets() []*ComputeBudget {
+	if self == nil {
+		return nil
+	}
+	chain := self.runBudgetChain()
+	self.reserveForChecks(chain)
+	return chain
+}
+
+// Takes what the final checks keep off each of chain's caps where the agent is past its first pass (§35.20), and whether
+// it is. The ledger's keys stay the same under the lower limits, so siblings cannot both claim the reserved room in the
+// interval before Hold.
+func (self *harnessAgent) reserveForChecks(chain []*ComputeBudget) bool {
+	if (self.spec == nil || !self.spec.laterStep) && self.deadlineSnapshot(self.harness.clock.Now()).FirstReady.IsZero() {
+		return false
+	}
+	percent := uint64(min(100, max(0, self.harness.settings.Deadline.CheckReservePercent)))
+	for _, budget := range chain {
+		reserve := budget.CapNanoUsd/100*percent + (budget.CapNanoUsd%100*percent+99)/100
+		budget.CapNanoUsd -= reserve
+	}
+	return true
 }
 
 // The turns one prompt runs before the run ends with stop reason max_turns, for the strength the context is in at the
@@ -156,18 +183,9 @@ func (self *harnessAgent) admitRunBudget(selection *InferCatalogResolution) (*ha
 	if err != nil || ledger == nil {
 		return nil, refuse(fmt.Sprintf("the device's budget ledger does not read, so the run's budget admits nothing: %v", err))
 	}
-	// Use the same ledger keys with lower limits, so siblings cannot both
-	// claim the reserved room in the interval before Hold (§35.20).
-	if self.spec != nil && self.spec.laterStep || !self.deadlineSnapshot(self.harness.clock.Now()).FirstReady.IsZero() {
-		percent := uint64(min(100, max(0, self.harness.settings.Deadline.CheckReservePercent)))
-		for _, budget := range chain {
-			cap := budget.CapNanoUsd
-			reserve := cap/100*percent + (cap%100*percent+99)/100
-			budget.CapNanoUsd -= reserve
-			if budget.CapNanoUsd == 0 && worstCase > 0 {
-				return nil, refuse("the run's budget is reserved for final checks")
-			}
-		}
+	if self.reserveForChecks(chain) && 0 < worstCase &&
+		slices.ContainsFunc(chain, func(budget *ComputeBudget) bool { return budget.CapNanoUsd == 0 }) {
+		return nil, refuse("the run's budget is reserved for final checks")
 	}
 	own := chain[0]
 	if own.SubjectId != self.run.Id() {
