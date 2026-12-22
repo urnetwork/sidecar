@@ -26,7 +26,7 @@ func TestHumanInputServiceCountsAnAskedCallOnce(t *testing.T) {
 			call := &ServiceCall{RepoId: repoId, Method: "POST", Host: "first.example", Path: "/login", HasBody: true,
 				Body: `{"password":"⟦ask:password:Registry⟧"}`, Class: ServiceRuleSend}
 			arguments := &serviceCallArguments{env: env, input: input, human: true}
-			if err := component.admit(env, call, arguments); err != nil {
+			if err := component.admitSend(env, call, arguments); err != nil {
 				return nil, err
 			}
 			body, values, err := component.humanBody(ctx, call, &url.URL{Scheme: "https", Host: call.Host, Path: call.Path}, arguments)

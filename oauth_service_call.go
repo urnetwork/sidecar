@@ -461,12 +461,25 @@ func (self *ServiceComponent) sameCall(judgment *serviceJudgment, access *Connec
 }
 
 // Holds a call to §25.8's caps and rates, and a tainted run's read to §25.10's check of what it would send, by the run
-// as it reads now, taking one of each rate and noting it on taker where taker is set.
-func (self *ServiceComponent) admit(env *ServiceToolEnv, call *ServiceCall, taker *serviceCallArguments) error {
+// as it reads now, taking one of each rate where take is set.
+func (self *ServiceComponent) admit(env *ServiceToolEnv, call *ServiceCall, take bool) error {
+	_, err := self.admitCounted(env, call, take)
+	return err
+}
+
+// Admits the call arguments make, which is about to be sent, and notes on them what the rates counted for it.
+func (self *ServiceComponent) admitSend(env *ServiceToolEnv, call *ServiceCall, arguments *serviceCallArguments) error {
+	taken, err := self.admitCounted(env, call, true)
+	arguments.taken = taken
+	return err
+}
+
+// Admit's body: what the rates took where take is set.
+func (self *ServiceComponent) admitCounted(env *ServiceToolEnv, call *ServiceCall, take bool) (*serviceRateTaken, error) {
 	tainted := env.Tainted()
 	reads := call.Class == ServiceRuleRead
 	if (tainted || (env.CountsTainted && !reads)) && self.settings.TaintedRequestBodyMaxByteCount < len(call.Body) {
-		return serviceRefusal(ServiceCodeTooLarge, nil, "a request body past %d bytes in a run that has read untrusted content",
+		return nil, serviceRefusal(ServiceCodeTooLarge, nil, "a request body past %d bytes in a run that has read untrusted content",
 			self.settings.TaintedRequestBodyMaxByteCount)
 	}
 	if tainted && reads {
@@ -476,14 +489,10 @@ func (self *ServiceComponent) admit(env *ServiceToolEnv, call *ServiceCall, take
 			matcher = secrets
 		}
 		if SafetySecretHolds(call.leaving(), matcher) {
-			return serviceRefusal(ServiceCodeSecretInRequest, nil, "a tainted run's read that holds what looks like a secret")
+			return nil, serviceRefusal(ServiceCodeSecretInRequest, nil, "a tainted run's read that holds what looks like a secret")
 		}
 	}
-	taken, err := self.rates.take(env.AgentId, env.RunId, tainted && reads, taker != nil)
-	if err == nil && taker != nil {
-		taker.taken = taken
-	}
-	return err
+	return self.rates.take(env.AgentId, env.RunId, tainted && reads, take)
 }
 
 // A context bounded by the device clock, whether the deadline has arrived,
@@ -742,7 +751,7 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 	if env.verifyOnly != nil && !harnessSameResource(env.verifyOnly, judgment.call) {
 		return nil, label, serviceRefusal(ServiceCodeRefused, nil, "no matching read for this change")
 	}
-	if err := self.admit(env, judgment.call, nil); err != nil {
+	if err := self.admit(env, judgment.call, false); err != nil {
 		return nil, label, err
 	}
 	if err := self.disclosed(ctx, judgment.definition, env.Ask); err != nil {
@@ -766,7 +775,7 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 	readerTarget := func() bool { return env.readerTarget != nil && env.readerTarget(judgment.call) }
 	outward := env.writeNeedsReview(ctx, judgment.call) || readerTarget()
 	if !outward {
-		if err := self.admit(env, judgment.call, arguments); err != nil {
+		if err := self.admitSend(env, judgment.call, arguments); err != nil {
 			return nil, label, err
 		}
 		testHookBarrier("oauth_service_call.send.before", judgment.call.RepoId.String())
@@ -802,7 +811,7 @@ func serviceMarkRefusal(err error) error {
 // result untrusted.
 func (self *ServiceComponent) read(ctx context.Context, env *ServiceToolEnv, judgment *serviceJudgment, access *ConnectionAccess, arguments *serviceCallArguments) (*HarnessToolResult, error) {
 	// by the run as it was before this read taints it
-	if err := self.admit(env, judgment.call, arguments); err != nil {
+	if err := self.admitSend(env, judgment.call, arguments); err != nil {
 		return nil, err
 	}
 	if err := env.MarkRead(ctx, access.Definition); err != nil {
