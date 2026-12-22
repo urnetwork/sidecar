@@ -38,6 +38,11 @@ func TestHarnessClearingWaitsUntilItFreesAQuarter(t *testing.T) {
 		t.Fatalf("a clearing of a tenth of the budget would run and free %d tokens", saved)
 	}
 
+	const note = "Keep the boxes in the order they came."
+	if err := agent.journalOpeningText(t.Context(), note); err != nil {
+		t.Fatal(err)
+	}
+
 	script.push([][3]string{read("second", budget*15/200)}, [][3]string{read("third", budget*15/200)}, newest("late"), "Read.")
 	world.prompt(t, agent, "Now read the other two.")
 	const question = "Is that all?"
@@ -68,6 +73,9 @@ func TestHarnessClearingWaitsUntilItFreesAQuarter(t *testing.T) {
 		return message.Role == InferRoleUser && strings.Contains(message.Text(), question)
 	}) {
 		t.Fatal("the clearing took the person's message")
+	}
+	if !slices.ContainsFunc(last.Messages, func(message *InferMessage) bool { return strings.Contains(message.Text(), note) }) {
+		t.Fatal("the clearing took a note of the Harness's own")
 	}
 	for _, name := range []string{"first", "second", "third"} {
 		if answer := harnessContextEditAnswer(last, name); answer == nil || !strings.Contains(answer.Text(), "Use result_read with id") {
