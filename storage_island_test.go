@@ -40,9 +40,9 @@ func TestIslandFirstUseFollowsTheTier(t *testing.T) {
 	}
 }
 
-// An app's sidecar is a device client's child, whose base 1 api refuses: it makes no Genesis there, nor in a store
-// another device holds, and makes its own island's, which no other device would. A top-level client may make either.
-func TestIslandFirstUseIsAnAppChildsOwn(t *testing.T) {
+// An app's sidecar is a device client's child. It makes the Genesis of the network api serves, where it may be the
+// owner's first device, and its own island's, and none before it knows the store nor in one another device holds.
+func TestIslandFirstUseOfAnAppsChild(t *testing.T) {
 	for _, child := range []bool{false, true} {
 		instance, _, _ := enrolledInstance(t)
 		thisId, indexerId := NewId(), NewId()
@@ -62,8 +62,8 @@ func TestIslandFirstUseIsAnAppChildsOwn(t *testing.T) {
 			t.Fatalf("child %t before any limits read", child)
 		}
 		sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
-		if sidecar.firstUseMakesGenesis() == child {
-			t.Fatalf("child %t at api's log", child)
+		if !sidecar.firstUseMakesGenesis() {
+			t.Fatalf("child %t makes no Genesis at api's log", child)
 		}
 		sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
 		if !sidecar.firstUseMakesGenesis() {

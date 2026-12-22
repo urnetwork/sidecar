@@ -48,7 +48,8 @@ type PlanDefinition struct {
 	Errors        PlanErrorCodes    `json:"errors"`
 	Disclosure    string            `json:"disclosure"`
 	ModelFamilies []PlanModelFamily `json:"model_families,omitempty"`
-	// The strength each listed model runs in (plan_strength.go). A model it does not list runs in a strong harness.
+	// The strength and measured settings each listed model runs in (plan_strength.go). A model it does not list runs in a
+	// strong harness.
 	ModelStrengths []PlanModelStrength `json:"model_strengths,omitempty"`
 }
 
@@ -135,7 +136,7 @@ func (self *PlanDefinition) clone() *PlanDefinition {
 	clone.On = &on
 	clone.SignIn.Scopes = slices.Clone(self.SignIn.Scopes)
 	clone.ModelFamilies = slices.Clone(self.ModelFamilies)
-	clone.ModelStrengths = slices.Clone(self.ModelStrengths)
+	clone.ModelStrengths = clonePlanModelStrengths(self.ModelStrengths)
 	clone.Errors.Limit = slices.Clone(self.Errors.Limit)
 	clone.Errors.NotAllowed = slices.Clone(self.Errors.NotAllowed)
 	clone.Errors.Revoked = slices.Clone(self.Errors.Revoked)

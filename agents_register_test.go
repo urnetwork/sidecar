@@ -168,6 +168,31 @@ func TestRegisterTaggedSidecarWaitsForTheAgentsRepo(t *testing.T) {
 	}
 }
 
+// PICK-17. The person's first agent of all starts in their enclave: their device makes the agents repo first, once, and the
+// enclave, which hadn't heard of it, reads the newest configuration before it says there is none.
+func TestRegisterTaggedSidecarFollowsTheRepoItsMemberJustMade(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	phone, cloud := world.client(world.phone), world.client(world.cloud)
+	if err := cloud.OpenRepo(world.ctx); !errors.Is(err, ErrAgentsRepoAbsent) || len(world.created) != 0 {
+		t.Fatalf("a tagged sidecar made its member's agents repo: %v, %v", err, world.created)
+	}
+	followCount := 0
+	cloud.args.teamCatchUp = func(ctx context.Context) error {
+		followCount++
+		return phone.OpenRepo(ctx)
+	}
+	registration, err := cloud.Register(world.ctx, &AgentRegisterArgs{Name: "counter", Harness: "ur 1.0"})
+	if err != nil || registration.Name != "counter" || followCount != 1 {
+		t.Fatalf("the first agent of all, in an enclave: %+v after %d reads of the configuration, %v", registration, followCount, err)
+	}
+	if err := phone.OpenRepo(world.ctx); err != nil || len(world.created) != 1 {
+		t.Errorf("the repo was made %d times: %v", len(world.created), err)
+	}
+	if _, err := cloud.Register(world.ctx, &AgentRegisterArgs{Name: "second", Harness: "ur 1.0"}); err != nil || followCount != 1 {
+		t.Errorf("a later agent read the configuration %d times: %v", followCount, err)
+	}
+}
+
 func TestRegisterRefusedWhileAgentReposOff(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	world.featureOn = false
