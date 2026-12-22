@@ -586,13 +586,6 @@ func (self *socketDialer) busyBackoff(busyCount int, retryAfter time.Duration) t
 
 // One Dial: Finds and tickets, as the file header orders them.
 func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, settings *SocketDialSettings, allowShare bool) (*SocketConn, error) {
-	if settings == nil {
-		settings = &SocketDialSettings{}
-	}
-	acceptTimeout := settings.AcceptTimeout
-	if acceptTimeout <= 0 {
-		acceptTimeout = self.settings.DialAcceptTimeout
-	}
 	var target *socketDialTarget
 	var err error
 	if self.storeHolder != nil {
@@ -602,6 +595,18 @@ func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, sett
 	}
 	if err != nil {
 		return nil, err
+	}
+	return self.dialTarget(ctx, target, settings)
+}
+
+// dial's Finds and tickets, once its address is resolved to target.
+func (self *socketDialer) dialTarget(ctx context.Context, target *socketDialTarget, settings *SocketDialSettings) (*SocketConn, error) {
+	if settings == nil {
+		settings = &SocketDialSettings{}
+	}
+	acceptTimeout := settings.AcceptTimeout
+	if acceptTimeout <= 0 {
+		acceptTimeout = self.settings.DialAcceptTimeout
 	}
 	args := &SocketFindArgs{
 		NameToken:   target.nameToken,
