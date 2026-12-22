@@ -146,10 +146,10 @@ type SidecarIngestSettings struct {
 	// How long `ur hook` waits on a PreToolUse until the daemon holds the paths it names, past which it exits 0 and
 	// those paths' before is unknown (§16.7): 10 s, a reading, far under a harness's own hook timeout.
 	HookPathTimeout time.Duration
-	// How long `ur hook` waits at the end of a session's turn for the daemon to hand it a waiting task (§7.12): 10 s,
-	// a reading, far under a harness's own hook timeout. The task leaves the daemon only after its signed start is on
-	// the network, which outlasts HookExitTimeout on an ordinary connection. With no task the daemon answers as soon
-	// as it has looked.
+	// How long `ur hook` waits at the end of a session's turn for the daemon to hand it a waiting task (§7.12): 20 s,
+	// a reading, under the 30 s a harness gives a hook by default. The task leaves the daemon only after its signed
+	// start is on the network, which outlasts HookExitTimeout on an ordinary connection. With no task the daemon
+	// answers as soon as it has looked.
 	HookTaskTimeout time.Duration
 	// A hook coverage lapse: a tool call of a bound session with no hook event of its run within this either side
 	// of it taints the run and counts a missed_event gap (§16.6's taint row): 60 s.
@@ -422,7 +422,7 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		AttachedObserveTimeout: 30 * time.Second,
 		PresencePromptTimeout:  60 * time.Second,
 		HookPathTimeout:        10 * time.Second,
-		HookTaskTimeout:        10 * time.Second,
+		HookTaskTimeout:        20 * time.Second,
 		HookLapseTimeout:       60 * time.Second,
 		ConfigCheckInterval:    5 * time.Minute,
 		WebToolNames:           []string{"WebFetch", "WebSearch", "web_search", "web_fetch", "curl", "wget"},

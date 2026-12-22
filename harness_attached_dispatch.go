@@ -371,11 +371,11 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 		return nil, self.refuse(ctx, vault, session, card, err)
 	}
 	if _, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "started", Path: session.session.Path}, AgentMessageId{}); err != nil {
-		self.release(session, id)
+		self.endUndelivered(ctx, vault, session, held)
 		return nil, err
 	}
-	if !self.holdsSession(ctx, vault, session) {
-		self.release(session, id)
+	if !self.holdsSession(ctx, vault, session) || ctx.Err() != nil {
+		self.endUndelivered(ctx, vault, session, held)
 		return nil, errAttachedStale
 	}
 	held.last = self.clock.Now()
@@ -385,6 +385,28 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 		text = HarnessUntrustedText(string(origin.Agent), text)
 	}
 	return &AttachedDelivery{Thread: id, Op: "request", Model: task.Model, Effort: task.Effort, Text: attachedDeliveryText(session.session, task, text), ReadOnly: task.ReadOnly, NewSession: decision.NewSession}, nil
+}
+
+// The adapter left while its task's start was being written, so the task
+// reaches no harness. The asking device may already read that it started, and
+// nothing later can answer for it, so the run ends here as failed. A session
+// that is no longer this device's answers nothing.
+func (self *AttachedHarnessHost) endUndelivered(ctx context.Context, vault *attachedVault, session *attachedHostSession, held *attachedReservation) {
+	defer self.release(session, held.opening.Message.Thread)
+	if ctx.Err() == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), vault.agents.settings.Attached.WatchTimeout)
+	defer cancel()
+	if !self.holdsRegistration(ctx, vault, session) {
+		return
+	}
+	card, _, err := held.latest(ctx, vault)
+	if err != nil || card.finished() || !card.started {
+		return
+	}
+	text := ""
+	vault.reply(ctx, card, &AgentAttachedRun{Op: "result", Text: &text, StopReason: "failed"}, AgentMessageId{})
 }
 
 // The only pick-up point for an idle adapter. The identity of the relay
