@@ -290,6 +290,22 @@ func TestUrComputeRedeemRefusedUnderAHarness(t *testing.T) {
 	}
 }
 
+// Nor does one refund a purchase, though it confirms the call: the daemon refuses it before the refund runs.
+func TestUrComputeRefundRefusedUnderAHarness(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.underHarness = true
+	cli, output := testUrComputeCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "compute", "refund", sidecar.NewId().String()}); code == urExitOk {
+		t.Fatal("refunded under a harness")
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != 0 {
+		t.Errorf("the refund method ran: %v", calls)
+	}
+	if !strings.Contains(output.stderr.String(), "a purchase is refunded by a person") {
+		t.Errorf("stderr: %s", output.stderr.String())
+	}
+}
+
 // Redemption asks on /dev/tty: with no terminal or on a no nothing is sent; on a yes one confirmed call. The code taken
 // from the terminal with - never stands in argv, and the question shows only its last characters.
 func TestUrComputeRedeemNeedsTheTerminal(t *testing.T) {
