@@ -141,6 +141,13 @@ func (self *testAgentsRepoAs) WritePaths(ctx context.Context, args *EvsWritePath
 	if self.repo.world.writeRefused[self.signer] {
 		return nil, ErrEvsWriteInvalid
 	}
+	if 0 < len(self.repo.world.nextWriteErrs) {
+		err := self.repo.world.nextWriteErrs[0]
+		self.repo.world.nextWriteErrs = self.repo.world.nextWriteErrs[1:]
+		if err != nil {
+			return nil, err
+		}
+	}
 	result := &EvsWritePathsResult{}
 	for _, write := range args.Writes {
 		newest := self.repo.newest(write.Path)
@@ -321,10 +328,14 @@ type testAgentCardsWorld struct {
 	agentRepoLabels map[Id][]byte
 	labelKey        *AgentRepoLabelKey
 	writeRefused    map[Id]bool
-	writeCount      int
+	// why the network's log refuses a sidecar's RepoCreate, for each it refuses
+	createRefusals map[Id]error
+	writeCount     int
 	// how many of the next writes land and lose their answers
 	loseAnswers int
-	beforeWrite func()
+	// what each of the next writes answers in place of landing, nil for one that lands
+	nextWriteErrs []error
+	beforeWrite   func()
 	// each device's agent ids by label, as its keychain keeps them
 	agentIds map[Id]map[string]Id
 	revoked  map[Id]bool
@@ -466,6 +477,9 @@ func (self *testAgentCardsWorld) client(sidecarId Id) *AgentsClient {
 			defer self.stateLock.Unlock()
 			if !aclRepoLabelMacFits(args.Kind, args.LabelMac) {
 				return Id{}, fmt.Errorf("%w: a label of %d bytes on a %s repo", errInvalidSettings, len(args.LabelMac), args.Kind)
+			}
+			if err := self.createRefusals[sidecarId]; err != nil {
+				return Id{}, err
 			}
 			repoId := NewId()
 			memberId := self.members[sidecarId]

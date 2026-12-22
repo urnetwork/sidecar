@@ -153,6 +153,75 @@ func TestSchedulerSimultaneousClaims(t *testing.T) {
 	}
 }
 
+// A clock whose next reading comes with an entry of the vault: a scheduler asks it the time between its read of the
+// vault and its write, as it claims a run and as it finishes one.
+type testScheduleMovingClock struct {
+	sidecar.Clock
+	move func()
+}
+
+func (self *testScheduleMovingClock) Now() time.Time {
+	if move := self.move; move != nil {
+		self.move = nil
+		move()
+	}
+	return self.Clock.Now()
+}
+
+// Another entry that gets in between a runner's read and its write costs neither the claim nor the outcome, whether
+// another device wrote it or this one did: the step is taken again on a fresh read, and the run starts once.
+func TestSchedulerWritesPastAnEntryBetween(t *testing.T) {
+	r := newTestProgramRunner(t, 30*time.Minute)
+	world := r.world
+	other := world.records.device(true).open()
+	moves := map[string]func(){
+		"another device's entry": func() {
+			ref := testRecordAppend(t, other, testRecordNote(nil, "from another device"))
+			if err := other.Land(t.Context(), []*sidecar.RecordEntryRef{ref}); err != nil {
+				t.Error(err)
+			}
+			if err := world.record.Reader().Sync(t.Context(), world.records.vaultId); err != nil {
+				t.Error(err)
+			}
+		},
+		"this device's own entry": func() { testRecordAppend(t, world.record, testRecordNote(nil, "from this device")) },
+	}
+	hour := 0
+	for name, move := range moves {
+		for _, step := range []string{"claim", "finish"} {
+			hour++
+			world.records.clock.AdvanceTo(r.activated.Add(time.Duration(hour) * time.Hour))
+			clock := &testScheduleMovingClock{Clock: world.records.clock}
+			r.scheduler.Clock = clock
+			start := r.scheduler.Run
+			if step == "claim" {
+				clock.move = move
+			}
+			r.scheduler.Run = func(ctx context.Context, plan *sidecar.ProgramScheduledStart) error {
+				if clock.move != nil {
+					t.Error(name, step, "the entry did not come before the claim")
+				}
+				if step == "finish" {
+					clock.move = move
+				}
+				return start(ctx, plan)
+			}
+			result, err := r.scheduler.RunDue(t.Context(), r.schedule)
+			r.scheduler.Run = start
+			if err != nil || result.Outcome != sidecar.ProgramScheduleCompleted || clock.move != nil || int(r.calls.Load()) != hour {
+				t.Fatal(name, step, result, err, r.calls.Load())
+			}
+			written := map[string]int{}
+			for _, body := range world.schedules(r.schedule) {
+				written[body.GetLastOutcome()]++
+			}
+			if written[sidecar.ProgramScheduleRunning] != hour || written[sidecar.ProgramScheduleCompleted] != hour {
+				t.Fatal(name, step, "the schedule holds", written)
+			}
+		}
+	}
+}
+
 // A second fire cannot overtake an earlier run. Its skipped time remains
 // the high-water mark after the first run finishes.
 func TestSchedulerSkipsWhilePreviousRuns(t *testing.T) {

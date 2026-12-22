@@ -213,8 +213,8 @@ func (self *FakeReleaseSite) Address(name string) string {
 	return FakeReleaseObjectUrl + "/v" + version + "/" + name
 }
 
-// Adds a fault of kind on the file Address names, on every request; the caller sets a count or other bytes with
-// AddFault itself.
+// Adds a fault of kind on the file Address names, on every request; one with a count, a place, a padding or other bytes
+// is the caller's own, added with AddFault.
 func (self *FakeReleaseSite) Fault(name string, kind FakeFileFaultKind) (*FakeFileFault, error) {
 	return self.AddFault(&FakeFileFault{Kind: kind, Address: self.Address(name)})
 }

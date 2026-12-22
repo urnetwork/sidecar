@@ -156,11 +156,8 @@ func (self *HarnessSessionQueue) decide(facts HarnessSessionFacts, request Harne
 		return decision
 	}
 	queue := func(reason string) HarnessSessionDecision { return queueAs("queued: " + reason) }
-	switch {
-	case request.WhenBusy == HarnessWhenBusyQueue:
+	if request.WhenBusy == HarnessWhenBusyQueue {
 		return queue("the sender chose to queue")
-	case !facts.CanStart || !facts.CanPrompt || request.ReadOnly && !facts.CanReadOnly:
-		return queueAs(harnessQueuedNoStart)
 	}
 	reason := "the sender chose a new session"
 	if request.WhenBusy != HarnessWhenBusyNew {
@@ -174,6 +171,11 @@ func (self *HarnessSessionQueue) decide(facts HarnessSessionFacts, request Harne
 		default:
 			return queue("it would write in the same folder")
 		}
+	}
+	// Auto's own reason to queue stands whatever the harness can do; only a
+	// session this run would start asks for the harness to start one (K-35).
+	if !facts.CanStart || !facts.CanPrompt || request.ReadOnly && !facts.CanReadOnly {
+		return queueAs(harnessQueuedNoStart)
 	}
 	if self.extraLimit <= self.extra {
 		return queue(fmt.Sprintf("%d extra sessions already running", self.extra))

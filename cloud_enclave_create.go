@@ -35,6 +35,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -172,9 +174,9 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 	})
 	switch {
 	case errors.Is(err, ErrCloudEnclaveVmStands):
-		return cloudRefusal(CloudCodeEvidence, "the VM's evidence was refused and its VM could not be deleted: delete the stack")
+		return cloudRefusal(CloudCodeEvidence, "the VM's evidence was refused"+cloudEvidenceChecks(err)+" and its VM could not be deleted: delete the stack")
 	case errors.Is(err, ErrCloudEnclaveEvidence), errors.Is(err, ErrCloudEnclaveEnrolled):
-		return cloudRefusal(CloudCodeEvidence, "the VM's evidence was refused: its VM was deleted, its data disk kept")
+		return cloudRefusal(CloudCodeEvidence, "the VM's evidence was refused"+cloudEvidenceChecks(err)+": its VM was deleted, its data disk kept")
 	case errors.Is(err, ErrCloudEnclaveInvalid):
 		return cloudRefusal(CloudCodeEvidence, "the stack's B is no enclave's in the person's own cloud")
 	case err != nil:
@@ -307,4 +309,22 @@ func (self *Sidecar) cloudEnclaveCall(verified *CloudEnclaveVerified) (CloudEncl
 		}
 		return answer, nil
 	}, nil
+}
+
+// The checks that refused a VM's evidence, as the person's refusal names them, each an identifier and never a value of
+// the evidence; empty where no check did, as for evidence that never came.
+func cloudEvidenceChecks(err error) string {
+	checks := []string{}
+	for _, check := range AttestChecksOf(err) {
+		if !slices.Contains(checks, check) {
+			checks = append(checks, check)
+		}
+	}
+	if check := EnclaveVerifyCheckOf(err); len(checks) == 0 && check != "" {
+		checks = append(checks, check)
+	}
+	if len(checks) == 0 {
+		return ""
+	}
+	return " by the check " + strings.Join(checks, ", ")
 }

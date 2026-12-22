@@ -168,6 +168,94 @@ func TestEnclaveDaemonAgentsRole(t *testing.T) {
 	}
 }
 
+// A guest that enrolls before a device has delivered its first wraps waits for them, at the settings and at the cards,
+// and ends with the missing key's own reason where none comes before the joining bound.
+func TestEnclaveDaemonWaitsForItsFirstWraps(t *testing.T) {
+	args := testEnclaveDaemonArgs(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	reads, takeovers := 0, 0
+	readSettings := args.Agents.ReadSettings
+	args.Agents.ReadSettings = func(ctx context.Context) (*EnclaveDaemonSponsorSettings, error) {
+		reads++
+		if reads < 3 {
+			return nil, fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
+		}
+		return readSettings(ctx)
+	}
+	args.Agents.TakeOverCards = func(context.Context) error {
+		takeovers++
+		if takeovers < 2 {
+			return fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
+		}
+		return nil
+	}
+	served := false
+	args.Support = testEnclaveDaemonSupport(func(code SupportLogCode, _ ...SupportLogField) {
+		if code == SupportLogCodeEnclaveDaemonServing {
+			served = true
+			cancel()
+		}
+	})
+	daemon, err := NewEnclaveDaemon(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(ctx); err != nil || !served || reads != 3 || takeovers != 2 {
+		t.Fatalf("a guest ahead of its wraps: served %t, %d settings reads, %d takeovers, %v", served, reads, takeovers, err)
+	}
+
+	late := testEnclaveDaemonArgs(t)
+	joining, end := context.WithCancel(t.Context())
+	defer end()
+	late.Agents.ReadSettings = func(context.Context) (*EnclaveDaemonSponsorSettings, error) {
+		end()
+		return nil, fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
+	}
+	late.Clock = testEnclaveDaemonClock{held: DefaultEnclaveDaemonSettings().ReadinessPollInterval}
+	if daemon, err = NewEnclaveDaemon(late); err != nil {
+		t.Fatal(err)
+	}
+	if err := daemon.Run(joining); !errors.Is(err, context.Canceled) || !errors.Is(err, ErrGkmUnavailable) {
+		t.Fatalf("a guest whose wraps never came: %v", err)
+	}
+}
+
+// A key found missing between two agents' cards has the join try again, and the first agent's card then names this
+// incarnation already: its receipt is kept, so the held runs of both agents are there to reopen.
+func TestEnclaveDaemonKeepsCardReceiptsAcrossTries(t *testing.T) {
+	env := newTestAgentsEnclaveEnv(t)
+	world := env.world
+	if _, err := world.client(env.first).Register(world.ctx, &AgentRegisterArgs{Name: "tester", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	second := testConfigId("agents build1 incarnation 2")
+	world.addIncarnation(second, env.enclave)
+	world.revoke(env.first)
+	client := world.client(second)
+	world.nextWriteErrs = []error{nil, fmt.Errorf("%w: the commit got no answer", ErrGkmUnavailable)}
+	daemon, err := NewEnclaveDaemon(testEnclaveDaemonArgs(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := &enclaveCardTakeover{}
+	tries := 0
+	var transfers map[AgentName]enclaveCardTransfer
+	if err := daemon.awaitKeys(t.Context(), func(ctx context.Context) (err error) {
+		tries++
+		transfers, err = cards.take(ctx, client)
+		return err
+	}); err != nil || tries != 2 {
+		t.Fatalf("the takeover after %d tries: %v", tries, err)
+	}
+	for _, name := range []AgentName{"builder", "tester"} {
+		transfer := transfers[name]
+		if transfer.previous.SidecarId != env.first || transfer.current.SidecarId != second || transfer.version == 0 {
+			t.Errorf("%s's receipt: %+v", name, transfer)
+		}
+	}
+}
+
 // TestEnclaveDaemonSelfRevokesOnStopping distinguishes a failed liveness read from an authenticated stop.
 func TestEnclaveDaemonSelfRevokesOnStopping(t *testing.T) {
 	testEnclaveDaemonStop(t, nil)

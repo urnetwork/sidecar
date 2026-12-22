@@ -212,7 +212,7 @@ func (self *harnessGrepTool) Execute(ctx context.Context, callId string, args []
 	}
 	info, held, err := workspace.Stat(searchName)
 	if err != nil {
-		return nil, fmt.Errorf("Path not found: %s", searchName)
+		return nil, harnessMissingFolder(ctx, workspace, searchName)
 	}
 	contextLines := 0
 	if grep.Context != nil && 0 < *grep.Context {

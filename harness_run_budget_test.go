@@ -143,6 +143,37 @@ func TestHarnessRunBudgetRefusesTurnAtAdmission(t *testing.T) {
 	}
 }
 
+// web_search names the budgets of the run that asks, its own and those of the run it was launched from, so the search
+// client holds the price there before anything leaves.
+func TestHarnessRunBudgetRidesASearch(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessLaunchTestWorld(t, router, nil)
+	parent := world.agent(t, &HarnessAgentSpec{Name: "lead", Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: testBudgetUsd(.30)}}).(*harnessAgent)
+	router.script(harnessTextCall("done"))
+	launched, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel, Instructions: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := launched.(*harnessAgent)
+	if err := child.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	search := newTestWebSearchToolWorld(t)
+	call := child.newLoopCall(search.run, &HarnessPiToolCall{Id: "search-1", Name: WebSearchToolName})
+	if _, err := search.tool.Execute(harnessCallContext(t.Context(), call), call.toolCallId, []byte(testWebSearchToolArgs), nil); err != nil {
+		t.Fatal(err)
+	}
+	budgets := search.searcher.queries[0].RunBudgets
+	if len(budgets) != 2 || budgets[0].SubjectId != child.run.Id() || budgets[1].SubjectId != parent.run.Id() {
+		t.Fatalf("the search named the budgets %+v", budgets)
+	}
+	for _, budget := range budgets {
+		if budget.Name != ComputeBudgetNameRun || budget.Period != ComputeBudgetPeriodRun || budget.CapNanoUsd != testBudgetUsd(.30) || !budget.DeviceCounts {
+			t.Errorf("a run's budget reads %+v", budget)
+		}
+	}
+}
+
 // What a run spent stays in the ledger, not in the record: after a restart the reopened run, its record branches
 // past a compaction, is refused at admission with the same room left, and a ledger that lost the run's tally cannot
 // give room back below what the run's own record shows spent.
@@ -312,6 +343,14 @@ func TestHarnessRunBudgetHoldOutcomes(t *testing.T) {
 	if stop, _ := harnessRunBudgetPrompt(t, agent, log, "failed midway"); stop != HarnessStopError ||
 		budgets.room(runId, capNanoUsd) != capNanoUsd-harnessRunBudgetTestWorstCase || budgets.holds() != 0 {
 		t.Fatalf("a call whose charge never arrived: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
+	}
+	// an answer the provider counted while the broker was away is no free one
+	unsettled := harnessRunBudgetTextCall("counted", 0)
+	unsettled.events[len(unsettled.events)-2].Usage.chargeUnknown = true
+	world.router.script(unsettled)
+	if stop, _ := harnessRunBudgetPrompt(t, agent, log, "counted without a charge"); stop != HarnessStopEnded ||
+		budgets.room(runId, capNanoUsd) != capNanoUsd-2*harnessRunBudgetTestWorstCase || budgets.holds() != 0 {
+		t.Fatalf("an answer with no charge yet: %d left, %d holds", budgets.room(runId, capNanoUsd), budgets.holds())
 	}
 
 	local := &InferCatalogResolution{Name: "local-gemma-4-e4b-off", Entry: &InferCatalogEntry{Provider: "local", Kind: InferCatalogKindLocal}}

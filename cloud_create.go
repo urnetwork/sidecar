@@ -36,7 +36,7 @@ func (self *Sidecar) cloudBootReader() (cloudBootReader, error) {
 		identity.SidecarId == (Id{}) || identity.ClientId == (Id{}) || identity.Generation < 1 {
 		return cloudBootReader{}, ErrSidecarNoIdentity
 	}
-	anchor, err := self.Anchor()
+	anchor, err := self.LogAnchor()
 	if err != nil {
 		return cloudBootReader{}, err
 	}

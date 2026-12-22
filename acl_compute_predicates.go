@@ -79,8 +79,17 @@ func (self *AclState) AutoCapable(sidecarId Id, memberId Id, nowMs int64) bool {
 	if self.sidecarConfigSigner(sidecar) {
 		return true
 	}
-	return self.agentsEnclaveAdmission(sidecar) && !sidecar.revoked && !sidecar.parked && !sidecar.suspended &&
-		agentsEnclaveAdmitted(sidecar, nowMs)
+	return self.AgentsEnclaveStanding(sidecarId, nowMs)
+}
+
+// Whether the sidecar is an agents' enclave's incarnation in standing at nowMs: a well-formed admission under the
+// network's enclaves feature, inside its interval, neither revoked, parked nor suspended. Admitted never answers for
+// one, whose row names its sponsor and its tags at once, so a gate that serves an incarnation as itself asks this, as
+// the broker does for the incarnation's read of its own row (DESIGN-COMPUTE §11.11, QD-1808).
+func (self *AclState) AgentsEnclaveStanding(sidecarId Id, nowMs int64) bool {
+	sidecar := self.sidecarState(sidecarId)
+	return sidecar != nil && self.agentsEnclaveAdmission(sidecar) && !sidecar.revoked && !sidecar.parked &&
+		!sidecar.suspended && agentsEnclaveAdmitted(sidecar, nowMs)
 }
 
 // Whether the row names a well-formed agents' enclave under the network's enclaves feature. Standing and the purpose

@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -260,6 +261,22 @@ func TestMcpWebSearchQueryRefusals(t *testing.T) {
 	response = env.search(map[string]any{"queries": []string{"reviews of docs.example.org"}})
 	if response.Error == nil || !strings.HasPrefix(response.Error.Message, "unlisted_url_in_query:") {
 		t.Fatalf("a tainted run's host %+v", response.Error)
+	}
+}
+
+// The broker admits a search after the unpaid question for its price has left: its search_off says nothing was paid,
+// never that nothing was sent, and names the clause's fix where the clause is what is missing.
+func TestMcpWebSearchOffAtAdmission(t *testing.T) {
+	off := &sidecar.WebSearchError{Code: sidecar.WebSearchCodeSearchOff}
+	if refusal := mcpWebSearchError(off).Error(); !strings.HasPrefix(refusal, "search_off:") || !strings.Contains(refusal, "Nothing was sent") {
+		t.Errorf("a search this device refused reads %s", refusal)
+	}
+	for _, reason := range []string{sidecar.WebSearchOffReasonClause, "policy"} {
+		refusal := mcpWebSearchError(errors.Join(off, &sidecar.ComputeServiceError{Code: "search_off", Reason: reason})).Error()
+		if !strings.HasPrefix(refusal, "search_off:") || !strings.Contains(refusal, "Nothing was paid") || strings.Contains(refusal, "Nothing was sent") ||
+			strings.Contains(refusal, "ur compute terms accept") != (reason == sidecar.WebSearchOffReasonClause) {
+			t.Errorf("a search the broker refused for %q reads %s", reason, refusal)
+		}
 	}
 }
 

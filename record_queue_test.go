@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -246,6 +247,47 @@ func TestRecordQueueRebuildKeepsPositionAndBatch(t *testing.T) {
 	}
 	if !record.writer.landed(note.LogId, note.Seq) || record.writer.landed(next.LogId, next.Seq) {
 		t.Fatal("the replacement consumed a later entry")
+	}
+}
+
+// A refused push of held bodies alone is rebuilt under another push id, with no slot still and each body at its
+// header's n, a recount moving none.
+func TestRecordQueueRebuildsBodiesAlone(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	record := queuedRecordDepositor(t, writer, testRecordStore(t))
+	logId := writer.world.repoId
+	queue := writer.test.client.writeQueue()
+	_, order, err := record.writer.boundStreams().(*RecordEvsStreams).newRecordOrder(t.Context())
+	if err != nil || order == nil {
+		t.Fatalf("no holder's order: %v", err)
+	}
+	path, err := RecordBodyPath(4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := &recordPushPlan{
+		Version: recordPlanVersion, LogId: logId, PushId: NewEvsPushId(),
+		Order: order, Bodies: []*recordPlanBody{{Seq: 3, Counter: 4, Path: path}},
+	}
+	if err := record.writer.installPlan(plan); err != nil {
+		t.Fatal(err)
+	}
+	queued, err := queue.admitRecord(record.writer, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, recount := range []bool{false, true} {
+		refused := plan.PushId
+		queued.Record.Rebuild, queued.Record.Recount = &refused, recount
+		rebuilt, err := queue.rebuildRecord(t.Context(), record.writer, queued, plan)
+		if err != nil {
+			t.Fatalf("recount %t: %v", recount, err)
+		}
+		if rebuilt.PushId == refused || rebuilt.SlotId != (Id{}) || len(rebuilt.Entries) != 0 ||
+			!slices.EqualFunc(rebuilt.Bodies, plan.Bodies, func(a *recordPlanBody, b *recordPlanBody) bool { return *a == *b }) {
+			t.Fatalf("recount %t rebuilt %+v", recount, rebuilt)
+		}
+		plan = rebuilt
 	}
 }
 

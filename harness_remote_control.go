@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -83,8 +84,10 @@ type HarnessRemoteControl struct {
 // A view's requested session is independent of its shared management
 // link. A second open creates another view, never replaces authority.
 type harnessRemoteControlView struct {
-	control   *HarnessRemoteControl
-	name      string
+	control *HarnessRemoteControl
+	name    string
+	// The target's own id where the person typed an import's name, and empty otherwise.
+	enclave   string
 	id        Id
 	link      *HarnessManagement
 	session   *HarnessRemoteSession
@@ -197,8 +200,13 @@ func harnessRemoteBody(body json.RawMessage, dst any) bool {
 // The event is already filtered to the person and this target. A bound
 // overflow ends the view's useful lifetime instead of concealing a gap.
 func (self *harnessRemoteControlView) deliver(channel *HarnessRemoteSession, event *HarnessEvent) {
-	if event == nil || event.Enclave != self.name {
+	if event == nil || event.Enclave != cmp.Or(self.enclave, self.name) {
 		return
+	}
+	if self.enclave != "" {
+		// the person's view knows the target only by the name they typed
+		event = event.Clone()
+		event.Enclave = self.name
 	}
 	id, ok := harnessWatchId(event.Agent)
 	if !ok || self.attached != (Id{}) && self.attached != id {
@@ -311,7 +319,10 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 	}
 	life, cancel := context.WithCancel(self.owner)
 	interrupted := context.AfterFunc(ctx, cancel)
-	name := p.Harness
+	name, harness := p.Harness, p.Harness
+	if pack == nil && !joining {
+		harness = self.core.namedRemoteHarness(life, harness)
+	}
 	var link *HarnessManagement
 	var err error
 	if joining {
@@ -321,7 +332,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 			name = pack.target.Name
 			link, err = pack.acquire(life)
 		} else {
-			link, err = self.core.OpenHarnessManagement(life, p.Harness)
+			link, err = self.core.OpenHarnessManagement(life, harness)
 		}
 		if err != nil {
 			interrupted()
@@ -330,6 +341,9 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 		}
 	}
 	view := &harnessRemoteControlView{control: self, id: NewId(), name: name, pack: pack, link: link, joined: joining, stop: cancel, dialogs: map[string]*harnessRemoteDialog{}, questions: map[Id]*HarnessQuestionRequest{}}
+	if harness != p.Harness {
+		view.enclave = harness
+	}
 	keep := false
 	defer func() {
 		if !keep {
@@ -346,7 +360,7 @@ func (self *HarnessRemoteControl) openChecked(ctx context.Context, p *HarnessRem
 			result.PackTarget = name
 			view.session, err = self.core.openRemoteHarnessChecked(life, pack.source, pack.target, session, pack.current)
 		} else {
-			view.session, err = self.core.AttachRemoteHarness(life, p.Harness, session)
+			view.session, err = self.core.AttachRemoteHarness(life, harness, session)
 		}
 		if err != nil {
 			return nil, err
@@ -478,25 +492,63 @@ func (self *harnessRemoteControlView) current(ctx context.Context) bool {
 	return err == nil
 }
 
+// Whether the view may act on its host now. Where only its link is down, an
+// act of its person dials the host again first. Nothing was sent, so nothing
+// is replayed.
+func (self *harnessRemoteControlView) acts(ctx context.Context, operation string) bool {
+	if self.current(ctx) {
+		return true
+	}
+	switch operation {
+	case "manage", "command", "launch", HarnessRpcDeadline:
+	default:
+		return false
+	}
+	self.lock.Lock()
+	live := !self.closed && !self.overflow && self.session == nil
+	self.lock.Unlock()
+	if !live {
+		return false
+	}
+	self.link.host.lock.Lock()
+	_, err := self.link.dialedWithLock(ctx)
+	self.link.host.lock.Unlock()
+	return err == nil && self.current(ctx)
+}
+
+// Whether the view may still be given an answer its host already sent. A link
+// that ended after the answer takes nothing back: the act is done, and a
+// refusal would say that it is not. A right that ended does.
+func (self *harnessRemoteControlView) answered(ctx context.Context) bool {
+	if self.current(ctx) {
+		return true
+	}
+	return self.session == nil && self.down(ctx)
+}
+
+// Whether the link of a still authorized, open view is down.
+func (self *harnessRemoteControlView) down(ctx context.Context) bool {
+	host := self.link.host
+	host.lock.Lock()
+	defer host.lock.Unlock()
+	if ctx.Err() != nil || !host.owners[self.link] || self.link.life.Err() != nil || host.grant == nil || host.grant.verifyFollowed(ctx) != nil {
+		return false
+	}
+	if host.link == nil && host.retry == nil || host.link != nil && !host.link.down() {
+		return false
+	}
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	return !self.closed && !self.overflow
+}
+
 // Expose only the transport status while the same still-authorized
 // caller awaits a fresh dial. A lost session lease is terminal.
 func (self *harnessRemoteControlView) reconnecting(ctx context.Context) bool {
 	if ctx.Err() != nil || self.session != nil && !self.session.allowed(ctx) {
 		return false
 	}
-	host := self.link.host
-	host.lock.Lock()
-	defer host.lock.Unlock()
-	if !host.owners[self.link] || self.link.life.Err() != nil || host.grant == nil || host.grant.verify() != nil {
-		return false
-	}
-	if host.link != nil {
-		select {
-		case <-host.link.closed:
-		default:
-			return false
-		}
-	} else if host.retry == nil {
+	if !self.down(ctx) {
 		return false
 	}
 	self.lock.Lock()
@@ -525,7 +577,7 @@ func (self *harnessRemoteControlView) answer(ctx context.Context, answer *Harnes
 // The command operation accepts exactly prompt, steer, follow-up and
 // abort. The management transport independently checks its role.
 func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemoteParams) (*HarnessRemoteReply, error) {
-	if !self.current(ctx) {
+	if !self.acts(ctx, p.Operation) {
 		if p.Operation == "events" && harnessRemoteBody(p.Body, &struct{}{}) && self.reconnecting(ctx) {
 			return &HarnessRemoteReply{Reconnecting: true}, nil
 		}
@@ -647,7 +699,7 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 	if err != nil {
 		return nil, err
 	}
-	if !self.current(ctx) || self.pack != nil && len(reply.Events) != 0 && !self.currentPackSession(ctx) {
+	if !self.answered(ctx) || self.pack != nil && len(reply.Events) != 0 && !self.currentPackSession(ctx) {
 		return nil, ErrHarnessRpcRefused
 	}
 	return reply, nil

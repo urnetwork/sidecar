@@ -96,7 +96,7 @@ func (self *Sidecar) RecoveryAnchor() (Id, []byte, error) {
 	if identity == nil {
 		return Id{}, nil, ErrSidecarNoIdentity
 	}
-	anchor, err := self.Anchor()
+	anchor, err := self.LogAnchor()
 	if err != nil || anchor == nil {
 		return Id{}, nil, fmt.Errorf("%w: no anchored genesis", ErrRecoveryBindingNotReady)
 	}

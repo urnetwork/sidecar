@@ -22,6 +22,8 @@ type attachedReservation struct {
 	queued  bool
 	last    time.Time
 	handled map[AgentMessageId]bool
+	// The session showed a permission prompt since its last tool call ended.
+	prompted bool
 }
 
 // What the adapter receives after the request was admitted. Text is
@@ -108,7 +110,7 @@ func (self *attachedVault) reply(ctx context.Context, card *attachedCard, respon
 	msg := opening.Message
 	to := msg.From.Name
 	if msg.From.Person {
-		to, _ = self.agents.personRepo(ctx, self.place)
+		to, _ = self.person(ctx)
 	}
 	args := &AgentSendArgs{From: msg.To.Name, To: to, Thread: msg.Thread, ThreadRepoId: opening.RepoId, Tainted: opening.attachedTaint}
 	prepared, err := self.agents.prepareSend(ctx, args, false, AgentMessageKindRun)

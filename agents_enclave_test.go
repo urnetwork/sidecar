@@ -14,6 +14,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -141,6 +143,62 @@ func TestEnclaveAgentPathsHeldToIncarnation(t *testing.T) {
 	// a sidecar that is no incarnation of the member's enclave takes over nothing
 	if _, err := world.client(world.cloud).TakeOverEnclaveCards(ctx); !errors.Is(err, ErrAgentsNotWriter) {
 		t.Fatalf("the cloud's takeover: %v", err)
+	}
+}
+
+// A person's first agents' enclave may start before any device of theirs ran an agent, so before the agents repo: it has
+// no card to take over, and its daemon goes on.
+func TestEnclaveTakeoverBeforeTheAgentsRepo(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	first := testConfigId("agents first enclave")
+	world.addIncarnation(first, &AgentsEnclave{TagIds: []Id{testConfigId("agents tag enclave")}, SponsorId: world.member})
+	if taken, err := world.client(first).TakeOverEnclaveCards(world.ctx); err != nil || len(taken) != 0 {
+		t.Fatalf("the takeover with no agents repo: %v, %v", taken, err)
+	}
+	if _, err := world.client(world.cloud).TakeOverEnclaveCards(world.ctx); !errors.Is(err, ErrAgentsNotWriter) {
+		t.Fatalf("a takeover by no enclave: %v", err)
+	}
+}
+
+// While the network's log takes no agent repo from an enclave, its agent works with a card and no repo of its own, and
+// takes one once the log does. A person's own device, whose create the log takes, starts no agent without one.
+func TestEnclaveAgentStartsWithoutARepo(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	laptop := world.client(world.laptop)
+	if _, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "local", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	enclave := testConfigId("agents enclave with no repo")
+	world.addIncarnation(enclave, &AgentsEnclave{TagIds: []Id{testConfigId("agents tag enclave")}, SponsorId: world.member})
+	refuse := func(refusal error, sidecarIds ...Id) {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.createRefusals = map[Id]error{}
+		for _, sidecarId := range sidecarIds {
+			world.createRefusals[sidecarId] = refusal
+		}
+	}
+	refused := &SidecarApiError{Route: "POST /network/config/delta", Status: http.StatusForbidden, Code: "config_refused"}
+	refuse(fmt.Errorf("%w: %w", ErrSidecarActRefused, refused), enclave, world.phone)
+	started, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"})
+	if err != nil || started.Card.AgentRepo != (Id{}) || started.InboxRepoId != (Id{}) {
+		t.Fatalf("an enclave's agent whose repo the log refuses: %+v, %v", started, err)
+	}
+	if view, err := laptop.Card(world.ctx, "builder"); err != nil || view.Card.SidecarId != enclave {
+		t.Fatalf("its card on the laptop: %+v, %v", view, err)
+	}
+	if _, err := world.client(world.phone).Register(world.ctx, &AgentRegisterArgs{Name: "pocket", Harness: "ur 1.0"}); !errors.Is(err, ErrSidecarActRefused) {
+		t.Fatalf("a person's device whose create the log refuses: %v", err)
+	}
+	lost := &SidecarApiError{Route: refused.Route, Status: http.StatusServiceUnavailable, Code: "unavailable"}
+	refuse(lost, enclave)
+	if _, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"}); !errors.Is(err, lost) {
+		t.Fatalf("a create that failed without a refusal: %v", err)
+	}
+	refuse(nil)
+	taken, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"})
+	if err != nil || taken.AgentId != started.AgentId || taken.Card.AgentRepo == (Id{}) || taken.InboxRepoId != taken.Card.AgentRepo {
+		t.Fatalf("its next registration, the log taking the create: %+v, %v", taken, err)
 	}
 }
 
@@ -382,5 +440,57 @@ func TestEnclaveSkillManagingLines(t *testing.T) {
 		if words := skillTextWordCount(text); DefaultSkillSettings().WordCounts[SkillName] < words {
 			t.Errorf("%s, manages %v: %d words", c.profile, c.manages, words)
 		}
+	}
+}
+
+// A tainted run's message into the member's own enclave, held to the daemon's credentials: an ordinary one names no rule
+// that asks, so the device's check may decide it; one that carries a credential, and any where the credentials do not
+// read, holds the secret rule, for the person.
+func TestTaintedSendIntoOwnEnclaveReadsTheDaemonsCredentials(t *testing.T) {
+	env := newTestAgentsEnclaveEnv(t)
+	gate := &testAgentsGate{}
+	caller := &AgentsToolCaller{Agent: "orchestrator", NameFixed: true, Tainted: func() bool { return true }, Authorize: gate.authorize,
+		TaintReasons: func() []RunTaintReason { return []RunTaintReason{RunTaintUntrustedData} }}
+	held := &testSafetySecrets{credential: "fixture credential"}
+	for _, check := range []struct {
+		name    string
+		body    string
+		secrets func() (SafetySecretMatcher, error)
+		rules   []uint32
+	}{
+		{"ordinary words", "The visit is on 4 March 2027 at noon.", func() (SafetySecretMatcher, error) { return held, nil }, nil},
+		{"a credential", "It is fixture credential.", func() (SafetySecretMatcher, error) { return held, nil }, []uint32{uint32(SafetyRuleSecret)}},
+		{"unread credentials", "The visit is on 4 March 2027 at noon.", func() (SafetySecretMatcher, error) { return held, ErrSidecarStoreLocked }, []uint32{uint32(SafetyRuleSecret)}},
+		{"no credentials", "The visit is on 4 March 2027 at noon.", nil, []uint32{uint32(SafetyRuleSecret)}},
+	} {
+		tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.laptop, nil }, Secrets: check.secrets})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending := &ApprovalPendingError{}
+		if _, err := tools.Send(env.world.ctx, caller, &AgentSendToolArgs{To: "builder", Body: check.body}); !errors.As(err, &pending) {
+			t.Fatalf("%s: %v", check.name, err)
+		}
+		stored, err := ParseStoredCanonicalAction(gate.presented[len(gate.presented)-1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rules := stored.Action.GetAuto().GetRules(); !slices.Equal(rules, check.rules) {
+			t.Fatalf("%s: rules %v, want %v", check.name, rules, check.rules)
+		}
+	}
+}
+
+// A device's own agent tools give each send its credentials, and none it cannot read.
+func TestAgentsToolsOfASidecarReadItsCredentials(t *testing.T) {
+	tools, err := (&Sidecar{}).AgentsTools()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tools.args.Secrets == nil {
+		t.Fatal("a device's agent tools are given no credentials to match")
+	}
+	if secrets, err := (&Sidecar{settings: DefaultSidecarSettings()}).safetySecrets(); secrets != nil || !errors.Is(err, ErrSidecarNoIdentity) {
+		t.Fatalf("a device with no identity gives %v, %v", secrets, err)
 	}
 }

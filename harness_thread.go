@@ -75,6 +75,13 @@ type harnessThreads struct {
 	reminders threadReminders
 	changed   chan struct{}
 	closed    bool
+
+	// the reads of starts' open threads (thread_opening.go), which end with the Harness; made at the first
+	openingCtx    context.Context
+	openingCancel context.CancelFunc
+	openings      sync.WaitGroup
+	// those a start no longer waits for
+	lateOpeningCount int
 }
 
 // A workspace-relative name's host path, by the workspace's path rules; on a leg whose workspace has no host path, the
@@ -127,7 +134,12 @@ func (self *harnessThreads) close() {
 	}
 	monitor, unlisten := self.monitor, self.unlisten
 	self.unlisten = nil
+	openingCancel := self.openingCancel
 	self.stateLock.Unlock()
+	if openingCancel != nil {
+		openingCancel()
+		self.openings.Wait()
+	}
 	if monitor != nil {
 		monitor.cancel()
 		<-monitor.done

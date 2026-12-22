@@ -61,6 +61,9 @@ type SidecarEnrollCredential struct {
 	// generation's ClientKey. The device's token stays the host's; only the child's answer comes back, and Enroll keeps
 	// nothing unless it confirms both marks.
 	MintChild func(ctx context.Context, clientPublicKey []byte) (*SidecarAuthClientResult, error)
+	// Told the child an earlier try of this device minted, before its binding is posted again in place of a mint: that
+	// try's bind got no answer (identity_enroll_child.go). Nil to be told nothing.
+	UseChild func(result *SidecarAuthClientResult)
 	// The client the device's mint names as its parent, for the local enrollment record. Zero if unknown.
 	ParentClientId Id
 	// The keychain stays in memory and is never written: the instance must be on a memory backend (§5.6). Reaping
@@ -133,6 +136,7 @@ func (self *SidecarEnrollCredential) Erase() {
 	self.AuthKey = ""
 	self.ChildJwt = ""
 	self.MintChild = nil
+	self.UseChild = nil
 	if self.Bundle != nil {
 		self.Bundle.Erase()
 	}

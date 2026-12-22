@@ -9,7 +9,8 @@ import (
 )
 
 // Every session draws a program, so continuing the person's own session is still theirs to watch and takes no
-// reviewer (§49.10). Once they have confirmed that program as one of theirs, a run that continues it is a program's.
+// reviewer (§49.10), also once their Go on a plan has kept it there (§34.8). Once they have confirmed that program as
+// one of theirs, a run that continues it is a program's.
 func TestSessionContinueReviewsOnlyAProgramsRun(t *testing.T) {
 	host := newTestProgramHost(t)
 	session := host.records.HarnessPrograms.(*sidecar.ProgramSession)
@@ -44,14 +45,38 @@ func TestSessionContinueReviewsOnlyAProgramsRun(t *testing.T) {
 		}
 	}
 	check("on-the-train", false)
-	confirmed := *first.Program
+	plan := &sidecar.AgentWorkPlan{Goal: "Plan the rehearsal", Steps: []sidecar.AgentWorkStep{
+		{Id: "A", Title: "Book the hall", State: sidecar.AgentWorkDone},
+		{Id: "B", Title: "Tell the cast", State: sidecar.AgentWorkTodo, After: []string{"A"}},
+	}}
+	keep := func(want int) *sidecar.ProgramVersion {
+		t.Helper()
+		if err := session.KeepProgramWork(t.Context(), program, plan); err != nil {
+			t.Fatal(err)
+		}
+		version := host.programVersion(program)
+		if version.Source != sidecar.RecordSourceApprover || version.Program.DeclaredWork == nil || len(host.versionsOf(program)) != want {
+			t.Fatalf("the kept plan's version is from %s, one of %d, wanted %d", version.Source, len(host.versionsOf(program)), want)
+		}
+		return version
+	}
+	keep(2)
+	check("after-a-plan", false)
+	plan.Steps[1].Title = "Tell the cast and the crew"
+	kept := keep(3)
+	check("after-another-plan", false)
+	confirmed := *kept.Program
 	confirmed.Favorite = true
-	if _, err := host.store.Put(t.Context(), &sidecar.ProgramPutArgs{Program: &confirmed, Replaces: &first.EntryId,
+	if _, err := host.store.Put(t.Context(), &sidecar.ProgramPutArgs{Program: &confirmed, Replaces: &kept.EntryId,
 		Source: sidecar.RecordSourceApprover, Confirmed: true}); err != nil {
 		t.Fatal(err)
 	}
-	if version := host.programVersion(program); version.Source != sidecar.RecordSourceApprover {
+	if version := host.programVersion(program); version.Source != sidecar.RecordSourceApprover || !version.Program.Favorite {
 		t.Fatalf("the confirmed version is from %s", version.Source)
 	}
 	check("as-a-program", true)
+	// a plan kept in their program later leaves it theirs
+	plan.Steps[1].Title = "Tell everyone"
+	keep(5)
+	check("as-a-planned-program", true)
 }

@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"net/http"
 	"net/url"
 	"os"
 	"slices"
@@ -159,21 +160,55 @@ func (self *Sidecar) mayAnswerOverrun() bool {
 // The signed edit can only change one provider on the direct path. Compare
 // the compiled rows after removing just that field to protect all other rules.
 func (self *Sidecar) setDirectStopped(ctx context.Context, decision ComputeProviderDecision) error {
-	writer, state, tip, err := self.aclSaveContext(ctx, false)
-	if err != nil {
-		return err
+	var writer *ConfigWriter
+	var state *ConfigState
+	var tip *ConfigHeadTip
+	at := func() (*ConfigState, *ConfigHeadTip, error) {
+		var err error
+		writer, state, tip, err = self.aclSaveContext(ctx, false)
+		return state, tip, err
 	}
 	stopped := decision.Answer == "stop"
 	if stopped {
 		// Check the same dispositions again at the exact head the writer will edit.
 		status := &ComputeProviderStatus{Provider: decision.Provider}
-		self.computeProviderPreviews(ctx, &ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{status}}, state, tip)
+		if err := self.computeProviderPreviews(ctx, &ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{status}}, at); err != nil {
+			return err
+		}
 		if !status.confirmsStop(decision) {
 			return ErrComputeProviderChoice
 		}
+	} else if _, _, err := at(); err != nil {
+		return err
 	}
 	actor := &computeNetworkDisclosureActor{writer: writer, state: state, tip: tip, now: self.clock.Now(), repoKeyAt: self.aclRepoKeyAt()}
-	return actor.setDirectStopped(ctx, decision.Provider, stopped)
+	return self.finishDirectStopped(ctx, writer, actor.setDirectStopped(ctx, decision.Provider, stopped))
+}
+
+// Publishes the base the API refused for now, one a minute being a network's allowance (§7.9). The config head holds
+// the person's change by then, and a stop is confirmed only against settings whose base has landed, so on a phone
+// that is a person's one device no second try could finish it. A refusal of any other request, or a wait longer than
+// one publish may take, is the answer.
+func (self *Sidecar) finishDirectStopped(ctx context.Context, writer *ConfigWriter, err error) error {
+	for {
+		var limited *SidecarApiError
+		if !errors.As(err, &limited) || limited.Route != sidecarApiConfigBaseRoute || limited.Status != http.StatusTooManyRequests {
+			return err
+		}
+		wait := time.Duration(limited.RetryAfterMs) * time.Millisecond
+		if wait <= 0 || writer.settings.PublishTimeout < wait {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-self.clock.After(wait):
+		}
+		if _, err = writer.PublishBase(ctx, false); errors.Is(err, ErrConfigWriterNothing) {
+			// another device's base names the head already
+			return nil
+		}
+	}
 }
 
 // A stop must describe exactly the routes shown at confirmation.
@@ -250,16 +285,18 @@ func (self *ComputeClient) Overruns(ctx context.Context, cursor string) (*Comput
 		self.observeOverruns(result, identity.NetworkId)
 	}
 	if ok {
-		state, _, _ := device.computePolicySnapshot()
-		var tip *ConfigHeadTip
-		if result.CanAnswer {
-			if _, writable, head, err := device.aclSaveContext(ctx, true); err == nil {
-				state, tip = writable, head
+		// a device that reads no settings shows its providers without previews
+		_ = device.computeProviderPreviews(ctx, result, func() (*ConfigState, *ConfigHeadTip, error) {
+			if result.CanAnswer {
+				_, writable, head, err := device.aclSaveContext(ctx, true)
+				if err == nil {
+					return writable, head, nil
+				}
+				device.log.Infof("[compute]the network's settings can't be saved from this device: %s", err)
 			}
-		}
-		if state != nil {
-			device.computeProviderPreviews(ctx, result, state, tip)
-		}
+			state, _, err := device.computePolicySnapshot()
+			return state, nil, err
+		})
 		current = self.host.currentIdentity()
 		if current == nil || current.NetworkId != identity.NetworkId || current.SidecarId != identity.SidecarId ||
 			current.ClientId != identity.ClientId || current.Generation != identity.Generation ||

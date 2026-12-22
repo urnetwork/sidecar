@@ -437,7 +437,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 			return self.changed
 		}()
 		// read before the pass, so a configuration that comes to stand meanwhile is not slept through
-		configMoved := self.configMoved()
+		configMoved, storeMoved := self.configMoved(), self.storeMoved()
 		wait := self.settings.CheckInterval
 		if verifyServer && run.env != nil && run.env.SidecarApi != nil {
 			verifyServer = false
@@ -471,6 +471,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		case <-run.ctx.Done():
 		case <-changed:
 		case <-configMoved:
+		case <-storeMoved:
 		case <-run.verifyRecords:
 			verifyServer = true
 			nextRecords = time.Time{}
@@ -495,6 +496,16 @@ func (self *MailClient) configMoved() <-chan struct{} {
 		return nil
 	}
 	_, moved := follower.state.Get()
+	return moved
+}
+
+// Closed when the Sidecar's store clients are replaced or a storage join ends: mail bound to the store the device left
+// would work on nothing until its next check. Nil without a Sidecar.
+func (self *MailClient) storeMoved() <-chan struct{} {
+	if self.sidecar == nil {
+		return nil
+	}
+	_, moved := self.sidecar.WatchMemberReplica()
 	return moved
 }
 

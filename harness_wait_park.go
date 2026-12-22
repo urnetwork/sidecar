@@ -222,6 +222,8 @@ type harnessParkedCall struct {
 	human     *harnessHumanPrompt
 	// the action its approval was asked for, nil without one
 	action *StoredCanonicalAction
+	// what the call came to once it ran, nil until then
+	decided *harnessCallResult
 }
 
 // Every agent's parked calls.
@@ -389,7 +391,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 			self.withdrawLater(entry)
 		}
 	}
-	agent.parkedWorkers.Go(func() { self.watch(entry) })
+	agent.goWaking(func() { self.watch(entry) })
 
 	answer := struct {
 		Parked    Id     `json:"parked"`
@@ -624,6 +626,8 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		} else if ran != nil && ran.result != nil {
 			result.taintJob = ran.taintJob
 			result.files = ran.files
+			// what the run's check reads of the write, as of one that never waited
+			result.readback, result.writtenPath, result.executed = call.readback, ran.result.writtenPath, entry.toolCall
 			result.text = ran.result.Text
 			result.keep = ran.keep
 			result.untrusted = ran.result.Trust == HarnessToolUntrusted
@@ -734,6 +738,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	if answer.keep {
 		text = answer.text
 	}
+	entry.decided = answer
 	self.settleWithCalendar(ctx, entry, HarnessParkedRan, succeeded+harnessParkedResultText(text,
 		self.harness.settings.ParkedResultByteCount), answer.calendarProposals)
 	return true
@@ -789,7 +794,7 @@ func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCa
 		return
 	}
 	origin := HarnessRunOrigin(agent.run.Id(), agent.id, agent.run.Tainted())
-	if err := agent.deliverWake(ctx, &harnessQueued{wake: true, origin: origin, text: text, calendar: calendar}); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
+	if err := agent.deliverWake(ctx, &harnessQueued{wake: true, origin: origin, text: text, calendar: calendar, decided: entry.decided}); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
 		self.harness.log.Warningf("[harness]a parked call's result did not reach its agent: %v", err)
 	}
 }

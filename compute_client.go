@@ -63,6 +63,8 @@ var (
 	// A raise the client cannot file: no subject, both an agent and a grant, an unknown period, or an amount not
 	// above the current one.
 	ErrComputeBudgetRaiseInvalid = errors.New("budget raise refused")
+	// An approved raise the broker refused, or whose answer never came: the budget is as it was as far as is known.
+	ErrComputeBudgetRaiseNotDone = errors.New("the approved budget raise did not complete")
 	// The running identity or bearer of an app spend read is no longer current.
 	errComputeSpendScope = errors.New("compute spend scope changed")
 	// A personal balance and its open reserves must belong to one enrollment.
@@ -207,9 +209,9 @@ func NewComputeClient(args *ComputeClientArgs) (*ComputeClient, error) {
 	if sources == nil {
 		sources = &ComputeLabelSources{}
 	}
-	clock := args.Clock
+	clock := settings.clock
 	if clock == nil {
-		clock = RealClock{}
+		clock = clockOrReal(args.Clock)
 	}
 	log := loggerOrDefault(args.Log)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -919,9 +921,10 @@ func registerComputeBudgetRaiseEffect(effect func(client *ComputeClient, action 
 // Files kind 21 (§16.3) for args through §5.4's gate: a version-5 compute_budget_raise action, its BudgetFields in
 // field 43 and its sealed detail naming a gateway grant where args does, which a person approves on an
 // approval-capable device, never an agent's own (§27.4: the classifier never decides kind 21). Answers
-// approval_pending with the approval's id while the person decides, and done once the approved raise reached the
-// broker; a retry after the decision spends it. Refused before anything is filed while BAL-M12-16's effect is not in
-// this build (ErrComputeBudgetRaiseUnavailable).
+// approval_pending with the approval's id while the person decides, and done once the broker stored the approved
+// raise; a retry after the decision spends it. An approved raise the broker refused or never answered is
+// ErrComputeBudgetRaiseNotDone. Refused before anything is filed while BAL-M12-16's effect is not in this build
+// (ErrComputeBudgetRaiseUnavailable).
 func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetRaiseArgs) (*ComputeBudgetRaiseResult, error) {
 	filed := []*StoredCanonicalAction{}
 	if filer, ok := self.host.(computeBudgetRaiseFiler); ok && args != nil {
@@ -945,6 +948,13 @@ func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetR
 	}
 	if err != nil {
 		return nil, err
+	}
+	// the gate's nil says the approval was spent; what the raise came to is its outcome
+	if outcome := action.Outcome; outcome != nil && outcome.State != ApprovalOutcomeDone {
+		if outcome.Err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrComputeBudgetRaiseNotDone, outcome.Err)
+		}
+		return nil, fmt.Errorf("%w: its use is %s", ErrComputeBudgetRaiseNotDone, outcome.State)
 	}
 	return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseDone}, nil
 }

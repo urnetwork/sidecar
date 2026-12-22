@@ -257,6 +257,11 @@ func (self *harnessAgent) reviewDispatch(ctx context.Context, request *InferRequ
 	if err != nil {
 		return err
 	}
+	ctx, engine, err := self.engineLease(ctx, expected)
+	if err != nil {
+		return err
+	}
+	defer engine.completed(false)
 	self.run.bindInferRequest(request)
 	request.affinity = nil
 	request = self.liveCheckRequest(request, expected)
@@ -270,7 +275,7 @@ func (self *harnessAgent) reviewDispatch(ctx context.Context, request *InferRequ
 	if err != nil {
 		return err
 	}
-	self.relayInferenceWork(ctx, events, "reviewing the result", "K-6", receive)
+	self.relayInferenceWork(ctx, events, "reviewing the result", "K-6", engine.observing(receive))
 	return nil
 }
 
@@ -287,6 +292,10 @@ func (self *harnessAgent) beginDeliveryReview(ctx context.Context, request strin
 	self.closeDeliveryReview()
 	self.reviewer = nil
 	self.reviewBase.Store(nil)
+	if self.spec.Mentor != "" {
+		// the mentor reads the run's changes at delivery too, though no reviewer is set
+		self.reviewBase.Store(newHarnessReviewBase(self.harness.settings.DeliveryReview.ReviewFileByteCount))
+	}
 	choice, err := self.reviewChoice(ctx)
 	if err != nil || choice == nil {
 		return err

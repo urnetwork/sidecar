@@ -43,7 +43,7 @@ func init() {
 // search_off's reasons: which switch is off, so the device can name the fix.
 const (
 	// The compute terms' web search clause is not accepted: an Owner or Admin accepts it (§21.9).
-	ComputeSearchOffReasonClause = "clause"
+	ComputeSearchOffReasonClause = sidecar.WebSearchOffReasonClause
 	// The compute block's search.enabled is false.
 	ComputeSearchOffReasonPolicy = "policy"
 	// No compute:search query rule names the caller.

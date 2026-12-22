@@ -1,6 +1,7 @@
 // ur hook <harness> (§16.7, D-MCP-5): a harness runs this at each hook event, its payload on stdin, and it passes the
 // payload to the daemon (hello mode hook, method hook.event) and exits 0, within Ingest.HookExitTimeout, or, for a
-// PreToolUse naming paths, once the daemon holds them, within Ingest.HookPathTimeout. It fails open: with no daemon it
+// PreToolUse naming paths, once the daemon holds them, within Ingest.HookPathTimeout, or, at the end of a session's
+// turn, once the daemon has handed over a waiting task, within Ingest.HookTaskTimeout. It fails open: with no daemon it
 // starts one for the next event and exits at once, and a daemon that does not answer in time is passed over, since a
 // lapse taints the run (hook_coverage.go) where a failed hook would stop the person's work.
 //
@@ -14,8 +15,9 @@
 // --required, which the fail-closed form ur install writes for a Team's record_required puts on each command
 // (MCP-M6-04; plan-MCP-record-required), makes a hook whose event the daemon could not take exit 2, which Claude
 // Code's onFailure block and Cursor's failClosed read as stop, and which blocks a Codex PreToolUse while it runs: no
-// daemon answering, a refusal, an answer past the bound or a failed call. A payload that could not be read is not
-// the daemon's to take, so it fails open as before.
+// daemon answering, a refusal, an answer past the bound or a failed call. Its bound is Ingest.HookPathTimeout, since
+// giving up stops the person's harness. A payload that could not be read is not the daemon's to take, so it fails
+// open as before.
 //
 // --tui is on the commands of Grok Build's TUI's own file, which the daemon takes a TUI's events from alone
 // (mcp's hook_grok_tui.go).
@@ -64,6 +66,10 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	ingest := cli.ingest
 	start := time.Now()
 	deadline := start.Add(ingest.HookExitTimeout)
+	if required {
+		// giving up here stops the harness, where a fail-open hook's costs nothing, so a busy daemon gets the longer bound
+		deadline = start.Add(max(ingest.HookExitTimeout, ingest.HookPathTimeout))
+	}
 	if urOptionBool(options, "--sidecar") && harness != "agy" {
 		return errors.New("only the Antigravity App can start its background companion")
 	}
@@ -100,6 +106,8 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				params.Attached = &mcp.HookTaskRequest{Version: 1}
 				if event.Kind == mcp.HookEventPermissionRequest && harness == "claude" {
 					deadline = start.Add(ingest.PermissionHookTimeout)
+				} else if mcp.HookTakesTask(event) {
+					deadline = start.Add(ingest.HookTaskTimeout)
 				}
 			}
 			if event.Kind == mcp.HookEventPreToolUse && 0 < len(event.Paths) {

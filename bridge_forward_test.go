@@ -55,7 +55,7 @@ func TestForwarderSettingsDefaultsByHostClass(t *testing.T) {
 	}
 }
 
-// The estimate is 5 x rows + 2 x head + tail + 2 x the last state + 1 MiB, and a size nothing could hold is the
+// The estimate is 6 x rows + 2 x head + tail + 2 x the last state + 1 MiB, and a size nothing could hold is the
 // largest estimate.
 func TestForwarderCompileEstimate(t *testing.T) {
 	settings := DefaultForwarderSettings(ForwarderHostApple)
@@ -64,7 +64,7 @@ func TestForwarderCompileEstimate(t *testing.T) {
 		t.Fatalf("nothing: %d", got)
 	}
 	size := ForwarderCompileSize{RowsByteCount: 1000, HeadByteCount: 300, TailByteCount: 70, StateByteCount: 9}
-	if got := settings.CompileEstimate(size); got != 5*1000+2*300+70+2*9+mib {
+	if got := settings.CompileEstimate(size); got != 6*1000+2*300+70+2*9+mib {
 		t.Fatalf("the estimate: %d", got)
 	}
 	const most = int64(1<<63 - 1)
@@ -83,21 +83,21 @@ func TestForwarderCompileEstimate(t *testing.T) {
 	}
 }
 
-// 4.2.4's admission rule at the Apple extension's settings: rows of 1.8 MiB compile with the tunnel at its measured
+// 4.2.4's admission rule at the Apple extension's settings: rows of 1.5 MiB compile with the tunnel at its measured
 // 19.6 MiB and are deferred under provider load; rows past the cap are over budget whatever the heap; the edges fall
 // on the byte. Android and desktop have no ceiling.
 func TestForwarderCompileAdmissionRule(t *testing.T) {
 	apple := DefaultForwarderSettings(ForwarderHostApple)
 	const mib = int64(1024 * 1024)
-	fits := ForwarderCompileSize{RowsByteCount: 18 * mib / 10}
+	fits := ForwarderCompileSize{RowsByteCount: 15 * mib / 10}
 	if got := apple.CompileAdmission(fits, 196*mib/10); got != ForwarderCompileAdmitted {
-		t.Fatalf("1.8 MiB of rows at 19.6 MiB: %d", got)
+		t.Fatalf("1.5 MiB of rows at 19.6 MiB: %d", got)
 	}
 	if got := apple.CompileAdmission(fits, 26*mib); got != ForwarderCompileDeferred {
-		t.Fatalf("1.8 MiB of rows at 26 MiB: %d", got)
+		t.Fatalf("1.5 MiB of rows at 26 MiB: %d", got)
 	}
-	// the cap, on the byte: 5 x rows + 1 MiB = 10 MiB
-	atCap := ForwarderCompileSize{RowsByteCount: 9 * mib / 5}
+	// the cap, on the byte: 6 x rows + 1 MiB = 10 MiB
+	atCap := ForwarderCompileSize{RowsByteCount: 9 * mib / 6}
 	if apple.CompileEstimate(atCap) > apple.CompileMemoryMaxByteCount {
 		atCap.RowsByteCount -= 1
 	}

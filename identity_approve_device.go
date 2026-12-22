@@ -82,7 +82,7 @@ func (self *Sidecar) deviceAdmissionRequest(ctx context.Context, target Id) (*Si
 			return nil, nil, ErrDeviceAdmissionStands
 		}
 	}
-	anchor, err := self.Anchor()
+	anchor, err := self.LogAnchor()
 	if err != nil {
 		return nil, nil, err
 	}

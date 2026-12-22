@@ -135,7 +135,11 @@ func (self *urDaemonNetwork) recordEraseArgs(ctx context.Context, params *urReco
 	if err != nil {
 		return nil, nil, err
 	}
-	return record, &sidecar.RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: reason, HarnessAncestor: running.HarnessAncestor(ctx, pid)}, nil
+	statements, err := self.confirmedStatements()
+	if err != nil {
+		return nil, nil, err
+	}
+	return record, &sidecar.RecordEraseArgs{LogId: logId, EntryIds: entryIds, Reason: reason, HarnessAncestor: running.HarnessAncestor(ctx, pid), Statements: statements}, nil
 }
 
 func (self *urDaemonNetwork) recordErasePlan(ctx context.Context, params *urRecordEraseParams, pid int) (*urRecordEraseReply, error) {

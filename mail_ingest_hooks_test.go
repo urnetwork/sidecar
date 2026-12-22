@@ -7,8 +7,13 @@ package sidecar
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A process held at each of ingest's barriers, as a kill there leaves it: before the push nothing stands and the
@@ -77,5 +82,34 @@ func TestMailIngestRestartFinishesAProcessHeldAtEachBarrier(t *testing.T) {
 		if len(world.messagePaths()) != 1 || len(world.entries(month)) != 1 || world.repo.standingCount(world.receiverId) != 0 {
 			t.Errorf("after %s: %v, %d rows, %d deposits", barrier, world.messagePaths(), len(world.entries(month)), world.repo.standingCount(world.receiverId))
 		}
+	}
+}
+
+// A case that moves a run's clock moves the time of the mail a member sends it too. A receiver's sealed time stands.
+func TestMailIngestFilesASameNetworkMessageOnACasesClock(t *testing.T) {
+	const ahead = 3 * time.Hour
+	world := newMailIngestTestWorld(t)
+	message := []byte("From: Cy <cy@acme.root.example>\r\nTo: " + testMailIngestRecipient + "\r\nSubject: lunch\r\n\r\nnoon?\r\n")
+	depositorId := NewId()
+	sent := world.repo.deposit(depositorId, depositorId, testMailIngestPlaintext(t, message,
+		&protocol.MailDeposit{Version: mailFormatVersion, MailFrom: []byte("cy@acme.root.example"), Recipients: []string{testMailIngestRecipient}, RequireTls: true}))
+	received := world.depositMessage(testMailIngestMessage("Hello", "body"))
+	settings := DefaultMailIngestSettings()
+	settings.SetPushTimeForTest(func(at time.Time) time.Time { return at.Add(ahead) })
+	if pass := world.ingest(world.ingestor(func(args *MailIngestArgs) { args.Settings = settings })); pass.Ingested != 2 {
+		t.Fatalf("pass %+v", pass)
+	}
+	moved := uint64(testMailIngestPushMillis) + uint64(ahead.Milliseconds())
+	want := map[Id]uint64{sent.id: moved, received.id: testMailIngestReceiveMillis}
+	months := []MailYearMonth{MailYearMonthOf(moved), MailYearMonthOf(testMailIngestReceiveMillis)}
+	slices.Sort(months)
+	filed := map[Id]uint64{}
+	for _, month := range slices.Compact(months) {
+		for _, entry := range world.entries(month) {
+			filed[Id(entry.GetId())] = entry.GetTime()
+		}
+	}
+	if !maps.Equal(filed, want) {
+		t.Fatalf("the messages are filed at %v, want %v", filed, want)
 	}
 }
