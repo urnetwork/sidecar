@@ -10,6 +10,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"slices"
 	"strings"
@@ -92,6 +93,20 @@ func (self *Sidecar) activeRedactions() *RedactionList {
 		return nil
 	}
 	return list
+}
+
+// The secrets a write to a repo other people read is refused for (DESIGN §16.7, DESIGN-COMPUTE §37.21's shared row):
+// every match the person has not kept, and each value of their list no rule would find. A list that does not read
+// answers a match for any text, so the write is refused.
+func (self *Sidecar) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
+	redactor, err := NewRedactor(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	if list := self.activeRedactions(); list != nil {
+		redactor.SetList(list, self.RedactionsPersonal)
+	}
+	return redactor.Scan(text), nil
 }
 
 // Counts the bodies this device may read: what the vault took since its last

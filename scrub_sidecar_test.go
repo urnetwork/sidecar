@@ -3,9 +3,69 @@
 package sidecar
 
 import (
+	"crypto/rand"
 	"slices"
 	"testing"
 )
+
+// A shared write goes by the person's list: a match they kept goes as written, one not decided or redacted refuses the
+// write, and ur's own formats refuse it always (DESIGN-COMPUTE §37.7's keep row, §37.21's shared row; SCRUB-2, SCRUB-5).
+func TestScanSharedWriteTakesOnlyAKeptValue(t *testing.T) {
+	host, _, _ := testPinSession(t, Id{7})
+	list, err := host.Redactions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, asked := testScrubToken("ghp_", testScrubAlnum, 36, 91), testScrubToken("ghp_", testScrubAlnum, 36, 92)
+	urKey := testScrubToken("urn_", testScrubUpper, 52, 93)
+	redacted := "blue-harbor-4417"
+	if _, err := list.Redact([]byte(redacted)); err != nil {
+		t.Fatal(err)
+	}
+	redactor, err := NewRedactor(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redactor.SetList(list, host.RedactionsPersonal)
+	redactor.Redact([]byte(kept + " " + asked + " " + urKey))
+	view, err := list.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range view.Entries {
+		if entry.LastCharacters == kept[len(kept)-4:] {
+			if _, err := list.Decide([]*RedactionDecision{{EntryId: entry.Id, Answer: RedactionAnswerKeep}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, step := range []struct {
+		text    string
+		refused bool
+	}{
+		{text: "plain words"},
+		{text: "token " + kept},
+		{text: "token " + asked, refused: true},
+		{text: "token " + kept + " and " + asked, refused: true},
+		{text: "the word is " + redacted, refused: true},
+		{text: "key " + urKey, refused: true},
+	} {
+		matches, err := host.ScanSharedWrite([]byte(step.text))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if refused := len(matches) != 0; refused != step.refused {
+			t.Errorf("a shared write of %d bytes is refused %v, want %v", len(step.text), refused, step.refused)
+		}
+	}
+	after, err := list.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Entries) != len(view.Entries) {
+		t.Errorf("the scan grew the list from %d entries to %d", len(view.Entries), len(after.Entries))
+	}
+}
 
 // What this device has not read yet, its own runs' entries among it, is read
 // before a person is told how many places hold a value (HUMAN-2, SCRUB-10).
