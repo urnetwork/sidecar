@@ -274,7 +274,7 @@ func TestForwarderCommunityProTwinRefusesPagesAndFollowsApi(t *testing.T) {
 	}
 
 	page := testForwarderCommunityWholePage(t, world)
-	page.Paired = [][]byte{(&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId, Answered: true, Address: "10.64.0.9", Routes: []string{"192.0.2.0/24"}}).Marshal()}
+	page.Paired = [][]byte{(&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId}).Marshal()}
 	if _, err := community.feed.TakeFor(forwarder, page); !errors.Is(err, ErrForwarderCommunityRefused) {
 		t.Fatalf("a Pro component took a role's page: %v", err)
 	}
@@ -367,7 +367,7 @@ func TestForwarderCommunityRefusesAForgedPageWhole(t *testing.T) {
 		mixed.Heads = [][]byte{begin, last.Marshal()}
 		refuse("a later frame contradicts the first", &mixed)
 	}
-	twice := (&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId, Answered: true, Address: "10.64.0.9"}).Marshal()
+	twice := (&ForwarderCommunityPairedFrame{SidecarId: world.peer.sidecarId}).Marshal()
 	refuse("a paired device twice", &ForwarderCommunityPage{Paired: [][]byte{twice, twice}})
 	if forwarder.Status().Tip != nil || world.stateCount() != 0 {
 		t.Fatalf("a refused page reached the Forwarder: %+v", forwarder.Status())
