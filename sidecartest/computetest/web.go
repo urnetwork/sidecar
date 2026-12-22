@@ -132,6 +132,8 @@ type FakeWebSite struct {
 	Answers [][]netip.Addr
 	// Its pages by path; a path it does not hold answers 404.
 	Pages map[string]*FakeWebPage
+	// Answers in place of Pages, for a site that reads what it is sent, as a service's API does.
+	Handler http.Handler
 }
 
 // What a request reached: its method, its site or internal service, its path and query and the address its connection
@@ -312,6 +314,7 @@ func (self *FakeWeb) serveHttp(writer http.ResponseWriter, request *http.Request
 	if splitHost, _, err := net.SplitHostPort(host); err == nil {
 		host = splitHost
 	}
+	var handler http.Handler
 	page := func() *FakeWebPage {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -336,8 +339,13 @@ func (self *FakeWeb) serveHttp(writer http.ResponseWriter, request *http.Request
 		if site == nil {
 			return nil
 		}
+		handler = site.Handler
 		return site.Pages[request.URL.Path]
 	}()
+	if handler != nil {
+		handler.ServeHTTP(writer, request)
+		return
+	}
 	if page == nil {
 		http.Error(writer, "not found", http.StatusNotFound)
 		return
