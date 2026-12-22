@@ -310,8 +310,12 @@ func StorageActRefusal(err error) *StorageRefusalError {
 		code = StorageRefusalClashOpen
 	case errors.Is(err, ErrStorageExportInvalid):
 		code = StorageRefusalExportInvalid
-	case errors.Is(err, ErrStorageExportIncomplete):
+	case errors.Is(err, ErrStorageExportIncomplete), errors.Is(err, ErrStorageExportOwner):
 		code = StorageRefusalNotDriver
+		if errors.Is(err, ErrStorageExportOwner) {
+			// the holder's refusal says no more to a person
+			message = ErrStorageExportOwner.Error()
+		}
 	case errors.Is(err, syscall.ENOSPC):
 		// the system's error names the file
 		code, message = StorageRefusalFolder, storageRefusedDiskFull

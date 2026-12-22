@@ -26,6 +26,7 @@ func TestRedactionsDaemonMethodsArePersonOnly(t *testing.T) {
 	want := map[string]bool{
 		RedactionsDaemonMethodList: false, RedactionsDaemonMethodDecide: true, RedactionsDaemonMethodDrop: true,
 		RedactionsDaemonMethodPreview: false, RedactionsDaemonMethodRedact: true, RedactionsDaemonMethodDisplay: false,
+		RedactionsDaemonMethodStores: false, RedactionsDaemonMethodStoresRedact: true,
 	}
 	if len(confirms) != len(want) {
 		t.Fatalf("methods %v", confirms)
