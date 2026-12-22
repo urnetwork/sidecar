@@ -174,7 +174,8 @@ func (self *sshPersonTerminals) preview(ctx context.Context, raw json.RawMessage
 	if _, err := op.scope(settings, HarnessPersonOrigin()); err != nil || settings.CommandReviewTimeout <= 0 {
 		return nil, ErrSshCommandRefused
 	}
-	route, err := core.resolveSshCommand(ctx, request.Host, request.User)
+	// the review shows the name the person typed, an import's own among them (DESIGN-COMPUTE 43.11), with the enclave's id
+	route, err := core.resolveSshCommand(ctx, core.typedEnclaveName(ctx, request.Host), request.User)
 	if err != nil || !self.current(ctx) || !route.current(ctx) {
 		return nil, ErrSshCommandRefused
 	}

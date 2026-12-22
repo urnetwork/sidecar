@@ -302,6 +302,9 @@ type ComputeLedgerSettings struct {
 	// billing contacts told MonthReserveWarning (3 days) before when available cannot cover the next (D-TIER-6).
 	MonthReserveTime    time.Duration
 	MonthReserveWarning time.Duration
+	// How long the person's on or off waits for a change of the enclave under way, a provider's call in it, before it
+	// is refused: under the 30 seconds a device gives the request.
+	MonthReserveChoiceWait time.Duration
 	// §48.17: a reserve's rows, and what it returned, are kept 400 days, as the day rollups are.
 	ReserveRetention time.Duration
 	// §48.7's credit expiry (D-TIER-39, CO-140; tier-credit-expiry): a network's free balance, a Team's shared one,
@@ -604,6 +607,7 @@ func DefaultComputeLedgerSettings() *ComputeLedgerSettings {
 		ReserveEstimateAboveNanoUsd: usd(1),
 		MonthReserveTime:            30 * day,
 		MonthReserveWarning:         3 * day,
+		MonthReserveChoiceWait:      20 * time.Second,
 		ReserveRetention:            400 * day,
 		CreditLifetimeMonthCount:    12,
 		CreditExpiryNoticeOffsets:   []time.Duration{30 * day, 7 * day},
