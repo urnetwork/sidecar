@@ -49,7 +49,8 @@ type scrubHistoryReads struct {
 	harnesses map[Id]string
 	captured  map[Id]int64
 	called    map[Id]bool
-	// Runs the record may lack a call of: one to a model that is not local has no context, or their coverage names a gap.
+	// Runs the record may lack a call of: one to a model that is not local has no context, or their coverage names a gap
+	// other than a value kept back, whose marker stands where the value was.
 	unread map[Id]bool
 	// Runs with a match, and whether a match stands where the text may have left with nothing naming where to.
 	matched  map[Id]bool
@@ -182,7 +183,10 @@ func (self *scrubHistoryReads) collect(entry *RecordReadEntry, projection scrubH
 	switch entry.Kind() {
 	case RecordKindCoverage:
 		body := &protocol.Coverage{}
-		if proto.Unmarshal(entry.Body, body) != nil || len(body.GetGaps()) != 0 {
+		if proto.Unmarshal(entry.Body, body) != nil || slices.ContainsFunc(body.GetGaps(), func(gap string) bool {
+			code, _, known := RecordCoverageGapParse(gap)
+			return !known || code != RecordCoverageGapRedaction
+		}) {
 			self.unread[run] = true
 		}
 	case RecordKindContext:
