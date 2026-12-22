@@ -128,10 +128,11 @@ func (self *Sidecar) RevokePresenceKey(ctx context.Context, keyId []byte, provid
 	if err := act.Add(bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{KeyId: bytes.Clone(keyId)}); err != nil {
 		return err
 	}
-	_, err = act.Run(ctx, check)
+	pins, err := act.Run(ctx, check)
 	if err != nil && !errors.Is(err, ErrSidecarActPending) {
 		return err
 	}
+	self.followAct(ctx, pins)
 	if provider != nil && provider.Holds(keyId) {
 		if removeErr := provider.Remove(keyId); removeErr != nil {
 			self.log.Warningf("[presence]a revoked key stays on the authenticator: %s", removeErr)
