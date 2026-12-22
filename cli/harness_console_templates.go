@@ -94,7 +94,7 @@ func (self *urTemplateConsole) file(ctx context.Context, view *urHarnessView) {
 	self.preview = nil
 	self.ask = false
 	result := &sidecar.ProgramTemplateResult{}
-	if err := view.cli.callDaemon(ctx, sidecar.DaemonMethodProgramTemplateInstall, &self.request, true, result); err != nil {
+	if err := view.cli.awaitDaemon(ctx, sidecar.DaemonMethodProgramTemplateInstall, &self.request, true, result); err != nil {
 		self.message = "Check Programs for the result before trying again."
 		return
 	}

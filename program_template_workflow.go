@@ -36,12 +36,79 @@ func templateWorkflowFile(preview *ProgramTemplatePreview, files map[string]stri
 	return ProgramTemplateFile{Path: ".github/workflows/ur-" + preview.Template + ".yml", Strategy: "beside", Language: "Any", Content: templateWorkflow(preview)}
 }
 
+// A condition on the event, and one that only a branch or a tag of the
+// repository's own meets, in lower case, as GitHub compares without case. A
+// pull request's ref is refs/pull/N/merge, its name N/merge and its type branch.
+var (
+	templateEventCondition = regexp.MustCompile(`^github\.event_name\s*(==|!=)\s*'([a-z_]+)'$`)
+	templateRefCondition   = regexp.MustCompile(`^(?:` + strings.Join([]string{
+		`github\.ref\s*==\s*'refs/(?:heads|tags)/[^']*'`,
+		`github\.ref\s*==\s*format\(\s*'refs/(?:heads|tags)/[^']*'[^()]*\)`,
+		`(?:startswith|contains)\(\s*github\.ref\s*,\s*'refs/(?:heads|tags)[^']*'\s*\)`,
+		`github\.ref_name\s*==\s*(?:'[^']*'|github\.event\.repository\.default_branch)`,
+		`github\.ref_type\s*==\s*'tag'`,
+	}, `|`) + `)$`)
+)
+
+// Whether a job's condition keeps it to a push, a tag or a branch, so that no
+// pull request runs it: each of its alternatives has a term none meets. A
+// condition this can't read is one a pull request may meet, whose job the gate
+// waits for: a gate red for a skipped job shows itself, one green over a red
+// job doesn't.
+func templatePushOnly(condition string) bool {
+	condition = strings.ToLower(strings.TrimSpace(condition))
+	if inner, ok := strings.CutPrefix(condition, "${{"); ok && strings.HasSuffix(inner, "}}") {
+		condition = strings.TrimSuffix(inner, "}}")
+	}
+	if strings.Contains(condition, "${{") {
+		// an expression inside a text, which is always true
+		return false
+	}
+	for _, choice := range templateConditionParts(condition, "||") {
+		if !slices.ContainsFunc(templateConditionParts(choice, "&&"), func(term string) bool {
+			term = strings.TrimSpace(term)
+			if event := templateEventCondition.FindStringSubmatch(term); event != nil {
+				if event[1] == "!=" {
+					return event[2] == "pull_request"
+				}
+				return !strings.HasPrefix(event[2], "pull_request") && event[2] != "merge_group"
+			}
+			return templateRefCondition.MatchString(term)
+		}) {
+			return false
+		}
+	}
+	return true
+}
+
+// A condition's parts between each operator that is outside its texts and
+// parentheses.
+func templateConditionParts(condition, operator string) []string {
+	var parts []string
+	start, depth, quoted := 0, 0, false
+	for i := range len(condition) {
+		switch {
+		case condition[i] == '\'':
+			quoted = !quoted
+		case quoted:
+		case condition[i] == '(':
+			depth++
+		case condition[i] == ')':
+			depth--
+		case depth == 0 && start <= i && strings.HasPrefix(condition[i:], operator):
+			parts = append(parts, condition[start:i])
+			start = i + len(operator)
+		}
+	}
+	return append(parts, condition[start:])
+}
+
 // The repository's one workflow that runs on a pull request, and its gate jobs
-// in their order: all but those kept to a push, a tag or a branch. Two such workflows have no job that could wait for both, and a
-// workflow whose trigger filters by path can report nothing at all, so the
-// gate stays in its own file, which the preview shows. Another template's
-// workflow is none of the repository's, and a gate that has its own file keeps
-// it.
+// in their order: all but those kept to a push, a tag or a branch. Two such
+// workflows have no job that could wait for both, and a workflow whose trigger
+// filters by path can report nothing at all, so the gate stays in its own file,
+// which the preview shows. Another template's workflow is none of the
+// repository's, and a gate that has its own file keeps it.
 func templateGateWorkflow(files map[string]string) (string, []string, bool) {
 	found, jobs := "", []string(nil)
 	for name, text := range files {
@@ -82,8 +149,8 @@ func templateGateWorkflow(files map[string]string) (string, []string, bool) {
 			if !templateJobId.MatchString(job) || workflow.Jobs.Content[i+1].Decode(&condition) != nil {
 				return "", nil, false
 			}
-			if strings.Contains(condition.If, "github.event_name") || strings.Contains(condition.If, "github.ref") {
-				// a release or a deploy, which no pull request runs
+			if templatePushOnly(condition.If) {
+				// a release or a deploy, which every pull request would skip
 				continue
 			}
 			jobs = append(jobs, job)
