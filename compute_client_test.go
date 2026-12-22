@@ -94,6 +94,13 @@ func (self *testComputeHost) SealActionDetail5(ctx context.Context, clear *proto
 	return NewSealedCanonicalAction5(clear, detail, evsTestRepoKey(evsTestId("compute config repo"), 1), self.networkId, cryptorand.Reader)
 }
 
+// Opens a detail it sealed.
+func (self *testComputeHost) OpenActionDetail5(action *StoredCanonicalAction) (*protocol.CanonicalActionDetail5, error) {
+	return OpenCanonicalActionDetail5(action, self.networkId, func(generation uint64) *EvsRepoKey {
+		return evsTestRepoKey(evsTestId("compute config repo"), generation)
+	})
+}
+
 // What the gate saw.
 func (self *testComputeHost) authorized() []*SidecarAction {
 	self.stateLock.Lock()

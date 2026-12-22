@@ -11,11 +11,14 @@ import (
 	"testing"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // Only the paired reader receives a wake. Its first read after the wake goes to the receiver.
 func TestFs148MailWakeOnThePairedIsland(t *testing.T) {
-	world, alias, _ := newFs148MailWorld(t)
+	net := sidecartest.NewNet(t.Context(), nil)
+	t.Cleanup(net.Close)
+	world, alias, _ := newFs148MailWorld(t, net)
 	ctx := world.Context()
 	d := world.Receiver
 	e := world.Device("E")

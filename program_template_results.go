@@ -45,6 +45,18 @@ func (self *templateMachineReport) test(name string, passed bool) error {
 	return nil
 }
 
+// The tests a Go subtest is in. Go fails each of them, and the package, for the
+// one that failed, which is one finding.
+func templateGoParents(test string) []string {
+	var parents []string
+	for i, letter := range test {
+		if letter == '/' {
+			parents = append(parents, test[:i])
+		}
+	}
+	return parents
+}
+
 // Recognize code-scanning output only with the expected completed structure.
 func templateSarifFindings(data []byte) ([]string, error) {
 	var report struct {
@@ -132,7 +144,7 @@ func (self *templateMachineReport) bazel(data []byte) error {
 func (self *templateMachineReport) suite(reader string, data []byte) error {
 	switch reader {
 	case "test2json":
-		pending := map[string]bool{}
+		pending, echoes := map[string]bool{}, map[string]bool{}
 		for line := range bytes.Lines(data) {
 			var event struct{ Action, Package, Test string }
 			if json.Unmarshal(line, &event) != nil || event.Action == "" || event.Package == "" {
@@ -156,6 +168,12 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 					return errTemplateReport
 				}
 				delete(pending, key)
+				if event.Action == "fail" {
+					echoes[event.Package] = true
+					for _, above := range templateGoParents(event.Test) {
+						echoes[event.Package+"/"+above] = true
+					}
+				}
 				if err := self.test(key, event.Action == "pass"); err != nil {
 					return err
 				}
@@ -167,6 +185,7 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 		if len(pending) != 0 {
 			return errTemplateReport
 		}
+		self.findings = slices.DeleteFunc(self.findings, func(name string) bool { return echoes[name] })
 	case "junit":
 		decoder := xml.NewDecoder(bytes.NewReader(data))
 		var suite templateTestSuite

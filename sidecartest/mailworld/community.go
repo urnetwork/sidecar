@@ -72,6 +72,11 @@ type MailCommunityWorldSettings struct {
 	Community *sidecar.MailCommunitySettings
 	// Every receiver's settings; nil takes the defaults.
 	Receiver *sidecar.MailReceiverSettings
+	// The world's clock; nil makes one. T3 gives its Net's, which its Redis is aged on.
+	Clock *sidecartest.FakeClock
+	// The Redis the router, its route and the evs of D's island run on, server's on T3; nil keeps the fake host's.
+	// D's island store is D's own disk on either tier.
+	Redis sidecar.Redis
 }
 
 // A change any part of the world makes that a step may wait on: the list, a device's alarms, a publication.
@@ -498,9 +503,19 @@ func NewMailCommunityWorld(t testing.TB, settings *MailCommunityWorldSettings) *
 	mailSettings.Front = world.find
 	mailSettings.MatchBinding = world.matchBinding
 
-	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	clock := resolved.Clock
+	if clock == nil {
+		clock = sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	}
 	world.Faults = sidecartest.NewFaultQueue()
 	world.Host = sidecartest.NewFakeHost(t.Context(), clock, world.Faults, nil, nil)
+	if resolved.Redis != nil {
+		mailSettings.Stores = func(service string) *sidecar.ServiceHost {
+			host := world.Host.ServiceHost()
+			host.Redis = resolved.Redis
+			return host
+		}
+	}
 	// D's island store, on a disk before anything is written to it
 	if err := world.Host.Blobs.UseLocal(nil); err != nil {
 		t.Fatal(err)

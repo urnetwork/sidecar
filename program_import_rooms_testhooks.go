@@ -85,6 +85,9 @@ type ProgramImportPaymentsForTest struct {
 	Check func(ctx context.Context) error
 	// A person's own start.
 	WakeByPerson func(ctx context.Context) error
+	// One send of the run whose live call holds tools. The first call files the start's approval and answers its
+	// ApprovalPendingError. The same send, made again once the person has decided, spends the decision.
+	WakeByRun func(tools *EnclaveTools) func(ctx context.Context) error
 }
 
 // One repository as the provider's git endpoint proves it.
@@ -279,6 +282,10 @@ func (self *programImportRoomsSource) bindImportPayments(ctx context.Context, bi
 		Check: payments.check,
 		WakeByPerson: func(ctx context.Context) error {
 			return payments.wake(ctx, &programImportWake{person: true})
+		},
+		WakeByRun: func(tools *EnclaveTools) func(ctx context.Context) error {
+			wake := &programImportWake{tools: tools}
+			return func(ctx context.Context) error { return payments.wake(ctx, wake) }
 		},
 	})
 }
