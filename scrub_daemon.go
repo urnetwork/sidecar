@@ -48,11 +48,7 @@ func RedactionsDaemonMethods(underHarness func(context.Context, *DaemonCall) boo
 				if err := harnessDaemonParams(call, params); err != nil {
 					return nil, err
 				}
-				list, err := call.Sidecar.Redactions()
-				if err != nil {
-					return nil, err
-				}
-				return list.List()
+				return call.Sidecar.RedactionsView()
 			},
 		},
 		{
