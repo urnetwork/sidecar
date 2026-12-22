@@ -63,9 +63,10 @@ func TestPrivateNamesFollowTheNetworksLabel(t *testing.T) {
 	}
 }
 
-// Each change of the label table that moves the network's zones is told to whoever hands them on, and a read from the
-// callback finds it: the label's landing, an alias chosen, and another alias in its place, which leaves the retiring
-// one out. A read that changes nothing is not told, nor is anyone after the callback's end.
+// The dns component tells whoever hands the zones on of the ones it finds and of each change of the label table, and a
+// read from the callback finds it: the label's landing, an alias chosen, and another alias in its place, which leaves
+// the retiring one out. A write that changes nothing is not told, a second generation tells each change once, and
+// nobody is told after the callback's end or the component's.
 func TestNameZonesCallbackFollowsTheLabelTable(t *testing.T) {
 	networkId := testConfigId("name zones network")
 	running, _ := newLabelRefreshSidecar(t, networkId, newTestLabelRefreshClock())
@@ -74,7 +75,10 @@ func TestNameZonesCallbackFollowsTheLabelTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	told := [][]string{}
-	end := running.AddNameZonesCallback(func() { told = append(told, running.PrivateNameZones()) })
+	callback := func() { told = append(told, running.PrivateNameZones()) }
+	end := running.AddNameZonesCallback(callback)
+	component := running.NewDnsComponent().(*dnsComponent)
+	component.attach(t.Context(), nil, NewNoopLogger())
 	set := func(alias string, retiringAliases ...string) {
 		t.Helper()
 		if err := labels.SetNetwork(NetworkLabelRow{Root: testLabelRoot, NetworkId: networkId, Label: testDaemonLabelA, Alias: alias, RetiringAliases: retiringAliases}); err != nil {
@@ -84,11 +88,16 @@ func TestNameZonesCallbackFollowsTheLabelTable(t *testing.T) {
 	set("")
 	set("")
 	set("team-alpha")
+	component.attach(t.Context(), nil, NewNoopLogger())
 	set("team-omega", "team-alpha")
 	end()
 	set("")
-	labelZone := testDaemonLabelA + "." + testLabelRoot
-	want := [][]string{{labelZone}, {labelZone, "team-alpha." + testLabelRoot}, {labelZone, "team-omega." + testLabelRoot}}
+	end = running.AddNameZonesCallback(callback)
+	defer end()
+	component.Close()
+	set("team-alpha")
+	labelZone, aliasZone := testDaemonLabelA+"."+testLabelRoot, "team-alpha."+testLabelRoot
+	want := [][]string{{}, {labelZone}, {labelZone, aliasZone}, {labelZone, aliasZone}, {labelZone, "team-omega." + testLabelRoot}}
 	if !slices.EqualFunc(told, want, slices.Equal[[]string]) {
 		t.Fatalf("the callback read %v, want %v", told, want)
 	}
