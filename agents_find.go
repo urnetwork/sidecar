@@ -284,6 +284,12 @@ func (self *AgentsClient) rankAgents(ctx context.Context, place *agentsPlace, ar
 			// the person's me is no agent at work
 			continue
 		}
+		if args.ForModel {
+			// before it is ranked: a match would tell of a held text's words
+			if err := self.holdFromModel(ctx, place, agent); err != nil {
+				return err
+			}
+		}
 		readsByName[card.Name] = agent
 		cardTrusted := agentsTextTrusted(place.authority, place.memberId, agent.Card.WriterSidecarId, agent.Card.Provenance)
 		nameWords := agentFindWords(strings.ReplaceAll(string(card.Name), "-", " "))
@@ -323,7 +329,7 @@ func (self *AgentsClient) rankAgents(ctx context.Context, place *agentsPlace, ar
 			for _, path := range paths {
 				name, field := agentFindIndexName(path, self.settings)
 				agent := readsByName[name]
-				if agent == nil || counted[name] {
+				if agent == nil || counted[name] || args.ForModel && (agent.Held || agent.Status != nil && agent.Status.Held || agent.Summary != nil && agent.Summary.Held) {
 					continue
 				}
 				counted[name] = true
@@ -361,7 +367,7 @@ func (self *AgentsClient) rankAgents(ctx context.Context, place *agentsPlace, ar
 	}
 	result.Confirm = result.Clear == ""
 	if args.ForModel && args.Include {
-		untrusted := slices.ContainsFunc(ranked, func(score *agentFindScore) bool { return !score.read.Trusted })
+		untrusted := slices.ContainsFunc(ranked, func(score *agentFindScore) bool { return !score.read.Trusted && !score.read.Held })
 		if untrusted {
 			// the taint goes first, write-ahead: a failure returns nothing
 			if err := args.TaintFirst(ctx); err != nil {
@@ -374,7 +380,7 @@ func (self *AgentsClient) rankAgents(ctx context.Context, place *agentsPlace, ar
 	stubBytes := 0
 	for i, score := range ranked {
 		match := &AgentFindMatch{Name: string(score.read.Card.Name), Score: score.score, Matched: score.matched, Trusted: score.trusted}
-		if args.ForModel && !args.Include && !score.read.Trusted {
+		if args.ForModel && !score.read.Trusted && (!args.Include || score.read.Held) {
 			stub := agentListStubOf(self.stub(score.read, self.writerLabel(agentsUntrustedWriter(score.read))))
 			if self.settings.StubByteCount < stubBytes+len(stub.Text) {
 				result.More += len(ranked) - i

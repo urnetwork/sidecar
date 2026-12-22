@@ -61,6 +61,10 @@ type AgentsClientArgs struct {
 	Authority func() (AgentsAuthority, error)
 	// The repo's calls by its id: EvsClient.Repo's. Nil, or nil for a repo, reads and writes nothing.
 	Repo func(repoId Id) AgentsRepoAccess
+	// The repo as a model on this device may read it (DESIGN-COMPUTE §7.8, Q-HARN-10): in an enclave that reaches out,
+	// without the versions held for the sponsor's release (Sidecar.HeldAgentRepo). Nil, or nil for a repo, where nothing
+	// is ever held.
+	ModelRepo func(repoId Id) AgentsRepoAccess
 	// Creates an agents or agent repo bound to its creator's member: EvsClient.CreateRepo's, answering its id.
 	CreateRepo func(ctx context.Context, args *EvsCreateRepoArgs) (Id, error)
 	// The network's agent repo label key (EvsClient.AgentRepoLabelKey, QD-1434): what an agent repo's RepoCreate files
@@ -165,6 +169,16 @@ func newSidecarAgents(sidecar *Sidecar) (*AgentsClient, error) {
 				return nil
 			}
 			return client.Repo(repoId)
+		},
+		ModelRepo: func(repoId Id) AgentsRepoAccess {
+			client := sidecar.EvsClient()
+			if client == nil {
+				return nil
+			}
+			if held := sidecar.HeldAgentRepo(client.Repo(repoId)); held != nil {
+				return held
+			}
+			return nil
 		},
 		CreateRepo: func(ctx context.Context, args *EvsCreateRepoArgs) (Id, error) {
 			client := sidecar.EvsClient()
