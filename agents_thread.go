@@ -137,7 +137,7 @@ func (self *AgentsClient) sendFrom(ctx context.Context, place *agentsPlace, args
 	if card.AgentRepo == (Id{}) && (place.authority.UntaggedConsented(place.sidecarId, place.memberId) ||
 		agentsOwnEnclave(place.authority, place.memberId, place.sidecarId)) {
 		registration := &AgentRegistration{Name: card.Name, AgentId: card.AgentId, Card: card, CardVersion: read.Newest}
-		if err := self.ensureAgentRepo(ctx, place, registration); err != nil {
+		if err := self.ensureAgentRepo(ctx, place, registration, nil); err != nil {
 			return AgentMessageFrom{}, nil, false, err
 		}
 		card = registration.Card

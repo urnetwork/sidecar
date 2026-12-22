@@ -149,3 +149,43 @@ func TestCatalogTeeSellerClaimsPrune(t *testing.T) {
 		}
 	}
 }
+
+// A row in an excluded place never becomes one that says nothing of where it is, which a device would use: not where the
+// seller's read failed, not where another of its claims changed, and not where the seller moved it.
+func TestCatalogTeeSellerClaimsPruneExcludedPlace(t *testing.T) {
+	for _, test := range []struct {
+		listed string
+		now    string
+		failed bool
+		want   string
+	}{
+		{listed: "Iran", now: "Iran", failed: true, want: "Iran"},
+		{listed: "Iran", now: "Iran", want: "Iran"},
+		{listed: "Iran", now: "Finland", want: "Iran"},
+		{listed: "Iran", now: "", want: "Iran"},
+		{listed: "Finland", now: "China", want: "China"},
+		{listed: "", now: "Crimea", want: "Crimea"},
+		{listed: "Finland", now: "Portugal", want: ""},
+	} {
+		job, offer := testCatalogClaimOffer(t)
+		offer.Region = test.listed
+		if row := testCatalogClaimRow(t, job, offer); row.GetRegion() != test.listed {
+			t.Fatalf("%q is listed as %q", test.listed, row.GetRegion())
+		}
+		*offer.Batch.InputNanoGammaPerMillion *= 2
+		offer.Region = test.now
+		// the second hour finds nothing more to change
+		for range 2 {
+			job.clock.Advance(time.Hour)
+			read := testCatalogCheckedRead(t, testCatalogTeeProvider, offer)
+			if test.failed {
+				read.Catalog = nil
+			}
+			job.run(read)
+			row := testCatalogModel(job.store.newest(t).Answer, string(testCatalogTeeProvider), testCatalogTeePart)
+			if row.GetRegion() != test.want || row.GetWeights() != "" || row.GetHolder() != "" || row.GetCustodian() != "" || len(row.GetTiers()) != 1 {
+				t.Fatalf("a row in %q whose seller says %q, its read failed %t, is left as %v", test.listed, test.now, test.failed, row)
+			}
+		}
+	}
+}

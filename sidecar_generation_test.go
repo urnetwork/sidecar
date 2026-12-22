@@ -11,8 +11,11 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"net/http"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/connect"
 )
 
 // A host whose store is the instance's, reporting no credential store on this machine, which counts the run loop's
@@ -71,6 +74,32 @@ func (self *testGatedSidecarPlatform) OpenClient(ctx context.Context, args *Side
 		return nil, ctx.Err()
 	}
 	return self.testSidecarPlatform.OpenClient(ctx, args)
+}
+
+// A testSidecarPlatform that closes each client's authorization for cause before it returns the client, as connect's
+// first dial may be answered before the generation has started, and whose api refuses every request with a 401.
+type testRefusingSidecarPlatform struct {
+	*testSidecarPlatform
+	cause connect.AuthorizationCloseCause
+	api   *scriptedApiTransport
+}
+
+func newTestRefusingSidecarPlatform(cause connect.AuthorizationCloseCause) *testRefusingSidecarPlatform {
+	return &testRefusingSidecarPlatform{
+		testSidecarPlatform: newTestSidecarPlatform(),
+		cause:               cause,
+		api:                 answerWith(http.StatusUnauthorized, "{}"),
+	}
+}
+
+func (self *testRefusingSidecarPlatform) ApiTransport() http.RoundTripper {
+	return self.api
+}
+
+func (self *testRefusingSidecarPlatform) OpenClient(ctx context.Context, args *SidecarPlatformClientArgs) (*SidecarPlatformClient, error) {
+	client, err := self.testSidecarPlatform.OpenClient(ctx, args)
+	args.PlatformTransportSettings.AuthorizationClosed(self.cause)
+	return client, err
 }
 
 // An enrolled sidecar whose network's subprotocol store held push versions, then a damaged copy of them, running with
@@ -357,5 +386,34 @@ func TestSubprotocolStoreReasonIsOfflineAlone(t *testing.T) {
 		if next, result := nextSidecarLifecycle(failed, plainTransitionTo(to, 3)); result != sidecarTransitionApplied || next != plainLifecycleAt(to, 3) {
 			t.Errorf("the store's reason to %s: result %d, at %+v", to, result, next)
 		}
+	}
+}
+
+// A credential the platform refuses while the generation still starts is refreshed as soon as the refresher runs, and
+// api's 401 to that ends the generation. Connect holds its dials for minutes after the one report, so a report lost
+// here left the sidecar Offline all that time, a revoked device among them.
+func TestCredentialRefusedDuringTheStartIsRefreshed(t *testing.T) {
+	for _, cause := range []connect.AuthorizationCloseCause{
+		connect.AuthorizationCloseRevoked, connect.AuthorizationCloseExpired, connect.AuthorizationCloseRejected,
+	} {
+		instance, enrollment := newTestEnrolledInstance(t)
+		platform := newTestRefusingSidecarPlatform(cause)
+		sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
+		status := awaitSidecarStatus(t, sidecar, atStatus(SidecarStateUnenrolled, 1))
+		if status.Reason != SidecarReasonRefused {
+			t.Errorf("close %d: reason %q", cause, status.Reason)
+		}
+	}
+}
+
+// A close for unavailability while the generation starts says nothing about the credential, and asks for no refresh.
+func TestUnavailableCloseDuringTheStartAsksForNothing(t *testing.T) {
+	instance, enrollment := newTestEnrolledInstance(t)
+	platform := newTestRefusingSidecarPlatform(connect.AuthorizationCloseUnavailable)
+	sidecar := newTestRunningSidecar(t, instance, &enrollment.networkId, testSidecarSettings(platform))
+	platform.connected.Set(true)
+	awaitSidecarStatus(t, sidecar, atStatus(SidecarStateOnline, 1))
+	if requests := sidecar.runningGeneration().tokenManager.Load().requests.Value(); requests != 0 {
+		t.Errorf("%d refresh requests", requests)
 	}
 }

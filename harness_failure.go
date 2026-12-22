@@ -31,7 +31,9 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		return self.planLimitChoice(ctx, failure)
 	}
 	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
-	if !self.harness.ui.Attached(self.run.Id()) {
+	// an isolated attempt is one of several, so its failure is its result: the run that started it goes on with the rest,
+	// and asks the person itself where none is left (§31.11)
+	if self.spec.attemptDir != "" || !self.harness.ui.Attached(self.run.Id()) {
 		return false, stop
 	}
 	options := []string{HarnessFailureRetry, HarnessFailureAnotherModel, HarnessFailureLocal}

@@ -253,6 +253,9 @@ func (self *testDirectLedger) SettleDirect(ctx context.Context, request *Compute
 	self.providerByOp[request.OpKey] = hold.Provider
 	self.overruns[request.OpKey] = max(0, request.ChargeNanoUsd-reservation)
 	answer.OverrunNanoUsd = self.overruns[request.OpKey]
+	if 0 < answer.OverrunNanoUsd {
+		answer.BindingBudget = "agent_day"
+	}
 	self.balanceNanoUsd -= answer.AmountNanoUsd
 	result := *answer
 	return &result, nil

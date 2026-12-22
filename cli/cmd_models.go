@@ -691,9 +691,11 @@ func runUrModelsSettings(ctx context.Context, cli *urCli, network string, jsonOu
 func urModelsEgressAddress(addressKind string) string {
 	switch addressKind {
 	case sidecar.ModelEgressAddressDevice:
-		return "this device's own address"
+		return "this device's address, through your VPN while it is on"
 	case sidecar.ModelEgressAddressNetworkExit:
 		return "an exit's address, the network choosing it"
+	case sidecar.ModelEgressAddressEnclave:
+		return "your enclave's address"
 	}
 	return sidecar.HarnessSanitizeLine(addressKind)
 }
@@ -872,6 +874,14 @@ func urModelsSetLines(now *sidecar.InferModelsSettings, params *sidecar.DaemonMo
 	return lines
 }
 
+// What the terminal asks once the change is shown: a pick, which the command takes alone, by its task type (§40.16).
+func urModelsSetQuestion(params *sidecar.DaemonModelsSetParams) string {
+	for task := range params.Picks {
+		return "Pick this for " + sidecar.PickerTask(task).Label() + "?"
+	}
+	return "set the models key?"
+}
+
 // ur models set: the change printed, a yes taken on /dev/tty, then the Confirm method; refused without a terminal.
 func runUrModelsSet(ctx context.Context, cli *urCli, network string, options docopt.Opts,
 	callDaemon func(ctx context.Context, method string, params any, confirmed bool, result any, spawnArgs ...string) error) error {
@@ -918,7 +928,7 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 	}
 	tty, err := cli.openTty()
 	if err != nil {
-		return fmt.Errorf("%w: %w", errUrNoTty, err)
+		return fmt.Errorf("nothing changed: %w: %w", errUrNoTty, err)
 	}
 	if params.Egress != nil {
 		lines = append([]string{"network " + params.Network}, lines...)
@@ -928,7 +938,7 @@ func runUrModelsSet(ctx context.Context, cli *urCli, network string, options doc
 	if err != nil {
 		return err
 	}
-	confirmed, err := confirmOnTty(cli, "set the models key?")
+	confirmed, err := confirmOnTty(cli, urModelsSetQuestion(params))
 	if err != nil {
 		return err
 	}

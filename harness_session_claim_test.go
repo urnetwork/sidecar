@@ -142,7 +142,7 @@ func TestSessionClaimRenewalAndTakeover(t *testing.T) {
 		t.Fatal("a lease restored a run without a local registry")
 	}
 	successor.release()
-	if free, err := first.available(ctx, runId); err != nil || !free {
+	if holder, err := first.holder(ctx, runId); err != nil || holder != (Id{}) {
 		t.Fatal("an orderly close did not release its own version")
 	}
 }
@@ -287,14 +287,14 @@ func TestSessionClaimStaleWritesAndInterruptedObservation(t *testing.T) {
 	defer old.release()
 	old.cancel()
 	<-old.done
-	if free, err := second.available(ctx, runId); err != nil || free {
+	if holder, err := second.holder(ctx, runId); err != nil || holder == (Id{}) {
 		t.Fatal("did not observe first claim")
 	}
 	clock := second.clock.(*harnessTestClock)
 	clock.Advance(89 * time.Second)
 	vault, _ := second.open()
 	vault.admitted = func(bool) bool { return false }
-	if _, err := second.available(ctx, runId); !errors.Is(err, ErrSessionClaimUnavailable) {
+	if _, err := second.holder(ctx, runId); !errors.Is(err, ErrSessionClaimUnavailable) {
 		t.Fatal("read across loss of authority")
 	}
 	vault.admitted = func(bool) bool { return true }
@@ -456,6 +456,9 @@ func TestSessionClaimSidecarShutdown(t *testing.T) {
 		after, current, err := vault.read(ctx, runId, peer.settings)
 		if err != nil || after == nil || !agent.isClosed() {
 			t.Fatal("missing claim or agent still open after shutdown", err)
+		}
+		if runs, err := agent.harness.openRuns.List(); err != nil || len(runs) != 1 || runs[0].RunId != runId {
+			t.Fatalf("an %s shutdown left %d runs for the restart: %v", mode, len(runs), err)
 		}
 		if mode == "orderly" {
 			before.Released = true

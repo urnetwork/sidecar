@@ -21,6 +21,7 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+// Which name server the relay stands in front of, and where.
 type FakeDnsRelaySettings struct {
 	// the name server's name, for the log and for a fault's Server
 	Name string
@@ -47,6 +48,7 @@ type FakeDnsRelay struct {
 	held            bool
 }
 
+// What a relay remembers an answer by, for Hold to repeat.
 type fakeRelayQuestion struct {
 	name   string
 	rrtype uint16
@@ -86,6 +88,7 @@ func NewFakeDnsRelay(settings *FakeDnsRelaySettings) (*FakeDnsRelay, error) {
 	return self, nil
 }
 
+// Takes the relay off the network at every address.
 func (self *FakeDnsRelay) Close() {
 	for address, listener := range self.addressListeners {
 		self.settings.Network.Remove(netip.AddrPortFrom(address, 53))
@@ -98,6 +101,7 @@ func (self *FakeDnsRelay) Server() FakeResolverServer {
 	return FakeResolverServer{Name: self.settings.Name, Address: self.settings.Addresses[0], Authority: self}
 }
 
+// Adds a fault, first come first served. Its handle counts where it acted.
 func (self *FakeDnsRelay) AddFault(fault FakeDnsFault) *FakeDnsFaultHandle {
 	return self.faults.add(fault)
 }
@@ -130,6 +134,7 @@ func (self *FakeDnsRelay) ExchangeDns(ctx context.Context, from string, query *d
 	return self.answer(ctx, self.settings.Addresses[0], "in process", from, query)
 }
 
+// One question at one of its addresses: a matching fault's answer, a held one, or the real server's. Always logged.
 func (self *FakeDnsRelay) answer(ctx context.Context, address netip.Addr, transport string, from string, query *dns.Msg) (*dns.Msg, error) {
 	entry := FakeDnsQuery{At: self.clock.Now(), Server: self.settings.Name, Address: address, Transport: transport, From: from, RecursionDesired: query.RecursionDesired}
 	defer func() {

@@ -11,7 +11,7 @@ const (
 	harnessConsoleTaskFile  = "task"
 )
 
-// HarnessConsoleTask is the type a console's next session starts on. It is "" where none was chosen here, and where
+// The type a console's next session starts on. It is "" where none was chosen here, and where
 // what is kept can't be read or is no type, which leaves the ordinary default, Chat.
 func (self *Sidecar) HarnessConsoleTask() PickerTask {
 	store, err := self.LocalStore().Directory(harnessConsoleDirectory, harnessConsoleDirectory)
@@ -35,7 +35,7 @@ func (self *Sidecar) HarnessConsoleTask() PickerTask {
 	return task
 }
 
-// SaveHarnessConsoleTask keeps the type a console was left on. "" keeps the one before. It takes a type alone: no draft,
+// Keeps the type a console was left on. "" keeps the one before. It takes a type alone: no draft,
 // prompt, pick or agent id is kept with it.
 func (self *Sidecar) SaveHarnessConsoleTask(task PickerTask) error {
 	if task == "" {

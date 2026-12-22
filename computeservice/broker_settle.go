@@ -183,6 +183,7 @@ func serveComputeInferSettle(request *ComputeRequest) {
 		ProviderChargeNanoUsd: result.chargeNanoUsd,
 		ChargeNanoUsd:         result.amountNanoUsd,
 		OverrunNanoUsd:        result.overrunNanoUsd,
+		BindingBudget:         result.bindingBudget,
 	}
 	if usage := result.usage; usage != nil {
 		answer.Usage = &protocol.InferSettleUsage{

@@ -198,18 +198,20 @@ func TestPickerEvidence(t *testing.T) {
 	release.Models[0].Serving, release.Models[1].Quantization = "s2", ""
 	check("Measured Dec 17 · 8 tasks, 3 rounds each · measured before Opus 5.5 changed; measuring again")
 	release.Models[0].Serving, results.Bench = "s1", "test2"
+	results.Previous = []PickerCommitmentSet{{Bench: "test1", Commitments: results.Commitments}}
 	check("Measured Dec 17 · 8 tasks, 3 rounds each · measured before our test tasks changed; measuring again")
-	results.Bench, results.Cells[1].Date = "test1", "2025-12-30"
+	results.Bench, results.Previous, results.Cells[1].Date = "test1", nil, "2025-12-30"
 	check("Measured Dec 30, 2025 · 8 tasks, 3 rounds each")
 
-	// 10 passes of 24 against 24 of 24 is under half.
+	// 10 passes of 24 against 24 of 24 is under half. The worker's price is a twentieth, and a finished task waits
+	// 1 s * 24/10 where the work it keeps would take 2.05 s: 20 * 10/24 * 2.05/2.4 is 7.1.
 	results.Cells[1].Date = "2026-12-17"
 	for i := range results.Cells[1].Trials {
 		if 10 <= i {
 			results.Cells[1].Trials[i].Counts.Passed, results.Cells[1].Trials[i].Counts.Useful = false, PickerUseful{}
 		}
 	}
-	if tag := check("Measured 8.3× · finishes 42% against 100% · Dec 17 · 8 tasks, 3 rounds each"); tag.Display != "" || tag.Status != "Not recommended for files and data" {
+	if tag := check("Measured 7.1× · finishes 42% against 100% · Dec 17 · 8 tasks, 3 rounds each"); tag.Display != "" || tag.Status != "Not recommended for files and data" {
 		t.Errorf("below the gate: %+v", tag)
 	}
 	results = nil

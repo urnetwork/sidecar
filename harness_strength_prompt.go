@@ -32,11 +32,11 @@ const harnessDelegation = "Give a part of the work to a child only when it needs
 // Instructions for delayed results are also visible in tool descriptions at either strength.
 const harnessParallelGuidance = "Give the child what it needs. While something waits on the person or a job, go on with what doesn't need it. Its result comes as a message. Never poll. A job's end and a child's answer come by themselves."
 
-// The strong prompt's limits paragraph (§42.11) and the delegation guidance.
+// The strong prompt's limits paragraph (§42.11), then what it teaches of delegation, intent and the deadline.
 const harnessStrongLimits = `The line after your tool results shows every limit that can end this run: its turns of the cap, its
 budget, its deadline, and its turns without progress once they count. The budget and time shown are
 the run's to use. If the task or environment is broken, use report_problem when available.
-Otherwise explain it in your result.` + "\n\n" + harnessBatchReminder + " " + harnessDelegation + " " + harnessParallelGuidance + "\n\n" + harnessDeadlineGuidance
+Otherwise explain it in your result.` + "\n\n" + harnessBatchReminder + " " + harnessDelegation + " " + harnessParallelGuidance + "\n\n" + harnessIntentGuidance + "\n\n" + harnessDeadlineGuidance
 
 // The weak prompt, verbatim from DESIGN-COMPUTE §42.8, which the sidecar skill's core follows.
 const harnessWeakPrompt = `You are an agent in the sidecar Harness, a loop that runs the tools you call and adds their results.

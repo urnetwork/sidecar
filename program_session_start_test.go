@@ -504,6 +504,12 @@ func TestPromptProgramProvesRemoteParent(t *testing.T) {
 		program := *sidecar.HarnessAgentProgramForTest(agent)
 		for _, text := range []string{"Survey the notes.", "Read them again."} {
 			host.prompt(agent, testProgramPersonPid, true, sidecar.HarnessPromptModePrompt, text)
+			if text == "Survey the notes." {
+				// Nothing went out yet, which is why a launch sends the record before it gives up.
+				if err := host.store.CheckChildPromptForTest(t.Context(), program, opened.Name, agent.Run().Id(), agent.Id()); !errors.Is(err, sidecar.ErrProgramNotFound) {
+					t.Fatalf("a first prompt no device can read yet answered %v", err)
+				}
+			}
 			if err := host.record.Flush(t.Context()); err != nil {
 				t.Fatal(err)
 			}

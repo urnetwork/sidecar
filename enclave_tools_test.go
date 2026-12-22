@@ -10,6 +10,9 @@ import (
 	"slices"
 	"sync/atomic"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // No shape change or price increase is necessary to require kind 19.
@@ -267,5 +270,60 @@ func TestEnclaveToolPendingReserve(t *testing.T) {
 	in.Provider = EnclaveProviderCathedral
 	if sameEnclaveToolSpec(first, in.spec()) {
 		t.Fatal("changed seller")
+	}
+}
+
+// The device's own keychain write, which holds a lock the member's scope reads, is no answer about the person, so an
+// agent's enclave request waits for it. A write that outlasts ReviewCheckTimeout refuses the request.
+func TestEnclaveToolsWaitForAKeychainWrite(t *testing.T) {
+	fixture := newTestProgramExport(t, true, nil)
+	fixture.clock.firesWaits = true
+	tools := &EnclaveTools{core: fixture.host, scope: fixture.scope}
+	gate := fixture.scope.keychain.persistLock
+	// one check begun with the write held, once it has set its bound
+	check := func() <-chan bool {
+		t.Helper()
+		gate.Lock()
+		waits, _ := fixture.clock.waitCount.Get()
+		checked := make(chan bool, 1)
+		go func() { checked <- tools.stands(t.Context(), tools.scope) }()
+		fixture.clock.awaitWaitCount(waits + 1)
+		return checked
+	}
+
+	checked := check()
+	gate.Unlock()
+	if !<-checked {
+		t.Fatal("a keychain write that ended refused the agent's request")
+	}
+
+	checked = check()
+	fixture.clock.Advance(fixture.host.settings.Program.ReviewCheckTimeout)
+	if <-checked {
+		t.Fatal("the agent's request went on while the keychain write was held")
+	}
+	gate.Unlock()
+}
+
+// A new repo moves the signed configuration under a call that has begun, as an agent's own does when it starts. It takes
+// no right from the member, so the call goes on. A device's revoked key ends it.
+func TestEnclaveToolsStandWhenARepoIsMade(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	core.settings = DefaultSidecarSettings()
+	first := net.admitRemoteHarnessDevice("first")
+	key := net.registerRemoteHarnessKey(first, "first key", bridge.KeyPurpose_KEY_PURPOSE_SSH)
+	scope, err := core.CaptureMemberTeamScope(t.Context(), net.member)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tools := &EnclaveTools{core: core, scope: scope}
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(),
+		RepoId: testConfigId("a later repo").Bytes(), Kind: protocol.RepoKind_REPO_KIND_VAULT})
+	if scope.Current() || !tools.stands(t.Context(), scope) {
+		t.Fatal("a new repo refused the agent's call, or did not move the configuration")
+	}
+	net.mustPost(first, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{Header: net.header(), KeyId: key.KeyId})
+	if tools.stands(t.Context(), scope) {
+		t.Fatal("the call went on after a key was revoked")
 	}
 }
