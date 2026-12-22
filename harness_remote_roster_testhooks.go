@@ -5,7 +5,9 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
+	"net"
 	"testing"
 )
 
@@ -13,8 +15,19 @@ import (
 // which needs the platform's VPN component, and restores the app's at cleanup.
 func (self *Sidecar) UseDeviceSshDialForTest(t testing.TB, dial SshDeviceDial) {
 	t.Helper()
+	self.useSshDialsForTest(t, dial, nil)
+}
+
+// The same for this member's agents' enclaves. No other device answers.
+func (self *Sidecar) UseEnclaveSshDialForTest(t testing.TB, dial SshDeviceDial) {
+	t.Helper()
+	self.useSshDialsForTest(t, func(context.Context, Id, Id) (net.Conn, error) { return nil, ErrRemoteHarnessUnavailable }, dial)
+}
+
+func (self *Sidecar) useSshDialsForTest(t testing.TB, dial, dialEnclave SshDeviceDial) {
+	t.Helper()
 	if !testing.Testing() {
-		panic("UseDeviceSshDialForTest runs only in a test binary")
+		panic("a test's own dials run only in a test binary")
 	}
 	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
 	if err != nil {
@@ -30,11 +43,11 @@ func (self *Sidecar) UseDeviceSshDialForTest(t testing.TB, dial SshDeviceDial) {
 		return previous
 	}
 	previous := swap(nil)
-	remove, err := self.InstallDeviceSshRoster(dial, func(func()) func() { return func() {} })
+	remove, err := self.InstallSshRoster(dial, dialEnclave, func(func()) func() { return func() {} })
 	if errors.Is(err, ErrRemoteHarnessUnavailable) {
 		// the app bound its own between the two steps, which it does once
 		previous = swap(nil)
-		remove, err = self.InstallDeviceSshRoster(dial, func(func()) func() { return func() {} })
+		remove, err = self.InstallSshRoster(dial, dialEnclave, func(func()) func() { return func() {} })
 	}
 	if err != nil {
 		swap(previous)

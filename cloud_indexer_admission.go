@@ -57,7 +57,7 @@ func (self *Sidecar) OpenCloudIndexerAdmission(ctx context.Context, serialId Id,
 		!bytes.Equal(record.IdentityPublicKey, binding.IdentityPublicKey) {
 		return Id{}, ErrCloudIndexerSerial
 	}
-	anchor, err := self.Anchor()
+	anchor, err := self.LogAnchor()
 	if err != nil {
 		return Id{}, err
 	}

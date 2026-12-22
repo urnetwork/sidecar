@@ -161,6 +161,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	self.startMeter(entry.Timestamp())
 	self.startAmplifier()
 	self.recordOutcome(self.jobs.consume(input.job))
+	self.recordOutcome(input.decided)
 	seq := self.emitDeliveredMessage(message, &newMessages)
 	input.calendar.publish(ctx, self, input.origin, message, seq)
 	approved := self.programWorkApproved
@@ -296,6 +297,21 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 			}
 		}
 	}()
+	outcome := self.amplifier.checks
+	if end.stopReason != HarnessStopEnded && end.stopReason != HarnessStopCheckFailed {
+		outcome = harnessOutcome{}
+	}
+	if outcome.status == "" {
+		outcome.status = "none"
+	}
+	if end.stopReason != HarnessStopBackgrounded {
+		// before the agent reads idle, so its card never shows an ended run without its check
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.lastCheck = outcome
+		}()
+	}
 	cut := self.cutShort(newMessages)
 	if end.stopReason != HarnessStopBackgrounded {
 		if err := self.settleChanges(context.WithoutCancel(ctx), !cut && end.stopReason == HarnessStopEnded); err != nil {
@@ -322,13 +338,6 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		if waits := self.workActivity.resultWaits(); len(waits) != 0 {
 			ended.SetField("longWaits", waits)
 		}
-	}
-	outcome := self.amplifier.checks
-	if end.stopReason != HarnessStopEnded && end.stopReason != HarnessStopCheckFailed {
-		outcome = harnessOutcome{}
-	}
-	if outcome.status == "" {
-		outcome.status = "none"
 	}
 	ended.SetField("check", outcome.status)
 	if len(self.amplifier.parallel) > 0 {
@@ -364,6 +373,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	settled := NewHarnessAgentSettledEvent(end.aborted, end.stopReason)
 	if end.errorMessage != "" {
 		settled.SetField("errorMessage", end.errorMessage)
+	}
+	if end.stopReason != HarnessStopBackgrounded {
+		self.stateLock.Lock()
+		self.leaving = true
+		self.stateLock.Unlock()
 	}
 	self.emit(settled)
 	if err := self.harness.journal.TurnEnd(context.Background(), self.run.Id()); err != nil {
@@ -429,6 +443,7 @@ func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, 
 			self.startAmplifier()
 		}
 		self.recordOutcome(self.jobs.consume(item.job))
+		self.recordOutcome(item.decided)
 		seq := self.emitDeliveredMessage(message, newMessages)
 		item.calendar.publish(ctx, self, item.origin, message, seq)
 	}

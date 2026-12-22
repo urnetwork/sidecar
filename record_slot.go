@@ -299,7 +299,7 @@ func (self *recordWriter) readPlans() ([]*recordPushPlan, error) {
 			return nil, err
 		}
 		plan := &recordPushPlan{}
-		if err := recordChainDecode(content, plan); err != nil || plan.Version != recordPlanVersion || recordPlanName(plan.LogId) != entry.Name || len(plan.Entries) == 0 {
+		if err := recordChainDecode(content, plan); err != nil || plan.Version != recordPlanVersion || recordPlanName(plan.LogId) != entry.Name || len(plan.Entries) == 0 && (plan.Deposit || len(plan.Bodies) == 0) {
 			return nil, fmt.Errorf("%w: plan %s", ErrRecordChainCorrupt, entry.Name)
 		}
 		// an ingested entry journaled apart is at its counter's name, of the size and hash it names
@@ -475,6 +475,7 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 	}
 
 	// take entries alone, so no seal lands between a seq taken and the next one left
+	released := false
 	self.sealLock.Lock()
 	taken, takenIngested := func() ([]*RecordSealedEntry, []*recordIngestedEntry) {
 		self.stateLock.Lock()
@@ -511,12 +512,21 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 		}
 		queue.pruneRidingWithLock()
 		queue.waitingIngested = queue.waitingIngested[len(takenIngested):]
+		released, queue.bodiesReleased = queue.bodiesReleased, false
 		return taken, takenIngested
 	}()
 	self.sealLock.Unlock()
-	if len(taken)+len(takenIngested) == 0 {
+	if len(taken)+len(takenIngested) == 0 && (deposit || !released) {
 		return nil, nil
 	}
+	defer func() {
+		if released {
+			// no plan took what was released, so it stays released
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.queueWithLock(logId).bodiesReleased = true
+		}
+	}()
 
 	type candidate struct {
 		header   *StoredRecordHeader
@@ -593,8 +603,9 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 		}
 		plan.Entries = append(plan.Entries, planEntry)
 	}
+	more := false
 	if !deposit && !holdBodies {
-		// held bodies whose headers went before ride beside these entries
+		// held bodies whose headers went before ride beside these entries, or go alone once released
 		held, err := self.heldBodies(logId)
 		if err != nil {
 			self.restoreTaken(logId, taken, takenIngested)
@@ -620,6 +631,17 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 			}
 			plan.Bodies = append(plan.Bodies, &recordPlanBody{Seq: body.Seq, Counter: body.Counter, Path: path})
 		}
+		// the rest of what may leave goes in the plans after this one
+		more = 0 < len(plan.Bodies) && len(plan.Bodies) == recordPushEntryCount(self.settings) && len(plan.Bodies) < len(held)
+	}
+	if len(plan.Entries) == 0 {
+		if len(plan.Bodies) == 0 {
+			// nothing is held, or no room is left for the oldest: the next check with room releases it again
+			released = false
+			return nil, nil
+		}
+		// body files carry no key row, so the push makes no slot
+		plan.SlotId = Id{}
 	}
 	// an ingested entry past DepositByteCount in its own file, written before the plan that names it
 	if err := self.journalIngestedEntries(plan); err != nil {
@@ -630,6 +652,7 @@ func (self *recordWriter) buildPlan(ctx context.Context, auth RecordAuthView, lo
 		self.restoreTaken(logId, taken, takenIngested)
 		return nil, err
 	}
+	released = more
 	return plan, nil
 }
 

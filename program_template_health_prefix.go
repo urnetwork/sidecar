@@ -64,6 +64,46 @@ type templateHealthPrefix struct {
 	decision *RecordReadEntry
 }
 
+// The versions of this schedule that others signed after the observation. A
+// version names the one it replaces, so one that follows a version the runner
+// signed later is later too: the update, pause or end of a schedule whose run
+// was over. Nothing orders a version that replaces an earlier one.
+func (self *templateHealthOrigin) following(log *recordReadLog, at templateHealthPosition) map[Id]bool {
+	later, replaces, seen := map[Id]bool{}, map[Id]Id{}, map[Id]bool{}
+	for _, entry := range log.ordered {
+		if entry.Kind() != RecordKindProgramSchedule {
+			continue
+		}
+		position, part := templateHealthPositionOf(entry, log.logId)
+		body := &protocol.ProgramScheduleBody{}
+		if part == nil || proto.Unmarshal(entry.Body, body) != nil || !bytes.Equal(body.GetScheduleId(), self.ScheduleId[:]) {
+			continue
+		}
+		// two versions of one id say nothing about the version that names it
+		if seen[entry.EntryId] {
+			delete(later, entry.EntryId)
+			delete(replaces, entry.EntryId)
+			continue
+		}
+		seen[entry.EntryId] = true
+		if at.before(position) {
+			later[entry.EntryId] = true
+		} else if !self.contains(position) {
+			replaces[entry.EntryId] = recordIdOf(body.GetReplaces())
+		}
+	}
+	for found := true; found; {
+		found = false
+		for id, replaced := range replaces {
+			if later[replaced] {
+				later[id], found = true, true
+				delete(replaces, id)
+			}
+		}
+	}
+	return later
+}
+
 // Reconstruct only this schedule at the observed position. An unreadable
 // earlier cancellation, decision or schedule cannot be treated as absent.
 func (self *templateHealthOrigin) prefix(log *recordReadLog, at templateHealthPosition) (*templateHealthPrefix, error) {
@@ -71,6 +111,7 @@ func (self *templateHealthOrigin) prefix(log *recordReadLog, at templateHealthPo
 		return nil, ErrProgramStandingHistoryUnproved
 	}
 	prefix := &templateHealthPrefix{schedule: programScheduleCatalog{complete: true}}
+	var following map[Id]bool
 	for _, entry := range log.ordered {
 		switch entry.Kind() {
 		case RecordKindProgramSchedule, RecordKindApproval, RecordKindApprovalCancel, RecordKindApprovalDecision:
@@ -95,7 +136,13 @@ func (self *templateHealthOrigin) prefix(log *recordReadLog, at templateHealthPo
 				continue
 			}
 			if !included {
-				return nil, ErrProgramStandingHistoryUnproved
+				if following == nil {
+					following = self.following(log, at)
+				}
+				if !following[entry.EntryId] {
+					return nil, ErrProgramStandingHistoryUnproved
+				}
+				continue
 			}
 			prefix.schedule.versions = append(prefix.schedule.versions, &programScheduleVersion{
 				writer: position.writer, enclaveWriter: entry.Header.programRunner, body: body,

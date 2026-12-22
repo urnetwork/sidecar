@@ -58,7 +58,8 @@ type ScrubSettings struct {
 	KeepNewValuesUntilAnswered bool
 	// The most detached local entries a history preview reads at once.
 	HistoryPageCount int
-	// How long a history preview waits for the vault's newest entries before it counts those held already: 10 s.
+	// How long a history preview reads the vault, its newest entries and then the bodies this device does not hold,
+	// before it counts what it has: 10 s.
 	HistorySyncTimeout time.Duration
 	// The most entries the list keeps: 65,536, a bound on its file; a value met past it is asked about and redacted
 	// at seal, failing closed, and never remembered.

@@ -241,13 +241,19 @@ type harnessAgent struct {
 	providerChoice   *harnessProviderChoice
 	pendingModel     string
 	pendingChangedBy string
-	running          bool
-	closed           bool
-	closeWorkDone    chan struct{}
-	idle             chan struct{}
-	cancelRun        context.CancelFunc
-	steering         []*harnessQueued
-	followUps        []*harnessQueued
+	// The model a scheduled run's calls are held to, as its approval names it, once the run moved to its fallback;
+	// empty while it runs on its own.
+	scheduledModel string
+	running        bool
+	closed         bool
+	closeWorkDone  chan struct{}
+	idle           chan struct{}
+	// agent_settled is out and the run is only leaving, its last record with it, so a prompt waits instead of being
+	// refused (startPromptRun)
+	leaving   bool
+	cancelRun context.CancelFunc
+	steering  []*harnessQueued
+	followUps []*harnessQueued
 	// the session tree: the system node in force, and the leaf the next node hangs from
 	systemNodeId string
 	leafNodeId   string
@@ -332,6 +338,8 @@ type harnessAgent struct {
 	attemptIdleAt time.Time
 	// The completed prompt's independent check. Never read another agent's live amplifier.
 	lastCheckPassed bool
+	// What the last prompt's check found, for the agent's card, under stateLock; its status is empty while a prompt runs.
+	lastCheck       harnessOutcome
 	lastTypedPassed bool
 	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
 	remoteChildren map[Id]harnessRemoteReference
@@ -1025,11 +1033,17 @@ type harnessQueued struct {
 	answers *harnessAgentWaitTarget
 	// what the Harness decided for the person in text, which the prompt that hears it lists at its end
 	decisions []HarnessQuestionDecision
-	wake      bool
+	// The decided call whose result text tells, for the check of the prompt that hears it (§31.7); nil for a call that
+	// never ran.
+	decided *harnessCallResult
+	wake    bool
 	// a wake that opens a prompt of its own once no work remains, rather than joining the turn that runs
 	followUp bool
-	text     string
-	origin   *HarnessOrigin
+	// When a steer or follow-up came for a running agent, zero for any other item. The run may have read its queues for
+	// the last time by then, and nobody else would start a turn for it (claimRunMessageWithLock).
+	requested time.Time
+	text      string
+	origin    *HarnessOrigin
 }
 
 // The texts of queued, in order.
@@ -1080,7 +1094,7 @@ type harnessPromptStart struct {
 
 // Starts a run of turns on text and images from origin.
 func (self *harnessAgent) startPrompt(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) (*harnessPromptStart, error) {
-	runCtx, err := self.startRun()
+	runCtx, err := self.startPromptRun(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -1141,6 +1155,30 @@ func (self *harnessAgent) startRun() (context.Context, error) {
 	return self.startRunWithLock()
 }
 
+// Marks the agent running for a prompt. The views read the agent idle from its agent_settled on, while the run's last
+// record may still be leaving for a slow store, so a prompt of that moment waits for the run to be gone, or for ctx.
+func (self *harnessAgent) startPromptRun(ctx context.Context) (context.Context, error) {
+	for {
+		runCtx, leaving, err := func() (context.Context, <-chan struct{}, error) {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			runCtx, err := self.startRunWithLock()
+			if errors.Is(err, ErrHarnessAgentRunning) && self.leaving {
+				return nil, self.idle, nil
+			}
+			return runCtx, nil, err
+		}()
+		if leaving == nil {
+			return runCtx, err
+		}
+		select {
+		case <-leaving:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
 // Marks the agent running with stateLock held, so Resume can claim its pause in the same operation.
 func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 	switch {
@@ -1178,7 +1216,7 @@ func (self *harnessAgent) endRun() {
 		self.cancelRun()
 		self.cancelRun = nil
 	}
-	self.running = false
+	self.running, self.leaving = false, false
 	self.workEntryAgent().workActivity.setRunning(self.id, self.paused != nil)
 	if self.spec != nil && self.spec.attemptDir != "" {
 		self.attemptIdleAt = self.harness.clock.Now()
@@ -1190,6 +1228,8 @@ func (self *harnessAgent) endRun() {
 	next, input := self.claimRunMessageWithLock()
 	self.stateLock.Unlock()
 	if input != nil {
+		steering, followUps := self.queues()
+		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
 		go self.runPrompt(next, input)
 	}
 	if self.run != nil && self.run.schedule != nil {
@@ -1236,7 +1276,7 @@ func (self *harnessAgent) SteerAs(ctx context.Context, origin *HarnessOrigin, te
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.steering = append(self.steering, &harnessQueued{text: text, origin: origin})
+		self.steering = append(self.steering, self.queuedTextWithLock(origin, text))
 	}()
 	steering, followUps := self.queues()
 	self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
@@ -1255,12 +1295,21 @@ func (self *harnessAgent) FollowUpAs(ctx context.Context, origin *HarnessOrigin,
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		self.followUps = append(self.followUps, &harnessQueued{text: text, origin: origin})
+		self.followUps = append(self.followUps, self.queuedTextWithLock(origin, text))
 	}()
 	steering, followUps := self.queues()
 	self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
 	self.heardPerson(origin)
 	return nil
+}
+
+// One text for a queue. One queued while the agent runs is that run's to answer, or a run's after it.
+func (self *harnessAgent) queuedTextWithLock(origin *HarnessOrigin, text string) *harnessQueued {
+	item := &harnessQueued{text: text, origin: origin}
+	if self.running {
+		item.requested = self.harness.clock.Now()
+	}
+	return item
 }
 
 // Takes the steering queue.
@@ -1338,13 +1387,21 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 	if ProgramPlanModel(model) && (self.programPlans != nil || self.parent != nil) && self.programPlans[self.spec.Name] != model {
 		return ErrProgramPlanChoice
 	}
-	if self.run != nil && self.run.schedule != nil && self.run.schedule.models[self.spec.Name] != model {
+	var schedule *programScheduledRun
+	if self.run != nil {
+		schedule = self.run.schedule
+	}
+	if schedule != nil && !schedule.covers(self.spec.Name, model) {
 		return ErrProgramScheduleRefused
 	}
-	ctx := self.lifeCtx
+	ctx := schedule.modelContext(self.lifeCtx, model)
 	resolution, err := self.harness.modelEntry(ctx, model)
 	if err != nil {
 		return err
+	}
+	if schedule != nil && schedule.models[self.spec.Name] != model && schedule.fallbacks[self.spec.Name].Label != string(resolution.Entry.Label) {
+		// the person approved the fallback under another label than it has now
+		return ErrProgramScheduleRefused
 	}
 	request := &InferRequest{Model: resolution.Name}
 	self.run.bindInferRequest(request)
@@ -1357,7 +1414,21 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 	defer self.stateLock.Unlock()
 	self.pendingModel = resolution.Name
 	self.pendingChangedBy = changedBy
+	if schedule != nil {
+		self.scheduledModel = model
+	}
 	return nil
+}
+
+// ctx for a call on the run's model. A scheduled run that moved to its fallback calls under that model's own terms, not
+// those of the model it began on.
+func (self *harnessAgent) scheduledContext(ctx context.Context) context.Context {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.scheduledModel == "" {
+		return ctx
+	}
+	return self.run.schedule.modelContext(ctx, self.scheduledModel)
 }
 
 // The refusal of a call on model, which the catalog did not resolve for err. A model the catalog lists but this device
@@ -1508,6 +1579,7 @@ type harnessInput struct {
 	job       string
 	step      *harnessStepReceipt
 	decisions []HarnessQuestionDecision
+	decided   *harnessCallResult
 	text      string
 	images    [][]byte
 	origin    *HarnessOrigin

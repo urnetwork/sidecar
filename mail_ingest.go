@@ -306,6 +306,8 @@ type MailIngestSettings struct {
 	// The most waiting deposits one read shows while the repo is read-only (MailIngestor.Waiting): each is a row of at
 	// most 16 KiB held in memory, so 1,024 hold at most 16 MiB and a lapse's grace of more says only that more stand.
 	WaitingMaxCount int
+	// A test's reading of a depositing push's time (SetPushTimeForTest). Nil takes it as signed.
+	pushTime func(time.Time) time.Time
 }
 
 // The one default.
@@ -916,7 +918,11 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 	}
 	messageSha256 := hash.Sum(nil)
 	effective := self.effectiveDeposit(depositorId, deposit, sealed, messageSha256, alarm)
-	pushTimeMillis := uint64(max(deposit.Time.UnixMilli(), 0))
+	pushTime := deposit.Time
+	if self.settings.pushTime != nil {
+		pushTime = self.settings.pushTime(pushTime)
+	}
+	pushTimeMillis := uint64(max(pushTime.UnixMilli(), 0))
 	receiveTimeMillis := MailDepositReceiveTime(effective, pushTimeMillis)
 	month := MailYearMonthOf(receiveTimeMillis)
 
