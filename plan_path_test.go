@@ -318,7 +318,14 @@ func TestPlanCallTakesANewerToken(t *testing.T) {
 func TestPlanRefusalSaysWhetherToSignIn(t *testing.T) {
 	refused := func(path *testPlanPath) string {
 		t.Helper()
-		_, err := path.router.Infer(t.Context(), path.request)
+		events, err := path.router.Infer(t.Context(), path.request)
+		if err == nil {
+			for event := range events {
+				if event.Kind == sidecar.InferEventError {
+					err = event.Error
+				}
+			}
+		}
 		var failure *sidecar.InferError
 		if !errors.As(err, &failure) || failure.Code != sidecar.InferErrorPlanNotAllowed {
 			t.Fatalf("a call without the company's leave: %v", err)

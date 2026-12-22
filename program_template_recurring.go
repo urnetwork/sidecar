@@ -22,19 +22,17 @@ func (self *templateRunResult) markFixed(checks []ProgramTemplateCheck, base, ca
 	}
 	index := 0
 	for i, check := range checks {
-		rule := templateCheckName(check)
-		if paused[rule] {
-			continue
-		}
 		if candidate[i] == nil || base[i] == nil {
 			return errTemplateReport
 		}
+		before, _ := base[i].withoutPaused(check, paused)
+		after, _ := candidate[i].withoutPaused(check, paused)
 		remaining := map[string]int{}
-		for _, finding := range candidate[i].findings {
+		for _, finding := range after.findings {
 			remaining[templateFindingKey(finding)]++
 		}
-		for _, finding := range base[i].findings {
-			if index >= len(self.observations) || self.observations[index].Rule != rule {
+		for _, finding := range before.findings {
+			if index >= len(self.observations) || self.observations[index].Rule != templateFindingCheck(check, finding) {
 				return errTemplateReport
 			}
 			key := templateFindingKey(finding)
@@ -57,8 +55,8 @@ func (self *templateRunResult) markFixed(checks []ProgramTemplateCheck, base, ca
 	return nil
 }
 
-// The regular scheduler, its exact current origin and matching release
-// are all required. A copied approval or an installation command alone
+// The regular scheduler, its exact current origin and the untouched
+// installed version are all required. A copied approval or an installation command alone
 // cannot enter this path, including when a generic launcher is available.
 func (self *ProgramScheduler) checkTemplateStart(ctx context.Context, start *ProgramScheduledStart) (*Program, error) {
 	origin, _ := ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
@@ -74,7 +72,7 @@ func (self *ProgramScheduler) checkTemplateStart(ctx context.Context, start *Pro
 	}
 	program := start.Version.Program
 	if program.Kind != ProgramKindTemplate || !program.Trusted || program.Source != "" || program.Template == nil || program.Template.Selection == nil ||
-		program.Template.Selection.ScheduleId != origin.schedule || !program.matchesTemplateRelease(releaseTemplate(program.Template.Id)) ||
+		program.Template.Selection.ScheduleId != origin.schedule || !program.matchesTemplateInstall() ||
 		!program.matchesTemplateApproval(start.Approval.Template) {
 		return nil, ErrProgramStandingNotCovered
 	}
@@ -134,8 +132,7 @@ func (preview *ProgramTemplatePreview) addSuite(repo *ProgramTemplateRepository)
 	template.Checks = slices.DeleteFunc(slices.Clone(template.Checks), func(check ProgramTemplateCheck) bool {
 		return !check.Whole || own(check.Language)
 	})
-	suite := &ProgramTemplatePreview{}
-	suite.detectChecks(&template, repo)
+	suite := preview.addPins(&template, repo)
 	for _, language := range suite.Unsupported {
 		if !own(language) && !slices.Contains(preview.Unsupported, language) {
 			preview.Unsupported = append(preview.Unsupported, language)
@@ -146,11 +143,23 @@ func (preview *ProgramTemplatePreview) addSuite(repo *ProgramTemplateRepository)
 		preview.suites[templateCheckName(check)] = true
 	}
 	preview.Checks = append(preview.Checks, suite.Checks...)
-	preview.MissingPins = append(preview.MissingPins, suite.MissingPins...)
+}
+
+// Finds another template's checks for this repository, and pins their tools
+// with the preview's own.
+func (preview *ProgramTemplatePreview) addPins(template *ProgramTemplate, repo *ProgramTemplateRepository) *ProgramTemplatePreview {
+	other := &ProgramTemplatePreview{}
+	other.detectChecks(template, repo)
+	for _, key := range other.MissingPins {
+		if !slices.Contains(preview.MissingPins, key) {
+			preview.MissingPins = append(preview.MissingPins, key)
+		}
+	}
 	if preview.ToolPins == nil {
 		preview.ToolPins = map[string]ProgramSha256{}
 	}
-	maps.Copy(preview.ToolPins, suite.ToolPins)
+	maps.Copy(preview.ToolPins, other.ToolPins)
+	return other
 }
 
 // An installed baseline or an earlier proposal is ordinary repository
@@ -344,6 +353,9 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 	}
 	review := result.privateReview()
 	review.Revisions = revisions
+	for _, finding := range review.Findings {
+		review.Revisions[finding.Rule] = templateRuleRevision(program.Template, revisions, finding.Rule)
+	}
 	review.ObservedEntryId = observed
 	return work.Retain(ctx, scope, review)
 }

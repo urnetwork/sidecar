@@ -5,8 +5,10 @@
 package sidecar
 
 import (
+	"fmt"
 	"math"
 	"math/big"
+	"strings"
 	"time"
 )
 
@@ -63,4 +65,29 @@ func (self ComputeStoragePrice) Estimate(addedBytes int64) *ComputeStorageEstima
 		return nil
 	}
 	return &ComputeStorageEstimate{ByteCount: addedBytes, RetentionNanoUsd: reserve, MonthNanoUsd: self.NanoUsd(addedBytes, self.MonthTime)}
+}
+
+// What ur prints before a write that needs an estimate (§48.11).
+func (self ComputeStoragePrice) EstimateText(estimate *ComputeStorageEstimate) string {
+	return fmt.Sprintf("This adds about %d GB: %s credits set aside for retention, and %s credits a month to store",
+		self.gb(estimate.ByteCount), ComputeCreditsText(estimate.RetentionNanoUsd), ComputeCreditsText(estimate.MonthNanoUsd))
+}
+
+// Credits to two decimals, as a storage screen says them: an admission test keeps the full price.
+func ComputeCreditsText(nanoUsd int64) string {
+	const cent = 10_000_000
+	cents := nanoUsd / cent
+	if cent/2 <= nanoUsd%cent {
+		cents += 1
+	}
+	return strings.TrimSuffix(strings.TrimRight(fmt.Sprintf("%d.%02d", cents/100, cents%100), "0"), ".")
+}
+
+// byteCount in whole GB, to the nearest.
+func (self ComputeStoragePrice) gb(byteCount int64) int64 {
+	gb := byteCount / self.GbByteCount
+	if self.GbByteCount/2 <= byteCount%self.GbByteCount {
+		gb += 1
+	}
+	return gb
 }
