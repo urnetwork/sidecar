@@ -10,6 +10,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -23,6 +24,8 @@ type testEnclaveLaunch struct {
 	net       *testEnclaveNet
 	vault     *testEnclaveDirectory
 	quote     EnclaveLaunchQuote
+	runErr    error
+	outcomes  bool
 	mailboxes int
 	verdict   ComputeDisclosureVerdict
 	request   []byte
@@ -92,6 +95,9 @@ func (self *testEnclaveLaunch) Run(ctx context.Context, review EnclaveLaunchRevi
 	if self.done != nil || !bytes.Equal(self.request, canonical) || len(effectKey) != sha256.Size {
 		return nil, ErrSidecarEffectNotDone
 	}
+	if self.runErr != nil {
+		return nil, self.runErr
+	}
 	self.done = &review
 	return review.EnclaveId.Bytes(), nil
 }
@@ -116,7 +122,47 @@ func (self *testEnclaveLaunch) Authorize(ctx context.Context, action *SidecarAct
 	if err == nil {
 		action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: ref}
 	}
+	if self.outcomes {
+		// as the real gate answers: a failed effect is an outcome, not an error of the gate's
+		action.Outcome = approvalOutcomeOfRun(ref, err, false)
+		return nil
+	}
 	return err
+}
+
+// A start the balance can't cover raises the plan sheet and says why, once for each refusal. A budget's refusal, money
+// held by open work and an unanswered broker raise nothing, and only the last leaves the start pending (TIER-1).
+func TestEnclaveLaunchBalanceRefusalNeedsCompute(t *testing.T) {
+	refused := func(code string, reason string) error {
+		return &ComputeServiceError{Route: enclaveCreateRoute, Status: enclaveRefusalStatuses[code], Code: code, Reason: reason}
+	}
+	for _, c := range []struct {
+		runErr  error
+		actions []string
+		pending bool
+	}{
+		{runErr: refused("insufficient_quota", InferQuotaReasonBalance), actions: []string{ComputeActionEnclave}},
+		{runErr: errors.Join(ErrSidecarEffectNotDone, refused("insufficient_quota", InferQuotaReasonBudget))},
+		{runErr: errors.Join(ErrSidecarEffectNotDone, refused("held", ""))},
+		{runErr: refused("unavailable", ""), pending: true},
+	} {
+		test := newTestEnclaveLaunch(t, true)
+		test.outcomes, test.runErr = true, c.runErr
+		var actions []string
+		test.launch.needed = func(action string) { actions = append(actions, action) }
+		spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Role: "agents", Shape: "cpu-2"}
+		review, err := test.launch.Plan(t.Context(), spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed)
+		if err == nil || errors.Is(err, ErrEnclaveLaunchPending) != c.pending || !c.pending && !errors.Is(err, ErrSidecarEffectNotDone) {
+			t.Errorf("%v: launch answered %v", c.runErr, err)
+		}
+		if !slices.Equal(actions, c.actions) || test.done != nil {
+			t.Errorf("%v: raised %v, started %v", c.runErr, actions, test.done)
+		}
+	}
 }
 
 // A real test config and the existing in-memory member settings world.

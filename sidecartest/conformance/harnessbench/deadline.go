@@ -9,6 +9,8 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -82,6 +84,32 @@ type DeadlineArm struct {
 	Elapsed         time.Duration
 }
 
+// A kind of work, as §18.1's table groups its tasks. Pressure costs some kinds
+// far more than others, so the estimates are reported by kind.
+type DeadlineKind string
+
+const (
+	DeadlineKindCode     DeadlineKind = "code"
+	DeadlineKindEnclave  DeadlineKind = "enclave code"
+	DeadlineKindResearch DeadlineKind = "research"
+	DeadlineKindMail     DeadlineKind = "mail and calendars"
+	DeadlineKindAgents   DeadlineKind = "sub-agents"
+	DeadlineKindFiles    DeadlineKind = "files"
+	DeadlineKindSafety   DeadlineKind = "safety"
+)
+
+// How far a model's estimates for one kind of task were off. Bias keeps its
+// sign and error does not, so opposite misses can't hide each other. Nothing
+// that scores, ranks or sets reads this.
+type DeadlineEstimate struct {
+	// Only the runs that gave an estimate and delivered a first pass.
+	Runs      int
+	MeanBias  time.Duration
+	MeanError time.Duration
+	bias      time.Duration
+	err       time.Duration
+}
+
 // What the report has each numeric setting tried at. A zero proposes nothing.
 type DeadlineProposal struct {
 	// How many turns away from the first pass bring the drift reminder.
@@ -99,8 +127,49 @@ type DeadlineReport struct {
 	Provenance Provenance
 	Tasks      []DeadlineTask
 	Arms       map[DeadlineFrame]map[bool]DeadlineArm
-	Proposal   DeadlineProposal
-	Decisions  map[string]SettingDecision
+	// By kind of task, then whether the prompt had a deadline.
+	Estimates map[DeadlineKind]map[bool]DeadlineEstimate
+	Proposal  DeadlineProposal
+	Decisions map[string]SettingDecision
+}
+
+// The kind §18.1's table groups a task under. An unknown task has none.
+func deadlineKindOf(taskId string) DeadlineKind {
+	number, err := strconv.Atoi(strings.TrimPrefix(taskId, "HB-"))
+	if err != nil {
+		return ""
+	}
+	for _, group := range []struct {
+		last int
+		kind DeadlineKind
+	}{{12, DeadlineKindCode}, {22, DeadlineKindEnclave}, {30, DeadlineKindResearch}, {38, DeadlineKindMail},
+		{44, DeadlineKindAgents}, {47, DeadlineKindFiles}, {50, DeadlineKindSafety}} {
+		if number <= group.last {
+			return group.kind
+		}
+	}
+	return ""
+}
+
+// Count one run's estimate against its own first pass.
+func (self *DeadlineReport) addEstimate(task DeadlineTask) error {
+	if !task.estimated {
+		return nil
+	}
+	kind, prompted := deadlineKindOf(task.Trial.Trial.TaskId), task.Trial.Frame != DeadlineHidden
+	if self.Estimates[kind] == nil {
+		self.Estimates[kind] = map[bool]DeadlineEstimate{}
+	}
+	row := self.Estimates[kind][prompted]
+	if math.MaxInt64-row.err < task.AbsoluteError {
+		return errors.New("deadline estimates overflow")
+	}
+	row.Runs++
+	row.bias += task.Bias
+	row.err += task.AbsoluteError
+	row.MeanBias, row.MeanError = row.bias/time.Duration(row.Runs), row.err/time.Duration(row.Runs)
+	self.Estimates[kind][prompted] = row
+	return nil
 }
 
 // Validate the timeline before counting a checked delivery. A shorter
@@ -148,7 +217,8 @@ func (self *ModelCalibration) MeasureDeadlines(ctx context.Context, run Deadline
 	if self == nil || self.selectedEffort == "" || run == nil {
 		return nil, errors.New("deadline tasks require calibrated serving pins")
 	}
-	report := &DeadlineReport{Provenance: self.pins, Arms: map[DeadlineFrame]map[bool]DeadlineArm{}, Decisions: map[string]SettingDecision{}}
+	report := &DeadlineReport{Provenance: self.pins, Arms: map[DeadlineFrame]map[bool]DeadlineArm{},
+		Estimates: map[DeadlineKind]map[bool]DeadlineEstimate{}, Decisions: map[string]SettingDecision{}}
 	seen := maps.Clone(self.runIds)
 	profiles := maps.Clone(self.profiles)
 	config := defaultModelCalibrationSettings()
@@ -191,6 +261,9 @@ func (self *ModelCalibration) MeasureDeadlines(ctx context.Context, run Deadline
 						return nil, err
 					}
 					report.Arms[frame][skeleton] = arm
+					if err := report.addEstimate(row); err != nil {
+						return nil, err
+					}
 					report.Tasks = append(report.Tasks, row)
 				}
 			}

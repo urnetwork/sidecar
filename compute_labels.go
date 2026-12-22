@@ -675,16 +675,29 @@ type ComputeStatementViewRow struct {
 	Row   *ComputeStatementRow `json:"row"`
 }
 
-// A month's statement, its rows named, its lots as answered.
+// One reserved enclave month with its enclave's name.
+type ComputeStatementViewReserve struct {
+	Enclave *ComputeDisplayName `json:"enclave"`
+	Reserve *ComputeReserve     `json:"reserve"`
+}
+
+// A month's statement, its rows and reserved months named, its lots as answered.
 type ComputeStatementView struct {
 	Month string                     `json:"month"`
 	Rows  []*ComputeStatementViewRow `json:"rows"`
 	Lots  []*ComputeLotRow           `json:"lots"`
+	// The enclave months reserved, or ended, in the month.
+	Reserves []*ComputeStatementViewReserve `json:"reserves"`
 }
 
 // The view of a statement, named by this labeler.
 func (self *ComputeLabeler) StatementView(statement *ComputeStatement) *ComputeStatementView {
-	view := &ComputeStatementView{Month: statement.Month, Rows: []*ComputeStatementViewRow{}, Lots: statement.Lots}
+	view := &ComputeStatementView{
+		Month: statement.Month, Rows: []*ComputeStatementViewRow{}, Lots: statement.Lots, Reserves: []*ComputeStatementViewReserve{},
+	}
+	for _, reserve := range statement.Reserves {
+		view.Reserves = append(view.Reserves, &ComputeStatementViewReserve{Enclave: self.Enclave(&reserve.EnclaveId), Reserve: reserve})
+	}
 	for _, row := range statement.Rows {
 		view.Rows = append(view.Rows, &ComputeStatementViewRow{
 			Names: self.rowNames(row.SidecarId, row.MemberId, row.AgentId, row.EnclaveId, row.CatalogId, row.Provider),

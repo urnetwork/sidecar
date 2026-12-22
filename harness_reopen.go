@@ -240,6 +240,26 @@ func (self *harnessStoreOpenRuns) promptProgramUpdate(runId Id, start *ProgramPr
 	return err
 }
 
+// Keeps the pairing the person last chose, so a reopened run consults no mentor that was turned off.
+func (self *harnessStoreOpenRuns) mentorUpdate(runId Id, mentor string, acknowledged bool) error {
+	store, err := self.store()
+	if err != nil {
+		return err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	run, err := readHarnessOpenRun(store, harnessOpenRunName(runId))
+	if err != nil {
+		return err
+	}
+	if run.RunId != runId {
+		return fmt.Errorf("%w: the open run changed", ErrHarnessRunInvalid)
+	}
+	run.Mentor, run.MentorLabelAcknowledged = mentor, acknowledged && mentor != ""
+	_, err = self.putWithLock(store, run)
+	return err
+}
+
 // Reads and authenticates the complete sealed record before decoding it.
 func readHarnessOpenRun(store SidecarStore, name string) (*harnessOpenRun, error) {
 	reader, err := store.Open(name)
@@ -300,7 +320,7 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 		return
 	}
 	run := &harnessOpenRun{AgentId: agent.id, Task: agent.spec.Task, PlanFirst: agent.spec.PlanFirst, SingleAttempt: agent.spec.SingleAttempt, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
-		Mentor: agent.spec.Mentor, MentorLabelAcknowledged: agent.spec.MentorLabelAcknowledged, Fallback: agent.spec.Fallback, Test: agent.spec.Test,
+		Mentor: agent.pairedMentor(), MentorLabelAcknowledged: agent.spec.MentorLabelAcknowledged, Fallback: agent.spec.Fallback, Test: agent.spec.Test,
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
 		PromptProgram: agent.promptProgram != nil}
@@ -324,6 +344,19 @@ func (self *Harness) openRunPromptUpdate(agent *harnessAgent, start *ProgramProm
 	}
 	if err := store.promptProgramUpdate(agent.run.Id(), start); err != nil {
 		self.log.Warningf("[harness]an open run's prompt program mark could not be updated")
+	}
+}
+
+// Records the switch on the agent's card with its open run.
+func (self *Harness) openRunMentorUpdate(agent *harnessAgent) {
+	store, ok := self.openRuns.(interface {
+		mentorUpdate(runId Id, mentor string, acknowledged bool) error
+	})
+	if !ok {
+		return
+	}
+	if err := store.mentorUpdate(agent.run.Id(), agent.pairedMentor(), agent.spec.MentorLabelAcknowledged); err != nil {
+		self.log.Warningf("[harness]an open run's mentor was not updated: %v", err)
 	}
 }
 

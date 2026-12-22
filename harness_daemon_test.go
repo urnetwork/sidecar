@@ -944,7 +944,15 @@ func TestUrHarnessHarnessAncestorInputTaints(t *testing.T) {
 	}
 
 	agent, agentReply := testHarnessDaemonAgent(t, world, methods, person, &HarnessAgentParams{Model: harnessTestModel})
+	narrow := &HarnessAgentParams{Model: harnessTestModel, Tools: []string{"read"}, Instructions: "Only read."}
+	narrowed, _ := testHarnessDaemonAgent(t, world, methods, person, narrow)
+	if spec := narrowed.(*harnessAgent).spec; !slices.Equal(spec.Tools, narrow.Tools) || spec.Instructions != narrow.Instructions {
+		t.Errorf("the agent opened with the tools %q and the instructions %q", spec.Tools, spec.Instructions)
+	}
 	for _, caller := range []*testHarnessCaller{underHarness, piped} {
+		if err := caller.call(methods[HarnessDaemonMethodAgent], narrow, nil); !errors.Is(err, ErrHarnessPersonOnly) {
+			t.Errorf("pid %d set a new agent's tools and instructions: %v", caller.pid, err)
+		}
 		refused := []error{
 			caller.call(methods[HarnessDaemonMethodPrompt], &HarnessPromptParams{Agent: agentReply.Agent, Mode: HarnessPromptModeAbort}, nil),
 			caller.call(methods[HarnessDaemonMethodClose], &HarnessCloseParams{Agent: agentReply.Agent}, nil),

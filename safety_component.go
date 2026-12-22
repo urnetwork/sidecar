@@ -24,7 +24,8 @@
 //     verified config head, this sidecar's auto_capable through its verified state (CACL-M13-01's
 //     Sidecar.AutoCapable), the member's known destinations over its record's vault, and the person's approvals key
 //     and acknowledgment (SafetyModes, SAFE-M13-10) over the member's vault as this Sidecar reads it, its native
-//     replica or the daemon's follower; the calendar's facts (MAILCAL), not built yet, stay unset and ask.
+//     replica or the daemon's follower. A calendar write's facts reach the decision from the calendar component
+//     (calendar_safety.go).
 //
 // Safe for concurrent use. loadLock orders the check and the load of the model; stateLock is never held across one.
 

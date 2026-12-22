@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 )
 
 // Resolve a native agent that is still in this Harness under exactly
@@ -29,6 +30,20 @@ func (self *Harness) enclaveCall(ctx context.Context, call *HarnessCall) (*Encla
 	}
 	return runs.sidecar.EnclaveTools(ctx, call.run.Id(), call.agentId, active, call.run.Taint)
 }
+
+// Names the enclave a failed command was for (D-PAR-14), so the agent can say what was missing. The name is the call's own
+// argument and the cause stays the same, so this discloses nothing the refusal kept back.
+type harnessSshHostError struct {
+	host string
+	err  error
+}
+
+func (self *harnessSshHostError) Error() string {
+	return fmt.Sprintf("enclave %q: %s", self.host, self.err)
+}
+
+// The refusal beneath.
+func (self *harnessSshHostError) Unwrap() error { return self.err }
 
 // Both profiles understand the tool. Neither has a fallback to a
 // local command where the measured sponsor route is unavailable.
@@ -73,12 +88,22 @@ func sshExecProgress(update func(*HarnessToolUpdate)) func() {
 	}
 }
 
-// Rebuild from the current tool arguments on every admission.
+// Rebuild from the current tool arguments on every admission. A failure past them names the enclave.
 func (self *harnessSshExec) prepare(ctx context.Context, call *HarnessCall, args []byte, update func(*HarnessToolUpdate)) (*SshExecTool, error) {
 	var in SshExecInput
 	if !sshControlFields(args, &in, "host", "command", "stdin", "cwd", "timeout") || call == nil || call.toolName != self.Name() {
 		return nil, ErrSshCommandRefused
 	}
+	cmd, err := self.prepareInput(ctx, call, in, update)
+	if err != nil {
+		return nil, &harnessSshHostError{host: in.Host, err: err}
+	}
+	cmd.host = in.Host
+	return cmd, nil
+}
+
+// The command on the call's own enclave route.
+func (self *harnessSshExec) prepareInput(ctx context.Context, call *HarnessCall, in SshExecInput, update func(*HarnessToolUpdate)) (*SshExecTool, error) {
 	tools, err := self.harness.enclaveCall(ctx, call)
 	if err != nil {
 		return nil, err
@@ -150,7 +175,7 @@ func (self *SshExecTool) harnessResult(ctx context.Context, outcome *SidecarOutc
 	}
 	reply, err := self.Finish(ctx, outcome)
 	if err != nil {
-		return nil, err
+		return nil, &harnessSshHostError{host: self.host, err: err}
 	}
 	raw, err := json.Marshal(reply)
 	if err != nil {

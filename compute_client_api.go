@@ -480,6 +480,8 @@ type ComputeStatement struct {
 	Month string                 `json:"month"`
 	Rows  []*ComputeStatementRow `json:"rows"`
 	Lots  []*ComputeLotRow       `json:"lots"`
+	// The enclave months reserved, or ended, in the month; empty from a broker that lists none.
+	Reserves []*ComputeReserve `json:"reserves"`
 }
 
 // The dimension §9.13's breakdowns read.
@@ -1066,9 +1068,10 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 		return nil, computeArgsError(computeStatementRoute, "a month is YYYY-MM")
 	}
 	answer := struct {
-		Month *string                      `json:"month"`
-		Rows  []*computeStatementRowAnswer `json:"rows"`
-		Lots  []*computeLotAnswer          `json:"lots"`
+		Month    *string                      `json:"month"`
+		Rows     []*computeStatementRowAnswer `json:"rows"`
+		Lots     []*computeLotAnswer          `json:"lots"`
+		Reserves []*ComputeReserve            `json:"reserves"`
 	}{}
 	err := self.sendJson(ctx, &sidecarApiRequest{
 		route:     computeStatementRoute,
@@ -1081,10 +1084,17 @@ func (self *SidecarApi) ComputeStatement(ctx context.Context, month string) (*Co
 		return nil, err
 	}
 	if answer.Month == nil || *answer.Month != month || answer.Rows == nil || answer.Lots == nil ||
-		settings.AnswerMaxRowCount < len(answer.Rows)+len(answer.Lots) {
+		settings.AnswerMaxRowCount < len(answer.Rows)+len(answer.Lots)+len(answer.Reserves) {
 		return nil, computeReplyError(computeStatementRoute, "another month, no rows or lots, or too many")
 	}
-	statement := &ComputeStatement{Month: month, Rows: []*ComputeStatementRow{}, Lots: []*ComputeLotRow{}}
+	statement := &ComputeStatement{Month: month, Rows: []*ComputeStatementRow{}, Lots: []*ComputeLotRow{}, Reserves: []*ComputeReserve{}}
+	for index, reserve := range answer.Reserves {
+		if reserve == nil || reserve.ReserveId == (Id{}) || reserve.EnclaveId == (Id{}) || reserve.PeriodEndMs < reserve.PeriodStartMs ||
+			reserve.AmountNanoUsd < 0 || reserve.DrawnNanoUsd < 0 || reserve.ReturnedNanoUsd < 0 || reserve.LeftNanoUsd < 0 {
+			return nil, computeReplyError(computeStatementRoute, "reserved month %d's ids, period or amounts", index)
+		}
+		statement.Reserves = append(statement.Reserves, reserve)
+	}
 	for index, row := range answer.Rows {
 		if row == nil || !computeDayValid(row.Day) || !strings.HasPrefix(row.Day, month+"-") || row.Kind == nil ||
 			row.SidecarId == nil || row.Provider == nil || row.AmountNanoUsd == nil {
