@@ -7,7 +7,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/urnetwork/sidecar"
 )
