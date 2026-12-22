@@ -154,6 +154,9 @@ func TestInferModelCallTeeRoute(t *testing.T) {
 	if body.GetAttestation().GetProfileId() != "chutes-tdx-7" {
 		t.Error("the body shares the caller's attestation")
 	}
+	if body.GetCatalogVersion() != 41 {
+		t.Errorf("catalog version %d", body.GetCatalogVersion())
+	}
 	if err := RecordBodyValidate(RecordKindModelCall, body); err != nil {
 		t.Errorf("the body breaks the rule: %v", err)
 	}

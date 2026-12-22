@@ -240,6 +240,8 @@ type AgentsToolAnswer struct {
 	Text      string
 	Data      any
 	Untrusted bool
+	// What the Harness's record keeps of the call in place of Data, nil for Data itself.
+	record any
 }
 
 // What the tools are built on.
@@ -493,6 +495,19 @@ type AgentSummaryToolResult struct {
 	Name string `json:"name"`
 }
 
+// What the model reads of a written summary.
+const agentSummaryWrittenText = "Your summary is written."
+
+// Where an agent_summary landed, which its run's record keeps: a summary a tainted run wrote is held back from an enclave
+// that reaches out, and the person's release names the run that wrote it (harness_release_writer.go).
+type agentSummaryRecord struct {
+	Name    string `json:"name"`
+	RepoId  string `json:"repo_id"`
+	Version uint64 `json:"version"`
+	PushId  string `json:"push_id"`
+	CardId  string `json:"card_id"`
+}
+
 // agent_summary: the agent's own words as its newest summary, its push sealing the run's taint.
 func (self *AgentsTools) Summary(ctx context.Context, caller *AgentsToolCaller, args *AgentSummaryToolArgs) (*AgentsToolAnswer, error) {
 	if args == nil || strings.TrimSpace(args.Text) == "" {
@@ -506,7 +521,7 @@ func (self *AgentsTools) Summary(ctx context.Context, caller *AgentsToolCaller, 
 	if err != nil {
 		return nil, err
 	}
-	err = client.WriteSummary(ctx, &AgentSummaryWrite{Name: name, Summary: &AgentSummary{Source: AgentSummarySourceAgent, Text: args.Text},
+	written, err := client.writeSummary(ctx, &AgentSummaryWrite{Name: name, Summary: &AgentSummary{Source: AgentSummarySourceAgent, Text: args.Text},
 		Tainted: caller.tainted()})
 	if errors.Is(err, ErrAgentSummaryInvalid) {
 		return nil, fmt.Errorf("%w: a summary is UTF-8 markdown of at most %d bytes", ErrAgentToolArguments, client.settings.SummaryByteCount)
@@ -514,7 +529,7 @@ func (self *AgentsTools) Summary(ctx context.Context, caller *AgentsToolCaller, 
 	if err != nil {
 		return nil, err
 	}
-	return &AgentsToolAnswer{Text: "Your summary is written.", Data: &AgentSummaryToolResult{Name: string(name)}}, nil
+	return &AgentsToolAnswer{Text: agentSummaryWrittenText, Data: &AgentSummaryToolResult{Name: string(name)}, record: written}, nil
 }
 
 // untrusted's two words, withhold the default.
@@ -1888,7 +1903,11 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 		}
 	}
 	self.limitLaterRun(call, answer)
-	details, err := json.Marshal(answer.Data)
+	record := answer.Data
+	if answer.record != nil {
+		record = answer.record
+	}
+	details, err := json.Marshal(record)
 	if err != nil {
 		return nil, err
 	}

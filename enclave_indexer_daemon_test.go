@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"net/netip"
 	"testing"
@@ -125,6 +126,37 @@ func TestEnclaveIndexerBootInstallsItsGate(t *testing.T) {
 	}
 	indexer.Service.Close()
 	if kept, err := world.running.ApprovalGate(); err != nil || kept != held {
+		t.Fatal("the role replaced or removed the host's gate", err)
+	}
+}
+
+// A task an agents' enclave hands to its person's session leaves only as they approve it, and without a gate it would be
+// refused with nobody asked. The role's gate lives as long as the role, and a host's own stays.
+func TestEnclaveAgentsRoleInstallsItsGate(t *testing.T) {
+	running := newTestEnclaveIndexerBoot(t).running
+	ctx, cancel := context.WithCancel(t.Context())
+	remove, err := running.installEnclaveAgentsGate(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := running.ApprovalGate(); err != nil {
+		t.Fatal("an agent's request would meet no gate", err)
+	}
+	cancel()
+	remove()
+	if _, err := running.ApprovalGate(); !errors.Is(err, ErrApprovalNoState) {
+		t.Fatal("the gate outlived its role", err)
+	}
+	held, removeHeld, err := running.InstallApprovalGateIfAbsent(&ApprovalGateSources{States: func() (ApprovalStates, error) { return nil, ErrApprovalNoState }})
+	if err != nil || held == nil {
+		t.Fatal("install the host's own gate", err)
+	}
+	defer removeHeld()
+	if remove, err = running.installEnclaveAgentsGate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	remove()
+	if kept, err := running.ApprovalGate(); err != nil || kept != held {
 		t.Fatal("the role replaced or removed the host's gate", err)
 	}
 }

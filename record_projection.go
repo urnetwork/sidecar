@@ -705,10 +705,12 @@ type RecordCoverageRow struct {
 	LogId Id
 	Log   string
 	// The harness and its version, as the coverage entry names them; withheld from an untrusted row without include.
-	Harness  string
-	Version  string
-	Sources  []string
-	Gaps     []string
+	Harness string
+	Version string
+	Sources []string
+	Gaps    []string
+	// The run's finds and the files opened from it, counted; nil for none.
+	Files    *RunFileCounts
 	FirstSeq uint64
 	LastSeq  uint64
 	// The newest coverage entry is no older than the run's last event (RECORD.md section 4.3's re-open row).
@@ -813,6 +815,7 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 					row.Version = coverage.GetVersion()
 					row.Sources = slices.Clone(coverage.GetSources())
 					row.Gaps = slices.Clone(coverage.GetGaps())
+					row.Files = runFileCountsOf(coverage.GetFiles())
 					row.FirstSeq = coverage.GetFirstSeq()
 					row.LastSeq = coverage.GetLastSeq()
 				}

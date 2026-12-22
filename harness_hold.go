@@ -72,11 +72,22 @@ type HarnessHoldWriter struct {
 	PushId       Id
 	WriterId     Id
 	AgentId      Id
-	RunId        Id
-	SponsorId    Id
-	Container    bool
-	ReachesOut   bool
-	Private      bool
+	// The agent its push names where that is the writer's card, whose id outlasts the running agent, as a summary's does;
+	// zero where the push names AgentId.
+	CardId     Id
+	RunId      Id
+	SponsorId  Id
+	Container  bool
+	ReachesOut bool
+	Private    bool
+}
+
+// The agent the push's own provenance must name.
+func (self *HarnessHoldWriter) pushAgentId() Id {
+	if self.CardId != (Id{}) {
+		return self.CardId
+	}
+	return self.AgentId
 }
 
 // The enclave daemon's current authenticated view of its sponsor's file
@@ -188,7 +199,7 @@ func (self *HarnessHold) writer(ctx context.Context, path HarnessHoldPath, versi
 	}
 	proof, err := self.Writer(ctx, path.RepoId, version.PushId)
 	if err != nil || proof == nil || proof.RepoId != path.RepoId || proof.Path != path.Path || proof.Version != version.Version || proof.PushId != version.PushId || proof.WriterId != version.SignerSidecarId ||
-		proof.AgentId != *provenance.AgentId || proof.RunId == (Id{}) || proof.SponsorId == (Id{}) {
+		proof.AgentId == (Id{}) || proof.pushAgentId() != *provenance.AgentId || proof.RunId == (Id{}) || proof.SponsorId == (Id{}) {
 		return nil
 	}
 	return proof

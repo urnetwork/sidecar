@@ -2,8 +2,11 @@ package harnessbench
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -31,6 +34,8 @@ func TestReleaseAuditFindsExtraWordsAndInstructions(t *testing.T) {
 		"infer_settings.go":          {Data: []byte("package test\nconst prompt=\"you MUST do this\"")},
 		"agents_tools.go":            {Data: []byte("package test\nconst description=\"think \" + \"harder\"")},
 		"skill/core/SKILL.md":        {Data: []byte("show your\nreasoning")},
+		"calendar_tools.go":          {Data: []byte("package test\nvar spec = HarnessToolSpec{Name: \"Take care with the calendar.\"}")},
+		"evs_client.go":              {Data: []byte("package test\nconst note = \"MUST hold, and no model reads it\"")},
 		"agents_notes_test.go":       {Data: []byte("not a source file")},
 	}
 	report, err := AuditRelease(fixture)
@@ -41,7 +46,7 @@ func TestReleaseAuditFindsExtraWordsAndInstructions(t *testing.T) {
 	for _, finding := range report.Findings {
 		notes = append(notes, finding.Note)
 	}
-	if len(report.Files) != 4 || report.WeakPromptWords != 303 || !slices.Equal(notes, []string{"weak prompt exceeds 300 words by 3", "effort instruction: MUST", "effort instruction: think harder", "effort instruction: show your reasoning"}) {
+	if len(report.Files) != 5 || report.WeakPromptWords != 303 || !slices.Equal(notes, []string{"weak prompt exceeds 300 words by 3", "effort instruction: MUST", "effort instruction: think harder", "effort instruction: show your reasoning", "effort instruction: Take care"}) {
 		t.Fatalf("release audit %+v", report)
 	}
 }
@@ -82,5 +87,39 @@ func TestReleaseAuditServingPinAndRetirement(t *testing.T) {
 	finding.Setting = "approvals"
 	if err := report.CompareFinding(t.Context(), model, finding, true, runner); err == nil || len(report.Findings) != 1 {
 		t.Fatal("an audit could disable a boundary")
+	}
+}
+
+// The report a release keeps names the release, the weak prompt's count and its budget, every file read and each
+// finding. A report of no release is not written.
+func TestReleaseAuditIsKept(t *testing.T) {
+	fixture := fstest.MapFS{
+		"harness_strength_prompt.go": {Data: []byte("package test\nconst harnessWeakPrompt = \"Do the task.\"\nconst harnessUrDescription = \"Runs one command.\"")},
+		"infer_settings.go":          {Data: []byte("package test")},
+		"agents_tools.go":            {Data: []byte("package test\nconst description = \"IMPORTANT\"")},
+		"skill/core/SKILL.md":        {Data: []byte("Be brief.")},
+	}
+	path := filepath.Join(t.TempDir(), "audit.json")
+	if _, err := KeepReleaseAudit(fixture, "", path); err == nil {
+		t.Fatal("kept an audit that names no release")
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Fatal("a refused audit left a report")
+	}
+	audit, err := KeepReleaseAudit(fixture, "v2026.12.22", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := ReleaseAuditReport{}
+	if err := json.Unmarshal(data, &kept); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(kept, audit.Report("v2026.12.22")) || kept.Release != "v2026.12.22" || kept.WeakPromptWords != 3 || kept.WeakPromptWordLimit != 300 ||
+		kept.CommandWords != 3 || len(kept.Files) != 4 || len(kept.Findings) != 1 || kept.Findings[0].Note != "effort instruction: IMPORTANT" {
+		t.Fatalf("the kept report %s", data)
 	}
 }
