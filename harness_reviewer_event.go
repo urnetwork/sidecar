@@ -25,6 +25,31 @@ func harnessReviewCard(result *HarnessReview) *HarnessEvent {
 	return newHarnessEventOf(HarnessEventReview, "verdict", result.Verdict, "model", result.Model, "cost", result.Cost)
 }
 
+// The card with the run's review totals so far (§49.12). A fail's retry is
+// a second check, and its card names the attempt it judged.
+func (self *harnessDeliveryReviewer) card(result *HarnessReview) *HarnessEvent {
+	event := harnessReviewCard(result)
+	if self.budget == nil || self.agent == nil {
+		return event
+	}
+	event.fields.set("checks", self.budget.checks)
+	event.fields.set("runCost", self.budget.cost)
+	if attempts := self.agent.amplifier.attempts; 1 < attempts {
+		event.fields.set("attempt", attempts)
+		event.fields.set("attemptCap", self.agent.harness.settings.CheckAttemptCount)
+	}
+	return event
+}
+
+// The reviewer's own line on the meter.
+func harnessReviewMeterLine(checks int, cost uint64) string {
+	unit := "checks"
+	if checks == 1 {
+		unit = "check"
+	}
+	return fmt.Sprintf("reviewer %d %s, %s", checks, unit, harnessMeterMoney(cost))
+}
+
 // Keep the verdict beside the run without ever placing it on the model
 // context path. A journal failure refuses the outward call as well.
 func (self *harnessDeliveryReviewer) record(ctx context.Context, result *HarnessReview) error {
@@ -46,7 +71,7 @@ func (self *harnessDeliveryReviewer) record(ctx context.Context, result *Harness
 	}); err != nil {
 		return ErrHarnessReviewUnavailable
 	}
-	_, err = agent.harness.publishEvent(agent.id, harnessReviewCard(result), nil)
+	_, err = agent.harness.publishEvent(agent.id, self.card(result), nil)
 	return err
 }
 
@@ -72,7 +97,18 @@ func renderHarnessReview(event *HarnessEvent) ([]string, error) {
 			lines = append(lines, HarnessSanitizeLine(reason.Criterion), HarnessSanitizeLine(reason.Finding), HarnessSanitizeLine(reason.Evidence))
 		}
 	}
-	return append(lines, "reviewer 1 check, "+harnessMeterMoney(cost)), nil
+	// A card written before the totals is one check at its own cost.
+	checks, total, attempt, attemptCap := 1, cost, 0, 0
+	if event.Decode("checks", &checks) && !event.Decode("runCost", &total) || checks < 1 {
+		return nil, ErrHarnessReviewInvalid
+	}
+	if event.Decode("attempt", &attempt) && event.Decode("attemptCap", &attemptCap) {
+		if attempt < 1 || attemptCap < attempt {
+			return nil, ErrHarnessReviewInvalid
+		}
+		lines = append(lines, fmt.Sprintf("attempt %d of %d", attempt, attemptCap))
+	}
+	return append(lines, harnessReviewMeterLine(checks, total)), nil
 }
 
 // Mark a review dialog and its response without inspecting the person's
