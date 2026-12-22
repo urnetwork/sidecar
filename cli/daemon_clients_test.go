@@ -436,3 +436,27 @@ func TestDaemonChoosesEachKeyClientFromItsRow(t *testing.T) {
 
 	}
 }
+
+// A tagged sidecar's daemon, as an agents' enclave's, writes none of the config and still seals the statements it files
+// about itself, its overlay address first (DESIGN.md §17.8, §17.9): the daemon's own key client passes that on to the
+// group client, so what keeps a key away is never that this device is no writer.
+func TestDaemonSealsToTheConfigItOnlyReads(t *testing.T) {
+	world := newTestUrFollowWorld(t, 1)
+	network := world.networks[0]
+	running := world.hostAs(network, testUrTagged)
+	world.standing(running, network)
+	gkm, err := urDaemonGkmClient(running)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configRepoId, err := sidecar.IdFromBytes(running.ConfigFollower().Client().State().Genesis().GetConfigRepoId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gkm.EnsureWritable(world.ctx, configRepoId); !errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("a tagged sidecar as a writer of the config: %v", err)
+	}
+	if _, err := running.ConfigFollower().CurrentConfigKey(world.ctx); errors.Is(err, sidecar.ErrGkmNotWriter) {
+		t.Fatalf("a tagged sidecar's key for its own statements: %v", err)
+	}
+}

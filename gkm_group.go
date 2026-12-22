@@ -246,6 +246,15 @@ type GkmConfigJoiner interface {
 
 var _ GkmConfigJoiner = (*GkmGroupClient)(nil)
 
+// A key client that lets a device which only reads the config seal a statement it files about itself, to the config's
+// current generation and with no right to rotate it (EnsureSealable, gkm_access.go). GkmGroupClient, and a host's key
+// client over one: a host's that lacks it refuses an enclave's address and a tagged sidecar's.
+type GkmReaderSealer interface {
+	EnsureSealable(ctx context.Context, repoId Id) (*EvsRepoKey, error)
+}
+
+var _ GkmReaderSealer = (*GkmGroupClient)(nil)
+
 // A client with no state yet: every flow refuses with ErrGkmUnavailable until the first AuthAdvanced.
 func NewGkmGroupClient(args *GkmGroupClientArgs) (*GkmGroupClient, error) {
 	if args == nil || args.Api == nil || args.Sign == nil || args.Secrets == nil || args.SidecarId == (Id{}) {
