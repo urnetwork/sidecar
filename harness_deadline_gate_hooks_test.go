@@ -776,6 +776,9 @@ func TestHarnessDeadlinePruneRemovesAFile(t *testing.T) {
 		harnessTextCall("The login is fixed."),
 	)
 	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	if results := run.results(t); len(results) != 1 || results[0].Stage != "delivered" {
+		t.Fatalf("delivered %+v", results)
+	}
 	agent, ctx := run.agent, t.Context()
 	if err := agent.openLaterWorkspace(ctx); err != nil {
 		t.Fatal(err)
