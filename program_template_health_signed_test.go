@@ -221,6 +221,45 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	if !history.unavailable[program.Id] {
 		t.Fatal("admitted disputed claim")
 	}
+	claim.State = RecordEntryLive
+
+	// a read of a log that did not change relies on the replay before it, and any other read replays
+	store.record = &SidecarRecord{reader: &RecordReader{logs: map[Id]*recordReadLog{vault: log}}, writer: &recordWriter{authFunc: func() RecordAuthView { return auth }}}
+	held := func() bool {
+		history, complete, err := store.readProgramHistory(t.Context(), vault, nil, nil)
+		if err != nil || !complete || history.entries[observed.EntryId] == nil {
+			t.Fatal("read", complete, err)
+		}
+		return !history.unavailable[program.Id]
+	}
+	if !held() {
+		t.Fatal("lost the observation on a read of the log")
+	}
+	prefix.decision.Body = testConfigMarshal(t, forged)
+	if !held() {
+		t.Fatal("replayed an unchanged log")
+	}
+	writerHead := log.pins.writerHeads[runner.sidecarId]
+	log.pins.writerHeads[runner.sidecarId] = RecordChainHead{Seq: writerHead.Seq + 1, Leaf: sha256.Sum256([]byte("an entry not read yet"))}
+	if held() {
+		t.Fatal("relied on a replay past a newer pinned head")
+	}
+	log.pins.writerHeads[runner.sidecarId] = writerHead
+	earlier := auth
+	net.admitDevice(sponsor, net.device("a later device", net.member), 0)
+	auth = newConfigRecordAuth(net.log.State(), at)
+	if held() {
+		t.Fatal("relied on a replay under another state")
+	}
+	auth = earlier
+	log.searchChangedWithLock()
+	if held() {
+		t.Fatal("relied on a replay of another revision")
+	}
+	prefix.decision.Body = original
+	if !held() {
+		t.Fatal("kept a refusal after the log was whole again")
+	}
 }
 
 // A fresh run id and unchanged due clock alone cannot prove a personal

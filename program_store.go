@@ -695,7 +695,16 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 		for _, entry := range unreadable {
 			history.blockUnknownHealth(entry)
 		}
+		// a journal entry or an unreadable one is no part of what the log's revision names
+		proof, whole := programHealthProofOf(log, auth, self.settings.TemplateMaxByteCount)
+		whole = whole && len(unreadable) == 0 && (pending == nil || len(pending.entries) == 0)
+		if whole && log.programHealth == proof {
+			return
+		}
 		history.verifyHealth(log, auth, &self.settings)
+		if whole && len(history.unavailable) == 0 {
+			log.programHealth = proof
+		}
 	})
 	return history, complete, err
 }

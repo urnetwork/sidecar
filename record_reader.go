@@ -445,13 +445,25 @@ type recordNoteFacts struct {
 	seqs   []uint64
 }
 
+// What a replay of a log's program check histories stands on: the log as read, the state that judged it and the size
+// limit it was read under. The zero value is none.
+type programHealthProof struct {
+	searchRevision uint64
+	authVersion    uint64
+	authChain      string
+	byteLimit      int
+}
+
 // One log as read.
 type recordReadLog struct {
 	// Rises with each change to what a search view of the log reads (searchChangedWithLock), under the reader's state
 	// lock and with the change: an entry or a copy read, a state, body or erasure change, a stream's ref or pushes, a
 	// stream found wound back. A sync that changes none of them leaves it.
 	searchRevision uint64
-	logId          Id
+	// where the check histories of every program in the log were last replayed and held, under the reader's state lock
+	// (program_template_health_vault.go)
+	programHealth programHealthProof
+	logId         Id
 	// Set only on a fresh private reader before publication. An ordinary
 	// log cannot be switched to staged payloads after an alias escapes.
 	payloadReserved bool
