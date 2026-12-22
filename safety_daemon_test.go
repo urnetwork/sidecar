@@ -183,7 +183,7 @@ func TestDaemonApprovalSettingsReadsSelectedVault(t *testing.T) {
 	}
 	world.core.InstallAuthority(nil)
 	if response := testDaemonApprovalSettingsCall(t, daemon, DaemonModeControl, selected, false); response.Error == nil ||
-		response.Error.Message != ErrHarnessConfigUnavailable.Error() || len(response.Result) != 0 {
+		response.Error.Message != ErrHarnessConfigUnavailable.Error()+": the network's config does not vouch for this device" || len(response.Result) != 0 {
 		t.Fatalf("the unavailable vault answered %s, %v", response.Result, response.Error)
 	}
 	if nextHead, nextChain := world.vault.head(); nextHead != head || nextChain != chain || world.vault.reads != reads {

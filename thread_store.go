@@ -225,10 +225,10 @@ func (self *ThreadStore) AddListener(listener func(*ThreadVersion)) func() {
 	}
 }
 
-// The member's own vault, which only its own consented devices write.
+// The person's own vault, which their consented devices and their agents' enclaves write.
 func (self *threadRecordLog) vault() (Id, error) {
 	writer := self.record.writer
-	vaultId, ok := recordProgramVault(writer.auth(), writer.sidecarId)
+	vaultId, ok := recordThreadVault(writer.auth(), writer.sidecarId)
 	if !ok {
 		return Id{}, ErrThreadVaultUnavailable
 	}
@@ -585,7 +585,7 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 		}
 		return &ThreadFiling{Version: version}, nil
 	}
-	if dropped != nil && dropped.Thread.sameStateAs(filing) && (filing.Kind != ThreadKindProblem || filing.Source.RunId != nil && slices.Contains(dropped.ProblemRunIds, *filing.Source.RunId)) {
+	if dropped != nil && dropped.Thread.sameStateAs(filing) && !threadNewPull(dropped.Thread, filing) && (filing.Kind != ThreadKindProblem || filing.Source.RunId != nil && slices.Contains(dropped.ProblemRunIds, *filing.Source.RunId)) {
 		return &ThreadFiling{Version: dropped, KeptDropped: true}, nil
 	}
 	if filing.Id == (Id{}) {
@@ -617,6 +617,13 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 		return nil, err
 	}
 	return &ThreadFiling{Version: version, Opened: true}, nil
+}
+
+// Whether filing names a pull request that dropped, a thread of the same branch, did not: the person dropped the branch
+// alone, or another request of it, and hears of this one though the branch has not moved.
+func threadNewPull(dropped *Thread, filing *Thread) bool {
+	return filing.What == ThreadWhatPullRequest &&
+		(dropped.What != ThreadWhatPullRequest || threadPullNumber(dropped.Where.PullRequest) != threadPullNumber(filing.Where.PullRequest))
 }
 
 // What a filing adds to the counted thread it meets, and whether that is a change worth a version: the agent's words

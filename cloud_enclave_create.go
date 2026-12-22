@@ -12,11 +12,13 @@
 //	           (Verify), any refusal deleting the VM alone, its data disk kept (D-ENC-19); the evidence
 //	           is checked against the very fields the person approved for the stack
 //	admit      the verified sidecar admitted with bit 4, beside bit 3 for an agents' enclave (Admit); once the newest
-//	           verified state admits it, the settings sealed to its P go over the overlay (SealSettings, SendSettings);
+//	           verified state admits it, the settings sealed to its P go over the overlay (SealSettings, SendSettings),
+//	           an agents' enclave's written to the member's vault before them (cloud_enclave_settings.go);
 //	           create answers pending "admission" while the admission waits for the log or for an Owner's or Admin's
 //	           cosign
 //	designate  the indexer enclave designated at network scope for the record's services, with store where the person
-//	           chose it (DesignateIndexer); an agents' enclave is designated nothing
+//	           chose it (DesignateIndexer); an agents' enclave is designated nothing, and marked running in the
+//	           member's settings
 //
 // The verified pass, whether the admission was filed and the sealed settings live in the wizard's memory alone, by
 // stack: a create that waited for its admission goes on from them on this device, and a retry sends the same sealed
@@ -231,7 +233,7 @@ func (self *cloudCreateRun) enclaveAdmit(ctx context.Context, record *CloudStack
 		}
 	}
 	if run.sealed == nil {
-		settings, err := cloudEnclaveSettings(record, provider)
+		settings, err := self.enclaveSettings(ctx, record, run.verified)
 		if err != nil {
 			return "", err
 		}
@@ -246,21 +248,12 @@ func (self *cloudCreateRun) enclaveAdmit(ctx context.Context, record *CloudStack
 	return "", provider.SendSettings(ctx, run.sealed, call)
 }
 
-// The enclave's settings as its sealed bundle carries them: enclaves/<id>.json's object for the stack's enclave, its
-// shape, role and cloud as provider, with no incarnation's provisioning state. The indexer enclave reads no vault, so
-// this is its only copy (enclave_store.go); an agents' enclave's sponsor's harness config is not sealed beside it yet.
-func cloudEnclaveSettings(record *CloudStackRecord, provider *CloudEnclaveProvider) ([]byte, error) {
-	return MarshalEnclaveSettingsFile(&EnclaveSettingsFile{
-		Version: enclaveSettingsVersion, EnclaveId: *record.EnclaveId, Shape: record.Shape, Role: cloudEnclaveSettingsRole(record.Kind),
-		Provider: record.Cloud,
-	}, provider.args.Admitter.settings)
-}
-
 // The designate step of an enclave kind: the indexer enclave at network scope for the record's services, with store
-// where the person chose it; an agents' enclave nothing.
+// where the person chose it; an agents' enclave marked running in its member's settings, which is what offers it as one
+// of the member's harnesses.
 func (self *cloudCreateRun) enclaveDesignate(ctx context.Context, record *CloudStackRecord) error {
 	if record.Kind != CloudKindIndexerEnclave {
-		return nil
+		return self.enclaveRunning(ctx, record)
 	}
 	services := []protocol.IndexerService{}
 	for _, name := range record.Services {

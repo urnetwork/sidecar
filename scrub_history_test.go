@@ -101,9 +101,10 @@ func TestScrubHistoryCaveats(t *testing.T) {
 	for _, label := range []string{"local", "A1", "A2", "AP", "none"} {
 		entry.SentTo = append(entry.SentTo, RedactionSentTo{Kind: "model", Label: label})
 	}
-	entry.SentTo = append(entry.SentTo, RedactionSentTo{Kind: "push", Provider: "example.test"})
+	entry.SentTo = append(entry.SentTo, RedactionSentTo{Kind: RedactionSentToPush, Provider: "example.test"}, *RedactionSentToOwnModel("claude", NewId(), 7))
 	got := entry.Caveats()
-	if len(got) != 3 || !strings.Contains(got[0].Notice, "platform") || !strings.Contains(got[1].Notice, "logs") || !strings.Contains(got[2].Notice, "clones") || !got[2].Rotate {
+	if len(got) != 4 || !strings.Contains(got[0].Notice, "platform") || !strings.Contains(got[1].Notice, "logs") || !strings.Contains(got[2].Notice, "clones") || !got[2].Rotate ||
+		!strings.Contains(got[3].Notice, "logs") || got[3].Sent.Provider != "Anthropic" || got[3].Sent.Model != "Claude Code" || !got[3].Rotate {
 		t.Fatal("wrong caveats", got)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -16,6 +17,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/urnetwork/connect"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -47,6 +49,13 @@ func openForegroundTestInstance(t *testing.T, instance *SidecarInstance, network
 	clock.now = time.Now()
 	settings := testSidecarSettings(platform)
 	settings.Clock = clock
+	// No service answers, and nothing asks this computer's resolver for one: net keeps a channel from its first lookup,
+	// and one made in a test's synctest bubble ends the process at the next lookup outside it.
+	settings.Connect.ClientStrategySettings.ConnectSettings.DialContextSettings = &connect.DialContextSettings{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("no service answers in this test")
+		},
+	}
 	host := &foregroundTestHost{testSidecarHost: &testSidecarHost{store: instance.Store(networkId)}, policy: policy}
 	local, err := NewSidecar(t.Context(), host, components, settings)
 	if err != nil {
@@ -521,6 +530,51 @@ func TestMailPassesAgainWhenTheConfigurationMoves(t *testing.T) {
 		local.memberReplicaChanged()
 		if passes() == 0 {
 			t.Fatal("the device joined a store and mail slept on")
+		}
+	})
+}
+
+// Turning mail on waits for the first binding on a device that was just enrolled, and no longer than its limit.
+func TestMailEnableWaitsForTheFirstBinding(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		component := newTestComponent("mail-enable-test")
+		local, _, platform, clock := openForegroundTestSidecar(t, SidecarForegroundSettings{ForegroundOnly: true}, component)
+		platform.awaitOpened(t, 1)
+		component.awaitAttached(t, 1)
+		settings := DefaultMailSettings()
+		settings.EnableBindTimeout = 11*time.Second + 321*time.Millisecond
+		client, err := local.MailWith(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		enable := func() chan error {
+			done := make(chan error, 1)
+			go func() {
+				_, err := client.Enable(t.Context())
+				done <- err
+			}()
+			synctest.Wait()
+			select {
+			case err := <-done:
+				t.Fatalf("an unbound client answered at once: %v", err)
+			default:
+			}
+			return done
+		}
+		done := enable()
+		clock.Advance(settings.EnableBindTimeout)
+		synctest.Wait()
+		if err := <-done; !errors.Is(err, ErrMailUnbound) {
+			t.Fatalf("past its limit: %v", err)
+		}
+		// a verified state is bound while the person waits, with no api to go on with
+		done = enable()
+		engine := NewAclEngine(client.sidecarId, nil, nil, nil)
+		engine.installed.Store(&aclEngineInstall{state: &AclState{}})
+		client.Bind(&MailBinding{Evs: &EvsClient{}, Engine: engine})
+		synctest.Wait()
+		if err := <-done; !errors.Is(err, ErrMailUnbound) || !strings.Contains(err.Error(), "no api to enable through") {
+			t.Fatalf("bound while it waited: %v", err)
 		}
 	})
 }

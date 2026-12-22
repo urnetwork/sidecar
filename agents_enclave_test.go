@@ -204,7 +204,7 @@ func TestEnclaveAgentStartsWithoutARepo(t *testing.T) {
 
 // The person's message to an enclave's agent that has no repo of its own lands in the member's shared inbox and reaches
 // that agent alone, as trusted as in a repo of its own; the person's view shows it as no thread to every agent. Another
-// agent's message to it is still refused.
+// agent opens no thread to it, and answers it in one it opened.
 func TestEnclaveAgentWithoutARepoHearsThePerson(t *testing.T) {
 	world := newTestAgentCardsWorld(t)
 	world.settings.WatchPassMinInterval = 0
@@ -246,6 +246,22 @@ func TestEnclaveAgentWithoutARepoHearsThePerson(t *testing.T) {
 	}
 	if _, err := laptop.Send(world.ctx, &AgentSendArgs{From: "local", To: "builder", Body: "synthetic"}); !errors.Is(err, ErrAgentCardAbsent) {
 		t.Fatalf("an agent's message to an agent with no repo: %v", err)
+	}
+	// it can answer one, though: a thread goes on in the repo it was opened in (§20.7's again row)
+	opened, err := world.client(enclave).Send(world.ctx, &AgentSendArgs{From: "builder", To: "local", Body: "which branch?"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	answered, err := laptop.Send(world.ctx, &AgentSendArgs{From: "local", To: "builder", Body: "the release's", Thread: opened.Message.Thread, ThreadRepoId: opened.RepoId})
+	if err != nil || answered.RepoId != opened.RepoId || answered.Message.Seq != 2 || answered.Message.To == nil ||
+		*answered.Message.To != (AgentAddress{MemberId: world.member, Name: "builder"}) {
+		t.Fatalf("an answer to an agent with no repo: %+v, %v", answered, err)
+	}
+	for delivered = nil; len(delivered) == 0; delivered = heard.drain() {
+		there.pass(t)
+	}
+	if len(delivered) != 1 || delivered[0].Message.Message.Id != answered.Message.Id {
+		t.Fatalf("what the enclave's agent took of the answer: %+v", delivered)
 	}
 	all, err := laptop.Broadcast(world.ctx, &AgentSendArgs{Person: true, Body: "to every agent"})
 	if err != nil {

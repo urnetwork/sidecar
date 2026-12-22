@@ -192,6 +192,8 @@ type harnessAgent struct {
 	refinement        *InferCatalogResolution
 	refinementStarted bool
 	refinedText       string
+	// The cap a person raised this run to; 0 before a raise.
+	raisedRunNanoUsd  atomic.Uint64
 	restrictedProgram bool
 	deadline          harnessDeadlineState
 	delivery          harnessDelivery

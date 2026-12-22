@@ -984,6 +984,7 @@ func (self *EvsRepo) readHeadContent(ctx context.Context, args *EvsReadArgs, out
 		return nil, err
 	}
 	observe := self.searchReadObserver(args)
+	out, opened := self.searchOpenedReader(refId, args, out)
 	fresh := args.Fresh
 	for restartCount := 0; ; restartCount += 1 {
 		// nothing reaches out before a version's content is whole and checked, so a failed pass wrote none of it
@@ -991,6 +992,9 @@ func (self *EvsRepo) readHeadContent(ctx context.Context, args *EvsReadArgs, out
 		if args.Version != 0 || !errors.Is(err, ErrEvsCollected) {
 			if err == nil && info != nil && observe != nil {
 				observe(info)
+			}
+			if err == nil && info != nil && opened != nil {
+				opened(info)
 			}
 			return info, err
 		}

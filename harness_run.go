@@ -26,17 +26,6 @@ import (
 	"sync/atomic"
 )
 
-// The name sidecar's own Harness writes to new run files and records.
-const HarnessRunHarnessName = "ur"
-
-// The name carried by older run files and signed coverage.
-const legacyHarnessRunName = "ur-harness"
-
-// Matches the two names sidecar's own Harness has written to records. Callers verify provenance separately.
-func IsNativeHarnessRunName(name string) bool {
-	return name == HarnessRunHarnessName || name == legacyHarnessRunName
-}
-
 // A run's marks, as §24.5's SessionEntryBody.marks writes them: bit 0 limited_use (§25.10), bit 1 private (§7.8).
 type HarnessMark uint32
 
