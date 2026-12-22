@@ -41,6 +41,11 @@ var (
 	errStorageMergeRepoDiffers = errors.New("storage: the destination already names this repo as another")
 )
 
+// Whether a merge's place is refused only because api's gate does not hold the repo's RepoCreate yet.
+func storageMergePlaceLagging(err error) bool {
+	return errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused
+}
+
 // Freezes the key writes of a source this device holds, which the storage component's leg sets; nil elsewhere.
 var storageMigrationFreezeSource func(ctx context.Context, sidecar *Sidecar, source StorageStoreRef) (func(), error)
 

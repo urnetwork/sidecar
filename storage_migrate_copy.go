@@ -73,7 +73,7 @@ func (self *storageMigrationRun) place(ctx context.Context, repo *SidecarMigrati
 		call.path += "?migration=" + id
 	}
 	// a merge's RepoCreate was filed just now, which a hosted store's gate may not hold yet
-	if err := self.destination.Repo(repo.RepoId).callFreshAdmin(ctx, call, evsPlaceLagging); err != nil {
+	if err := self.destination.Repo(repo.RepoId).callFreshAdmin(ctx, call, storageMergePlaceLagging); err != nil {
 		return err
 	}
 	if self.keys != nil {
