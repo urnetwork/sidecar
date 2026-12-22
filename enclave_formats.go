@@ -122,6 +122,9 @@ var (
 	ErrEnclaveSetupStatementRefused = errors.New("enclave: the setup statement is not this incarnation's")
 	// An EVIDENCE request or result outside its form.
 	ErrEnclaveEvidenceInvalid = errors.New("enclave: the evidence message is malformed")
+	// The broker held an ask for a room's evidence as long as it holds one, and the room gave none yet: ask again for the
+	// same nonce.
+	ErrEnclaveEvidencePending = errors.New("enclave: the machine has given no evidence yet")
 )
 
 // What NewEnclaveBootstrap writes into B (§11.7 step 2).
