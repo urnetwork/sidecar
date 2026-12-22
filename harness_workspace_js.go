@@ -31,6 +31,9 @@ func (self *harnessAgent) threadScanEvs() ThreadScanEvs { return nil }
 // The browser has no agents' namespace.
 func (self *HarnessCall) rescanContainerFiles(HarnessContainer) error { return nil }
 
+// Nor its files.
+func (self *harnessMemoryWorkspace) inContainer() bool { return false }
+
 // Nor its folders.
 func (self *harnessMemoryWorkspace) followFolder(string) error { return nil }
 
