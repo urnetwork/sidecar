@@ -79,7 +79,7 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 		}
 	}
 	rowIndex := slices.IndexFunc(list.Harnesses, func(row *RemoteHarnessListEntry) bool { return row.Id == name })
-	if rowIndex < 0 || !list.Harnesses[rowIndex].openable() {
+	if rowIndex < 0 || !list.Harnesses[rowIndex].openable(targets[name]) {
 		return nil, ErrRemoteHarnessUnavailable
 	}
 	opened, err := self.openRemoteHarnessTarget(ctx, host, targets[name], sessionId)
@@ -125,13 +125,15 @@ func (self *RemoteHarnessListEntry) available() bool {
 	return self.Reach == "allowed" && (self.State == "reachable" || self.State == "running")
 }
 
-// Whether opening may dial the target. The roster asks a host at most once
-// an interval (QD-1416), so its row can say for up to a minute what a probe
-// met before the host woke, or nothing where the configuration moved since.
-// The opening's own handshake decides then, under the same policy.
-func (self *RemoteHarnessListEntry) openable() bool {
+// Whether opening may dial target, the row's own. The roster asks a host at
+// most once an interval (QD-1416), so its row can say for up to a minute what
+// a probe met before the host woke, or nothing where the configuration moved
+// since. The opening's own handshake decides then, under the same policy. An
+// enclave names a writer only while it runs and is admitted, so one that is
+// stopped or on its way is not dialed.
+func (self *RemoteHarnessListEntry) openable(target RemoteHarnessTarget) bool {
 	return self.available() || self.Reach == "allowed" && self.State == "not answering" ||
-		self.Kind == "device" && self.Reach == RemoteHarnessReachUnknown
+		self.Reach == RemoteHarnessReachUnknown && target.writer != (Id{})
 }
 
 // Pin discovery and opening to the same member, caller and target. The
