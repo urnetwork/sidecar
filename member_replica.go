@@ -179,8 +179,8 @@ func (self *Sidecar) MemberReplica() *MemberReplica {
 // A closed app replica still identifies the host as a member. Its components
 // cannot fall back to a previously attached raw EVS client while closing.
 func (self *Sidecar) registeredMemberReplica() *MemberReplica {
-	self.memberReplicaLock.Lock()
-	defer self.memberReplicaLock.Unlock()
+	self.memberReplicaLock.RLock()
+	defer self.memberReplicaLock.RUnlock()
 	replica, _ := self.memberReplica.(*MemberReplica)
 	return replica
 }
