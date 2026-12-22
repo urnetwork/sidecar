@@ -2,7 +2,10 @@
 
 package sidecar
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // Use the same verified settings, admission and applied egress the
 // private crossing gate reads. A blocked read never means isolation.
@@ -13,8 +16,11 @@ func harnessLiveHold(role harnessCrossingRole, owner *Sidecar) *HarnessHold {
 				return nil, ErrHarnessHoldUnavailable
 			}
 			current, err := role.crossingView(ctx)
-			if err != nil || !current.valid() || current.owner != owner || current.read == nil {
-				return nil, ErrHarnessHoldUnavailable
+			if err != nil {
+				return nil, fmt.Errorf("%w: what this enclave reaches: %w", ErrHarnessHoldUnavailable, err)
+			}
+			if !current.valid() || current.owner != owner || current.read == nil {
+				return nil, fmt.Errorf("%w: what this enclave reaches is not whole", ErrHarnessHoldUnavailable)
 			}
 			return &HarnessHoldView{SponsorId: current.sponsor, EnclaveId: Id(current.enclave.EnclaveId),
 				DeviceId: current.guest, Incarnation: current.enclave.Incarnation, Egress: string(current.mode),

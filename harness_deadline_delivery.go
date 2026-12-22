@@ -528,6 +528,14 @@ func (self *harnessAgent) openLaterWorkspace(ctx context.Context) error {
 
 // Close the private candidate on every outcome, including abort and deadline.
 func (self *harnessAgent) closeLaterWorkspace() {
+	self.closeSlice()
+	self.leaveLaterReview()
+	self.delivery.laterActive = 0
+}
+
+// End the later item's own files. In an agents' enclave they are the copy's,
+// which goes by itself (closeCheckout).
+func (self *harnessAgent) closeSlice() {
 	state := &self.deadline
 	state.lock.Lock()
 	w := state.slice
@@ -536,8 +544,6 @@ func (self *harnessAgent) closeLaterWorkspace() {
 	if w != nil {
 		w.Remove()
 	}
-	self.leaveLaterReview()
-	self.delivery.laterActive = 0
 }
 
 // Lock the complete observed slice in a stable order. New files may
