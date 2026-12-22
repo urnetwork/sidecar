@@ -159,6 +159,9 @@ type fakeAppleRenewal struct {
 
 // See the file header.
 type FakeAppStore struct {
+	// Every request it took, and the faults armed on them (stores_traffic.go).
+	*FakeStoreTraffic
+
 	settings      *FakeStoresSettings
 	apple         *FakeAppStoreSettings
 	seed          string
@@ -238,20 +241,21 @@ func newFakeAppStore(settings *FakeStoresSettings, seed string, clock sidecar.Cl
 		return nil, err
 	}
 	self := &FakeAppStore{
-		settings:      settings,
-		apple:         settings.AppStore,
-		seed:          seed,
-		clock:         clock,
-		root:          root,
-		intermediate:  intermediate,
-		leaf:          leaf,
-		leafKey:       leafKey,
-		apiKey:        apiKey,
-		apiKeyId:      strings.ToUpper(fmt.Sprintf("%x", fakeBytes(seed, "apple api key id", 5))),
-		issuerId:      sidecarIdOf(fakeBytes(seed, "apple issuer id", 16)).String(),
-		notifications: newFakeStoreNotifications(settings, clock),
-		notBuilt:      newFakeStoreNotBuilt("App Store"),
-		renewals:      map[string]*fakeAppleRenewal{},
+		FakeStoreTraffic: newFakeStoreTraffic(settings, clock),
+		settings:         settings,
+		apple:            settings.AppStore,
+		seed:             seed,
+		clock:            clock,
+		root:             root,
+		intermediate:     intermediate,
+		leaf:             leaf,
+		leafKey:          leafKey,
+		apiKey:           apiKey,
+		apiKeyId:         strings.ToUpper(fmt.Sprintf("%x", fakeBytes(seed, "apple api key id", 5))),
+		issuerId:         sidecarIdOf(fakeBytes(seed, "apple issuer id", 16)).String(),
+		notifications:    newFakeStoreNotifications(settings, clock),
+		notBuilt:         newFakeStoreNotBuilt("App Store"),
+		renewals:         map[string]*fakeAppleRenewal{},
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /inApps/v1/transactions/{id}", self.authorized(self.serveTransaction))
@@ -261,7 +265,7 @@ func newFakeAppStore(settings *FakeStoresSettings, seed string, clock sidecar.Cl
 		// never a 404, which reads as a transaction the store does not hold (FakeStoreNotBuiltCode)
 		writeFakeAppleError(writer, http.StatusNotImplemented, FakeAppStoreNotBuiltErrorCode, self.notBuilt.record(request, ""))
 	})
-	self.server = newFakeStoreServer(mux)
+	self.server = newFakeStoreServer(self.FakeStoreTraffic.wrap(mux))
 	return self, nil
 }
 

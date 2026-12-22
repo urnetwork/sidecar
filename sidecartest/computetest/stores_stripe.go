@@ -21,8 +21,12 @@
 //
 // Subscriptions and invoices, a compute tier's Checkout in subscription mode among them, are stores_stripe_subscriptions.go's.
 //
-// Not built (the draft's gaps): Checkout in setup mode, metered prices and their usage, Stripe Tax's amounts (no tax is
-// added), and the Radar and 3-D Secure outcomes beyond a card's own behavior. A request for what it does not build answers 501 computetest_not_built, never a 404 BAL's code would read
+// Pay as you go's setup Checkout, its metered item, threshold and period invoices, and a Team's base and seats are
+// stores_stripe_paygo.go's, served once a test opens or enables them. What the market took and how it is made to fail
+// is stores_traffic.go's.
+//
+// Not built (the draft's gaps): Stripe Tax's amounts (no tax is added), and the Radar and 3-D Secure outcomes beyond a
+// card's own behavior. A request for what it does not build answers 501 computetest_not_built, never a 404 BAL's code would read
 // as the object gone, and is kept in NotBuiltRequests (FakeStoreNotBuiltCode).
 //
 // Safe for concurrent use: one lock guards the state; deliveries and the server's I/O run outside it.
@@ -59,6 +63,8 @@ type FakeStripeSettings struct {
 	SessionLife time.Duration
 	// Where a session's hosted page is: a synthetic host.
 	CheckoutUrlBase string
+	// Pay as you go's prices and meter and a Team's (stores_stripe_paygo.go); nil takes the defaults.
+	Paygo *FakeStripePaygoSettings
 }
 
 // The defaults, the only place one is set.
@@ -68,6 +74,7 @@ func DefaultFakeStripeSettings() *FakeStripeSettings {
 		ListMaxCount:    100,
 		SessionLife:     24 * time.Hour,
 		CheckoutUrlBase: "https://checkout.stripe.example/c/pay/",
+		Paygo:           DefaultFakeStripePaygoSettings(),
 	}
 }
 
@@ -214,6 +221,9 @@ type fakeStripeIdempotent struct {
 
 // See the file header.
 type FakeStripe struct {
+	// Every request it took, and the faults armed on them (stores_traffic.go).
+	*FakeStoreTraffic
+
 	settings       *FakeStoresSettings
 	stripe         *FakeStripeSettings
 	seed           string
@@ -225,24 +235,34 @@ type FakeStripe struct {
 	events         *FakeStoreNotifications
 	notBuilt       *fakeStoreNotBuilt
 
-	stateLock        sync.Mutex
-	idCount          uint64
-	customers        []*fakeStripeCustomer
-	sessions         []*fakeStripeSession
-	paymentIntents   []*fakeStripePaymentIntent
-	paymentMethods   []*fakeStripePaymentMethod
-	charges          []*fakeStripeCharge
-	refunds          []*fakeStripeRefund
-	disputes         []*fakeStripeDispute
-	subscriptions    []*fakeStripeSubscription
-	paygo            *fakeStripePaygo
+	stateLock      sync.Mutex
+	idCount        uint64
+	customers      []*fakeStripeCustomer
+	sessions       []*fakeStripeSession
+	paymentIntents []*fakeStripePaymentIntent
+	paymentMethods []*fakeStripePaymentMethod
+	charges        []*fakeStripeCharge
+	refunds        []*fakeStripeRefund
+	disputes       []*fakeStripeDispute
+	subscriptions  []*fakeStripeSubscription
+	// the metered accounts, the one the older one-account calls drive, and the card EnablePaygo opens accounts with
+	paygos           []*FakeStripePaygo
+	paygo            *FakeStripePaygo
+	paygoCard        *FakeStripeCard
 	invoices         []*fakeStripeInvoice
 	keyIdempotents   map[string]*fakeStripeIdempotent
 	requestPathCount map[string]int
 }
 
 func newFakeStripe(settings *FakeStoresSettings, seed string, clock sidecar.Clock, signatureClock sidecar.Clock) (*FakeStripe, error) {
+	if settings.Stripe.Paygo == nil {
+		copied, stripe := *settings, *settings.Stripe
+		stripe.Paygo = DefaultFakeStripePaygoSettings()
+		copied.Stripe = &stripe
+		settings = &copied
+	}
 	self := &FakeStripe{
+		FakeStoreTraffic: newFakeStoreTraffic(settings, clock),
 		settings:         settings,
 		stripe:           settings.Stripe,
 		seed:             seed,
@@ -290,7 +310,7 @@ func newFakeStripe(settings *FakeStoresSettings, seed string, clock sidecar.Cloc
 		// never Stripe's 404 for an unknown url, which BAL's code reads as the object gone
 		self.writeNotBuilt(writer, request, "")
 	})
-	self.server = newFakeStoreServer(mux)
+	self.server = newFakeStoreServer(self.FakeStoreTraffic.wrap(mux))
 	return self, nil
 }
 
