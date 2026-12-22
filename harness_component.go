@@ -569,14 +569,14 @@ type harnessSidecarThreads struct {
 
 	stateLock sync.Mutex
 	store     *ThreadStore
-	// the repositories read through the person's connections (thread_host.go), made by connectedHosts
+	// the repositories read through the person's connections (thread_host.go)
 	hosts     *threadHosts
 	listeners []func(*ThreadVersion)
 }
 
 // The Sidecar's threads under settings, nil taking the defaults.
 func newHarnessSidecarThreads(sidecar *Sidecar, settings *ThreadSettings) *harnessSidecarThreads {
-	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings)}
+	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings), hosts: newThreadHosts(sidecar)}
 }
 
 // The store, made once the record opens.
