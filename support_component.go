@@ -35,7 +35,9 @@ func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 		Store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(supportStoreName, supportStoreName)
 		},
-		Clock:      sidecar.settings.Clock,
+		Clock: sidecar.settings.Clock,
+		// nil, so the client's own transport, but where a test stands a workspace in (support_component_testhooks.go)
+		HttpClient: supportServiceClient(),
 		BundleHost: &SupportLogBundleHost{Version: Version},
 		Sources: &SupportSources{
 			Policy: policy,
