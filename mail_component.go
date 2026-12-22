@@ -348,6 +348,39 @@ func (self *MailClient) bindForegroundFill(foreground *sidecarForeground, grant 
 	return &binding
 }
 
+// Enabled for the place of a device that holds no mail: it asks the network's status where nothing read one since this
+// client opened. An app opened cold for one fill is asked before its first pass, and would else take its network's mail
+// for off, or for its own, when it is on another device. False where the status does not read, which is asked again.
+func (self *MailClient) enabledForPlace(ctx context.Context) bool {
+	if self.Enabled() {
+		return true
+	}
+	api := func() MailApi {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.enabledNetworkRead {
+			return nil
+		}
+		if self.binding != nil && self.binding.Api != nil {
+			return self.binding.Api
+		}
+		// a fill binds its readers alone, and the generation it runs in has the api
+		if run, ok := self.componentRun.(*mailComponentRun); ok && run != nil && run.env != nil && run.env.SidecarApi != nil {
+			return run.env.SidecarApi
+		}
+		return nil
+	}()
+	if api == nil {
+		return false
+	}
+	status, err := api.MailStatus(ctx)
+	if err != nil || status == nil {
+		return false
+	}
+	self.setNetworkEnabled(status.Enabled)
+	return self.Enabled()
+}
+
 // Ends the component for good: the running generation's parts, then what the client built.
 func (self *MailClient) Close() {
 	run := func() *mailComponentRun {

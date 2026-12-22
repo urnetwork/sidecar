@@ -324,8 +324,10 @@ type MailClient struct {
 	enabledLoaded  bool
 	enabledLocally bool
 	enabledNetwork bool
-	receiverStatus MailClientReceiverStatus
-	senderStatus   MailClientSenderStatus
+	// whether that status was read at all since this client opened
+	enabledNetworkRead bool
+	receiverStatus     MailClientReceiverStatus
+	senderStatus       MailClientSenderStatus
 	// an app host's app is in the background, where a foreground-only host registers no listener (mail_host.go)
 	background bool
 	// the zone's row as the component last read it, its retiring aliases with their tombstone times, which Network
@@ -762,6 +764,7 @@ func (self *MailClient) setEnabledLocally(enabledTime time.Time) error {
 func (self *MailClient) setNetworkEnabled(enabled bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.enabledNetworkRead = true
 	if self.enabledNetwork != enabled {
 		self.enabledNetwork = enabled
 		self.notifyWithLock()
