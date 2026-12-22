@@ -35,6 +35,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 
 	"github.com/docopt/docopt-go"
 
@@ -1022,8 +1023,18 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			// the network's one judge of its log, which starts at the Sidecar's first client generation; one that does
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
 			follow := func(follower *sidecar.SidecarConfigFollower) { network.bridges.follow(running, follower) }
-			if follower := startUrConfigFollowerJoining(running, follow, log); follower != nil {
-				startUrDesktopTls(ctx, running, follower, stateDirectory, network, log)
+			// its TLS service, nil until it runs
+			var desktopTls atomic.Pointer[urDesktopTls]
+			joined := func(follower *sidecar.SidecarConfigFollower) {
+				desktopTls.Load().follow(follower)
+				follow(follower)
+			}
+			if follower := startUrConfigFollowerJoining(running, joined, log); follower != nil {
+				desktopTls.Store(startUrDesktopTls(ctx, running, follower, stateDirectory, network, log))
+				if current := running.ConfigFollower(); current != nil {
+					// one that replaced it before the service stood
+					desktopTls.Load().follow(current)
+				}
 				// the member's active shares on their share hosts, once the TLS component it publishes through stands
 				// (§29.11; daemon_program_shares.go)
 				startUrProgramShares(ctx, running, log)

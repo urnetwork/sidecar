@@ -744,7 +744,7 @@ func TestUrDesktopTlsInstallsTheDaemonPublisher(t *testing.T) {
 	service := &urDesktopTls{
 		running: running, follower: running.ConfigFollower(), stateDirectory: t.TempDir(), network: &urDaemonNetwork{},
 	}
-	if _, err := service.clientNames(world.ctx); err != nil {
+	if _, err := urTlsClientNames(world.ctx, running.ConfigFollower()); err != nil {
 		t.Fatalf("client names from the verified config head: %v", err)
 	}
 	var publish *sidecar.DaemonMethod
@@ -760,7 +760,7 @@ func TestUrDesktopTlsInstallsTheDaemonPublisher(t *testing.T) {
 	if _, err := publish.Handler(world.ctx, call); !errors.Is(err, sidecar.ErrTlsComponentAbsent) {
 		t.Fatalf("publish before TLS installation: %v", err)
 	}
-	remove, err := service.install(world.ctx, sidecar.NewNoopLogger())
+	remove, err := service.install(world.ctx, running.ConfigFollower(), sidecar.NewNoopLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
