@@ -131,13 +131,14 @@ func (self *testRecordSpool) waitingCount() int {
 	return len(self.waiting)
 }
 
-// evs as a device reaches it, which a test can take down, or have lose the outcome of a push it committed, and which
+// evs as a device reaches it, which a test can take down, or stop from answering a listing, or have lose the outcome of a push it committed, and which
 // keeps every push and deposit it was handed.
 type testRecordStreamsTap struct {
 	sidecar.RecordStreams
 
 	stateLock       sync.Mutex
 	down            bool
+	stalled         bool
 	loseNextOutcome bool
 	pushes          []*sidecar.RecordStreamPush
 	deposits        []*sidecar.RecordStreamDeposit
@@ -155,6 +156,18 @@ func (self *testRecordStreamsTap) setDown(down bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.down = down
+}
+
+func (self *testRecordStreamsTap) isStalled() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stalled
+}
+
+func (self *testRecordStreamsTap) setStalled(stalled bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.stalled = stalled
 }
 
 func (self *testRecordStreamsTap) loseOutcome() bool {
@@ -205,6 +218,10 @@ func (self *testRecordStreamsTap) Deposit(ctx context.Context, repoId sidecar.Id
 }
 
 func (self *testRecordStreamsTap) Streams(ctx context.Context, repoId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
+	if self.isStalled() {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	if self.isDown() {
 		return nil, errTestRecordEvsDown
 	}

@@ -420,6 +420,9 @@ type ThreadSettings struct {
 	ProseParagraphCharCount int
 	// The longest the end check takes at a run's end before it files what it read and lets the run end: 2 minutes.
 	EndCheckTimeout time.Duration
+	// How long the reads of the threads a run waits on, at its end or before the answer to the person's next message,
+	// wait together for the vault before they go by the threads this device holds (D-PAR-10): 2 s.
+	RunSyncTimeout time.Duration
 	// Independent repositories checked at once during one Finish all.
 	FinishParallel int
 	// Total buffered archive contents, beyond which Drop refuses without removing anything.
@@ -459,6 +462,7 @@ func DefaultThreadSettings() *ThreadSettings {
 		},
 		ProseParagraphCharCount: 4096,
 		EndCheckTimeout:         2 * time.Minute,
+		RunSyncTimeout:          2 * time.Second,
 		FinishParallel:          4,
 		ArchiveByteCount:        128 * 1024 * 1024,
 		Scan:                    DefaultThreadScanSettings(),
