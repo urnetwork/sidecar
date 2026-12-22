@@ -714,6 +714,38 @@ func TestScanWritesChangeAndBlob(t *testing.T) {
 	}
 }
 
+// A change entry names the commit its interval started from and the commits made in it, so whoever holds it can tell the
+// fix from what it was made on (RECORD.md's ChangeBody).
+func TestChangeNamesTheCommitItStartedFrom(t *testing.T) {
+	restoreEnv := newRestoreTestEnv(t)
+	env := newIngestTestEnv(t)
+	env.cwd = restoreEnv.dir
+	env.restore = NewRestorePoints(&RestorePointsArgs{Clock: env.clock, Ingest: env.server.settings.Ingest})
+	env.install()
+	harness := env.harnessIn(sidecartest.FakeHarnessClaudeCode)
+	harness.SessionStart("s1", "startup")
+	head := func() string { return strings.TrimSpace(restoreEnv.git("rev-parse", "HEAD")) }
+	want := []*protocol.ChangeBody{}
+	for _, content := range []string{"one\n2\nthree\n", "one\n2\n3\n"} {
+		base := head()
+		harness.ToolCall("s1", true, "Bash", map[string]any{"command": "git commit"})
+		restoreEnv.write("committed.txt", content)
+		restoreEnv.git("commit", "-q", "-a", "-m", content)
+		harness.ToolCall("s1", false, "Bash", map[string]any{"command": "git commit"})
+		want = append(want, &protocol.ChangeBody{BaseCommit: base, Commits: []string{head()}})
+	}
+	changes := env.writer.of(sidecar.RecordKindChange)
+	if len(changes) != len(want) {
+		t.Fatalf("%d change entries, want %d", len(changes), len(want))
+	}
+	for index, entry := range changes {
+		change := entry.Body.(*protocol.ChangeBody)
+		if change.BaseCommit != want[index].BaseCommit || !slices.Equal(change.Commits, want[index].Commits) {
+			t.Errorf("change %d is %v on %s, want %v on %s", index, change.Commits, change.BaseCommit, want[index].Commits, want[index].BaseCommit)
+		}
+	}
+}
+
 // Claude Code's InstructionsLoaded restates the context, stage 2, with the file it names by hash and size, never by
 // text; and Cursor's own version reaches the context from its payload.
 func TestInstructionsLoadedRestatesContext(t *testing.T) {

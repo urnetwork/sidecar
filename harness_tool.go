@@ -277,10 +277,7 @@ func (self *HarnessCall) AgentId() Id {
 // The signed agent that owns charges across runs, or this call's live agent
 // on a Harness without an Agents registration.
 func (self *HarnessCall) agentForBilling() Id {
-	if self.run != nil && self.run.billingAgentId != nil && *self.run.billingAgentId != (Id{}) {
-		return *self.run.billingAgentId
-	}
-	return self.agentId
+	return self.run.agentForBilling(self.agentId)
 }
 
 // The agent's registered name (§20.5), which support's messages and SKILL's threads name it by.

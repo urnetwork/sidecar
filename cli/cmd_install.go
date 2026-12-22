@@ -260,7 +260,7 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 	}
 	// Show the readers in the same preview, including scripted installs (D-FL-4, QD-1919).
 	urInstallReaders(cli, plan.WhoReads, harness, readRule)
-	cli.printf("%s\n", urInstallHarnessMailSwitchLine)
+	cli.printf("%s\n%s\n", urInstallHarnessMailSwitchLine, urInstallRecordVaultLine)
 	if dryRun {
 		return nil
 	}
@@ -284,6 +284,7 @@ func runUrInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare 
 	}
 	urInstallReplanned(cli, plan, home)
 	urInstallTrust(cli, harness, plan.Seal.ProjectDirectory != "")
+	urInstallRecordVault(ctx, cli, urOptionString(options, "--network"))
 	cli.printf("installed in %s; its config is sealed as %s\n", harness, plan.Seal.ConfigSha256)
 	cli.printf("%s", exporterNote)
 	urInstallHarnessGatewayDone(cli, harness, gatewayInstall, plan)
