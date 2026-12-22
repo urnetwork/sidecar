@@ -139,7 +139,7 @@ type DaemonBridgeRule struct {
 // ledger's rules. Nothing secret.
 type DaemonBridgeList struct {
 	NetworkId Id `json:"network_id"`
-	// §17.8's state in force: "pending", "legacy", "enforcing_document" or "enforcing_no_document".
+	// §17.8's state in force: "pending", "legacy", "enforcing_doc" or "enforcing_nodoc".
 	State string `json:"state"`
 	// What the bridge waits on, by kind and count: "state", "delegation", "link", and "seal" for rules waiting on a
 	// generation's key (§17.17).
@@ -369,6 +369,9 @@ type DaemonBridgeExposeParams struct {
 	Exit bool `json:"exit,omitempty"`
 	// Remap the one prefix into the block's upper half (§17.7).
 	Remap bool `json:"remap,omitempty"`
+	// The site a route's host stands at: hosts that name one site and advertise one range are each other's replicas
+	// (D-BRIDGE-8). Empty for none, which no other host may then advertise the same range beside.
+	Site string `json:"site,omitempty"`
 	// A map's port of this host's overlay address; 0 for a route.
 	Port uint32 `json:"port,omitempty"`
 	// "tcp" or "udp"; empty is tcp.
@@ -618,7 +621,7 @@ func (self *DaemonBridges) Expose(ctx context.Context, networkId Id, running *Si
 		return nil, err
 	}
 	if 0 < params.Port {
-		if 0 < len(params.Prefixes) || params.Exit || params.Remap {
+		if 0 < len(params.Prefixes) || params.Exit || params.Remap || params.Site != "" {
 			return nil, fmt.Errorf("%w: an exposure is a port or subnets, not both", ErrDaemonBridgeParams)
 		}
 		protocolNumber, err := daemonBridgeProtocol(params.Protocol)
@@ -645,6 +648,9 @@ func (self *DaemonBridges) Expose(ctx context.Context, networkId Id, running *Si
 		return nil, fmt.Errorf("%w: a route takes no port and no expiry", ErrDaemonBridgeParams)
 	}
 	request := &BridgeRouteRequest{Exit: params.Exit, Remap: params.Remap}
+	if params.Site != "" {
+		request.SiteId = []byte(params.Site)
+	}
 	for _, text := range params.Prefixes {
 		prefix, err := netip.ParsePrefix(text)
 		if err != nil || !prefix.Addr().Is4() {
