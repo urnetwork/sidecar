@@ -8,11 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/netip"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -76,55 +74,43 @@ func addTestGitToken(t *testing.T, host *FakeGitHost, args *FakeGitTokenArgs) st
 	return token
 }
 
-// The machine's git client with one token and its own home.
+// Dana's git with one token and its own home, failing the test where a command that should work doesn't.
 type testGitClient struct {
+	*FakeGitClient
 	t    *testing.T
-	host *FakeGitHost
 	home string
-	env  []string
 }
 
 func newTestGitClient(t *testing.T, host *FakeGitHost, token string) *testGitClient {
 	t.Helper()
 	home := t.TempDir()
-	env := append([]string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "LC_ALL=C"}, host.ClientEnv(token)...)
-	for _, who := range []string{"AUTHOR", "COMMITTER"} {
-		env = append(env, "GIT_"+who+"_NAME=Dana Example", "GIT_"+who+"_EMAIL=dana@users.example", "GIT_"+who+"_DATE=1767225600 +0000")
+	client, err := host.NewClient(&FakeGitClientArgs{Home: home, Login: testGitDana, Token: token})
+	if err != nil {
+		t.Fatal(err)
 	}
-	return &testGitClient{t: t, host: host, home: home, env: env}
+	return &testGitClient{FakeGitClient: client, t: t, home: home}
 }
 
-// Runs git in dir, a folder of the client's home, and answers what it said and how it ended.
 func (self *testGitClient) try(dir string, args ...string) (string, error) {
-	self.t.Helper()
-	command := exec.CommandContext(self.t.Context(), "git", args...)
-	command.Dir = filepath.Join(self.home, dir)
-	command.Env = self.env
-	out, err := command.CombinedOutput()
-	return string(out), err
+	return self.Git(self.t.Context(), dir, args...)
 }
 
 func (self *testGitClient) git(dir string, args ...string) string {
 	self.t.Helper()
 	out, err := self.try(dir, args...)
 	if err != nil {
-		self.t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+		self.t.Fatal(err)
 	}
-	return strings.TrimSpace(out)
+	return out
 }
 
-// Writes files in dir and commits them.
 func (self *testGitClient) commit(dir string, message string, files map[string]string) string {
 	self.t.Helper()
-	for name, body := range files {
-		file := filepath.Join(self.home, dir, filepath.FromSlash(name))
-		if err := errors.Join(os.MkdirAll(filepath.Dir(file), 0o755), os.WriteFile(file, []byte(body), 0o644)); err != nil {
-			self.t.Fatal(err)
-		}
+	commit, err := self.Commit(self.t.Context(), dir, message, files)
+	if err != nil {
+		self.t.Fatal(err)
 	}
-	self.git(dir, "add", "--all")
-	self.git(dir, "commit", "--quiet", "--message="+message)
-	return self.git(dir, "rev-parse", "HEAD")
+	return commit
 }
 
 // One API call as token, decoded into answer where that isn't nil.
@@ -356,8 +342,14 @@ func TestFakeGitHostWorkflowScope(t *testing.T) {
 	if pushes := host.Pushes(); len(pushes) != 1 || pushes[0].Refused == "" || len(host.Writes()) != 0 {
 		t.Fatalf("%+v", pushes)
 	}
-	client.env = append(client.env, host.ClientEnv(addTestGitToken(t, host, &FakeGitTokenArgs{Login: testGitDana, Scopes: []string{"contents:write", "workflows:write"}}))...)
-	client.git("app", "push", "--quiet", "origin", "HEAD:refs/heads/gate")
+	// the same clone, signed in again with that scope
+	granted, err := host.NewClient(&FakeGitClientArgs{Home: client.home, Token: addTestGitToken(t, host, &FakeGitTokenArgs{Login: testGitDana, Scopes: []string{"contents:write", "workflows:write"}})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := granted.Git(t.Context(), "app", "push", "--quiet", "origin", "HEAD:refs/heads/gate"); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := host.AwaitCi(t.Context(), testGitApp, "gate"); err != nil {
 		t.Fatal(err)
 	}
@@ -538,10 +530,21 @@ func TestFakeGitHostFaults(t *testing.T) {
 	checkTestGitHost(t, host)
 }
 
-// The product's own ways out reach the host: a connection's egress, a fetch's session, and another listener.
+// The product's own ways out reach the host: a fetch's session, and a connection's egress, by which a person signs in
+// at the issuer beside it and opens a pull request the log calls their connection's.
 func TestFakeGitHostProductEgress(t *testing.T) {
-	host := newTestGitHost(t, nil)
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	issuer, err := NewFakeOauthIssuer(&FakeOauthIssuerArgs{Mode: FakeOauthIssuerStrict, Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(issuer.Close)
+	if err := issuer.AddUser(&FakeOauthUserArgs{Name: testGitDana}); err != nil {
+		t.Fatal(err)
+	}
+	host := newTestGitHost(t, &FakeGitHostArgs{Clock: clock, TokenCheck: issuer.CheckAccessToken})
 	addTestGitApp(t, host, &FakeGitRepositoryArgs{})
+	addTestGitBranch(t, host, testGitDana, "work", map[string]string{"a": "a\n"})
 	fetch, err := sidecar.NewFetchClient(&sidecar.FetchClientArgs{RootCAs: host.RootCAs()})
 	if err != nil {
 		t.Fatal(err)
@@ -560,15 +563,110 @@ func TestFakeGitHostProductEgress(t *testing.T) {
 	if clientId, country := window.Exit(); clientId == (sidecar.Id{}) || country != "de" || len(host.EgressWindows()) != 1 {
 		t.Fatal(clientId, country)
 	}
-	addrs, err := window.Resolve(t.Context(), FakeGitGithubApiHost)
-	if err != nil || !slices.Equal(addrs, []netip.Addr{FakeGitAddr(FakeGitGithubApiHost)}) {
+	addrs, err := window.Resolve(t.Context(), FakeGitHostName)
+	if err != nil || !slices.Equal(addrs, []netip.Addr{FakeGitAddr(FakeGitHostName)}) {
 		t.Fatal(addrs, err)
 	}
-	if _, err := window.DialPinned(t.Context(), FakeGitGithubApiHost, 443, nil); !errors.Is(err, sidecar.ErrServiceEgressAddressRefused) {
+	if _, err := window.DialPinned(t.Context(), FakeGitHostName, 443, nil); !errors.Is(err, sidecar.ErrServiceEgressAddressRefused) {
 		t.Fatal(err)
 	}
 	if _, err := window.Resolve(t.Context(), "elsewhere.example"); !errors.Is(err, ErrFakeHostUnserved) {
 		t.Fatal(err)
+	}
+
+	if err := host.ServeIssuer(issuer); err != nil {
+		t.Fatal(err)
+	}
+	client := &FakeOauthClientArgs{Id: "git-desktop", Platform: FakeOauthPlatformDesktop, RedirectUris: []string{"http://127.0.0.1/cb/git-host"}}
+	if err := issuer.AddClient(client); err != nil {
+		t.Fatal(err)
+	}
+	definition, err := host.ServiceDefinition(&FakeGitServiceArgs{Issuer: issuer, ClientId: client.Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range []struct {
+		method string
+		path   string
+		class  sidecar.ServiceRuleClass
+	}{
+		{method: "POST", path: "/acme/app/git-receive-pack", class: sidecar.ServiceRuleSend},
+		{method: "GET", path: "/acme/app/info/refs", class: sidecar.ServiceRuleRead},
+		{method: "GET", path: "/api/v1/repos/acme/app/pulls", class: sidecar.ServiceRuleRead},
+		{method: "POST", path: "/api/v1/repos/acme/app/pulls", class: sidecar.ServiceRuleSend},
+	} {
+		if classified, err := definition.Classify(call.method, call.path); err != nil || classified.Class != call.class || !classified.Ruled {
+			t.Fatalf("%+v %+v %v", call, classified, err)
+		}
+	}
+	scopes := []string{"openid"}
+	for _, feature := range definition.Features {
+		scopes = append(scopes, feature.Scopes...)
+	}
+	_, granted := testOauthConnect(t, issuer, client.Id, "http://127.0.0.1:50311/cb/git-host", scopes, &FakeOauthConsent{User: testGitDana})
+	accessToken, _ := granted["access_token"].(string)
+	egress, err := sidecar.NewServiceEgress(&sidecar.ServiceEgressArgs{Dialer: host.Egress(), RootCAs: host.RootCAs(), Clock: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hosts := []*sidecar.ServiceEgressHost{}
+	for _, name := range definition.Hosts {
+		hosts = append(hosts, &sidecar.ServiceEgressHost{Name: name, Port: 443})
+	}
+	session, err := egress.Session(&sidecar.ServiceEgressSessionArgs{Policy: &sidecar.ComputeRoutePolicy{Enabled: true, Egress: sidecar.AclComputeEgressAuto}, Hosts: hosts})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		session.Close()
+	})
+	do := func(method string, address string, body string) int {
+		request, err := http.NewRequestWithContext(t.Context(), method, address, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer "+accessToken)
+		response, err := session.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response.Body.Close()
+		return response.StatusCode
+	}
+	if status := do("GET", issuer.Issuer()+"/.well-known/openid-configuration", ""); status != 200 {
+		t.Fatal(status)
+	}
+	if status := do("POST", testGitForgejoRepo+"/pulls", `{"title":"WIP: Work","head":"work","base":"main"}`); status != 201 {
+		t.Fatal(status)
+	}
+	if writes := host.Writes(); len(writes) != 1 || writes[0].Token != "dana's connection" || !testGitPull(t, host, 1).Draft {
+		t.Fatalf("%+v", writes)
+	}
+	// the same token pushes with a git client
+	git := newTestGitClient(t, host, accessToken)
+	git.git("", "clone", "--quiet", host.CloneUrl(testGitApp), "app")
+	git.commit("app", "More", map[string]string{"b": "b\n"})
+	git.git("app", "push", "--quiet", "origin", "HEAD:refs/heads/more")
+	if pushes := host.Pushes(); len(pushes) != 1 || pushes[0].Token != "dana's connection" {
+		t.Fatalf("%+v", pushes)
+	}
+	checkTestGitHost(t, host)
+}
+
+// Another address serves the same sites, for a program that reaches them by its own hosts file.
+func TestFakeGitHostListen(t *testing.T) {
+	host := newTestGitHost(t, nil)
+	addTestGitApp(t, host, &FakeGitRepositoryArgs{})
+	address, err := host.Listen("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := newTestGitClient(t, host, "")
+	_, port, _ := net.SplitHostPort(address.String())
+	// git's own map of a name to an address, in place of a hosts file
+	out := client.git("", "-c", "http.proxy=", "-c", "http.curloptResolve="+FakeGitHostName+":"+port+":127.0.0.1", "ls-remote", "https://"+FakeGitHostName+":"+port+"/"+testGitApp, "refs/heads/main")
+	if !strings.HasPrefix(out, testGitHead(t, host, "main")) || len(host.Dials()) != 0 {
+		t.Fatal(out, host.Dials())
 	}
 	checkTestGitHost(t, host)
 }
