@@ -39,6 +39,23 @@
         "holds": false
       },
       {
+        "language": "Go",
+        "tool": "go fix",
+        "version": "1.27.5",
+        "licence": "BSD-3-Clause",
+        "command": [
+          "go",
+          "fix",
+          "-diff",
+          "./..."
+        ],
+        "reader": "diff",
+        "config": [],
+        "whole": false,
+        "seconds": 600,
+        "holds": false
+      },
+      {
         "language": "TypeScript and JavaScript",
         "tool": "knip",
         "version": "6.54.0",
@@ -48,7 +65,7 @@
           "--reporter",
           "json"
         ],
-        "reader": "json",
+        "reader": "knip",
         "config": [],
         "whole": false,
         "seconds": 600,
@@ -63,7 +80,7 @@
           "vulture",
           "."
         ],
-        "reader": "paths",
+        "reader": "vulture",
         "config": [],
         "whole": false,
         "seconds": 600,
@@ -78,14 +95,95 @@
           "cargo",
           "shear"
         ],
-        "reader": "paths",
+        "reader": "shear",
         "config": [],
         "whole": false,
         "seconds": 600,
         "holds": false
+      },
+      {
+        "language": "Go",
+        "tool": "Go",
+        "version": "1.27.5",
+        "licence": "BSD-3-Clause",
+        "command": [
+          "go",
+          "test",
+          "-json",
+          "-shuffle=on",
+          "-count=1",
+          "./..."
+        ],
+        "reader": "test2json",
+        "config": [],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "TypeScript and JavaScript",
+        "tool": "Vitest",
+        "version": "5.1.2",
+        "licence": "MIT",
+        "command": [
+          "vitest",
+          "run",
+          "--reporter=json",
+          "--retry=0"
+        ],
+        "reader": "vitest",
+        "config": [],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Python",
+        "tool": "pytest",
+        "version": "9.2.0",
+        "licence": "MIT",
+        "command": [
+          "uv",
+          "run",
+          "--locked",
+          "pytest",
+          "--junitxml=tests.xml"
+        ],
+        "reader": "junit",
+        "config": [],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
+      },
+      {
+        "language": "Rust",
+        "tool": "cargo-nextest",
+        "version": "0.9.152",
+        "licence": "MIT OR Apache-2.0",
+        "command": [
+          "cargo",
+          "nextest",
+          "run",
+          "--profile",
+          "ci",
+          "--locked"
+        ],
+        "reader": "junit",
+        "config": [
+          ".config/nextest.toml"
+        ],
+        "whole": true,
+        "seconds": 600,
+        "holds": true
       }
     ],
     "install": [
+      {
+        "language": "Rust",
+        "path": ".config/nextest.toml",
+        "strategy": "beside",
+        "content": "[profile.ci]\nflaky-result = \"fail\"\n[profile.ci.junit]\npath = \"junit.xml\"\n"
+      },
       {
         "language": "Any",
         "path": ".ur/dead-code/env",
@@ -96,10 +194,10 @@
         "language": "Any",
         "path": ".ur/dead-code/pins.json",
         "strategy": "adopt",
-        "content": "{\n  \"deadcode\": \"0.53.0\",\n  \"knip\": \"6.54.0\",\n  \"vulture\": \"2.16\",\n  \"cargo-shear\": \"1.14.1\"\n}\n"
+        "content": "{\n  \"deadcode\": \"0.53.0\",\n  \"knip\": \"6.54.0\",\n  \"vulture\": \"2.16\",\n  \"cargo-shear\": \"1.14.1\",\n  \"go fix\": \"1.27.5\",\n  \"Go\": \"1.27.5\",\n  \"Vitest\": \"5.1.2\",\n  \"pytest\": \"9.2.0\",\n  \"cargo-nextest\": \"0.9.152\"\n}\n"
       }
     ],
     "evals": []
   },
-  "checks": "deadcode, knip, vulture, cargo-shear."
+  "checks": "deadcode, go fix, knip, vulture, cargo-shear, Go, Vitest, pytest, cargo-nextest."
 }

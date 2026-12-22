@@ -1,0 +1,119 @@
+//go:build !ios_extension && !sidecar_http
+
+// The tools' own reports as each writes them, read alike by an installation's
+// first run and by a recurring one.
+package sidecar
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// Each tool's completed run reads to its findings, whatever code it ends with
+// for having some. A crash, a wrong option's code and output of another form
+// stay a broken check on both paths.
+func TestProgramTemplateToolReports(t *testing.T) {
+	gremlins := `{"go_module":"acme.example/api","files":[{"file_name":"queue.go","mutations":[` +
+		`{"line":12,"column":7,"type":"CONDITIONALS_BOUNDARY","status":"LIVED"},{"line":12,"column":7,"type":"CONDITIONALS_NEGATION","status":"LIVED"},` +
+		`{"line":20,"column":3,"type":"INCREMENT_DECREMENT","status":"KILLED"},{"line":31,"column":3,"type":"ARITHMETIC_BASE","status":"NOT COVERED"},` +
+		`{"line":40,"column":3,"type":"INVERT_LOOPCTRL","status":"TIMED OUT"},{"line":41,"column":3,"type":"ARITHMETIC_BASE","status":"LIVED"}]}],"mutants_total":6,"mutants_lived":3}`
+	cargo := `{"outcomes":[{"scenario":"Baseline","summary":"Success"},` +
+		`{"scenario":{"Mutant":{"name":"src/lib.rs:12:5: replace add -> u32 with 0","file":"src/lib.rs","span":{"start":{"line":12,"column":5}},"genre":"FnValue"}},"summary":"MissedMutant"},` +
+		`{"scenario":{"Mutant":{"name":"src/lib.rs:20:5: replace drain with ()","file":"src/lib.rs","span":{"start":{"line":20,"column":5}},"genre":"FnValue"}},"summary":"CaughtMutant"},` +
+		`{"scenario":{"Mutant":{"name":"src/lib.rs:30:9: replace < with <=","file":"src/lib.rs","span":{"start":{"line":30,"column":9}},"genre":"BinaryOperator"}},"summary":"Unviable"}],"total_mutants":3}`
+	knip := `{"files":["src/unused.ts"],"issues":[{"file":"src/flags.ts","owners":["@dana"],"dependencies":[],"exports":[{"name":"oldBanner","line":4,"col":14,"pos":88}],"types":[],"enumMembers":{"Mode":[{"name":"Legacy","line":9,"col":3,"pos":140}]}}]}`
+	vulture := "encode.py:12: unused function 'legacy' (60% confidence)\nencode.py:40: unreachable code after 'return' (100% confidence)\n"
+	diff := "--- a/queue.go\n+++ b/queue.go\n@@ -3,3 +3,3 @@\n import \"errors\"\n-// was\n+// is\n \n@@ -20 +20 @@ func drain() {\n--- old\n+\tslices.Sort(all)\n" +
+		"--- a/worker.go\t2026-12-01\n+++ b/worker.go\t2026-12-02\n@@ -1,2 +1,1 @@\n package queue\n-// gone\n\\ No newline at end of file\n"
+	for _, row := range []struct {
+		reader, output string
+		exit           int
+		// nil for a broken check
+		want []string
+	}{
+		{reader: "gremlins", output: gremlins, exit: 10, want: []string{"queue.go:12 CONDITIONALS_BOUNDARY", "queue.go:41 ARITHMETIC_BASE"}},
+		{reader: "gremlins", output: `{"files":[],"mutants_total":0}`, want: []string{}},
+		{reader: "gremlins", output: strings.ReplaceAll(gremlins, "LIVED", "KILLED"), exit: 11, want: []string{}},
+		{reader: "gremlins", output: strings.ReplaceAll(gremlins, "LIVED", "KILLED"), exit: 10},
+		{reader: "gremlins", output: gremlins, exit: 1},
+		{reader: "gremlins", output: strings.Replace(gremlins, "TIMED OUT", "MAYBE", 1), exit: 10},
+		{reader: "gremlins", output: `{}`},
+		{reader: "cargo-mutants", output: cargo, exit: 2, want: []string{"src/lib.rs:12 replace add -> u32 with 0"}},
+		{reader: "cargo-mutants", output: `{"outcomes":[{"scenario":"Baseline","summary":"Success"}],"total_mutants":0}`, want: []string{}},
+		{reader: "cargo-mutants", output: strings.Replace(cargo, `"Success"`, `"Failure"`, 1), exit: 2},
+		{reader: "cargo-mutants", output: strings.Replace(cargo, `{"scenario":"Baseline","summary":"Success"},`, "", 1), exit: 2},
+		{reader: "cargo-mutants", output: cargo, exit: 4},
+		{reader: "knip", output: knip, exit: 1, want: []string{"src/unused.ts files", `src/flags.ts enumMembers Mode {"name":"Legacy","line":9,"col":3,"pos":140}`,
+			`src/flags.ts exports {"name":"oldBanner","line":4,"col":14,"pos":88}`}},
+		{reader: "knip", output: `{"files":[],"issues":[]}`, want: []string{}},
+		{reader: "knip", output: `{"files":[],"issues":[]}`, exit: 1},
+		{reader: "knip", output: knip, exit: 2},
+		{reader: "knip", output: `[]`},
+		{reader: "vulture", output: vulture, exit: 3, want: []string{"encode.py:12: unused function 'legacy' (60% confidence)", "encode.py:40: unreachable code after 'return' (100% confidence)"}},
+		{reader: "vulture", output: "", want: []string{}},
+		{reader: "vulture", output: vulture, exit: 1},
+		{reader: "vulture", output: "Error: encode.py could not be found.\n", exit: 3},
+		{reader: "shear", output: "engine -- Cargo.toml:\n  serde\n", exit: 1, want: []string{"engine -- Cargo.toml:", "serde"}},
+		{reader: "shear", output: "No issues found\n", want: []string{}},
+		{reader: "shear", output: "", exit: 1},
+		{reader: "shear", output: "engine", exit: 2},
+		{reader: "diff", output: diff, exit: 1, want: []string{"queue.go\n-// was\n+// is", "queue.go\n--- old\n+\tslices.Sort(all)", "worker.go\n-// gone"}},
+		{reader: "diff", output: diff, want: []string{"queue.go\n-// was\n+// is", "queue.go\n--- old\n+\tslices.Sort(all)", "worker.go\n-// gone"}},
+		{reader: "diff", output: "", want: []string{}},
+		{reader: "diff", output: "", exit: 1},
+		{reader: "diff", output: diff[:len(diff)-60], exit: 1},
+		{reader: "diff", output: "@@ -1 +1 @@\n-a\n+b\n", exit: 1},
+	} {
+		installed, err := templateReadCheck(row.reader, []byte(row.output), row.exit)
+		report, runErr := templateRunnerReport(row.reader, []byte(row.output), row.exit)
+		if row.want == nil {
+			if !errors.Is(err, errTemplateReport) || !errors.Is(runErr, errTemplateReport) || report != nil {
+				t.Errorf("%s took exit %d with %q: %q, %v and %v", row.reader, row.exit, row.output, installed, err, runErr)
+			}
+			continue
+		}
+		if err != nil || runErr != nil || !slices.Equal(installed, row.want) || !slices.Equal(report.findings, row.want) {
+			t.Errorf("%s exit %d: %q %v, %+v %v, want %q", row.reader, row.exit, installed, err, report, runErr, row.want)
+		}
+	}
+}
+
+// Every check a release's template carries has a reader both paths know, and
+// each template a recurring run can finish has the whole suite for each of its
+// languages: without one the run is refused as unproved (§41.8, §41.10).
+func TestProgramTemplateReleaseReaders(t *testing.T) {
+	for _, row := range ProgramTemplates() {
+		template := releaseTemplate(row.Id).Template
+		whole := map[string]bool{}
+		for _, check := range template.Checks {
+			if whole[check.Language] = whole[check.Language] || check.Whole; check.Whole && !check.Holds {
+				t.Errorf("%s: %s runs the suite without holding", row.Id, templateCheckName(check))
+			}
+			if _, known := templateToolExits[check.Reader]; known {
+				continue
+			}
+			sample := map[string]string{
+				"test2json": "{\"Action\":\"run\",\"Package\":\"a\",\"Test\":\"T\"}\n{\"Action\":\"pass\",\"Package\":\"a\",\"Test\":\"T\"}\n",
+				"junit":     `<testsuite><testcase name="t"/></testsuite>`,
+				"vitest":    `{"testResults":[{"name":"a","assertionResults":[{"fullName":"t","status":"passed"}]}]}`,
+				"cargo":     `{"reason":"build-finished","success":true}`,
+				"golangci":  `{"Issues":[]}`, "biome": `{"diagnostics":[]}`, "pyright": `{"generalDiagnostics":[]}`, "violations": `{"summary":{"violations":[]}}`,
+				"json": `[]`, "eslint": `[]`, "deadcode": `[]`,
+			}[check.Reader]
+			if _, err := templateReadCheck(check.Reader, []byte(sample), 0); err != nil {
+				t.Errorf("%s: %s's reader %q reads no clean run", row.Id, templateCheckName(check), check.Reader)
+			}
+		}
+		if row.Id == "guardrails" || row.Id == "evals" {
+			// lint findings alone, and arms graded apart
+			continue
+		}
+		for language, suite := range whole {
+			if !suite {
+				t.Errorf("%s runs no whole suite for %s", row.Id, language)
+			}
+		}
+	}
+}
