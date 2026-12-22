@@ -267,6 +267,10 @@ func (self *approvalComputeRenderer) section(name string, title string, text str
 func (self *approvalComputeRenderer) scalar(name string, key string, field protoreflect.FieldDescriptor, value protoreflect.Value) string {
 	switch field.Kind() {
 	case protoreflect.StringKind:
+		if key == "DeviceActionFields.title" && self.action.GetKind() == uint32(SidecarActionTaintedSend) &&
+			value.String() == approvalHarnessReviewTitle {
+			return approvalHarnessReviewWords
+		}
 		return self.text(name, value.String())
 	case protoreflect.BytesKind:
 		return hex.EncodeToString(value.Bytes())
@@ -595,11 +599,15 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		if approvalScheduledScope(action) {
 			return fmt.Sprintf("Fetch %s at host %s", self.named("url", ""), self.named("url.host", self.named("host", "")))
 		}
+		if words := self.fillWords(); words != "" {
+			// the value is what the person decides about: its host may be one the run may fetch from
+			return fmt.Sprintf("Fetch %s, at host %s. %s", self.named("url", ""), self.named("url.host", self.named("host", "")), words)
+		}
 		return fmt.Sprintf("Fetch %s, at host %s: the agent composed this URL, and it appeared in nothing the run may fetch from",
 			self.named("url", ""), self.named("url.host", self.named("host", "")))
 	case SidecarActionTaintedSend:
 		if action.GetDeviceAction() != nil {
-			return "Send this whole task to an attached session under your plan and the permissions of that device"
+			return "Send this whole task to a connected harness under your plan and the permissions of that device"
 		}
 		return self.sendMeaning()
 	case SidecarActionMailUnsubscribe:
@@ -646,6 +654,21 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 		return "Give a program schedule standing approval"
 	}
 	return ""
+}
+
+// What a kind-23 request carries of the values the person redacted, each by its kind and where it goes (§37.8's tainted
+// row); empty where its action does not hold the secret rule, which its builder sets on each request that carries one.
+func (self *approvalComputeRenderer) fillWords() string {
+	action := self.action
+	if !slices.Contains(action.GetAuto().GetRules(), approvalComputeAutoRuleSecret) {
+		return ""
+	}
+	kinds := ScrubServiceKinds(action.GetUrl(), nil)
+	if len(kinds) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("It sends the %s value you redacted to %s, its own service: ur puts the value back in place of its marker, for this request alone",
+		strings.Join(kinds, " and "), self.named("url.host", self.named("host", "")))
 }
 
 // Kind 24's sentence: what is sent, by which tool, to whom, and a continuation's or crossing's counts.

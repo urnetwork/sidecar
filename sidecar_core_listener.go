@@ -1,5 +1,8 @@
+//go:build !ios_extension
+
 // Who hears an accepted core answer (§6.8's core topic), and the devices one named (DESIGN §5.6; START-2). Every leg
-// reads core (push_poll.go), and the files that act on an answer link on some legs alone, so each registers here.
+// reads core (push_poll.go), and the files that act on an answer link on some legs alone, so each registers here. On the
+// iOS extension, which admits no device, nothing does (identity_extension.go).
 
 package sidecar
 
@@ -7,12 +10,6 @@ import (
 	"slices"
 	"sync"
 )
-
-// One device a core answer names as bound under a member: where to look, never authority.
-type SidecarSyncCoreDevice struct {
-	SidecarId Id
-	MemberId  Id
-}
 
 // The listeners an accepted core answer runs, on the reader's goroutine: each must return promptly.
 var sidecarCoreListeners = []func(sidecar *Sidecar, core *SidecarSyncCore){}

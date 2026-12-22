@@ -3,7 +3,8 @@
 // The support client's state watch (AN-38, AN-50): State's view and the person's settings read again whenever what
 // they read may have changed, so that an app's state listener hears each change and nothing else. A mark asks for a
 // read: SetSources, a change of the service's reach (recordSupportReach) or of the credential's (hostAndTokenFrom),
-// SetPersonKey, and the end of each pass of the loop, which so reads within LoopInterval what tells the client nothing:
+// SetPersonKey and a read of the person's switches that came late and moved them (support_person_key.go), and the end of
+// each pass of the loop, which so reads within LoopInterval what tells the client nothing:
 // a newly verified network policy, the network's block, or a store that enrollment opened. The watch reads only at a
 // mark and never marks itself, so it runs no oftener than what it reads changes, and marks that come while it reads
 // make one read more. The change's revision moves only when the view or the settings differ from the last change's,

@@ -326,6 +326,47 @@ func storageCurrentRemoteTestUse(t *testing.T, test *evsTestClient, device *Side
 	return handle
 }
 
+// An authority that names its config's devices and answers nothing else.
+type storageHolderNameTestAuthority struct {
+	SidecarAuthority
+	names map[Id]string
+}
+
+// See SidecarClientNameAuthority.
+func (self *storageHolderNameTestAuthority) ClientNames() map[Id]string {
+	return self.names
+}
+
+// The mode names a store's holder by its id alone. What a person reads has the name the config gives that device: the
+// storage status and the answer of a holder that is away, which the changes that wait are told by.
+func TestStorageStatusNamesTheHolderFromTheConfig(t *testing.T) {
+	holder := newStorageCurrentRemoteTestHolder(t, http.NotFoundHandler())
+	device := newStorageCurrentRemoteTestDevice(t, holder, nil)
+	thisId := device.currentIdentity().SidecarId
+	device.setStorageHolderSource(func() (*Id, string, bool) { return &holder.holderId, "", true })
+	if state := device.StorageStatus(); state.Holder != "" || state.HolderId == nil || *state.HolderId != holder.holderId {
+		t.Fatalf("before the config's head is held: %+v", state)
+	}
+	device.authorities.authority = &storageHolderNameTestAuthority{names: map[Id]string{holder.holderId: "nas", thisId: "phone"}}
+	if state := device.StorageStatus(); state.Holder != "nas" || state.HolderThis {
+		t.Fatalf("the network store's holder: %+v", state)
+	}
+	if handle := device.CurrentStore(); handle.Err() != nil {
+		t.Fatal(handle.Err())
+	}
+	store := device.storageRemoteInUse()
+	if store == nil {
+		t.Fatal("the store in use is not dialed")
+	}
+	if offline := store.noteFailed(ErrStorageHolderOffline); offline.Holder != "nas" || offline.HolderId != holder.holderId {
+		t.Fatalf("a holder that is away: %+v", offline)
+	}
+	device.setStorageHolderSource(func() (*Id, string, bool) { return nil, "", false })
+	if state := device.StorageStatus(); state.Mode != string(StorageModeIsland) || state.Holder != "phone" || !state.HolderThis {
+		t.Fatalf("this device's island: %+v", state)
+	}
+}
+
 // A typed refusal through either facade can move the selection only where the tier permits it.
 func TestStorageCurrentRemoteFacadesFollowMovedFromTheActiveStore(t *testing.T) {
 	evsMoved, err := proto.Marshal(&protocol.EvsRefusalReply{
@@ -407,6 +448,11 @@ func TestStorageCurrentRemoteIgnoresAMovedResponseFromAnEarlierSelection(t *test
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
 	answer := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == sessionStoreStatusRoute {
+			// the device asks a holder that answers for its status beside the log
+			http.NotFound(w, request)
+			return
+		}
 		close(entered)
 		select {
 		case <-release:

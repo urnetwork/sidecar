@@ -6,6 +6,9 @@
 // or a live share the daemon holds itself, or a hosted device the network stands as an indexer (§7.9's IndexerSet). An indexer runs from its unit, which `ur indexer add`
 // installs if absent, and a unit-run daemon never idles out at all.
 //
+// The same rule, and the same local requests, say when the instance's keychain locks itself (ServeKeychain; owner
+// decision 284).
+//
 // uninstall-daemon first retires the device's designations: IndexerSet{retire} for each, which the subject itself
 // may sign (§7.9), confirmed by the person on /dev/tty, never through MCP (D-CORE-13). A retire that cannot land stops
 // the uninstall and says why, since a designation left standing lists a dead indexer. A Community store indexer's
@@ -145,6 +148,55 @@ func (self *Daemon) idleAt() (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return self.lastActivity.Add(timeout), true
+}
+
+// Has instance, whose keychain every hosted network reads through, lock and open by this daemon's requests (owner decision
+// 284): it locks once no local request came for its AutoLockTimeout, never while the daemon is busy, and the next request
+// opens it again where a key store holds U. unlockMethod is the method that opens it by a pass, and judges that pass
+// itself.
+func (self *Daemon) ServeKeychain(instance *SidecarInstance, unlockMethod string) {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.keychain, self.keychainUnlockMethod = instance, unlockMethod
+	}()
+	instance.SetAutoLockRule(&SidecarAutoLockRule{
+		LastRequest: func() time.Time {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.lastActivity
+		},
+		Busy: self.busy,
+	})
+}
+
+// Opens a keychain that locked itself, before a request that reads it runs, and waits for the hosted Sidecars to see it, so
+// the request finds none of them locked.
+func (self *Daemon) reopenKeychain(method string) {
+	keychain, unlockMethod := func() (*SidecarInstance, string) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.keychain, self.keychainUnlockMethod
+	}()
+	if keychain == nil || method != "" && method == unlockMethod || !keychain.Reopen() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(self.ctx, self.settings.Local.RequestTimeout)
+	defer cancel()
+	for _, network := range self.Sidecars() {
+		network.Sidecar.awaitUnlockReconciled(ctx)
+	}
+}
+
+// Notes what a session of another mode asks, an MCP call or a part of a git transfer. The idle loop needs no waking, since
+// the open session holds it.
+func (self *Daemon) noteStreamRequest() {
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.lastActivity = self.clock.Now()
+	}()
+	self.reopenKeychain("")
 }
 
 // Whether something keeps the daemon up: a hosted Sidecar's active component or indexer designation, a socket forward

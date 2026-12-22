@@ -29,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -603,7 +604,10 @@ func harnessThreadProseQuestions(text string, settings *ThreadSettings) []string
 func ThreadProseOpening(sentence string, settings *ThreadSettings) string {
 	opening := strings.ToLower(sentence)
 	for _, candidate := range threadSettingsOr(settings).ProseOpenings {
-		if strings.HasPrefix(opening, candidate+" ") || opening == candidate+"?" {
+		// the whole words, whatever follows them: "Which do you prefer, the flag or the setting?"
+		rest, ok := strings.CutPrefix(opening, candidate)
+		next, _ := utf8.DecodeRuneInString(rest)
+		if ok && !unicode.IsLetter(next) && !unicode.IsDigit(next) && next != '\'' && next != '’' {
 			return candidate
 		}
 	}

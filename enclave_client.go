@@ -380,6 +380,11 @@ func (self *EnclaveClient) computeClient() (*ComputeServiceClient, error) {
 // maxByteCount bytes (the compute client's ComputeServiceAnswerMaxByteCount where non-positive): the protobuf answer's
 // bytes of a 200, or the typed refusal (the file header).
 func (self *EnclaveClient) send(ctx context.Context, route string, method string, path string, query url.Values, idempotencyKey string, body []byte, maxByteCount int) ([]byte, error) {
+	return self.sendHeld(ctx, 0, route, method, path, query, idempotencyKey, body, maxByteCount)
+}
+
+// As send, for an answer the broker may hold back for hold.
+func (self *EnclaveClient) sendHeld(ctx context.Context, hold time.Duration, route string, method string, path string, query url.Values, idempotencyKey string, body []byte, maxByteCount int) ([]byte, error) {
 	compute, err := self.computeClient()
 	if err != nil {
 		return nil, err
@@ -405,7 +410,7 @@ func (self *EnclaveClient) send(ctx context.Context, route string, method string
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		status, answer, answerHeader, err := compute.send(ctx, method, target.String(), header, body, maxByteCount)
+		status, answer, answerHeader, err := compute.sendHeld(ctx, hold, method, target.String(), header, body, maxByteCount)
 		if err != nil {
 			return nil, enclaveReadError(ctx, err)
 		}

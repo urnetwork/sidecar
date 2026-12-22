@@ -6,7 +6,6 @@ package sidecar
 
 import (
 	"context"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -28,11 +27,20 @@ type rgWalkGlobOverrides struct {
 // Compiles the shared argument parser's bounded glob operands in their original order.
 // Each operand is a single line for glob grammar purposes, even if it contains a newline.
 func rgCompileGlobOverrides(ctx context.Context, globs []string) (*rgWalkGlobOverrides, *rgWalkIgnoreIssue, error) {
+	return rgCompileGlobOverridesFrom(ctx, globs, len(globs))
+}
+
+// The same, where the globs from ignoreCaseFrom on match without regard to case.
+func rgCompileGlobOverridesFrom(ctx context.Context, globs []string, ignoreCaseFrom int) (*rgWalkGlobOverrides, *rgWalkIgnoreIssue, error) {
 	if len(globs) == 0 {
 		return nil, nil, nil
 	}
 	overrides := &rgWalkGlobOverrides{literals: make(map[rgWalkGlobLiteral]rgWalkIgnorePattern)}
-	patternsByKey := make(map[rgWalkIgnorePatternKey]rgWalkIgnorePattern)
+	type overrideKey struct {
+		rgWalkIgnorePatternKey
+		ignoreCase bool
+	}
+	patternsByKey := make(map[overrideKey]rgWalkIgnorePattern)
 	var build rgWalkGlobBuild
 	for index, glob := range globs {
 		if err := ctx.Err(); err != nil {
@@ -56,19 +64,20 @@ func rgCompileGlobOverrides(ctx context.Context, globs []string) (*rgWalkGlobOve
 			pattern.match = rgWalkIgnoreInclude
 			overrides.hasInclude = true
 		}
-		if literal, ok := rgWalkGlobLiteralOf(line.key); ok {
+		key := overrideKey{rgWalkIgnorePatternKey: line.key, ignoreCase: ignoreCaseFrom <= index}
+		if literal, ok := rgWalkGlobLiteralOf(line.key); ok && !key.ignoreCase {
 			overrides.literals[literal] = pattern
 			continue
 		}
-		pattern.expression = patternsByKey[line.key].expression
+		pattern.expression = patternsByKey[key].expression
 		if pattern.expression == nil {
-			pattern.expression, err = regexp.Compile(`(?s)\A` + string(translated.expression) + `\z`)
+			pattern.expression, err = rgWalkGlobExpression(translated, key.ignoreCase)
 			if err != nil {
 				build.issue = rgWalkIgnoreIssue{Message: "Sidecar could not compile the glob match set"}
 				continue
 			}
 		}
-		patternsByKey[line.key] = pattern
+		patternsByKey[key] = pattern
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err

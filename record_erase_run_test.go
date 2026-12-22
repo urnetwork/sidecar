@@ -137,7 +137,7 @@ func TestRecordEraseNodeErasesItsBlobsAndListsSameAs(t *testing.T) {
 		t.Fatal("the repeated item is no same_as node")
 	}
 	call := &protocol.CallContext{InputNodeId: journaled[4].NodeId.Bytes(), SystemNodeId: journaled[0].NodeId.Bytes(), RequestSha256: make([]byte, 32),
-		Renderer: sidecar.SessionRendererHarness1}
+		Renderer: sidecar.SessionRendererHarness3}
 	callRef := testRecordAppend(t, world.record, &sidecar.RecordDraft{Kind: sidecar.RecordKindModelCall, Source: sidecar.RecordSourceObserved, RunId: &run.RunId,
 		Body: &protocol.ModelCallBody{Model: "local-test-model-high", Provider: "local", Route: sidecar.RecordModelCallRouteLocal, Context: call}})
 	continuer := sidecar.NewId()

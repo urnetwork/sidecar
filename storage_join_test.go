@@ -669,6 +669,9 @@ func TestStorageJoinedDeviceSpeaksOfTheStoresGenesis(t *testing.T) {
 		if _, genesis, err := device.sidecar.RecoveryAnchor(); err != nil || !bytes.Equal(genesis, storageJoinTestGenesis(world.net)) {
 			t.Fatalf("%s a recovery key would sign another Genesis than the store's: %v", when, err)
 		}
+		if check, err := device.sidecar.storageImportCheck(); err != nil || !bytes.Equal(check.AnchorGenesisSha256, storageJoinTestGenesis(world.net)) {
+			t.Fatalf("%s the phone holds an export of the store to another Genesis than the store's: %v", when, err)
+		}
 	}
 	requireStores("once joined")
 	if kept, err := device.sidecar.Anchor(); err != nil || !bytes.Equal(kept.GenesisSha256, island[:]) {
@@ -1745,6 +1748,30 @@ func TestStorageJoinListsOnForeground(t *testing.T) {
 	}
 }
 
+// A pass before the tier is known waits for a retry, which a restart soon doubles to a minute. The answer that gives the
+// tier ends the wait, since no other device finds the store until its holder listens.
+func TestStorageJoinPassesAgainAtTheLimitsAnswer(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	device := newStorageJoinTestDeviceWith(t, world.net.networkId, world.holder, nil)
+	join := device.sidecar.storageJoin()
+	component := newTestStorageComponent(t, device.sidecar, false)
+	device.sidecar.storageJoinPass(t.Context())
+	if wait := device.sidecar.storageJoinPass(t.Context()); wait != time.Minute {
+		t.Fatalf("the second pass with no tier waits %v", wait)
+	}
+	select {
+	case <-join.wake:
+	default:
+	}
+	device.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	component.limitsAnswered()
+	select {
+	case <-join.wake:
+	default:
+		t.Fatal("the limits' answer did not wake the join")
+	}
+}
+
 func TestStorageJoinAdvertisesOnlyTheReadyVerifiedHolder(t *testing.T) {
 	func(t *testing.T) { testStorageJoinAdvertisesHolder(t, 0) }(t)
 	func(t *testing.T) { testStorageJoinAdvertisesHolder(t, configCapabilityPaired) }(t)
@@ -1846,6 +1873,12 @@ func testStorageJoinAdvertisesHolder(t *testing.T, capabilities uint32) {
 		page.Registrations[0].AppMode != SocketStoreAppModeNetwork ||
 		!bytes.Equal(page.Registrations[0].StoreGenesis, storageJoinTestGenesis(store)) {
 		t.Fatalf("the registered store: %+v", page.Registrations)
+	}
+	// an upgrade leaves the store with this device until its move completes, and its devices still find it
+	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	component.reconcile()
+	if !listen() || component.Service() != service || sidecar.storageJoin().networkListener != listener {
+		t.Fatal("the upgrade ended the network store's listener")
 	}
 
 	component.Locked()

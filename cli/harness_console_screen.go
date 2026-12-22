@@ -14,11 +14,13 @@ import (
 
 // One attended view, its active run and the terminal's current input focus.
 type urHarnessLiveScreen struct {
-	fileCommand    string
-	settings       urHarnessConsoleSettings
-	view           *urHarnessView
-	input          urHarnessConsoleInputView
-	transcript     *urHarnessConsoleTranscript
+	fileCommand string
+	settings    urHarnessConsoleSettings
+	view        *urHarnessView
+	input       urHarnessConsoleInputView
+	transcript  *urHarnessConsoleTranscript
+	// A renderer of the run's events into the transcript that has shown none yet.
+	newRenderer    func() *sidecar.HarnessTerminalRenderer
 	scrollback     urHarnessConsoleScrollback
 	direction      int
 	pending        string
@@ -454,7 +456,8 @@ func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessCons
 	title = sidecar.HarnessSanitizeLine(title)
 	heading := []string{urHarnessConsoleClip(title, size.columns)}
 	if input.activePill.choice == "Needs you" {
-		// a person reads the whole question they answer, above as many of its choices as still fit, one at least
+		// a person reads the whole question they answer where it fits above its choices; a region of two rows or more
+		// always shows the choice they are on
 		heading = urHarnessConsoleWrap(title, size.columns)
 		heading = heading[:min(len(heading), max(1, layout.transcriptRows-max(1, len(rows))))]
 	}

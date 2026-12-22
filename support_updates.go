@@ -22,6 +22,7 @@ type supportToldUpdates struct {
 // A client's revision before it told anything. 0 is a caller's that begins now.
 const supportFirstRevision = 1
 
+// Begins at the first revision, with no update told.
 func newSupportToldUpdates() *supportToldUpdates {
 	return &supportToldUpdates{revision: supportFirstRevision, changed: make(chan struct{})}
 }
