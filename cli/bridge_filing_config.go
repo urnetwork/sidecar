@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/mcp"
 )
 
 // The filer's args over a network's standing follower and its client. ur daemon's follower runs no general config
@@ -44,7 +45,7 @@ func urBridgeAutoApprover(running *sidecar.Sidecar) sidecar.ApprovalAutoEvidence
 }
 
 // Both control and MCP reach this network's own signer and verified log. The effect lookups retire with the wire.
-func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient) (*urBridgeNetwork, error) {
+func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient, harness *mcp.HarnessEvidenceStore) (*urBridgeNetwork, error) {
 	identity := running.Identity()
 	engine := follower.AclEngine()
 	acl := follower.AclFollower()
@@ -93,6 +94,11 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 			return names
 		},
 	}
+	evidence, err := urHarnessEvidence(harness, running, follower, client)
+	if err != nil {
+		wire.close()
+		return nil, err
+	}
 	removeForward := running.RegisterEffectLookup(sidecar.SidecarActionForward, grants.Lookup)
 	removeRules := filer.Register()
 	gate, removeGate, err := running.InstallApprovalGateIfAbsent(&sidecar.ApprovalGateSources{
@@ -100,6 +106,7 @@ func newUrBridgeFilingNetwork(wire *urBridgeWire, running *sidecar.Sidecar, foll
 		States: func() (sidecar.ApprovalStates, error) {
 			return follower.ApprovalStates(client)
 		},
+		Harness: evidence,
 		// DESIGN-COMPUTE §27.9: the device's classifier decides a taint-driven request first; with none, the person
 		Auto: urBridgeAutoApprover(running),
 	})
