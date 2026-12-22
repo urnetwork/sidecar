@@ -4,7 +4,6 @@
 package computeservice
 
 import (
-	"context"
 	"errors"
 
 	"google.golang.org/protobuf/types/known/structpb"
