@@ -832,6 +832,8 @@ func TestARestartCompilesWhatTheSinkTookPastItsState(t *testing.T) {
 // again, and one under the same does not.
 func TestTheForwarderCompilesUnderTheZonesItIsGiven(t *testing.T) {
 	world := newTestForwarderWorld(t)
+	// with a generation awaited, a compile wanted meanwhile runs no sooner than the retry's wait
+	world.rotate(world.recipient())
 	states := [][]string{}
 	world.sink.onState = func(state *bridge.BridgeState) error {
 		states = append(states, state.GetNameZones())

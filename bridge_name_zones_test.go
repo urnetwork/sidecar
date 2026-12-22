@@ -108,6 +108,8 @@ func TestNameZonesCallbackFollowsTheLabelTable(t *testing.T) {
 func TestTheHandOffAndTheWitnessNameTheNetworksZones(t *testing.T) {
 	world := newTestForwardingWorld(t)
 	networkId := world.networkId()
+	// as its enrollment leaves it
+	world.sidecar.networkId = &networkId
 	labels, _ := testNetworkLabelTable(t)
 	dns := newTestDnsClient(t, newTestDnsBlock(&DnsZone{NetworkId: networkId, Root: testLabelRoot, Version: 1}), nil, networkId)
 	dns.FeedLabels(labels)
