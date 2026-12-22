@@ -440,7 +440,12 @@ func NewFakeInferenceProvider(args *FakeInferenceProviderArgs) (*FakeInferencePr
 			ZeroRetention:                 true,
 		}}
 	}
-	https, err := newFakeHttpsServer(seed + " provider")
+	// a device's own TLS meets this chain
+	authority, err := newFakeTlsAuthorityP384(seed + " provider")
+	if err != nil {
+		return nil, err
+	}
+	https, err := newFakeHttpsServerWithAuthority(authority)
 	if err != nil {
 		return nil, err
 	}

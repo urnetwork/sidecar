@@ -372,7 +372,12 @@ func NewFakeTeeEvidence(args *FakeTeeEvidenceArgs) (*FakeTeeEvidence, error) {
 	self.nvidia = nvidia
 	roots.NvidiaDevice, roots.NvidiaNras = nvidia.deviceRoot.certificate, nvidia.nrasRoot.certificate
 	self.roots = roots
-	server, err := newFakeHttpsServer(seed + " tee")
+	// a device's own TLS meets this chain inside the evidence tunnel
+	authority, err := newFakeTlsAuthorityP384(seed + " tee")
+	if err != nil {
+		return nil, err
+	}
+	server, err := newFakeHttpsServerWithAuthority(authority)
 	if err != nil {
 		return nil, err
 	}

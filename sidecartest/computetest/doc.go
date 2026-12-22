@@ -68,6 +68,17 @@
 //     each counted where it acted; and the provider's usage records (FakeUsageRecords). Buffered calls alone.
 //   - fake_net.go, FakeEvidenceNet: the hosts of several of these fakes as one network, which is the broker's tunnel
 //     dialer, a device's own TLS and an HTTP client, every dial recorded and any host cut off on demand.
+//   - provider_tee_gate.go, FakeTeeAuthority: what a deployment supplies at a TEE provider's gate, as
+//     computeservice.ComputeTeeAuthority: the account's and the technical check, each passed or not on demand; its quote;
+//     and its bill of an operation, read from the TEE half's usage records by the nonce the broker bound before the send.
+//   - provider_account.go, FakeProviderAccount: URnetwork's prepaid US-dollar account at a provider paid directly
+//     (§9.7, TEEP-6): a balance less every usage record's charge, transfers that land two days later, late or never, and
+//     the usage source the daily reconciliation reads, with a record dropped or one URnetwork never charged.
+//   - seller_prices.go, FakeSellerPrices: a TEE seller's own prices by tier, window and hour of the day, as the list its
+//     host serves over TLS and as documents signed under the key the policy pins (TEE-7 to TEE-9).
+//   - broker_tee_faults.go, FakeBrokerFaults: the real broker's handler behind a layer that lies on its two TEE routes,
+//     keys swapped, forged or withheld, the route rewritten to one outside the TEE, answers changed, cut, dropped or
+//     replayed and charges raised, each fault counted where it acted; and a TLS front of its own a device tunnels through.
 //   - gamma_chain.go, gamma_venue.go and gamma_service.go, FakeGammaChain: Subtensor as the treasury reads and writes it
 //     (§10.2, §10.4; PAY-5, PAY-7, TEEP-11), a computeservice.GammaChain in process whose blocks the test adds, keeping
 //     runtime 493's rules for mints, daily caps, spends, nonces and the TAO/USD feed; FakeGammaVenue, Coinbase Prime as
