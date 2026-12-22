@@ -42,23 +42,31 @@ for name in node_modules .venv venv vendor; do
 done
 trap 'rm -rf -- "$tmp"' EXIT`
 
+// Ask the checkout what one git command answers by its exit status, 0 for yes
+// and 1 for no. A command that ended any other way has answered nothing, and
+// neither has one that could not run.
+func (self *harnessAgent) checkoutAnswer(ctx context.Context, command string) (bool, error) {
+	raw, err := self.checkoutCommand(ctx, "status=0\n"+command+" || status=$?\nprintf '%s\\n' \"$status\"")
+	if err != nil {
+		return false, err
+	}
+	switch raw {
+	case "0\n":
+		return true, nil
+	case "1\n":
+		return false, nil
+	}
+	return false, errHarnessCheckout
+}
+
 // Whether an original test was edited, renamed or removed in tree.
 func (self *harnessAgent) originalTestsChanged(ctx context.Context, tree string) (bool, error) {
 	original := self.delivery.checkout.original
 	if original == "" {
 		return false, errHarnessCheckout
 	}
-	raw, err := self.checkoutCommand(ctx, "status=0\ng diff --quiet --no-ext-diff --no-textconv --no-renames --diff-filter=a "+original+" "+tree+harnessCheckoutTests+" || status=$?\nprintf '%s\\n' \"$status\"")
-	if err != nil {
-		return false, err
-	}
-	switch raw {
-	case "0\n":
-		return false, nil
-	case "1\n":
-		return true, nil
-	}
-	return false, errHarnessCheckout
+	same, err := self.checkoutAnswer(ctx, "g diff --quiet --no-ext-diff --no-textconv --no-renames --diff-filter=a "+original+" "+tree+harnessCheckoutTests)
+	return err == nil && !same, err
 }
 
 // Run the configured test on the original tests where the agent changed one.
@@ -102,21 +110,21 @@ var harnessTestName = regexp.MustCompile(`\b(?:Test[A-Za-z0-9_]+|test_[A-Za-z0-9
 
 // Whether the plan's done names one of the tests the run started with. A run
 // asked to rewrite the tests names none, and only its first pass waits for them.
-func (self *harnessAgent) doneNamesOriginal(ctx context.Context) bool {
+// A checkout that can't be read doesn't say, which is an error and never a no.
+func (self *harnessAgent) doneNamesOriginal(ctx context.Context) (bool, error) {
 	_, intent := self.run.work.deadlinePlan()
 	if intent == nil {
-		return false
+		return false, nil
 	}
 	names := harnessTestName.FindAllString(intent.Done, -1)
 	if len(names) == 0 {
-		return false
+		return false, nil
 	}
 	command := "g grep -q -w -F"
 	for _, name := range names {
 		command += " -e " + name
 	}
-	_, err := self.checkoutCommand(ctx, command+" "+self.delivery.checkout.original+harnessCheckoutTests)
-	return err == nil
+	return self.checkoutAnswer(ctx, command+" "+self.delivery.checkout.original+harnessCheckoutTests)
 }
 
 // A quoted value a test gives the code or expects back, and a line that decides on one.

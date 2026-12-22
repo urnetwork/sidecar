@@ -1254,6 +1254,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	stopReason := stream.finalStopReason(nil, false, hasTools)
 	stream.start()
 	message := stream.message(stopReason, "")
+	if !hasTools {
+		response.Parallel = self.parallelMeter(self.harness.clock.Now())
+	}
 	message.object.set(harnessResponseUsageMember, response)
 	if response.Plan != "" && stream.actualUsage.planReasoning != nil {
 		message.object.set(harnessPlanReasoningMember, stream.actualUsage.planReasoning)
