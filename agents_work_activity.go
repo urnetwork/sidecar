@@ -600,7 +600,9 @@ func harnessObserveWorkWait(ctx context.Context, runId, agentId Id, label string
 func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *InferRequest, expected *InferCatalogResolution,
 	activity, waitRow string, receive func(*InferEvent), observed *inferDispatchedCall) error {
 	// Mask the request before either router can dispatch it.
-	request = self.liveCheckRequest(request, expected)
+	checked := self.liveCheckRequest(request, expected)
+	self.noteRedactedHistory(ctx, request, checked)
+	request = checked
 	open := self.harness.router.Infer
 	if router, ok := self.harness.router.(harnessSelectionRouter); ok && (expected != nil || observed != nil) {
 		open = func(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {

@@ -89,6 +89,12 @@ func parseUrUpdateVersion(text string) (urUpdateVersion, error) {
 	return version, nil
 }
 
+// A binary's version as its release names it: a release's binary carries yyyy.m.d+code (sidecar.Version), and its tag,
+// files, folder and statement spell the same version yyyy.m.d-code.
+func urUpdateReleaseName(version string) string {
+	return strings.Replace(version, "+", "-", 1)
+}
+
 // Negative when self is older than other, zero when the same, positive when newer.
 func (self urUpdateVersion) compare(other urUpdateVersion) int {
 	for i := range self.parts {

@@ -156,12 +156,18 @@ type testUpdateRelease struct {
 	files     map[string][]byte
 }
 
-// The stub a release's ur is: it names its version and passes its self-test, or, broken, exits at start.
+// A release's version as its binary carries it, yyyy.m.d+code: build's sed over sidecar.go.
+func testUpdateBinaryVersion(version string) string {
+	return strings.Replace(version, "-", "+", 1)
+}
+
+// The stub a release's ur is: it names its version as a release's binary carries it, yyyy.m.d+code, and passes its
+// self-test, or, broken, exits at start.
 func testUpdateStub(version string, broken bool) []byte {
 	if broken {
 		return []byte("#!/bin/sh\nexit 1\n")
 	}
-	return []byte("#!/bin/sh\ncase \"$1\" in\n--version) echo \"ur " + version + "\" ;;\nupdate) echo self-test passed ;;\nesac\nexit 0\n")
+	return []byte("#!/bin/sh\ncase \"$1\" in\n--version) echo \"ur " + testUpdateBinaryVersion(version) + "\" ;;\nupdate) echo self-test passed ;;\nesac\nexit 0\n")
 }
 
 // A release archive, ur and ur-engine at its top.

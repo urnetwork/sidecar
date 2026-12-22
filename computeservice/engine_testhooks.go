@@ -12,6 +12,7 @@ package computeservice
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -28,6 +29,10 @@ type ComputeEngineTestDeps struct {
 	Handlers map[string]ComputeHandler
 	// Checks run on every admission route after the registered ones.
 	AdmissionChecks []ComputeAdmissionCheck
+	// Adapters by provider, each built in place of the registered one for the registry the engine asks: a provider
+	// whose release adapter is not built yet (provider_form_testhooks.go). The deployment's settings and its gate row
+	// still say whether it serves.
+	Adapters map[ComputeProviderId]ComputeProviderConstructor
 	// compute_abuse_hold's rows in place of the table over the Env.
 	AbuseHolds ComputeAbuseHoldStoreForTest
 	// compute_catalog_version's rows in place of the table over the Env.
@@ -59,7 +64,13 @@ func SetComputeEngineTestDeps(deps *ComputeEngineDeps, test *ComputeEngineTestDe
 			return fmt.Errorf("compute engine test deps: a nil admission check")
 		}
 	}
+	for id, construct := range test.Adapters {
+		if _, known := ComputeProviderKindOf(id); !known || construct == nil {
+			return fmt.Errorf("compute engine test deps: %q is no provider with an adapter to build", id)
+		}
+	}
 	deps.testHandlers = handlers
+	deps.testAdapters = maps.Clone(test.Adapters)
 	deps.testAdmissionChecks = slices.Clone(test.AdmissionChecks)
 	if test.AbuseHolds != nil {
 		deps.testAbuseHoldStore = test.AbuseHolds

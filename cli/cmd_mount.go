@@ -1,19 +1,23 @@
 // ur mount (§11.11, owner decision 24; EVS1-M2-38) and git's credential helper for a mount's http front
 // (plan-EVS1-git-http-credential):
 //
-//	ur mount add <dir> --repo=<repo_id> [--agent=<label>]   mounts the repo for stock git, the daemon serving it from a
-//	                                                        plain bare repository, its committer set in <dir>'s clone
+//	ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private]
+//	                                                        mounts the repo for stock git, the daemon serving it from a
+//	                                                        plain bare repository, its committer set in <dir>'s clone;
+//	                                                        without --repo the repo <dir> is mounted for already, or a
+//	                                                        new one named as <dir> is, after the person's yes on
+//	                                                        /dev/tty, --private keeping it out of a team's directory
 //	ur mount share <dir> <member_id>                        files a RepoGrant, or an EvsShare for an owner-bound kind
 //	ur git-credential <operation>                           git's credential helper: Basic's user and the mount's
 //	                                                        secret for a host the daemon serves, over its peer-checked
 //	                                                        socket, never a url or an environment variable
 //
 // A mount's work is the daemon's, through its control methods over the network's evs client, which ur daemon's
-// composition builds once a host makes one per network (CORE's): until then the methods refuse, saying so. ur mount add
-// without --repo would create the repo, which files §8.8's RepoCreate through the core's statement poster
-// (CORE-M2-02); until that lands it takes an existing repo's id. ur mount share files through the same poster and
-// refuses until it lands. The add prints the ssh host key a client pins; the http front's port and the fingerprint
-// of a self-signed certificate are printed by the listener that serves them (EVS1-M2-37's).
+// composition builds once a host makes one per network (CORE's): until then the methods refuse, saying so. A new repo is
+// a confirmed call of its own, before the mount: a mount that then fails is run again with the --repo it prints. ur
+// mount share files through the core's statement poster and refuses until it lands. The add prints the ssh host key a
+// client pins; the http front's port and the fingerprint of a self-signed certificate are printed by the listener that
+// serves them (EVS1-M2-37's).
 
 package main
 
@@ -28,11 +32,14 @@ import (
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The control methods ur mount and ur git-credential call.
 const (
 	urMethodMountAdd      = "evs.mount.add"
+	urMethodMountFind     = "evs.mount.find"
+	urMethodMountCreate   = "evs.mount.create"
 	urMethodGitCredential = "evs.git.credential"
 )
 
@@ -40,7 +47,7 @@ func init() {
 	registerUrCommand(&urCommand{
 		name: "mount",
 		usage: strings.Join([]string{
-			"  ur mount add <dir> --repo=<repo_id> [--agent=<label>]",
+			"  ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private]",
 			"  ur mount share <dir> <member_id>",
 		}, "\n"),
 		summary: "serve a repo to stock git from a local bare repository, which the daemon keeps in sync with evs",
@@ -86,6 +93,30 @@ type urMountAddReply struct {
 	SshHostKey string `json:"ssh_host_key,omitempty"`
 }
 
+// evs.mount.find's and evs.mount.create's params and reply: the directory's repo, none for a directory no mount names.
+type urMountRepoParams struct {
+	Dir     string `json:"dir"`
+	Private bool   `json:"private,omitempty"`
+}
+
+type urMountRepoReply struct {
+	RepoId string `json:"repo_id,omitempty"`
+}
+
+// The repo a mount of dir serves already.
+func urMountedRepo(client *sidecar.EvsClient, dir string) (string, error) {
+	mounts, err := client.Mounts()
+	if err != nil {
+		return "", err
+	}
+	for _, mount := range mounts.List() {
+		if mount.Dir == dir {
+			return mount.RepoId.String(), nil
+		}
+	}
+	return "", nil
+}
+
 // evs.git.credential's params and reply: git's credential fields, and Basic's user and password.
 type urGitCredentialParams struct {
 	Protocol string `json:"protocol"`
@@ -114,7 +145,7 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				repoId, err := sidecar.EvsGitRepoOf("id:" + params.RepoId)
 				if err != nil {
-					return nil, errors.New("a mount takes --repo=<repo_id> until ur can create a repo")
+					return nil, errors.New("a mount names its repo by its id")
 				}
 				if !filepath.IsAbs(params.Dir) {
 					return nil, errors.New("a mount names its directory by an absolute path")
@@ -139,6 +170,52 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					reply.SshHostKey = sidecar.EvsGitSshHostKeyLine(hostKey)
 				}
 				return reply, nil
+			},
+		},
+		{
+			Name: urMethodMountFind,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMountRepoParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				client, err := evs.evsClient()
+				if err != nil {
+					return nil, err
+				}
+				repoId, err := urMountedRepo(client, params.Dir)
+				if err != nil {
+					return nil, err
+				}
+				return &urMountRepoReply{RepoId: repoId}, nil
+			},
+		},
+		{
+			Name:    urMethodMountCreate,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urMountRepoParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				name := filepath.Base(params.Dir)
+				if !filepath.IsAbs(params.Dir) || name == string(filepath.Separator) {
+					return nil, errors.New("a new repo takes its name from its directory, by an absolute path")
+				}
+				client, err := evs.evsClient()
+				if err != nil {
+					return nil, err
+				}
+				repo, err := client.CreateRepo(ctx, &sidecar.EvsCreateRepoArgs{
+					Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: name, Private: params.Private, Confirmed: call.Confirmed,
+				})
+				if err != nil {
+					if repo != nil {
+						return nil, fmt.Errorf("repo %s was made and is not ready: %w", repo.RepoId(), err)
+					}
+					return nil, err
+				}
+				return &urMountRepoReply{RepoId: repo.RepoId().String()}, nil
 			},
 		},
 		{
@@ -202,8 +279,25 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case urOptionBool(options, "add"):
 		repoId, _ := options.String("--repo")
 		agent, _ := options.String("--agent")
+		private := urOptionBool(options, "--private")
+		if repoId != "" && private {
+			return errors.New("--private goes with a new repo: leave --repo out")
+		}
+		created := false
+		if repoId == "" {
+			if repoId, created, err = urMountRepo(ctx, cli, absolute, private); err != nil {
+				return err
+			}
+			if repoId == "" {
+				cli.printf("nothing changed\n")
+				return nil
+			}
+		}
 		reply := &urMountAddReply{}
 		if err := cli.callDaemon(ctx, urMethodMountAdd, &urMountAddParams{Dir: absolute, RepoId: repoId, Agent: agent}, false, reply); err != nil {
+			if created {
+				return fmt.Errorf("repo %s was made and is not mounted, so run this again with --repo=%s: %w", repoId, repoId, err)
+			}
 			return err
 		}
 		cli.printf("repo %s is mounted for %s\n", reply.RepoId, absolute)
@@ -215,6 +309,29 @@ func runUrMount(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	}
 	return errors.New("ur mount takes add or share")
+}
+
+// The repo of a mount that names none: the directory's own, or a new one once the person says yes on the terminal, and
+// whether it is new. No id: they said no.
+func urMountRepo(ctx context.Context, cli *urCli, dir string, private bool) (repoId string, created bool, err error) {
+	reply := &urMountRepoReply{}
+	if err := cli.callDaemon(ctx, urMethodMountFind, &urMountRepoParams{Dir: dir}, false, reply); err != nil {
+		return "", false, err
+	}
+	if reply.RepoId != "" {
+		if private {
+			return "", false, fmt.Errorf("%s is mounted for repo %s already: --private goes with a new one", dir, reply.RepoId)
+		}
+		return reply.RepoId, false, nil
+	}
+	confirmed, err := confirmOnTty(cli, fmt.Sprintf("No repo is mounted for %s. Make a new one named %q?", dir, filepath.Base(dir)))
+	if err != nil || !confirmed {
+		return "", false, err
+	}
+	if err := cli.callDaemon(ctx, urMethodMountCreate, &urMountRepoParams{Dir: dir, Private: private}, true, reply); err != nil {
+		return "", false, err
+	}
+	return reply.RepoId, true, nil
 }
 
 // ur git-credential get: git's credential fields on stdin, Basic's user and password on stdout for a mount the daemon

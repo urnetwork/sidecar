@@ -47,6 +47,7 @@ func (self *harnessAgent) rememberPerson(entry *HarnessPiEntry) {
 	if !ok {
 		return
 	}
+	self.run.addPersonInput(source.text)
 	settings := self.harness.settings
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

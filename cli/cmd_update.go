@@ -215,7 +215,8 @@ type urUpdateHost struct {
 	// The system and architecture this ur was built for: runtime's.
 	goos   string
 	goarch string
-	// This build's release version, empty in a build from source: sidecar.Version.
+	// This build's release version as the release names it, empty in a build from source: sidecar.Version's
+	// (urUpdateReleaseName).
 	version string
 	// The wall clock.
 	now func() time.Time
@@ -247,7 +248,7 @@ func newUrUpdateHost() *urUpdateHost {
 	return &urUpdateHost{
 		goos:       runtime.GOOS,
 		goarch:     runtime.GOARCH,
-		version:    sidecar.Version,
+		version:    urUpdateReleaseName(sidecar.Version),
 		now:        time.Now,
 		euid:       os.Geteuid,
 		executable: os.Executable,

@@ -1759,6 +1759,11 @@ func (self *harnessAgentsTool) Outward(ctx context.Context, call *HarnessCall, a
 	if self.spec.Name == "harness_run" || self.spec.Name == "harness_run_steer" {
 		action, choices, err := self.tools.attachedWrite(ctx, self.caller(call, call.ToolCallId()), self.spec.Name, args)
 		if err != nil {
+			if err = call.askDisclosure(ctx, err); err == nil {
+				action, choices, err = self.tools.attachedWrite(ctx, self.caller(call, call.ToolCallId()), self.spec.Name, args)
+			}
+		}
+		if err != nil {
 			return nil, err
 		}
 		if len(choices) > 0 {
@@ -1824,6 +1829,11 @@ func (self *harnessAgentsTool) Execute(ctx context.Context, callId string, args 
 		var err error
 		if attachedTaskName(self.spec.Name) {
 			answer, err = self.tools.AttachedTask(ctx, self.caller(call, callId), self.spec.Name, args, HarnessUntrustedText)
+			if err != nil {
+				if err = call.askDisclosure(ctx, err); err == nil {
+					answer, err = self.tools.AttachedTask(ctx, self.caller(call, callId), self.spec.Name, args, HarnessUntrustedText)
+				}
+			}
 		} else {
 			answer, err = self.tools.Call(ctx, self.spec.Name, self.caller(call, callId), args, HarnessUntrustedText)
 		}

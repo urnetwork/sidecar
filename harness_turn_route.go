@@ -79,6 +79,7 @@ func (self *harnessTurnRoute) openWithPair(ctx context.Context, selection *Infer
 	}
 	// Check each actual destination, including an alternate or a hedge.
 	checked := self.agent.liveCheckRequest(&call, selection)
+	self.agent.noteRedactedHistory(child, &call, checked)
 	events, err := self.router.inferObserved(child, checked, expected, &attempt.observed)
 	if err != nil {
 		cancel()

@@ -223,7 +223,7 @@ func TestHarnessManageRefusesOtherOperationsAndForgedOrigin(t *testing.T) {
 	testHarnessManageHello(t, caller)
 	for _, commandType := range []string{
 		HarnessRpcPrompt, HarnessRpcSteer, HarnessRpcFollowUp, HarnessRpcAbort, HarnessRpcGetState, HarnessRpcGetMessages,
-		HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue,
+		HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue, HarnessRpcAnswerQuestion,
 	} {
 		command := NewHarnessRpcCommand(commandType, commandType)
 		if err := command.SetField("agent", Id{2}.String()); err != nil {

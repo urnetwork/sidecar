@@ -14,8 +14,9 @@ reads disclosure texts only from the newest compute policy it verified (§5.4), 
   list item, and `connect:custom` (below); `listeners:publish` (§26.6), `approvals:auto` (§27.11) and
   `support:urnetwork` (§28.13).
 - The `import:enclave` summary, exposed and private paragraphs come from §43.13. Each paragraph wraps onto one line.
-- The six `harness:<binary>` texts fill §2.8's attached harness form from the `<harness>`, `<vendor>` and `<readers>`
-  lists for each binary (§7.12, CO-52).
+- The six `harness:<binary>` texts fill §2.8's attached harness form from the `<harness>`, `<vendor>`, `<readers>` and
+  `<training>` lists for each binary (§7.12, CO-52, §47.8), with the line on what TEE only keeps from the harness, which
+  runs sent to it (D-FL-1) and its reads through MCP (D-FL-2) both hold.
 - `support:urnetwork`'s `<retention>` holds a test value, `30 days`, not the words of any agreement: a policy's text
   takes them from the policy's support line, which the agreement with the triage model's provider sets (§28.13).
 - `connect:custom` is §25.12's form with `<service>` worded generically, as the owner's answer to question

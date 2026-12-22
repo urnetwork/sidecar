@@ -126,7 +126,12 @@ func MeasureCache(settings *CacheSettings, provider, model, providerModelId stri
 					}
 					label = string(miss.Break)
 					prefix = min(prefix, miss.SharedTokens)
-				case sidecar.InferCacheMissProvider, sidecar.InferCacheMissUnplannedChange:
+				case sidecar.InferCacheMissUnplannedChange:
+					// where the byte moved, so a held release's alarm says what to fix
+					if miss.Part != "" {
+						label += " in " + string(miss.Part)
+					}
+				case sidecar.InferCacheMissProvider:
 				default:
 					return nil, errors.New("unknown cache miss")
 				}

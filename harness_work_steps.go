@@ -171,6 +171,14 @@ func (self *harnessAgent) startReadySteps(ctx context.Context) error {
 	if self.planning.required {
 		return nil
 	}
+	// Work starts on a plan that fits (§35.11). The turn asked to cut an unfit
+	// first draft answers before any child of the draft launches.
+	self.deadline.lock.Lock()
+	refitting := self.deadline.refitting
+	self.deadline.lock.Unlock()
+	if refitting {
+		return nil
+	}
 
 	goal, ready := self.run.work.readyChildren()
 	if self.harness.hosts != nil && !self.weakHarness() && len(ready) > 1 {

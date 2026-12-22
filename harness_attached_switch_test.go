@@ -37,6 +37,9 @@ func TestAttachedWithdrawalReceipt(t *testing.T) {
 	if err != nil || card.SwitchTo != "new_session" {
 		t.Fatal("no queue switch", err)
 	}
+	if card.State != "queued" || card.Project != "project" || card.Position != 1 || card.Reason != "starts when that session next finishes a turn" {
+		t.Fatalf("the waiting run's card reads %q %q %d %q", card.State, card.Project, card.Position, card.Reason)
+	}
 	opening := card.opening
 	stop, err := reader.postPerson(ctx, "", card, &AgentAttachedRun{Op: "stop"})
 	if err != nil || stop.Message.Id != attachedWithdrawalId(opening) {

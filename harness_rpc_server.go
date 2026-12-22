@@ -99,6 +99,12 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 			}
 			continue
 		}
+		if command.Type == HarnessRpcAnswerQuestion {
+			if err := sender.answerQuestion(ctx, command); err != nil {
+				return err
+			}
+			continue
+		}
 		if command.Type == HarnessRpcManageSubscribe {
 			if err := sender.subscribe(ctx, command); err != nil {
 				return err

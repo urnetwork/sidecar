@@ -95,3 +95,25 @@ func TestHarnessReviewTemplateScope(t *testing.T) {
 		t.Fatalf("draft write: %v", err)
 	}
 }
+
+// The sheet names the model Auto takes now and why it had to share the
+// worker's family, and names no model where the scope has no worker yet.
+func TestHarnessReviewSheet(t *testing.T) {
+	cost := harnessReviewCostText(150_000_000)
+	for _, c := range []struct {
+		view HarnessReviewerPreview
+		want string
+	}{
+		{view: HarnessReviewerPreview{Choice: HarnessReviewer{Model: "auto", On: true}},
+			want: `Use auto for independent review before delivery for program "notes"? Only the task, the result and the evidence. Never the conversation. ` + cost},
+		{view: HarnessReviewerPreview{Choice: HarnessReviewer{Model: "auto", On: true}, Auto: "example-gemma-off"},
+			want: `Use auto, now example-gemma-off, for independent review before delivery for program "notes"? Only the task, the result and the evidence. Never the conversation. ` + cost},
+		{view: HarnessReviewerPreview{Choice: HarnessReviewer{Model: "auto", On: true}, Auto: "example-qwen-off", SameFamily: true},
+			want: `Use auto, now example-qwen-off, for independent review before delivery for program "notes"? Only the task, the result and the evidence. Never the conversation. ` +
+				"Same family as the worker: no other is allowed here. " + cost},
+	} {
+		if got := c.view.sheet(`program "notes"`, cost); got != c.want {
+			t.Errorf("sheet %q, want %q", got, c.want)
+		}
+	}
+}

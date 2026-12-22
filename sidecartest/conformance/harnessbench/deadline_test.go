@@ -42,6 +42,10 @@ func TestDeadlineTrialsUseIndependentWindows(t *testing.T) {
 			t.Fatalf("arms %+v %+v", countdown, phase)
 		}
 	}
+	// a first pass that takes twice its estimate proposes that correction, and tries a closer watch on drift
+	if want := (DeadlineProposal{DriftTurns: 2, EstimatePercent: 200, WrapPercent: 15}); report.Proposal != want {
+		t.Fatalf("the report proposes %+v", report.Proposal)
+	}
 	trial := report.Tasks[0].Trial
 	obs, err := source(t.Context(), trial.Trial)
 	if err != nil {

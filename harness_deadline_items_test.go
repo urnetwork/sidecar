@@ -25,8 +25,23 @@ func TestHarnessDeadlineContinuousItems(t *testing.T) {
 	if clock, err := world.harness.Deadline(agent.Id(), id); err != nil || !clock.Due.IsZero() {
 		t.Fatalf("run clock %+v %v", clock, err)
 	}
-	world.clock.Advance(2 * time.Hour)
 	query := HarnessWorkItemQuery{Step: "reply"}
+	words := func(after time.Duration) string {
+		t.Helper()
+		page, err := world.harness.WorkItems(agent.Id(), id, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clock := page.Deadlines["two"].at(start.Add(after))
+		return clock.CardLine()
+	}
+	due := "due " + start.Add(160*time.Minute).Local().Format("3:04 pm")
+	for after, want := range map[time.Duration]string{40 * time.Minute: "120 min left · " + due, 165 * time.Minute: "Overdue 5 min · " + due, 190 * time.Minute: "Stopped · " + due} {
+		if line := words(after); line != want {
+			t.Fatalf("after %s the item reads %q, want %q", after, line, want)
+		}
+	}
+	world.clock.Advance(2 * time.Hour)
 	page, err := world.harness.WorkItems(agent.Id(), id, query)
 	if err != nil {
 		t.Fatal(err)

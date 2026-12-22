@@ -83,7 +83,7 @@ func TestUpdateScriptInstallUpdatesAfterOneYes(t *testing.T) {
 		t.Fatalf("the link names %s", target)
 	}
 	output, err := exec.Command(filepath.Join(world.settings.ScriptBinDirectory, "ur"), "--version").Output()
-	if err != nil || strings.TrimSpace(string(output)) != "ur "+testUpdateNew {
+	if err != nil || strings.TrimSpace(string(output)) != "ur "+testUpdateBinaryVersion(testUpdateNew) {
 		t.Fatalf("ur --version through the link: %q %v", output, err)
 	}
 	if _, err := os.Stat(filepath.Join(world.settings.ScriptLibDirectory, testUpdateOld, "ur")); err != nil {
@@ -349,7 +349,7 @@ func TestUpdateCutOffLeavesUrWorking(t *testing.T) {
 	runs := func(version string) {
 		t.Helper()
 		output, err := exec.Command(link, "--version").Output()
-		if err != nil || strings.TrimSpace(string(output)) != "ur "+version {
+		if err != nil || strings.TrimSpace(string(output)) != "ur "+testUpdateBinaryVersion(version) {
 			t.Fatalf("ur through the link: %q %v, not %s", output, err, version)
 		}
 	}
@@ -796,6 +796,25 @@ func TestUpdateCallerRule(t *testing.T) {
 	result, err := methods[0].Handler(context.Background(), &sidecar.DaemonCall{})
 	if err != nil || !result.(*urUpdateCallerResult).HarnessAncestor {
 		t.Fatalf("a caller the daemon cannot name: %v %v", result, err)
+	}
+}
+
+// A release's binary carries its version with a + before the code (build's sed over sidecar.go), and everything else of
+// the release spells it with a -: a check reads the one as the other, on this ur and on a daemon of another release.
+func TestUpdateReadsTheVersionAReleaseCarries(t *testing.T) {
+	version := sidecar.Version
+	t.Cleanup(func() { sidecar.Version = version })
+	sidecar.Version = "2026.7.6+985989570"
+	host := newUrUpdateHost()
+	if parsed, err := parseUrUpdateVersion(host.version); err != nil || parsed.text != "2026.7.6-985989570" {
+		t.Fatalf("a release's own version is read as %q: %v", host.version, err)
+	}
+	cli, _, _ := newTestUrCli("")
+	host.goos = "linux"
+	cli.updateHost = host
+	refusal := &sidecar.DaemonHelloRefusal{Code: sidecar.DaemonHelloErrorVersionSkew, Version: "2026.7.5+985989001"}
+	if line, ok := cli.updater().skewLine(refusal); !ok || line != "the daemon runs 2026.7.5-985989001; ur is 2026.7.6-985989570: it restarts when idle" {
+		t.Fatalf("a daemon of another release reads %q, %t", line, ok)
 	}
 }
 

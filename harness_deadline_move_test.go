@@ -5,6 +5,7 @@ package sidecar
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -136,5 +137,50 @@ func TestHarnessDeadlineMoveBack(t *testing.T) {
 	_, updated := work.deadlinePlan()
 	if len(updated.FirstPass) != 2 || updated.FirstPass[1] != "index" || len(updated.Later) != 0 || updated.Done != intent.Done {
 		t.Fatalf("scope %+v", updated)
+	}
+}
+
+// DUE-15. The step the person moved back stays in the first pass: the agent
+// hears of it by its id once, and a cut makes its room elsewhere.
+func TestHarnessDeadlineMoveBackKeepsThePersonsPick(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	now := world.clock.Now()
+	agent.startDeadline(&harnessInput{requested: now, text: "in 20 minutes", origin: HarnessPersonOrigin()})
+	step := func(id string, pass AgentWorkPass) agentWorkStepState {
+		return agentWorkStepState{step: AgentWorkStep{Id: id, Title: id, State: AgentWorkTodo, Pass: pass, Estimate: 6}}
+	}
+	cut := step("index", AgentWorkLater)
+	cut.cut = &HarnessPlanCut{Step: "index", Why: "Least used", At: now}
+	work := &agent.run.work
+	work.stateLock.Lock()
+	work.revision = 3
+	work.current = &agentWorkGoal{goal: "Report", revision: 1, intent: &agentWorkIntent{FirstPass: []string{"core", "charts"}, Done: "It parses", Deadline: "20 minutes"},
+		steps: []agentWorkStepState{step("core", AgentWorkFirstPass), step("charts", AgentWorkFirstPass), cut}}
+	work.stateLock.Unlock()
+	state := &agent.deadline
+	state.lock.Lock()
+	state.scope = work.current.intent.clone()
+	state.cuts = []HarnessPlanCut{*cut.cut}
+	revision := state.current.Revision
+	state.lock.Unlock()
+	params := &HarnessDeadlineParams{Agent: agent.id.String(), Run: agent.run.Id(), Card: true, Move: &HarnessPlanMove{Revision: revision, WorkRevision: 3, Step: "index", MoveBack: true}}
+	if _, err := world.harness.RunCardAction(t.Context(), value, params); err != nil {
+		t.Fatal(err)
+	}
+	if told := agent.restoredSteer(); !strings.HasSuffix(told, "\n[\"index\"]") || agent.restoredSteer() != "" {
+		t.Fatalf("the agent hears %q", told)
+	}
+	current, _ := work.deadlinePlan()
+	for _, id := range []string{"index", "charts"} {
+		next, _ := work.deadlinePlan()
+		for i := range next.Steps {
+			if next.Steps[i].Id == id {
+				next.Steps[i].Pass = AgentWorkLater
+			}
+		}
+		if cuts := agent.permittedCuts(current, next, now); cuts[id] != (id == "charts") || cuts["index"] {
+			t.Fatalf("cutting %s is permitted as %v", id, cuts)
+		}
 	}
 }

@@ -37,7 +37,9 @@ type HarnessDeadlineSettings struct {
 	BufferPercent        int
 	MinimumBufferPercent int
 	HistoryCount         int
-	NotifyFirstPass      bool
+	// The most bytes the device's duration log takes.
+	HistoryByteCount int
+	NotifyFirstPass  bool
 	// The fraction of each run cap left for final checks, in percent.
 	CheckReservePercent int
 }
@@ -136,6 +138,8 @@ type harnessDeadlineState struct {
 	driftWarned  bool
 	started      map[string]harnessDurationSample
 	cuts         []HarnessPlanCut
+	restored     []string
+	refitting    bool
 	overruns     map[string]bool
 	quarter      int
 	reviewNeeded bool
@@ -259,7 +263,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	// Older actions keep their timers when a new prompt starts.
 	state.actions = nil
 	state.driftWarned = false
-	state.started, state.overruns, state.cuts = nil, nil, nil
+	state.started, state.overruns, state.cuts, state.restored = nil, nil, nil, nil
 	state.quarter, state.reviewNeeded, state.reviewed, state.skeleton, state.nextStep = 0, false, false, false, ""
 	self.resetDelivery()
 	state.scope = nil
