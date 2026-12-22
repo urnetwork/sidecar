@@ -490,7 +490,23 @@ func (self *harnessManagementHost) subscribeWithLock() error {
 		options.Agents = nil
 	}
 	link := self.link
-	return link.Watch(self.life, options, func(event *HarnessEvent) { self.relay(link, event) })
+	start, err := link.watchFrom(self.life, options, func(event *HarnessEvent) { self.relay(link, event) })
+	if err != nil {
+		return err
+	}
+	// a view the link leaves before its first event resumes where it began, and not at whatever is newest by then
+	for owner := range self.owners {
+		watch := owner.watch
+		if watch == nil {
+			continue
+		}
+		for id, seq := range start {
+			if _, held := watch.From[id]; !held && (len(watch.Agents) == 0 || slices.Contains(watch.Agents, id)) {
+				watch.From[id] = seq
+			}
+		}
+	}
+	return nil
 }
 
 // A late event from a closed connection cannot reach a new owner.

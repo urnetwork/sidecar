@@ -425,6 +425,10 @@ func TestUpdateStatusNamesADaemonOfAnotherRelease(t *testing.T) {
 	if want := "daemon:     the daemon runs " + testUpdateOld + "; ur is " + testUpdateNew + ": it restarts when idle\n"; !strings.Contains(stdout.String(), want) {
 		t.Fatalf("status:\n%s", stdout.String())
 	}
+	// and it points at doctor, which can restart it now
+	if !strings.HasSuffix(stdout.String(), "\nur doctor checks this computer's setup and fixes what it can\n") {
+		t.Fatalf("status names no doctor:\n%s", stdout.String())
+	}
 	// elsewhere no daemon restarts by itself, so the refusal stays an error
 	world.host.goos = "darwin"
 	cli, _, _ = newTestUrCli(socketPath)

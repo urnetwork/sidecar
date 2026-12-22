@@ -4,8 +4,10 @@ package mcpbridge
 // HTTPS record from its creation, carrying the enclave key set's ECH config list (ech=) once G-ECH-enclave is open. The
 // bridge reads that record (RFC 9460) and dials https://mcp.<net>.<root>/mcp with the list; with no record, or one with
 // no ech, the endpoint has no list and the bridge says the network's name is visible on the path (or refuses with
-// RequireEch). The lookup goes to the system's resolver, so on a path without encrypted DNS the name is visible there
-// too, which §51.15 lists among the limits.
+// RequireEch). A list with a post-quantum key passes a plain UDP answer's 512 bytes, so the query says it takes more
+// (RFC 6891), an answer cut short is asked for again over TCP, and one still cut is an error and never no record. The
+// lookup goes to the system's resolver, so on a path without encrypted DNS the name is visible there too, which §51.15
+// lists among the limits.
 
 import (
 	"bufio"
@@ -13,6 +15,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"strings"
@@ -21,7 +24,7 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-// RFC 9460's HTTPS type and its ech parameter's key.
+// RFC 9460's HTTPS type and its ech parameter's key, and the largest UDP answer the query says it takes.
 const (
 	dnsTypeHttps     dnsmessage.Type = 65
 	svcParamKeyEch   uint16          = 5
@@ -35,7 +38,7 @@ type DnsExchange func(ctx context.Context, query []byte) ([]byte, error)
 type HttpsRecordResolver struct {
 	// The user root, ur.network.
 	Root string
-	// Nil sends the query over UDP to the first nameserver of /etc/resolv.conf.
+	// Nil sends the query to the first nameserver of /etc/resolv.conf, over UDP and then TCP where the answer is cut.
 	Exchange DnsExchange
 	// One lookup's bound; 0 for 10 seconds.
 	Timeout time.Duration
@@ -95,6 +98,16 @@ func lookupEchConfigList(ctx context.Context, exchange DnsExchange, name string)
 	if err := builder.Question(dnsmessage.Question{Name: queryName, Type: dnsTypeHttps, Class: dnsmessage.ClassINET}); err != nil {
 		return nil, err
 	}
+	if err := builder.StartAdditionals(); err != nil {
+		return nil, err
+	}
+	var edns dnsmessage.ResourceHeader
+	if err := edns.SetEDNS0(dnsMessageMaxLen, dnsmessage.RCodeSuccess, false); err != nil {
+		return nil, err
+	}
+	if err := builder.OPTResource(edns, dnsmessage.OPTResource{}); err != nil {
+		return nil, err
+	}
 	query, err := builder.Finish()
 	if err != nil {
 		return nil, err
@@ -107,6 +120,10 @@ func lookupEchConfigList(ctx context.Context, exchange DnsExchange, name string)
 	header, err := parser.Start(answer)
 	if err != nil || header.ID != id || !header.Response {
 		return nil, ErrResolve
+	}
+	if header.Truncated {
+		// what was cut may be the record: only a whole answer says there is none
+		return nil, fmt.Errorf("%w: the answer was cut short", ErrResolve)
 	}
 	if header.RCode == dnsmessage.RCodeNameError {
 		return nil, nil
@@ -177,21 +194,22 @@ func httpsRecordEch(data []byte) ([]byte, bool) {
 	return nil, false
 }
 
-// One query over UDP to the first nameserver of /etc/resolv.conf.
+// One query to the first nameserver of /etc/resolv.conf.
 func systemDnsExchange(ctx context.Context, query []byte) ([]byte, error) {
 	nameserver, err := firstNameserver("/etc/resolv.conf")
 	if err != nil {
 		return nil, err
 	}
-	dialer := &net.Dialer{}
-	conn, err := dialer.DialContext(ctx, "udp", net.JoinHostPort(nameserver, "53"))
+	return nameserverDnsExchange(ctx, net.JoinHostPort(nameserver, "53"), query)
+}
+
+// One query to the nameserver at address: over UDP, then over TCP where the answer says it was cut (RFC 7766 §5).
+func nameserverDnsExchange(ctx context.Context, address string, query []byte) ([]byte, error) {
+	conn, err := dialNameserver(ctx, "udp", address)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
-	if deadline, ok := ctx.Deadline(); ok {
-		conn.SetDeadline(deadline)
-	}
 	if _, err := conn.Write(query); err != nil {
 		return nil, err
 	}
@@ -200,7 +218,45 @@ func systemDnsExchange(ctx context.Context, query []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return answer[:n], nil
+	answer = answer[:n]
+	var parser dnsmessage.Parser
+	if header, err := parser.Start(answer); err != nil || !header.Truncated {
+		return answer, nil
+	}
+	return tcpDnsExchange(ctx, address, query)
+}
+
+// One query over TCP, each message after its length (RFC 1035 §4.2.2).
+func tcpDnsExchange(ctx context.Context, address string, query []byte) ([]byte, error) {
+	conn, err := dialNameserver(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+	if _, err := conn.Write(append(binary.BigEndian.AppendUint16(nil, uint16(len(query))), query...)); err != nil {
+		return nil, err
+	}
+	length := make([]byte, 2)
+	if _, err := io.ReadFull(conn, length); err != nil {
+		return nil, err
+	}
+	answer := make([]byte, binary.BigEndian.Uint16(length))
+	if _, err := io.ReadFull(conn, answer); err != nil {
+		return nil, err
+	}
+	return answer, nil
+}
+
+// A connection to a nameserver that ends with ctx's deadline.
+func dialNameserver(ctx context.Context, network string, address string) (net.Conn, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+	if err != nil {
+		return nil, err
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(deadline)
+	}
+	return conn, nil
 }
 
 // The first nameserver line of a resolv.conf.

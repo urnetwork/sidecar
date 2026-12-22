@@ -64,6 +64,7 @@ func TestLogoutReviewedConfirmsTheLossShown(t *testing.T) {
 	world := newTestImplicitTagPreviewWorld(t, "logout review", testImplicitTagPreviewTags(t))
 	running := testImplicitTagPreviewSidecar(world, world.net.owner)
 	running.settings, running.log = DefaultSidecarSettings(), NewNoopLogger()
+	running.eventCallbacks = NewCallbackList[func(sidecarQueuedEvent)]()
 	queued := 0
 	t.Cleanup(running.RegisterStorageStatusSource("logout review", func(state *SidecarStorageState) { state.Queued = queued }))
 

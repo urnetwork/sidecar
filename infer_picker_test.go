@@ -6,6 +6,7 @@ package sidecar
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -418,5 +419,100 @@ func TestInferPickerMentorSuggestion(t *testing.T) {
 	view.suggestMentors(nil)
 	if worker.SuggestedMentor.Combination != "" || worker.SuggestedMentor.Reason == "" {
 		t.Fatal("missing reason for an absent pair")
+	}
+}
+
+// A row under the baseline keeps its number and its rank, and nothing recommends it. The device's own model is free, so
+// it stays recommended wherever it passes the gate.
+func TestInferPickerBelowBaselineNotRecommended(t *testing.T) {
+	const own, plan, tee = "local-gemma-4-e4b-off", "chatgpt-gpt-6.2-astra-high", "chutes-qwen3.8-27b-tee-high"
+	estimate := func(success int64, tokens int64) PickerEstimate {
+		return PickerEstimate{SuccessPpm: success, Counts: PickerCounts{Worker: PickerUsage{Tokens: PickerClasses{Fresh: tokens}, ActiveMs: 700},
+			ElapsedMs: 1000, Passed: true, Useful: PickerUseful{Tokens: PickerClasses{Fresh: 1000}, Calls: 1, ActiveMs: 700}}}
+	}
+	price := PickerPrice{NanoUsd: PickerClasses{Fresh: 10, Output: 100}}
+	release := PickerRelease{Version: "fixture", Analysis: "fixture", Baseline: "baseline", BaselineName: "Opus 5.5",
+		BaselineSetup: PickerSetup{Provider: "test", Serving: "one", Quantization: "test", Effort: "high", Strength: "weak"},
+		PriceDate:     "2026-12-01", PriceSource: "fixture", Rates: PickerReferenceRates(price.NanoUsd, 100_000_000),
+		Models: []PickerModel{
+			{Id: "baseline", Route: "direct", Provider: "test", Serving: "one", Price: price},
+			{Id: own, Route: "local", Provider: "local", Open: true, Serving: "one", Price: PickerPrice{Watts: 200_000}},
+			{Id: tee, Route: "tee", Provider: "chutes", Open: true, Serving: "one", Price: price},
+			{Id: plan, Route: "plan", Provider: PlanIdChatGpt, Family: "openai", Serving: "one", Price: price},
+		}}
+	// the baseline spends twice what it keeps, the TEE model as much as it keeps, and the plan's four times that
+	for id, tokens := range map[string]int64{"baseline": 2000, own: 9000, tee: 1000, plan: 4000} {
+		release.Projections = append(release.Projections, PickerProjection{Task: PickerFiles, Combination: id, Source: "fixture",
+			Low: estimate(900_000, tokens), Central: estimate(900_000, tokens), High: estimate(900_000, tokens)})
+	}
+	table, err := NewPickerTable(release, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries := []*InferModelsEntry{
+		{Name: own, Kind: InferCatalogKindLocal, Provider: "local", Label: ComputeLabelLocal, Signed: true},
+		{Name: plan, Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt, Label: ComputeLabelNone, Signed: true},
+	}
+	view, err := BuildInferPicker(&InferModelsListing{deviceModel: own, Entries: entries}, table, PickerFiles, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	below, local := view.Entry(plan), view.Entry(own)
+	if below == nil || below.Tag.Display != "0.50× · projected" || below.Rank == 0 || local == nil || local.Tag.Display == "" || 1 <= local.Tag.Ratio {
+		t.Fatalf("the fixture's tags are %+v and %+v", below, local)
+	}
+	if !slices.Equal(view.Recommendations, []string{own}) {
+		t.Fatalf("recommends %v", view.Recommendations)
+	}
+	view, err = BuildInferPicker(&InferModelsListing{Entries: append(entries[1:], &InferModelsEntry{Name: tee, Kind: InferCatalogKindTee, Provider: "chutes", Label: ComputeLabelAp, Signed: true})},
+		table, PickerFiles, false, "")
+	if err != nil || !slices.Equal(view.Recommendations, []string{tee}) || view.Entry(plan) == nil {
+		t.Fatalf("recommends %+v %v", view, err)
+	}
+}
+
+// Show all says in the person's words what their team or this device refuses, and offers no way round either.
+func TestInferPickerRefusals(t *testing.T) {
+	const gib = 1024 * 1024 * 1024
+	listing := &InferModelsListing{
+		device: &InferDeviceCapabilities{Class: InferDeviceClassPhone, MemoryByteCount: 8 * gib},
+		Entries: []*InferModelsEntry{
+			{Name: "local-gemma-4-26b-a4b-off", Kind: InferCatalogKindLocal, Provider: "local", Label: ComputeLabelLocal, Signed: true,
+				Unavailable: "it needs 48.0 GiB of memory, and this device has 8.0 GiB", Local: &InferModelsLocal{MinMemoryByteCount: 48 * gib}},
+			{Name: "engy-glm-5.2-high", Kind: InferCatalogKindDirect, Provider: "engy", Label: ComputeLabelNone, Signed: true,
+				Unavailable: "its provider is not among the network's allowed providers", RefusedBy: ComputeModelRuleProvider},
+			{Name: "grok-grok-4.7-high", Kind: InferCatalogKindPlan, Provider: PlanIdGrok, Label: ComputeLabelNone,
+				Unavailable: "its provider is not among the network's allowed providers", RefusedBy: ComputeModelRuleProvider},
+			{Name: "chutes-qwen3.8-27b-tee-high", Kind: InferCatalogKindTee, Provider: "chutes", Label: ComputeLabelAp, Signed: true,
+				Unavailable: "no glob of allow matches it", RefusedBy: ComputeModelRuleAllow},
+			{Name: "chatgpt-gpt-6-luna-high", Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt, Label: ComputeLabelNone,
+				Unavailable: "its label is below the network's assurance floor AP", RefusedBy: ComputeModelRuleFloor},
+			{Name: "chatgpt-gpt-6.2-sol-high", Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt, Label: ComputeLabelNone,
+				Unavailable: "tee_only keeps to TEE models", RefusedBy: ComputeModelRuleTeeOnly},
+		},
+	}
+	hidden, err := BuildInferPicker(listing, nil, PickerFiles, false, "")
+	if err != nil || len(hidden.Rows) != 0 {
+		t.Fatalf("lists %+v %v", hidden, err)
+	}
+	view, err := BuildInferPicker(listing, nil, PickerFiles, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]string{
+		"local-gemma-4-26b-a4b-off":   "Needs 48 GiB of memory; this phone has 8",
+		"engy-glm-5.2-high":           "Your team doesn't allow engy",
+		"chatgpt-gpt-6-luna-high":     "Your team allows models in a TEE or on your device",
+		"chatgpt-gpt-6.2-sol-high":    "TEE only is on",
+		"grok-grok-4.7-high":          "Your team doesn't allow Grok",
+		"chutes-qwen3.8-27b-tee-high": "no glob of allow matches it",
+	} {
+		if row := view.Entry(id); row == nil || row.Disabled != want || row.Connect != "" {
+			t.Errorf("%s reads %+v, want %q", id, row, want)
+		}
+	}
+	listing.device = &InferDeviceCapabilities{MemoryByteCount: 7*gib + gib/2}
+	if got := listing.Entries[0].pickerRefusal(listing.device); got != "Needs 48 GiB of memory; this device has 7.5" {
+		t.Errorf("a device of no known class reads %q", got)
 	}
 }

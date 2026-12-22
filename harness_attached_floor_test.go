@@ -6,6 +6,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -253,6 +254,97 @@ func TestAttachedStartedFloorChange(t *testing.T) {
 	}
 }
 
+// A policy can also turn on while the start receipt is written. No task text
+// leaves, and the card, which already reads started, says why the run ended.
+func TestAttachedPolicyChangesDuringStart(t *testing.T) {
+	d := newTestAttachedDispatch(t)
+	key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}
+	d.host.eligible = func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error {
+		if d.card(t).started {
+			key.Key.TeeOnly = true
+		}
+		return NewComputeModelGate(nil, key, nil).allowsAttached(relay.Binary)
+	}
+	if task := d.next(t, true); task != nil || !key.Key.TeeOnly || len(d.session.tasks) != 0 {
+		t.Fatalf("the floor let a task through or kept its reservation: %+v", task)
+	}
+	if card := d.card(t); card.State != "stopped" || !strings.HasPrefix(card.Stopped, "model_refused: TEE only is on") {
+		t.Fatalf("the run that never left reads %+v", card)
+	}
+}
+
+// The app-server's run ends the same way, whether the policy is met before the
+// adapter's pass or in the middle of it. The terminal keeps its turn and the
+// session stays open. Once that turn is over the session has the person's own
+// model back, and its next run answers with its own words alone.
+func TestAttachedCodexStartedFloorChange(t *testing.T) {
+	ctx := t.Context()
+	for _, during := range []bool{false, true} {
+		d, peer, queue := testAttachedCodexHost(t, true)
+		key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{}}
+		d.host.eligible = func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error {
+			return NewComputeModelGate(nil, key, nil).allowsAttached(relay.Binary)
+		}
+		poll := func(count int) {
+			for range count {
+				d.host.pollDelivery(ctx, d.host.sessions["session"])
+			}
+		}
+		event := func(method string, value string) AttachedCodexEvent {
+			return AttachedCodexEvent{Thread: "session", Turn: "local-turn", Method: method, Value: value}
+		}
+		request := *d.sent.Message.Run
+		poll(2)
+		if len(d.origins) != 1 || d.card(t).State != "started" {
+			t.Fatal("the allowed run did not start")
+		}
+		peer.settings.Idle = false
+		peer.events = []AttachedCodexEvent{event("item/agentMessage/delta", "before the policy")}
+		if during {
+			peer.polled = func() { key.Key.TeeOnly = true }
+		} else {
+			key.Key.TeeOnly = true
+		}
+		poll(1)
+		peer.polled = nil
+		if card := d.card(t); card.State != "stopped" || !strings.HasPrefix(card.Stopped, "model_refused: TEE only is on") || card.Result != "" {
+			t.Fatalf("during the pass %t: the run the policy ended reads %+v", during, card)
+		}
+		// the turn goes on with the run's model, which its hooks report
+		hook := &AttachedHarnessHook{NetworkId: d.relay.NetworkId, Binary: "codex", Session: "session", Version: d.relay.Version,
+			Process: d.relay.Process, Model: "selected", RecordStart: d.session.hook.RecordStart}
+		if err := d.host.Observe(ctx, d.relay, hook); err != nil {
+			t.Fatal(err)
+		}
+		if row := d.host.sessions["session"]; row == nil || row.hook.Model != "original" || row.session.Path != "app-server" || len(row.tasks) != 0 {
+			t.Fatalf("during the pass %t: the open session was lost or changed: %+v", during, row)
+		}
+		key.Key.TeeOnly = false
+		sent, err := d.sender.postPerson(ctx, "fix", nil, &request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.sent = sent
+		peer.events = []AttachedCodexEvent{event("item/agentMessage/delta", "the ended run's words"), event("thread/status/changed", "idle")}
+		poll(3)
+		if card := d.card(t); card.State != "queued" || card.Position != 1 || len(d.origins) != 1 {
+			t.Fatalf("during the pass %t: a run behind the terminal's turn reads %+v", during, card)
+		}
+		// one pass restores the model, one publishes the idle session, one starts the run
+		peer.settings.Idle = true
+		poll(3)
+		if len(d.origins) != 2 || d.card(t).State != "started" ||
+			!slices.Equal(peer.methods, []string{"model/list", "turn/start", "thread/settings/update", "turn/start"}) || peer.params[2]["model"] != "original" {
+			t.Fatalf("during the pass %t: the open session took no new run: %+v, %v", during, d.card(t), peer.methods)
+		}
+		peer.events = []AttachedCodexEvent{event("item/agentMessage/delta", "its own words"), event("thread/status/changed", "idle")}
+		poll(2)
+		if card := d.card(t); card.State != "finished" || card.Result != "its own words" || len(queue.sent) != 0 {
+			t.Fatalf("during the pass %t: the next run reads %+v", during, card)
+		}
+	}
+}
+
 // Every rule's refusal fits a run's stop reason and reads as a stop.
 func TestAttachedPolicyStopReason(t *testing.T) {
 	settings := DefaultSkillSettings()
@@ -316,6 +408,49 @@ func TestAttachedOfferUnderFloor(t *testing.T) {
 	send()
 	if task, err := a.host.Next(ctx, a.relay, "session", "hook", true); err != nil || task == nil {
 		t.Fatalf("the session took no task after the floor was lifted: %v", err)
+	}
+}
+
+// Each hook event of a session asks for its route. A policy that refuses the
+// session changes nothing in its offer, so asking writes the offer only when a
+// waiting task was refused with it (FL-1).
+func TestAttachedRouteUnderFloorKeepsOffer(t *testing.T) {
+	ctx := t.Context()
+	_, a, b := testAttachedClaimPair(t)
+	var blocked atomic.Bool
+	a.host.eligible = func(_ context.Context, _ *attachedVault, relay *AttachedHarnessRelay) error {
+		key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{TeeOnly: blocked.Load()}}
+		return NewComputeModelGate(nil, key, nil).allowsAttached(relay.Binary)
+	}
+	if err := a.host.BindQueue(NewHarnessSessionQueue(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.host.Observe(ctx, a.relay, a.hook); err != nil {
+		t.Fatal(err)
+	}
+	choice := a.host.sessions["session"].session.Models[0]
+	if _, err := b.vault.postPerson(ctx, "fix", nil, &AgentAttachedRun{Op: "request", Offer: agentCardIdText(a.vault.place.sidecarId) + "/session",
+		Model: "harness/claude/" + choice.Id, Effort: choice.Efforts[0], Task: "read the project", WhenBusy: "queue"}); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := a.host.Next(ctx, a.relay, "session", "hook", false); task != nil || err != nil {
+		t.Fatalf("the busy session did not queue the task: %+v, %v", task, err)
+	}
+	blocked.Store(true)
+	repo := a.vault.repo.(*testAttachedVaultRepo)
+	before := repo.writeCount
+	for i := range 3 {
+		if _, err := a.host.Route(ctx, a.relay, "session"); !attachedPolicyRefusal("claude", err) {
+			t.Fatalf("the refused session's route: %v", err)
+		}
+		// the first refuses the waiting task, which the offer counts
+		if repo.writeCount != before+1 {
+			t.Fatalf("%d asks wrote the offer %d times", i+1, repo.writeCount-before)
+		}
+	}
+	offers, err := a.vault.offers(ctx)
+	if err != nil || len(offers) != 1 || offers[0].session.Queued != 0 {
+		t.Fatalf("the refused session's offer: %+v, %v", offers, err)
 	}
 }
 

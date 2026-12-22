@@ -916,12 +916,16 @@ func (self *evsConfigHeadReplay) apply(ctx context.Context, keys *evsReadKeys, s
 // the Owner's own push turned it on. A push that leaves the value on, as a save of anything else in the document does,
 // approves nothing and withdraws nothing, so the push that turned it on keeps the credit until one turns it off. The
 // versions are read newest first and only back to where the value was last off, so a network that never turns it on
-// pays for its newest. One that does not read as a policy says neither: nobody is credited until the value is seen off.
+// pays for its newest. They share what they fetch: a version's chain holds those of the versions its diffs stand on, so
+// a long policy kept on through many saves asks evs once a checkpoint rather than once a save. One that does not read
+// as a policy says neither: nobody is credited until the value is seen off.
 func (self *EvsConfigHeadReader) creditAnonymousEu(ctx context.Context, head *EvsVerifiedHead, keys *evsReadKeys, replay *evsConfigHeadReplay, atAnchor bool) error {
 	blocks, anonymousEu := replay.unsettledBlocks, replay.anonymousEu
+	objects := newEvsReadObjects(self.repo.client)
+	defer objects.close()
 	onFrom := len(blocks)
 	for 0 < onFrom {
-		on, known, err := self.readAnonymousEu(ctx, head, keys, blocks[onFrom-1].version, atAnchor)
+		on, known, err := self.readAnonymousEu(ctx, head, keys, objects, blocks[onFrom-1].version, atAnchor)
 		if err != nil {
 			return err
 		}
@@ -939,13 +943,14 @@ func (self *EvsConfigHeadReader) creditAnonymousEu(ctx context.Context, head *Ev
 }
 
 // Whether a version of the file holding the compute block turns anonymous_eu on, off for no version, and whether that
-// is known: not of one that is no policy document, or is past what a policy or a head may hold.
-func (self *EvsConfigHeadReader) readAnonymousEu(ctx context.Context, head *EvsVerifiedHead, keys *evsReadKeys, version *evsConfigHeadVersion, atAnchor bool) (on bool, known bool, err error) {
+// is known: not of one that is no policy document, or is past what a policy or a head may hold. objects holds what it
+// fetches, for the versions read after it.
+func (self *EvsConfigHeadReader) readAnonymousEu(ctx context.Context, head *EvsVerifiedHead, keys *evsReadKeys, objects *evsReadObjects, version *evsConfigHeadVersion, atAnchor bool) (on bool, known bool, err error) {
 	if version == nil {
 		return false, true, nil
 	}
 	maxByteCount := min(self.settings.HeadMaxByteCount, int64(DefaultAclPolicySettings().SourceMaxByteCount))
-	file, err := self.readVersion(ctx, head, keys, version, maxByteCount, atAnchor)
+	file, err := self.readVersion(ctx, head, keys, objects, version, maxByteCount, atAnchor)
 	if errors.Is(err, ErrEvsReadTooLarge) || errors.Is(err, ErrConfigHeadMalformed) {
 		return false, false, nil
 	}
@@ -983,7 +988,7 @@ func (self *EvsConfigHeadReader) readFiles(ctx context.Context, head *EvsVerifie
 		if self.settings.HeadMaxFileCount <= len(files) {
 			return nil, fmt.Errorf("a head of more than %d files", self.settings.HeadMaxFileCount)
 		}
-		file, err := self.readVersion(ctx, head, keys, path.version, self.settings.HeadMaxByteCount-byteCount, atAnchor)
+		file, err := self.readVersion(ctx, head, keys, nil, path.version, self.settings.HeadMaxByteCount-byteCount, atAnchor)
 		if err != nil {
 			return nil, fmt.Errorf("%q: %w", filePath, err)
 		}
@@ -996,11 +1001,12 @@ func (self *EvsConfigHeadReader) readFiles(ctx context.Context, head *EvsVerifie
 	return files, nil
 }
 
-// A file version as kept on disk (keep), read once, or again where a read of its blob failed. One past maxByteCount is
+// A file version as kept on disk (keep), read once, or again where a read of its blob failed. objects holds what
+// earlier versions fetched and takes what this one does, nil for a set of its own. One past maxByteCount is
 // ErrEvsReadTooLarge, and a gitlink ErrConfigHeadMalformed. atAnchor reads it past the receipt gate, which asks a state
 // an anchor's reader does not hold yet: the repo is the config repo the anchor's genesis names, whose kind no read
 // receipt covers (§16.8's owner-bound kinds).
-func (self *EvsConfigHeadReader) readVersion(ctx context.Context, head *EvsVerifiedHead, keys *evsReadKeys, version *evsConfigHeadVersion, maxByteCount int64, atAnchor bool) (*configHeadFile, error) {
+func (self *EvsConfigHeadReader) readVersion(ctx context.Context, head *EvsVerifiedHead, keys *evsReadKeys, objects *evsReadObjects, version *evsConfigHeadVersion, maxByteCount int64, atAnchor bool) (*configHeadFile, error) {
 	if version.file != nil && !version.unreadable() {
 		return version.file, nil
 	}
@@ -1008,8 +1014,11 @@ func (self *EvsConfigHeadReader) readVersion(ctx context.Context, head *EvsVerif
 		// its blob failed since this read began, its entry let go: the next read replays from the first push
 		return nil, errors.New("a record kept on disk did not read")
 	}
-	result := &evsReadResult{refId: head.RefId, head: head, keys: keys, objects: newEvsReadObjects(self.repo.client), maxByteCount: maxByteCount, receiptExempt: atAnchor}
-	defer result.objects.close()
+	if objects == nil {
+		objects = newEvsReadObjects(self.repo.client)
+		defer objects.close()
+	}
+	result := &evsReadResult{refId: head.RefId, head: head, keys: keys, objects: objects, maxByteCount: maxByteCount, receiptExempt: atAnchor}
 	verified := &EvsVerifiedPath{
 		TokenPath: version.tokenPath, EntryBytes: version.entryBytes, Entry: version.entry,
 		Statement: &EvsStatement{Push: version.push}, CommitVersion: version.commitVersion,
