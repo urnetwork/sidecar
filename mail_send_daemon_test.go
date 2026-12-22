@@ -164,6 +164,7 @@ func TestDaemonMailSendResultAnswersAKnownSendAndRefusesAnUnknownId(t *testing.T
 				nil,
 				{Domain: "c.example", Outcome: SmtpOutcomeRefused, ReplyCode: 550},
 				{Domain: "d.example", Mode: SmtpModeData, Outcome: SmtpOutcomeTooLarge, ByteCount: 2048, CapByteCount: 1024, TlsLevel: SmtpTlsLevelDane},
+				{Domain: "e.example", Outcome: SmtpOutcomeDeferred, RetryAfter: 90 * time.Second, DayLimit: &SmtpDayLimit{Key: SmtpDayLimitConnections, Count: 5}},
 			}}, nil
 		},
 	})
@@ -175,7 +176,9 @@ func TestDaemonMailSendResultAnswersAKnownSendAndRefusesAnUnknownId(t *testing.T
 		`{"domain":"a.example","mode":1,"byte_count":0,"cap_byte_count":0,"outcome":1,"reply_code":0,"retry_after_ms":0,"update_time_ms":1700000000000,"tls_level":4},` +
 		`{"domain":"b.example","mode":2,"byte_count":0,"cap_byte_count":0,"outcome":3,"reply_code":0,"retry_after_ms":90000,"update_time_ms":1700000000000,"tls_level":0},` +
 		`{"domain":"c.example","mode":0,"byte_count":0,"cap_byte_count":0,"outcome":5,"reply_code":550,"retry_after_ms":0,"update_time_ms":0,"tls_level":0},` +
-		`{"domain":"d.example","mode":2,"byte_count":2048,"cap_byte_count":1024,"outcome":4,"reply_code":0,"retry_after_ms":0,"update_time_ms":0,"tls_level":1}]}`
+		`{"domain":"d.example","mode":2,"byte_count":2048,"cap_byte_count":1024,"outcome":4,"reply_code":0,"retry_after_ms":0,"update_time_ms":0,"tls_level":1},` +
+		`{"domain":"e.example","mode":0,"byte_count":0,"cap_byte_count":0,"outcome":3,"reply_code":0,"retry_after_ms":90000,"update_time_ms":0,"tls_level":0,` +
+		`"day_limit":{"key":"smtp_connections_per_day","count":5}}]}`
 	if string(response.Result) != want {
 		t.Errorf("the result answered %s", response.Result)
 	}

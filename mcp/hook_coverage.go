@@ -124,6 +124,15 @@ func (self *RunBinder) ingestEvent(ctx context.Context, network McpNetwork, netw
 			event.attached.taint = func(ctx context.Context) error {
 				return self.taintMembers(ctx, runs, self.members(index, runId, caller), sidecar.RunTaintUntrustedData)
 			}
+			event.attached.private = func(ctx context.Context) error {
+				errs := []error{}
+				for _, member := range self.members(index, runId, caller) {
+					for _, mark := range sidecar.HarnessMarkPrivate.Names() {
+						errs = append(errs, runs.Mark(ctx, member, mark))
+					}
+				}
+				return errors.Join(errs...)
+			}
 		}
 	}
 	return nil

@@ -600,3 +600,37 @@ func TestDenialInATaintedRunRefuses(t *testing.T) {
 		t.Errorf("a request was filed again around the denial: %d, then %d", filed, world.log.filedCount())
 	}
 }
+
+// A send the gate already holds a use of is told apart from one it does not, so an approved recipient's record never
+// sends the same draft twice; the state a kept decision is checked under is the installed gate's own, and a Sidecar
+// with no approval gate answers neither.
+func TestApprovalGateAnswersAnApprovedRecipientsCheck(t *testing.T) {
+	world := newTestApprovalWorld(t)
+	running, _, _ := newIdentityTestSidecar(t)
+	stored := world.mailAction("someone@example.com")
+	if _, err := running.approvalSpendState(); !errors.Is(err, ErrApprovalNoState) {
+		t.Fatalf("a state with no gate: %v", err)
+	}
+	if running.approvalReserved(stored, &world.runId, &world.agentId) {
+		t.Fatal("a use held with no gate")
+	}
+	t.Cleanup(running.InstallGate(world.gate))
+	if state, err := running.approvalSpendState(); err != nil || state == nil {
+		t.Fatalf("the gate's state %v: %v", state, err)
+	}
+	request := world.approved(stored)
+	if running.approvalReserved(stored, &world.runId, &world.agentId) {
+		t.Fatal("an approval not used yet reads as used")
+	}
+	world.reserveDirect(request, stored)
+	if !running.approvalReserved(stored, &world.runId, &world.agentId) {
+		t.Fatal("a held use was not found")
+	}
+	if running.approvalReserved(world.mailAction("other@example.com"), &world.runId, &world.agentId) {
+		t.Fatal("another send reads as used")
+	}
+	otherAgentId := testConfigId("another agent")
+	if running.approvalReserved(stored, &world.runId, &otherAgentId) {
+		t.Fatal("another agent's send reads as used")
+	}
+}

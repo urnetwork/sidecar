@@ -1,0 +1,138 @@
+//go:build !sidecar_http && !sidecar_page && !ios_extension && !js
+
+package sidecar
+
+import (
+	"net/http"
+	"slices"
+	"testing"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// Has the world's device look at the target as api's newest answer would name it.
+func (self *testDeviceAdmission) look(t *testing.T, memberId Id) {
+	t.Helper()
+	self.sidecar.waitingDevices.set([]SidecarSyncCoreDevice{{SidecarId: self.api.target, MemberId: memberId}})
+	if err := self.sidecar.openWaitingDevicesPass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The items that wait for this device's person.
+func (self *testDeviceAdmission) pending(t *testing.T) []*SidecarApprovalItem {
+	t.Helper()
+	items, err := self.sidecar.PendingApprovals()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return items
+}
+
+// A device api names and the log does not admit is asked about once, with the number of its own key, and its item
+// closes when the log admits it, whoever signed.
+func TestWaitingDeviceIsAskedAboutOnce(t *testing.T) {
+	world := newTestDeviceAdmission(t)
+	world.look(t, world.memberId)
+	if items := world.pending(t); len(items) != 0 {
+		t.Fatalf("an unconsented device asks about %+v", items[0])
+	}
+	world.consentSelf()
+	for range 2 {
+		world.look(t, world.memberId)
+	}
+	items, events := world.pending(t), world.events.of(SidecarEventApprovalPending)
+	if len(items) != 1 || items[0].Kind != SidecarApprovalAdmission || *items[0].SidecarId != world.api.target || *items[0].MemberId != world.memberId ||
+		items[0].SafetyNumber != world.number || !slices.Equal(items[0].Decisions, []string{SidecarDecisionApprove, SidecarDecisionDeny}) {
+		t.Fatalf("%d items: %+v", len(items), items)
+	}
+	if len(events) != 1 || *events[0].ApprovalId != items[0].ApprovalId || *events[0].SidecarId != world.api.target {
+		t.Fatalf("%d pending events: %+v", len(events), events)
+	}
+	if posts := world.api.delta.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("%d statements were signed with nobody asked", len(posts))
+	}
+
+	// a pairing's reach-only row lets the device in to nothing, so the question stands
+	world.stand(func(row *bridge.SidecarRow) { row.Capabilities = configCapabilityPaired })
+	world.look(t, world.memberId)
+	if items := world.pending(t); len(items) != 1 {
+		t.Fatalf("a paired device left %d items", len(items))
+	}
+	world.stand(func(row *bridge.SidecarRow) {})
+	world.look(t, world.memberId)
+	if items := world.pending(t); len(items) != 0 {
+		t.Fatalf("an admitted device left %+v", items[0])
+	}
+}
+
+// A refused device is not asked about again, and is still let in by a person who names it and compares its number.
+func TestWaitingDeviceStaysRefusedUntilNamed(t *testing.T) {
+	world := newTestDeviceAdmission(t)
+	world.consentSelf()
+	world.look(t, world.memberId)
+	items := world.pending(t)
+	if len(items) != 1 {
+		t.Fatalf("%d items", len(items))
+	}
+	if err := world.sidecar.DecideApproval(t.Context(), items[0].ApprovalId, SidecarDecisionDeny, SidecarActConfirmed, nil); err != nil {
+		t.Fatal(err)
+	}
+	world.look(t, world.memberId)
+	if items := world.pending(t); len(items) != 0 || len(world.api.delta.postsSoFar()) != 0 {
+		t.Fatalf("a refused device: %d items, %d statements", len(items), len(world.api.delta.postsSoFar()))
+	}
+
+	preview, err := world.sidecar.PreviewDeviceAdmission(t.Context(), world.api.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := world.sidecar.ConfirmDeviceAdmission(t.Context(), world.api.target, *preview, nil); err != nil {
+		t.Fatalf("a refused device named by its id: %v", err)
+	}
+	if posts := world.api.delta.postsSoFar(); len(posts) != 1 {
+		t.Fatalf("%d statements", len(posts))
+	}
+}
+
+// Nobody is asked about another member's device while each member lets in their own, about this device itself, or on an
+// island.
+func TestWaitingDeviceOfNoneOfOurs(t *testing.T) {
+	world := newTestDeviceAdmission(t)
+	world.consentSelf()
+	world.look(t, NewId())
+	world.sidecar.waitingDevices.set([]SidecarSyncCoreDevice{{SidecarId: world.sidecar.currentIdentity().SidecarId, MemberId: world.memberId}})
+	if err := world.sidecar.openWaitingDevicesPass(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	world.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	world.look(t, world.memberId)
+	if items := world.pending(t); len(items) != 0 {
+		t.Fatalf("asked about %+v", items[0])
+	}
+}
+
+// A core answer's named devices are read, one whose ids name nothing is dropped, and an older api names none.
+func TestSyncCoreReadsTheNamedDevices(t *testing.T) {
+	sidecarId, memberId := NewId(), NewId()
+	read := func(devices string) []SidecarSyncCoreDevice {
+		t.Helper()
+		body := `{"version":"8","gates":[],"min_secure_version":0,"revoked":false` + devices + `}`
+		api := newTestSidecarApi(t, &scriptedApiTransport{answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+			return syntheticResponse(request, http.StatusOK, body, nil), nil
+		}})
+		core, err := api.SyncCore(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return core.MemberDevices
+	}
+	if devices := read(""); devices != nil {
+		t.Errorf("an older api names %+v", devices)
+	}
+	named := `{"sidecar_id":"` + sidecarId.String() + `","member_id":"` + memberId.String() + `"}`
+	want := []SidecarSyncCoreDevice{{SidecarId: sidecarId, MemberId: memberId}}
+	if devices := read(`,"member_devices":[null,{"sidecar_id":"none","member_id":"none"},` + named + `]`); !slices.Equal(devices, want) {
+		t.Errorf("read %+v", devices)
+	}
+}

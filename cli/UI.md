@@ -113,6 +113,29 @@ ur share rm <token> [--network=<name>]
   identity is not the link's.
 - `rm` ends a share at once: its live streams reset and its link redeems nothing more.
 
+## ur mount (§11.11)
+
+A folder's repo for stock git: the daemon serves it from a plain bare repository of its own, seals what git pushes to it
+and verifies what it hands git.
+
+```text
+ur mount add <dir> [--repo=<repo_id>] [--agent=<label>] [--private]
+ur mount share <dir> <member_id> [--write]
+```
+
+- `add` without `--repo` mounts the repo the folder is mounted for already, or makes one named as the folder is, after
+  the person's yes on /dev/tty. It prints the bare repository's path, the `ur://` name another device clones, the ssh
+  host key, and git's http address.
+- `share` gives the folder's repo, its history included, to a member, a device or a group by its id, after the person's
+  yes on /dev/tty: to read, or with `--write` to write too. A share takes nothing away: one who may write already still
+  may after a share to read. A mailbox's repo and the other owner-bound kinds are shared to read alone.
+- git's http listener opens with the first mounted folder, and again as the daemon starts. It is plaintext on 127.0.0.1
+  and ::1 and TLS on every other address of the computer (§5.9), on one port, and answers nobody without the mount's
+  secret. `add` and `share` print its address and its certificate's pin. A listener that cannot open is said and changes
+  nothing else: git reaches the folder's repo as `ur://` either way.
+- On this computer git asks `ur git-credential` for the secret, which `add` configures in the folder's clone. It answers
+  for the listener's own addresses and the paths of mounts, and for nothing else.
+
 ## ur tun (§17.11)
 
 The OS tun `ur-<instance>` for one network's bridge, on Linux and WSL2 at M4 (macOS and Windows at M6). It lives in
@@ -238,7 +261,10 @@ ur id rm <name> [--network=<net>]
 ## ur mail (§15.6, §15.15)
 
 ```text
-ur mail enable [--network=<net>]    turns mail on: mailcfg, this member's mailbox, then POST /mail/enable
+ur mail enable [--network=<net>]    asks on /dev/tty, then turns mail on: mailcfg, this member's mailbox, then
+                                    POST /mail/enable
+ur mail disable [--network=<net>]   asks on /dev/tty, then turns mail off: the network's addresses take no mail, its
+                                    messages stay
 ur mail status [--network=<net>]    the network's mail status, this device's receiver and sender, and the indexer
                                     prompt
 ur mail recipients rm <alias> <recipient> [--network=<net>]
@@ -246,6 +272,8 @@ ur mail recipients rm <alias> <recipient> [--network=<net>]
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
 ```
 
+- `enable` files the statements that make the two repos, so it is a Confirm method: a yes on /dev/tty, or the app's
+  button, never MCP. A daemon files no statement unasked, so without the yes nothing is made.
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
 - Until a mail indexer stands, both print §15.6's prompt: a phone alone cannot reliably receive mail, and a desktop
   `ur daemon`, a NAS or a VPS is needed.
