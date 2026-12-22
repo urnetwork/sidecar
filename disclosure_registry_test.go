@@ -8,7 +8,7 @@
 // version 3 for Chutes and version 1 otherwise. Join wrapped lines with a space. Fill the enclave form with each
 // provider's <inside> line and the cloud form with each customer's <label>, <account> and <inside> lines (owner
 // decision 817). The harness form takes each binary's <harness>, <vendor> and <readers> lines (CO-52) and its
-// <training> line (CO-112, §47.8). Hold back the TEE-only promise until D-FL-1 and D-FL-2 both hold (D-FL-7).
+// <training> line (CO-112, §47.8), and what TEE only keeps, which D-FL-1 and D-FL-2 now both hold (D-FL-7, §47.16).
 // Fill the connect form with each service's <revocation> line and use generic wording for connect:custom's
 // <service> (QD-1440). The one translation is a test translation. With
 // SIDECAR_REGENERATE_DISCLOSURE_FIXTURE=1, TestComputeDisclosureTextsVersion1 writes the English texts again from the
@@ -35,8 +35,9 @@ var testDisclosureFixturePath = filepath.Join("testdata", "disclosure", "disclos
 // What the fixture fills support:urnetwork's <retention> with: a test value, not any agreement's words (§28.13).
 const testDisclosureRetention = "30 days"
 
-// Enable the last Private line when both attached runs and MCP results obey the floor (D-FL-7).
-const testDisclosureHarnessTeeOnlyReady = false
+// Carries the last Private line, since attached runs (harness_attached_gate.go) and MCP results (mcp/read_floor.go)
+// both obey the floor (D-FL-7).
+const testDisclosureHarnessTeeOnlyReady = true
 
 // The fixture's disclosures line.
 func testDisclosureFixture(t testing.TB) []*ComputePolicyDisclosure {
