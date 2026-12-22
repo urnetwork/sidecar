@@ -5,6 +5,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"io"
@@ -333,6 +334,14 @@ func (self *harnessTestNetwork) CredentialMatcher() (func(text []byte) bool, err
 	return func(text []byte) bool {
 		return credential != "" && bytes.Contains(text, []byte(credential))
 	}, nil
+}
+
+func (self *harnessTestNetwork) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
+	redactor, err := NewRedactor(rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	return redactor.Scan(text), nil
 }
 
 func (self *harnessTestNetwork) Ingest() *SidecarIngestSettings {
@@ -713,6 +722,21 @@ func TestHarnessEvsWriteSecretRefused(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), keyId) || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "x.env") {
 		t.Fatal("the refusal exposed a write argument")
+	}
+}
+
+// A shared write's message goes to everyone its file does, so a credential in it refuses the write too.
+func TestHarnessEvsWriteMessageSecretRefused(t *testing.T) {
+	network := newHarnessTestNetwork()
+	world := newHarnessDesignTestWorld(t, network, nil, nil)
+	repoId, repo := network.addRepo(protocol.RepoKind_REPO_KIND_GENERAL)
+	token := testScrubToken("ghp_", testScrubAlnum, 36, 5)
+	args, err := json.Marshal(harnessEvsWriteIn{Repo: repoId.String(), Path: "x.md", Content: "plain words", Message: "Push with " + token})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result, err := world.call(t, HarnessToolEvsWrite, string(args)); !errors.Is(err, errHarnessEvsSecret) || result != nil || len(repo.written()) != 0 {
+		t.Fatal("the shared write must refuse the credential in its message before writing")
 	}
 }
 

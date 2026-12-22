@@ -43,7 +43,6 @@ package sidecar
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
@@ -1046,12 +1045,11 @@ func harnessEvsWritePlanOf(ctx context.Context, tool *harnessDesignTool, network
 	}
 	shared := harnessEvsShared(network.RepoKind(repoId))
 	if shared && !remove {
-		scanner, err := NewRedactor(rand.Reader)
-		if err != nil {
-			return nil, errHarnessEvsSecret
-		}
-		if 0 < len(scanner.Scan(plan.content)) {
-			return nil, errHarnessEvsSecret
+		// a git ref's message reaches everyone the files do
+		for _, text := range [][]byte{plan.content, []byte(plan.message)} {
+			if matches, err := network.ScanSharedWrite(text); err != nil || 0 < len(matches) {
+				return nil, errHarnessEvsSecret
+			}
 		}
 	}
 	plan.outward = shared && harnessAgentConfigPath(network.Ingest(), path)

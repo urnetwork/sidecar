@@ -108,9 +108,16 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 		return nil, ErrHarnessContainerUnavailable
 	}
 	serve, cancel := context.WithCancel(ctx)
+	// before the role takes its first run, whose outward acts are refused where no gate stands
+	removeGate, err := self.bridge.owner.installEnclaveAgentsGate(serve)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
 	stop, err := role.start(&enclaveHarnessService{ctx: serve, container: container, mark: mark, check: check, read: current, observe: observe})
 	if err != nil {
 		cancel()
+		removeGate()
 		return nil, err
 	}
 	return &EnclaveDaemonService{
@@ -119,6 +126,7 @@ func (self *EnclaveSshBinding) StartHarness(ctx context.Context, container *Encl
 			cancel()
 			stop()
 			harness.Close()
+			removeGate()
 		},
 	}, nil
 }

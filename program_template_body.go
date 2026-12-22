@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // What the readers found on a first run. The run that writes a delivery and the host that checks it each keep one.
@@ -62,8 +63,12 @@ func (self *templateBaseline) summary() string {
 
 // Where a finding's text names its file: tsc's "file(line,column): " and the reader's own form of a SARIF result.
 var (
-	templateTscFile   = regexp.MustCompile(`^(.+)\(\d+,\d+\): error `)
-	templateSarifFile = regexp.MustCompile(`^\S+ (.+):\d+ \S* ?suppressions=\d+$`)
+	templateTscFile = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^(.+)\(\d+,\d+\): error `)
+	})
+	templateSarifFile = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^\S+ (.+):\d+ \S* ?suppressions=\d+$`)
+	})
 )
 
 // The file a finding is in, or "" where its reader's form names none.
@@ -75,9 +80,9 @@ func templateFindingFile(reader, finding string) string {
 		name, _, _ := strings.Cut(finding, " {")
 		return name
 	case "tsc", "sarif":
-		form := templateTscFile
+		form := templateTscFile()
 		if reader == "sarif" {
-			form = templateSarifFile
+			form = templateSarifFile()
 		}
 		if match := form.FindStringSubmatch(finding); match != nil {
 			return match[1]

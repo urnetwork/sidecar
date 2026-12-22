@@ -198,6 +198,14 @@ func (self *ThreadStore) redactWords(thread *Thread) {
 	}
 }
 
+// The device this store writes for, zero for a store with no record.
+func (self *ThreadStore) threadDevice() Id {
+	if log, ok := self.log.(*threadRecordLog); ok {
+		return log.record.writer.sidecarId
+	}
+	return Id{}
+}
+
 // The store's settings.
 func (self *ThreadStore) Settings() *ThreadSettings {
 	return self.settings
@@ -544,10 +552,10 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 		(existing.Thread.What == ThreadWhatEditorDraft) != (filing.What == ThreadWhatEditorDraft) {
 		return nil, fmt.Errorf("%w: a draft id belongs only to that draft", ErrThreadInvalid)
 	}
-	key := filing.Key()
+	key, device := filing.Key(), self.threadDevice()
 	var counted, dropped *ThreadVersion
 	for _, version := range newest {
-		if version == nil || version.Thread.Key() != key {
+		if version == nil || version.Thread.Key() != key || threadElsewhere(version, device) {
 			continue
 		}
 		switch {
@@ -577,7 +585,7 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 		}
 		return &ThreadFiling{Version: version}, nil
 	}
-	if dropped != nil && dropped.Thread.sameStateAs(filing) && (filing.Kind != ThreadKindProblem || filing.Source.RunId != nil && slices.Contains(dropped.ProblemRunIds, *filing.Source.RunId)) {
+	if dropped != nil && dropped.Thread.sameStateAs(filing) && !threadNewPull(dropped.Thread, filing) && (filing.Kind != ThreadKindProblem || filing.Source.RunId != nil && slices.Contains(dropped.ProblemRunIds, *filing.Source.RunId)) {
 		return &ThreadFiling{Version: dropped, KeptDropped: true}, nil
 	}
 	if filing.Id == (Id{}) {
@@ -600,11 +608,22 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	if args.Agent {
 		filing.Found = false
 	}
+	if threadLocalWork(filing) && filing.Source.SidecarId == nil && device != (Id{}) {
+		// the folder stays this device's, whichever device writes the thread's next version
+		filing.Source.SidecarId = &device
+	}
 	version, err := self.putWithLock(ctx, &notify, &ThreadPutArgs{Thread: filing, Source: args.Source})
 	if err != nil {
 		return nil, err
 	}
 	return &ThreadFiling{Version: version, Opened: true}, nil
+}
+
+// Whether filing names a pull request that dropped, a thread of the same branch, did not: the person dropped the branch
+// alone, or another request of it, and hears of this one though the branch has not moved.
+func threadNewPull(dropped *Thread, filing *Thread) bool {
+	return filing.What == ThreadWhatPullRequest &&
+		(dropped.What != ThreadWhatPullRequest || threadPullNumber(dropped.Where.PullRequest) != threadPullNumber(filing.Where.PullRequest))
 }
 
 // What a filing adds to the counted thread it meets, and whether that is a change worth a version: the agent's words

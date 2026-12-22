@@ -258,6 +258,16 @@ func enclaveImageConfigured(settings *CathedralEnclaveProviderSettings, spec *Co
 	return err == nil
 }
 
+// Why the newest verified policy pins no room this deployment can make of imageVersion, whoever asks (QD-1698); nil
+// where it pins one.
+func (self *enclaveBrokerInstallation) unpinned(imageVersion string) error {
+	if self == nil || self.provider == nil {
+		return nil
+	}
+	_, err := self.provider.pinnedRoom(imageVersion)
+	return err
+}
+
 // A broker's operation proof is an additional restriction. The hosted
 // caller's own current rows must also admit the operation. Community
 // policy stays on the device, whose positive proof is mandatory in the

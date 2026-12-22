@@ -164,7 +164,7 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 	if err := plan.usable(ctx); err != nil {
 		return nil, err
 	}
-	if access.Secret != nil && access.Secret([]byte(out.Text)) {
+	if access.Secret != nil && (access.Secret([]byte(out.Text)) || access.Secret(output.encoded)) {
 		return nil, errHarnessDesignSecret
 	}
 	return out, nil

@@ -451,15 +451,23 @@ func (self *urHarnessLiveScreen) layout(size urHarnessConsoleSize) urHarnessCons
 	if layout.transcriptRows == 0 {
 		return layout
 	}
-	layout.rows[0] = urHarnessConsoleClip(sidecar.HarnessSanitizeLine(title), size.columns)
+	title = sidecar.HarnessSanitizeLine(title)
+	heading := []string{urHarnessConsoleClip(title, size.columns)}
+	if input.activePill.choice == "Needs you" {
+		// a person reads the whole question they answer where it fits above its choices; a region of two rows or more
+		// always shows the choice they are on
+		heading = urHarnessConsoleWrap(title, size.columns)
+		heading = heading[:min(len(heading), max(1, layout.transcriptRows-max(1, len(rows))))]
+	}
+	copy(layout.rows, heading)
 	selected := urHarnessConsoleChoiceIndex(rows, input.selection)
-	first := max(0, selected-layout.transcriptRows+2)
-	for i := first; i < len(rows) && i-first+1 < layout.transcriptRows; i++ {
+	first := max(0, selected-(layout.transcriptRows-len(heading))+1)
+	for i := first; i < len(rows) && i-first+len(heading) < layout.transcriptRows; i++ {
 		marker := "  "
 		if i == selected {
 			marker = "› "
 		}
-		at := i - first + 1
+		at := i - first + len(heading)
 		layout.rows[at] = urHarnessConsoleClip(marker+sidecar.HarnessSanitizeLine(rows[i].text), size.columns)
 		if input.activePill.choice == urHarnessThreadsPill {
 			row := self.threadPage.actions[rows[i].id.choice].row
