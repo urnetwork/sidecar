@@ -17,6 +17,8 @@
 //	launch    agent_launch reads every key, for the child may read all that was written before it. Among its own agent's
 //	          calls it writes every key and so runs in call order, behind the reads whose taint its gate checks. Another
 //	          agent's long read in the workspace they share holds up no launch (§35.13)
+//	wait      agent_wait reads agent:<id> among its own agent's calls alone: what it waits for may need any key of the
+//	          workspace the two share
 //	none      result_read, skill_read, web_search, web_fetch, compute_balance: nothing the run shares
 //	ur        a weak harness's ur command that only reads touches what its tool does (commandKeys)
 //	unknown   any other tool, unless it names its keys (HarnessToolKeyed), writes every key
@@ -202,7 +204,7 @@ func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 							name = agent.id.String()
 						}
 					}
-					keys = append(keys, HarnessToolKey{Kind: "agent", Name: name})
+					keys = append(keys, HarnessToolKey{Kind: "agent", Name: name, ownCalls: true})
 				}
 				return keys
 			}
@@ -211,7 +213,8 @@ func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 					target.Agent = agent.id.String()
 				}
 			}
-			return []HarnessToolKey{{Kind: "agent", Name: target.Agent, Writes: tool.Name() != "agent_wait"}}
+			waits := tool.Name() == HarnessToolAgentWait
+			return []HarnessToolKey{{Kind: "agent", Name: target.Agent, Writes: !waits, ownCalls: waits}}
 		}
 	case "ssh_exec", "enclave_list", "enclave_create", "enclave_delete", "enclave_start", "enclave_stop":
 		var target struct {
