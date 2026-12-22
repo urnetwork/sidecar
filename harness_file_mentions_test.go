@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // A ur:// name written in a session's text links to its file before any tool has been there.
 package sidecar

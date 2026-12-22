@@ -267,6 +267,10 @@ func (self *approvalComputeRenderer) section(name string, title string, text str
 func (self *approvalComputeRenderer) scalar(name string, key string, field protoreflect.FieldDescriptor, value protoreflect.Value) string {
 	switch field.Kind() {
 	case protoreflect.StringKind:
+		if key == "DeviceActionFields.title" && self.action.GetKind() == uint32(SidecarActionTaintedSend) &&
+			value.String() == approvalHarnessReviewTitle {
+			return approvalHarnessReviewWords
+		}
 		return self.text(name, value.String())
 	case protoreflect.BytesKind:
 		return hex.EncodeToString(value.Bytes())
@@ -603,7 +607,7 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			self.named("url", ""), self.named("url.host", self.named("host", "")))
 	case SidecarActionTaintedSend:
 		if action.GetDeviceAction() != nil {
-			return "Send this whole task to an attached session under your plan and the permissions of that device"
+			return "Send this whole task to a connected harness under your plan and the permissions of that device"
 		}
 		return self.sendMeaning()
 	case SidecarActionMailUnsubscribe:

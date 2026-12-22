@@ -56,6 +56,8 @@ func TestScrubHistorySaysWhereItWent(t *testing.T) {
 		{name: "a file the person saved", entries: []held{{kind: RecordKindSessionEntry, body: &protocol.SessionEntryBody{NodeId: node.Bytes(),
 			Item: []byte(`{"type":"custom_message","customType":"file_edit","content":"` + query + `","display":false}`)}}, call("local", reads)}},
 		{name: "a run whose record misses a call", entries: []held{printed, call("local", reads), {kind: RecordKindCoverage, body: &protocol.Coverage{Gaps: []string{RecordCoverageGapMissedEvent}}}}},
+		{name: "a run that kept other values back", entries: []held{printed, call("local", reads), {kind: RecordKindCoverage, body: &protocol.Coverage{Gaps: []string{RecordCoverageGapRedaction + ":3"}}}}, neverLeft: true},
+		{name: "a run that kept values back and misses calls", entries: []held{printed, call("local", reads), {kind: RecordKindCoverage, body: &protocol.Coverage{Gaps: []string{RecordCoverageGapRedaction, RecordCoverageGapMissedEvent + ":2"}}}}},
 		{name: "a run whose record is whole", entries: []held{printed, call("local", reads), {kind: RecordKindCoverage, body: &protocol.Coverage{}}}, neverLeft: true},
 		{name: "a call whose context is not recorded", entries: []held{printed, call("direct", nil)}},
 		{name: "a file a run wrote", entries: []held{{kind: RecordKindBlob, body: &protocol.BlobBody{Content: []byte(query)}}}},

@@ -102,6 +102,7 @@ func newRgPrintTextFile(
 	}
 }
 
+// No: to text output a NUL is binary data, in a file named on the command line too.
 func (self *rgPrintTextFile) printsPastNul() bool { return false }
 
 // One line, or one multiline match with every line it touches.
@@ -244,6 +245,7 @@ func (self *rgPrintTextFile) own(text string) string {
 	return text
 }
 
+// The line between two groups that do not touch, "--" unless a flag names another; false for none.
 func (self *rgPrintTextFile) contextSeparator() (string, bool) {
 	switch {
 	case self.args.NoContextSeparator:

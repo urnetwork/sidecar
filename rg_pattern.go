@@ -160,10 +160,24 @@ type rgPatternBuild struct {
 	captureNames map[string]int
 }
 
+// The patterns of files that hold none.
+func rgCompileNoPattern(ctx context.Context, args *rgArgs, settings rgPatternSettings) (*rgCompiledPatterns, error) {
+	expression := &syntax.Regexp{Op: syntax.OpNoMatch}
+	executable, err := rgCompileLowered(ctx, &rgPatternBuild{ctx: ctx, settings: settings}, expression, settings)
+	if err != nil {
+		return nil, err
+	}
+	return rgCompiledPatternsOf(args, expression, executable), nil
+}
+
 // Constructs a bounded set. Pattern order is observable for equal-start matches.
 func rgCompilePatterns(ctx context.Context, args *rgArgs, settings rgPatternSettings) (*rgCompiledPatterns, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if args != nil && len(args.Patterns) == 0 && len(args.PatternFiles) != 0 {
+		// files with no line in them hold no pattern, which matches nothing
+		return rgCompileNoPattern(ctx, args, settings)
 	}
 	if args == nil || len(args.Patterns) == 0 {
 		return nil, &rgPatternError{Reason: "ripgrep requires at least one pattern to execute a search"}

@@ -118,6 +118,10 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 	if err != nil {
 		return nil, err
 	}
+	// the leases of the indexes it follows are kept in the client's rounds (search_member_lease.go)
+	if err := evs.StartSubscriptions(); err != nil {
+		return nil, err
+	}
 	limits := DefaultEvsFormatSettings()
 	format := DefaultIndexFormatSettings()
 	syncer, err := newSearchSync(&searchSyncArgs{cache: cache, settings: settings, format: format, clock: running.clock, log: running.log,
@@ -126,6 +130,9 @@ func (self *memberSearchHost) open() (*SearchEngine, error) {
 		return nil, err
 	}
 	source.syncer, source.policy = syncer, policy
+	source.lease = func(repoId Id, ref *SearchScopeRef) *memberSearchLease {
+		return self.leaseIndex(evs, syncer, repoId, ref.indexId(), ref.Companion)
+	}
 	local := running.searchOf().local
 	engine, err := NewSearchEngine(&SearchEngineArgs{Settings: settings, Cache: cache, Sync: syncer, Policy: policy, Format: format, Scope: source, Gkm: memberSearchKeys{running: running},
 		Scan: source.scan, Members: source.memberSidecars, Join: source, Local: local.layer, Uncovered: source.uncovered, Newer: source.newer,
@@ -159,7 +166,10 @@ type memberSearchSource struct {
 	policy     *SearchPolicy
 	followLock sync.Mutex
 	followed   map[[2]Id]bool
-	record     *SidecarRecord
+	// Leases a newly followed index; nil keeps none. The leases held are under followLock.
+	lease  func(repoId Id, ref *SearchScopeRef) *memberSearchLease
+	leases map[[2]Id]*memberSearchLease
+	record *SidecarRecord
 }
 
 // Refuses pending, closed, locked, replaced or freshly revoked identities.
@@ -332,6 +342,10 @@ func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memb
 			if !live[key] {
 				self.syncer.Unfollow(key[0], key[1])
 				delete(self.followed, key)
+				if lease := self.leases[key]; lease != nil {
+					lease.end()
+					delete(self.leases, key)
+				}
 			}
 		}
 	}
@@ -546,6 +560,20 @@ func (self *memberSearchSource) refs(repo *SearchScopeRepo, unrestricted bool, l
 		}
 		self.evs.pins.stateLock.Unlock()
 	}
+	if unrestricted && !repo.privateScan && defaultFileRef != "" && !memberSearchRecordKind(repo.Kind) {
+		id, err := EvsRefId(key, []byte(defaultFileRef))
+		if err != nil {
+			return nil, err
+		}
+		if refs[id] == nil {
+			// a repo this device has never read is synced as the others are (§16.10's sync row): no query scans it before,
+			// and the first round's verified head pins it
+			live[[2]Id{repo.RepoId, id}] = true
+			if err := self.follow(repo, &SearchScopeRef{RefId: id, Name: defaultFileRef, Default: true}); err != nil {
+				return nil, err
+			}
+		}
+	}
 	out := make([]*SearchScopeRef, 0, len(refs))
 	for _, r := range refs {
 		if unrestricted && !repo.privateScan && (r.Companion || defaultFileRef != "" && (!memberSearchRecordKind(repo.Kind) || r.Name == defaultFileRef)) {
@@ -568,7 +596,8 @@ func (self *memberSearchSource) refs(repo *SearchScopeRepo, unrestricted bool, l
 	return out, nil
 }
 
-// Follow starts no network work. Rounds run only on a sync trigger. A verified cache manifest chooses index or scan.
+// Follow does no network work itself: a newly followed index is leased and synced in the background, and every later
+// round waits for a sync trigger. A verified cache manifest chooses index or scan.
 func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRef) error {
 	indexId := ref.indexId()
 	key := [2]Id{repo.RepoId, indexId}
@@ -598,6 +627,12 @@ func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRe
 			self.followed = make(map[[2]Id]bool)
 		}
 		self.followed[key] = nonWriter
+		if self.lease != nil && self.leases[key] == nil && self.policy.KeepsLatest(repo.Kind) {
+			if self.leases == nil {
+				self.leases = map[[2]Id]*memberSearchLease{}
+			}
+			self.leases[key] = self.lease(repo.RepoId, ref)
+		}
 	}
 	self.followLock.Unlock()
 	snapshot, err := self.syncer.Snapshot(repo.RepoId, indexId)

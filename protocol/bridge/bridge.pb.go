@@ -844,6 +844,7 @@ type ForwardingHandOff struct {
 	ConfigGroupId    []byte                 `protobuf:"bytes,7,opt,name=config_group_id,json=configGroupId,proto3" json:"config_group_id,omitempty"`
 	SignedDelegation []byte                 `protobuf:"bytes,8,opt,name=signed_delegation,json=signedDelegation,proto3" json:"signed_delegation,omitempty"` // the Signed Delegation as filed
 	DelegationAt     *AuthPin               `protobuf:"bytes,9,opt,name=delegation_at,json=delegationAt,proto3" json:"delegation_at,omitempty"`             // the log position that carried it
+	NameZones        []string               `protobuf:"bytes,10,rep,name=name_zones,json=nameZones,proto3" json:"name_zones,omitempty"`                     // <net>.<root>, and the alias zone where one is chosen, which the names its
 	unknownFields    protoimpl.UnknownFields
 	sizeCache        protoimpl.SizeCache
 }
@@ -937,6 +938,13 @@ func (x *ForwardingHandOff) GetSignedDelegation() []byte {
 func (x *ForwardingHandOff) GetDelegationAt() *AuthPin {
 	if x != nil {
 		return x.DelegationAt
+	}
+	return nil
+}
+
+func (x *ForwardingHandOff) GetNameZones() []string {
+	if x != nil {
+		return x.NameZones
 	}
 	return nil
 }
@@ -3848,7 +3856,7 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\x17reader_xwing_public_key\x18\x03 \x01(\fR\x14readerXwingPublicKey\x12*\n" +
 	"\x11client_public_key\x18\x04 \x01(\fR\x0fclientPublicKey\x12$\n" +
 	"\x0ehost_client_id\x18\x05 \x01(\fR\fhostClientId\x123\n" +
-	"\x16host_client_public_key\x18\x06 \x01(\fR\x13hostClientPublicKey\"\xa1\x03\n" +
+	"\x16host_client_public_key\x18\x06 \x01(\fR\x13hostClientPublicKey\"\xc0\x03\n" +
 	"\x11ForwardingHandOff\x124\n" +
 	"\apending\x18\x01 \x01(\v2\x1a.urnetwork.sidecar.PendingR\apending\x12\x1c\n" +
 	"\n" +
@@ -3859,7 +3867,10 @@ const file_protocol_bridge_bridge_proto_rawDesc = "" +
 	"\x0econfig_repo_id\x18\x06 \x01(\fR\fconfigRepoId\x12&\n" +
 	"\x0fconfig_group_id\x18\a \x01(\fR\rconfigGroupId\x12+\n" +
 	"\x11signed_delegation\x18\b \x01(\fR\x10signedDelegation\x12?\n" +
-	"\rdelegation_at\x18\t \x01(\v2\x1a.urnetwork.sidecar.AuthPinR\fdelegationAt\"\x88\a\n" +
+	"\rdelegation_at\x18\t \x01(\v2\x1a.urnetwork.sidecar.AuthPinR\fdelegationAt\x12\x1d\n" +
+	"\n" +
+	"name_zones\x18\n" +
+	" \x03(\tR\tnameZones\"\x88\a\n" +
 	"\vBridgeRules\x129\n" +
 	"\x05block\x18\x01 \x01(\v2#.urnetwork.sidecar.BridgeIpv4PrefixR\x05block\x12J\n" +
 	"\x0eprevious_block\x18\x02 \x01(\v2#.urnetwork.sidecar.BridgeIpv4PrefixR\rpreviousBlock\x12;\n" +
