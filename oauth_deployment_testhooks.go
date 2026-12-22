@@ -23,3 +23,18 @@ func (self *Sidecar) InstallServiceEgressForTest(dialer ServiceEgressDialer, roo
 	component.egress.dialer, component.egress.rootCAs = dialer, roots
 	return nil
 }
+
+// Makes a test-owned device a phone, a tablet or a desktop to its connected services, whatever system the test runs on:
+// which of a service's clients it signs in with, which redirect it takes and which tokens it uses. Call it where
+// InstallServiceEgressForTest is called.
+func (self *Sidecar) InstallDevicePlatformForTest(platform DeviceSealPlatform) error {
+	if !platform.deviceValid() || platform == DeviceSealPlatformPage {
+		return errors.New("a device is a desktop, an iPhone or iPad, or an Android phone")
+	}
+	settings := self.settings
+	if settings == nil || settings.Oauth == nil || settings.Oauth.Seal == nil {
+		return errors.New("the device has no settings of its own for its connected services")
+	}
+	settings.Oauth.Seal.DevicePlatform = platform
+	return nil
+}

@@ -126,21 +126,6 @@ func harnessToolEventHasAccounting(event *HarnessEvent) bool {
 // The line read by the model and shown in the terminal. All words come from
 // this formatter. The record supplies only the counters and enum values.
 func (self *HarnessTurnMeter) Text() string {
-	return self.text(true)
-}
-
-// The meter as the person's terminal shows it: the line the model reads, and the reviewer's own line under it.
-func (self *HarnessTurnMeter) PersonText() string {
-	text := self.Text()
-	if 0 < self.ReviewerChecks {
-		text += "\n" + harnessReviewMeterLine(self.ReviewerChecks, self.ReviewerNanoUsd)
-	}
-	return text
-}
-
-// The line, with the run's cached share where share, as this release writes it, and without it as calls recorded
-// before the share (session_render_harness.go's harness-2) read it.
-func (self *HarnessTurnMeter) text(share bool) string {
 	contextText := "?"
 	if self.ContextTokens != nil {
 		contextText = harnessMeterTokens(*self.ContextTokens, harnessMeterTokenUnit(self.ContextWindow))
@@ -164,10 +149,8 @@ func (self *HarnessTurnMeter) text(share bool) string {
 		elapsed = fmt.Sprintf("%d min", seconds/60)
 	}
 	// the run's cached input and its share of all input so far, the run's h rounded down (entry 25 §50.5, Q-CACHE-1)
-	cached := harnessMeterTokens(self.RunCachedTokens, inputUnit)
-	if share {
-		cached += fmt.Sprintf(", %d%%", InferCacheHitPercent(self.RunCachedTokens, self.RunInputTokens))
-	}
+	cached := fmt.Sprintf("%s, %d%%", harnessMeterTokens(self.RunCachedTokens, inputUnit),
+		InferCacheHitPercent(self.RunCachedTokens, self.RunInputTokens))
 	if self.Clock != nil {
 		elapsed = self.Clock.text()
 	}
@@ -210,6 +193,15 @@ func (self *HarnessTurnMeter) text(share bool) string {
 		turn, contextText, harnessMeterTokens(self.ContextWindow, 0),
 		harnessMeterTokens(self.RunInputTokens, inputUnit), cached,
 		harnessMeterTokens(self.RunOutputTokens, 0), charge, budget, elapsed)
+}
+
+// The meter as the person's terminal shows it: the line the model reads, and the reviewer's own line under it.
+func (self *HarnessTurnMeter) PersonText() string {
+	text := self.Text()
+	if 0 < self.ReviewerChecks {
+		text += "\n" + harnessReviewMeterLine(self.ReviewerChecks, self.ReviewerNanoUsd)
+	}
+	return text
 }
 
 var harnessMeterLinePattern = regexp.MustCompile(`(?m)(^|[\r\x{2028}\x{2029}])([ \t]*` +
@@ -428,6 +420,13 @@ func (self *harnessAgent) startMeter(at time.Time) {
 		self.meter.entryModel = self.model
 		self.meter.started = at
 	}
+}
+
+// When the run took its first prompt, zero before it did.
+func (self *harnessAgent) meterStarted() time.Time {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.meter.started
 }
 
 // Older messages held Pi's usage. Convert their cost back to the native unit
