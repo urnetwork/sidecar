@@ -306,7 +306,7 @@ func TestPlanGatewayReplayKeepsItsOwnTurn(t *testing.T) {
 	for _, front := range []struct {
 		name, body string
 		translate  func(body []byte) (*InferRequest, *gatewayRequestOptions, *gatewayError)
-	}{{"responses", responses, gatewayTranslateResponses}, {"messages", messages, gatewayTranslateMessages}} {
+	}{{name: "responses", body: responses, translate: gatewayTranslateResponses}, {name: "messages", body: messages, translate: gatewayTranslateMessages}} {
 		for provider, want := range map[string][]string{PlanIdGrok: {"first", "", "", "last"}, PlanIdChatGpt: {"", "", "foreign", ""}} {
 			translated, _, refusal := front.translate([]byte(front.body))
 			if refusal != nil {

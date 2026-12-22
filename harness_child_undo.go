@@ -28,6 +28,7 @@ type harnessChildChange struct {
 	after  [sha256.Size]byte
 }
 
+// The files a later child wrote in its parent's folder, by name.
 type harnessChildChanges struct {
 	stateLock   sync.Mutex
 	nameChanges map[string]*harnessChildChange

@@ -31,6 +31,11 @@ type harnessMentor struct {
 	// Ends with the pairing. Made by the first consult, and again after the pairing turns back on.
 	pairing context.Context
 	unpair  context.CancelCauseFunc
+	// The model the person picked in the mentor's place for this run, while its plan is at its limit.
+	standIn string
+	// The reset time the prompt last told, and its open question (harness_mentor_limit.go).
+	limitedUntilMs int64
+	ask            *harnessMentorAsk
 }
 
 // The mentor this run may consult now, or empty.
@@ -39,6 +44,9 @@ func (self *harnessAgent) pairedMentor() string {
 	defer self.stateLock.Unlock()
 	if self.mentor.off {
 		return ""
+	}
+	if self.mentor.standIn != "" {
+		return self.mentor.standIn
 	}
 	return self.spec.Mentor
 }
@@ -83,6 +91,7 @@ func (self *harnessAgent) switchMentor(ctx context.Context, model string) {
 			return self.mentor.unpair
 		case model == paired && self.mentor.off:
 			self.mentor.off = false
+			self.mentor.standIn = ""
 			self.mentor.pairing, self.mentor.unpair = nil, nil
 		}
 		return nil
@@ -188,7 +197,7 @@ func (self *harnessAgent) mentorSelection(ctx context.Context, delivery bool) (*
 	if err != nil {
 		return nil, err
 	}
-	if mentor.Name == worker.Name || (mentor.Entry.Label != worker.Entry.Label && !self.spec.MentorLabelAcknowledged) {
+	if mentor.Name == worker.Name || (mentor.Entry.Label != worker.Entry.Label && !self.mentorLabelAcknowledged()) {
 		return nil, errors.New("the mentor pairing no longer matches the selected model")
 	}
 	if !delivery && self.spec.Budget != nil && self.spec.Budget.RunNanoUsd != 0 && harnessRunBudgetBinds(mentor.Entry) {

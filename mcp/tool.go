@@ -460,10 +460,12 @@ func mcpRunTool[In, Out any](
 		if uses > 1 {
 			return nil, nil, false, errMcpImportHeld
 		}
-		ctx, err = mcpImportCall(ctx, call, network, scope, spec.Name, arguments, spec.Tier != McpTierRead || spec.MayAct, private)
+		// a refused call answers no context, and the floor's last check above still reads with this one
+		admitted, err := mcpImportCall(ctx, call, network, scope, spec.Name, arguments, spec.Tier != McpTierRead || spec.MayAct, private)
 		if err != nil {
 			return nil, nil, false, err
 		}
+		ctx = admitted
 		now = catalog.clock.Now()
 		for _, access := range accesses {
 			if check, installed := network.Allow(access.Action, access.Resource, now); !installed || !check.Allowed {

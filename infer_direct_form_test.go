@@ -32,12 +32,12 @@ func TestInferDirectFormComesFromItsHalf(t *testing.T) {
 		provider, model string
 		form            InferApiForm
 	}{
-		{InferCatalogKindDirect, "speaks", "org/messages", InferApiMessages},
-		{InferCatalogKindDirect, "speaks", "org/chat", InferApiChatCompletions},
-		{InferCatalogKindDirect, "silent", "org/messages", InferApiChatCompletions},
-		{InferCatalogKindDirect, "unknown", "org/messages", InferApiChatCompletions},
-		{InferCatalogKindTee, "speaks", "org/messages", InferApiChatCompletions},
-		{InferCatalogKindPlan, "speaks", "org/messages", InferApiResponses},
+		{kind: InferCatalogKindDirect, provider: "speaks", model: "org/messages", form: InferApiMessages},
+		{kind: InferCatalogKindDirect, provider: "speaks", model: "org/chat", form: InferApiChatCompletions},
+		{kind: InferCatalogKindDirect, provider: "silent", model: "org/messages", form: InferApiChatCompletions},
+		{kind: InferCatalogKindDirect, provider: "unknown", model: "org/messages", form: InferApiChatCompletions},
+		{kind: InferCatalogKindTee, provider: "speaks", model: "org/messages", form: InferApiChatCompletions},
+		{kind: InferCatalogKindPlan, provider: "speaks", model: "org/messages", form: InferApiResponses},
 	} {
 		entry := &InferCatalogEntry{Kind: row.kind, Provider: row.provider, Remote: &InferRemoteModel{ProviderModelId: row.model}}
 		if form := paths.apiForm(entry); form != row.form {

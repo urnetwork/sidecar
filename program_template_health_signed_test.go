@@ -152,10 +152,10 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 		write *templateHealthWrite
 		moved bool
 	}{
-		"published": {&templateHealthWrite{head: claimed, revision: log.searchRevision}, false},
-		"signed but unpublished": {&templateHealthWrite{head: RecordChainHead{Seq: claimed.Seq + 1, Leaf: sha256.Sum256([]byte("another schedule's claim"))},
-			revision: log.searchRevision}, true},
-		"read before another entry": {&templateHealthWrite{head: claimed, revision: log.searchRevision + 1}, true},
+		"published": {write: &templateHealthWrite{head: claimed, revision: log.searchRevision}, moved: false},
+		"signed but unpublished": {write: &templateHealthWrite{head: RecordChainHead{Seq: claimed.Seq + 1, Leaf: sha256.Sum256([]byte("another schedule's claim"))},
+			revision: log.searchRevision}, moved: true},
+		"read before another entry": {write: &templateHealthWrite{head: claimed, revision: log.searchRevision + 1}, moved: true},
 	} {
 		if moved := row.write.moved(log, runner.sidecarId); moved != row.moved {
 			t.Fatal(name, "moved", moved)

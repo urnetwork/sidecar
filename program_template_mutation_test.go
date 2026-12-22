@@ -53,11 +53,11 @@ func TestProgramTemplateMutantTests(t *testing.T) {
 		mutant         ProgramTemplateMutantTest
 		want           string
 	}{
-		{"proved", "mutation", []string{"limit"}, proof, ""},
-		{"one too many", "mutation", []string{"limit", "other"}, proof, "new test /other has no mutant it fails on"},
-		{"flaky", "mutation", []string{"limit"}, flaky, "mutant test failed its filters"},
-		{"equivalent", "mutation", []string{"limit"}, equivalent, "mutant test failed its filters"},
-		{"another template", "guardrails", []string{"limit"}, proof, "new test /limit did not fail on the base"},
+		{name: "proved", template: "mutation", tests: []string{"limit"}, mutant: proof, want: ""},
+		{name: "one too many", template: "mutation", tests: []string{"limit", "other"}, mutant: proof, want: "new test /other has no mutant it fails on"},
+		{name: "flaky", template: "mutation", tests: []string{"limit"}, mutant: flaky, want: "mutant test failed its filters"},
+		{name: "equivalent", template: "mutation", tests: []string{"limit"}, mutant: equivalent, want: "mutant test failed its filters"},
+		{name: "another template", template: "guardrails", tests: []string{"limit"}, mutant: proof, want: "new test /limit did not fail on the base"},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			run, work := testTemplateRepair("clean")

@@ -110,18 +110,18 @@ func TestProgramTemplateNotes(t *testing.T) {
 		exit     string
 		want     string
 	}{
-		{"Biome", "biome check --reporter=json .", "::error title=lint/a,file=src/a file.ts,line=1,endLine=1::Old", "::error title=lint/a,file=src/a file.ts,line=2,endLine=2,col=3::New: it", "1", "file=src/a file.ts,line=2,title=lint/a::New: it"},
-		{"TypeScript", "tsc --noEmit", "src/a file.ts(1,5): error TS1: Old", "src/(app)/new.ts(2,5): error TS1: New:3 it", "2", "file=src/(app)/new.ts,line=2,title=TypeScript::error TS1: New:3 it"},
-		{"staticcheck", "staticcheck -f json ./...", "src/a file.ts:3:2: Old (SA1)", "./src/a file.ts:5:2: New (SA1)", "1", "file=src/a file.ts,line=5,title=staticcheck::New (SA1)"},
-		{"basedpyright", "basedpyright --outputjson", "  $PWD/src/a file.ts:4:5 - error: Old", "  $PWD/src/a file.ts:2:5 - error: New", "1", "file=src/a file.ts,line=2,title=basedpyright::- error: New"},
-		{"vulture", "vulture .", "src/a file.ts:1: unused function 'old'", "src/a file.ts:2: unused function 'new'", "3", "file=src/a file.ts,line=2,title=vulture::unused function 'new'"},
-		{"Prettier", "prettier --list-different .", "src/other.ts", "src/a file.ts", "1", "file=src/a file.ts,line=2,title=Prettier::Not formatted"},
-		{"Black", "black --check --diff .", "--- src/other.ts", "--- src/(app)/new.ts	2026-01-01 00:00:00", "1", "file=src/(app)/new.ts,line=1,title=Black::Not formatted"},
-		{"Clippy", "cargo clippy --message-format=json", "src/a file.ts:1:1: warning: Old", "src/a file.ts:2:1: warning: New", "101", "file=src/a file.ts,line=2,title=Clippy::warning: New"},
-		{"ESLint", "eslint --format json .", `[{"filePath":"src/gone.ts","messages":[]},{"filePath":"src/a file.ts","messages":[{"ruleId":"no-x","line":1,"message":"Old"}]}]`,
-			`[{"filePath":"$PWD/src/a file.ts","messages":[{"ruleId":"no-x","line":1,"message":"Old"},{"ruleId":null,"line":2,"message":"New\nmore"}]}]`, "1", "file=src/a file.ts,line=2,title=eslint::New"},
-		{"knip", "knip --reporter json", `{"issues":[{"file":"src/a file.ts","exports":[{"name":"old","line":3}]}]}`, `{"issues":[{"file":"src/a file.ts","exports":[{"name":"old","line":3},{"name":"fresh","line":2}]}]}`, "1", "file=src/a file.ts,line=2,title=Unused export::Nothing uses fresh"},
-		{"dependency-cruiser", "depcruise --output-type json .", `{"summary":{"violations":[{"from":"src/other.ts","to":"src/b.ts","rule":{"name":"no-circular"}}]}}`, `{"summary":{"violations":[{"from":"src/a file.ts","to":"src/b.ts","rule":{"name":"no-circular"}}]}}`, "0", "file=src/a file.ts,line=2,title=no-circular::src/a file.ts to src/b.ts"},
+		{tool: "Biome", command: "biome check --reporter=json .", old: "::error title=lint/a,file=src/a file.ts,line=1,endLine=1::Old", new: "::error title=lint/a,file=src/a file.ts,line=2,endLine=2,col=3::New: it", exit: "1", want: "file=src/a file.ts,line=2,title=lint/a::New: it"},
+		{tool: "TypeScript", command: "tsc --noEmit", old: "src/a file.ts(1,5): error TS1: Old", new: "src/(app)/new.ts(2,5): error TS1: New:3 it", exit: "2", want: "file=src/(app)/new.ts,line=2,title=TypeScript::error TS1: New:3 it"},
+		{tool: "staticcheck", command: "staticcheck -f json ./...", old: "src/a file.ts:3:2: Old (SA1)", new: "./src/a file.ts:5:2: New (SA1)", exit: "1", want: "file=src/a file.ts,line=5,title=staticcheck::New (SA1)"},
+		{tool: "basedpyright", command: "basedpyright --outputjson", old: "  $PWD/src/a file.ts:4:5 - error: Old", new: "  $PWD/src/a file.ts:2:5 - error: New", exit: "1", want: "file=src/a file.ts,line=2,title=basedpyright::- error: New"},
+		{tool: "vulture", command: "vulture .", old: "src/a file.ts:1: unused function 'old'", new: "src/a file.ts:2: unused function 'new'", exit: "3", want: "file=src/a file.ts,line=2,title=vulture::unused function 'new'"},
+		{tool: "Prettier", command: "prettier --list-different .", old: "src/other.ts", new: "src/a file.ts", exit: "1", want: "file=src/a file.ts,line=2,title=Prettier::Not formatted"},
+		{tool: "Black", command: "black --check --diff .", old: "--- src/other.ts", new: "--- src/(app)/new.ts	2026-01-01 00:00:00", exit: "1", want: "file=src/(app)/new.ts,line=1,title=Black::Not formatted"},
+		{tool: "Clippy", command: "cargo clippy --message-format=json", old: "src/a file.ts:1:1: warning: Old", new: "src/a file.ts:2:1: warning: New", exit: "101", want: "file=src/a file.ts,line=2,title=Clippy::warning: New"},
+		{tool: "ESLint", command: "eslint --format json .", old: `[{"filePath":"src/gone.ts","messages":[]},{"filePath":"src/a file.ts","messages":[{"ruleId":"no-x","line":1,"message":"Old"}]}]`,
+			new: `[{"filePath":"$PWD/src/a file.ts","messages":[{"ruleId":"no-x","line":1,"message":"Old"},{"ruleId":null,"line":2,"message":"New\nmore"}]}]`, exit: "1", want: "file=src/a file.ts,line=2,title=eslint::New"},
+		{tool: "knip", command: "knip --reporter json", old: `{"issues":[{"file":"src/a file.ts","exports":[{"name":"old","line":3}]}]}`, new: `{"issues":[{"file":"src/a file.ts","exports":[{"name":"old","line":3},{"name":"fresh","line":2}]}]}`, exit: "1", want: "file=src/a file.ts,line=2,title=Unused export::Nothing uses fresh"},
+		{tool: "dependency-cruiser", command: "depcruise --output-type json .", old: `{"summary":{"violations":[{"from":"src/other.ts","to":"src/b.ts","rule":{"name":"no-circular"}}]}}`, new: `{"summary":{"violations":[{"from":"src/a file.ts","to":"src/b.ts","rule":{"name":"no-circular"}}]}}`, exit: "0", want: "file=src/a file.ts,line=2,title=no-circular::src/a file.ts to src/b.ts"},
 	} {
 		program := strings.Fields(row.command)[0]
 		says := func(text string) map[string]string {
@@ -170,15 +170,15 @@ func TestProgramTemplateNotesTogether(t *testing.T) {
 		tools        map[string]string
 		want         string
 	}{
-		{"both", `{"Biome":["x"]}`, "", both, "::error file=a.ts,line=2,title=any::Unexpected any|broken|::error file=a.ts,line=2,title=Unused export::Nothing uses b"},
-		{"kept", `{"Biome":["x"]}`, "", quiet, ""},
-		{"first", "", `{"Biome":["x"]}`, quiet, ""},
-		{"fell", `{"Biome":["x","y"]}`, `{"Biome":["x"]}`, quiet, ""},
-		{"none", `{"Biome":null}`, `{"Biome":[]}`, quiet, ""},
-		{"grew from none", `{"Biome":null}`, `{"Biome":["x"]}`, quiet, "::error file=" + baseline + ",title=Guardrails::The baseline of Biome may only fall"},
-		{"grew", `{"Biome":["x"],"Ruff":[]}`, `{"Biome":["x","y"],"Ruff":[]}`, quiet, "::error file=" + baseline + ",title=Guardrails::The baseline of Biome may only fall"},
-		{"lost a tool", `{"Biome":["x"],"Ruff":[]}`, `{"Ruff":[]}`, quiet, "::error file=" + baseline + ",title=Guardrails::The baseline of Biome is missing"},
-		{"missing", "", "", quiet, "::error title=Guardrails::" + baseline + " is missing"},
+		{name: "both", base: `{"Biome":["x"]}`, change: "", tools: both, want: "::error file=a.ts,line=2,title=any::Unexpected any|broken|::error file=a.ts,line=2,title=Unused export::Nothing uses b"},
+		{name: "kept", base: `{"Biome":["x"]}`, change: "", tools: quiet, want: ""},
+		{name: "first", base: "", change: `{"Biome":["x"]}`, tools: quiet, want: ""},
+		{name: "fell", base: `{"Biome":["x","y"]}`, change: `{"Biome":["x"]}`, tools: quiet, want: ""},
+		{name: "none", base: `{"Biome":null}`, change: `{"Biome":[]}`, tools: quiet, want: ""},
+		{name: "grew from none", base: `{"Biome":null}`, change: `{"Biome":["x"]}`, tools: quiet, want: "::error file=" + baseline + ",title=Guardrails::The baseline of Biome may only fall"},
+		{name: "grew", base: `{"Biome":["x"],"Ruff":[]}`, change: `{"Biome":["x","y"],"Ruff":[]}`, tools: quiet, want: "::error file=" + baseline + ",title=Guardrails::The baseline of Biome may only fall"},
+		{name: "lost a tool", base: `{"Biome":["x"],"Ruff":[]}`, change: `{"Ruff":[]}`, tools: quiet, want: "::error file=" + baseline + ",title=Guardrails::The baseline of Biome is missing"},
+		{name: "missing", base: "", change: "", tools: quiet, want: "::error title=Guardrails::" + baseline + " is missing"},
 	} {
 		base, next := map[string]string{"a.ts": "one\n", "a.go": "package a\n"}, map[string]string{"a.ts": "one\ntwo\n"}
 		if row.base != "" {
