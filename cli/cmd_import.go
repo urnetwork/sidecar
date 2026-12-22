@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -250,6 +251,12 @@ func confirmUrImport(ctx context.Context, cli *urCli, network string, review *si
 // --json stays whole.
 func (self *urCli) importWaits(names ...string) {
 	fmt.Fprintf(self.stderr, "%s: waiting for your approval where a device asks for it, then setting up. Ctrl-C leaves it running.\n", sidecar.HarnessSanitizeLine(strings.Join(names, ", ")))
+}
+
+// Whether the person said no to the import, so nothing of it is left to look for.
+func urImportDeclined(err error) bool {
+	var rpcErr *sidecar.DaemonRpcError
+	return errors.As(err, &rpcErr) && rpcErr.Code == sidecar.DaemonRpcFailed && rpcErr.Message == sidecar.ErrProgramImportDeclined.Error()
 }
 
 // Only a verified current policy can supply either first-use notice. The

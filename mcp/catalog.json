@@ -7057,6 +7057,9 @@
                     },
                     "changed_seconds": {
                       "type": "integer"
+                    },
+                    "folded": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -7067,6 +7070,12 @@
                 }
               },
               "remaining": {
+                "type": "integer"
+              },
+              "hidden": {
+                "type": "integer"
+              },
+              "ignored": {
                 "type": "integer"
               },
               "withheld": {

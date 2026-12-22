@@ -686,7 +686,7 @@ func newInferCatalog(entries []*InferCatalogEntry, device *InferDeviceCapabiliti
 			continue
 		}
 		entry.HarnessStrength = entry.HarnessStrength.effective()
-		if entry.remote() && !entry.matchesPolicyModel() {
+		if entry.remote() && !entry.matchesPolicyModel() && !entry.matchesPlanStrength() {
 			entry.clearHarnessStrength()
 		}
 		if !entry.HarnessSettings.valid() || !entry.HarnessSettings.supports(entry.Efforts) {

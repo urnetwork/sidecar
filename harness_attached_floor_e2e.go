@@ -210,37 +210,3 @@ func (self *RecordedFloorSession) Close(ctx context.Context) error {
 	self.live.Store(false)
 	return self.host.CloseRelay(ctx, self.relay)
 }
-
-// Render a fixed lab recording against the current enrolled device's real
-// policy. Its ids are never published, and there is no send or grant path.
-func RecordedFloorTaskForTest(ctx context.Context, core *Sidecar, binary string) ([]*AttachedModelChoice, error) {
-	if core == nil || (binary != "claude" && binary != "codex") {
-		return nil, errAttachedInput
-	}
-	identity := core.Identity()
-	vault, err := core.attachedVault()
-	if err != nil {
-		return nil, err
-	}
-	if identity == nil || identity.SidecarId != vault.place.sidecarId {
-		return nil, errAttachedStale
-	}
-	if err := core.checkAttachedModel(ctx, binary); err != nil {
-		return nil, err
-	}
-	notices, err := core.ComputeDisclosures(ctx, "en")
-	if err != nil {
-		return nil, err
-	}
-	if current := core.Identity(); current == nil || current.Generation != identity.Generation || current.NetworkId != identity.NetworkId || current.SidecarId != identity.SidecarId {
-		return nil, errAttachedStale
-	}
-	offer := &attachedOffer{
-		device: "private recording", updated: vault.agents.clock.Now(),
-		session: &attachedSession{
-			Session: "recorded-training", Harness: binary, Permissions: "ask", Idle: true,
-			Models: []*attachedModel{{Id: "recorded", Name: "recorded lab", Efforts: []string{"low"}}},
-		},
-	}
-	return attachedChoices(vault, identity.NetworkId, identity.Generation, []*attachedOffer{offer}, notices)
-}

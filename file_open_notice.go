@@ -82,18 +82,20 @@ func fileNoticeDiff(link *protocol.FileLink, base *fileEditorVersion, before, af
 
 // Snapshot just the active agents. Never hold the Harness's state lock
 // across an authorization, diff, message or journal operation.
-func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEditorVersion, before, after []byte) {
+// Answers the names of the agents that will be told.
+func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEditorVersion, before, after []byte) []string {
 	identity, ok := fileLinkIdentity(link)
 	if !ok {
-		return
+		return nil
 	}
 	if identity.scope.where == 3 {
 		self.noteFilePromptSave(identity, link.Path, link.Version, before, after)
 	}
 	harness, err := self.Harness()
 	if err != nil || harness == nil {
-		return
+		return nil
 	}
+	told := []string{}
 	agents := func() []*harnessAgent {
 		harness.stateLock.Lock()
 		defer harness.stateLock.Unlock()
@@ -131,7 +133,10 @@ func (self *Sidecar) fileSaveNotice(link *protocol.FileLink, base, saved *fileEd
 		}
 		agent.fileNotices[identity] = notice
 		agent.stateLock.Unlock()
+		told = append(told, agent.name)
 	}
+	slices.Sort(told)
+	return told
 }
 
 // Check access once more after a suspension. An older notice cannot

@@ -8,6 +8,8 @@
 //	                its Owner lines (QD-1877)
 //	storage.cache   plain, at once, since a cache only evicts clean content: {cache: bytes|none|default, byte_count},
 //	                kept in storage.state over Storage.CacheByteCount
+//	storage.keep    plain, at once: {repo_id, keep: on|off}, whether this device's cache keeps a repo offline
+//	                (Sidecar.SetStorageKeepOffline), and with no keep, whether it does: the reply's kept_offline
 //	storage.cap     Confirm: {cap: bytes|none, byte_count}, kept in storage.state over Storage.CapByteCount and set on
 //	                the store this device holds at once. A cap refuses the network's writes, so it runs only from a
 //	                control call the person confirmed on /dev/tty or in an app's UI, never from hook or mcp mode
@@ -35,7 +37,14 @@ import (
 const (
 	DaemonMethodStorageStatus = "storage.status"
 	DaemonMethodStorageCache  = "storage.cache"
+	DaemonMethodStorageKeep   = "storage.keep"
 	DaemonMethodStorageCap    = "storage.cap"
+)
+
+// What storage.keep's keep says.
+const (
+	DaemonStorageKeepOn  = "on"
+	DaemonStorageKeepOff = "off"
 )
 
 // A storage refusal as a reply carries it.
@@ -141,6 +150,14 @@ type DaemonStorageCacheParams struct {
 	ByteCount int64 `json:"byte_count,omitempty"`
 }
 
+// storage.keep's params.
+type DaemonStorageKeepParams struct {
+	Network string `json:"network,omitempty"`
+	RepoId  Id     `json:"repo_id"`
+	// on or off, or "" to ask alone.
+	Keep string `json:"keep,omitempty"`
+}
+
 // storage.cap's params.
 type DaemonStorageCapParams struct {
 	Network string `json:"network,omitempty"`
@@ -156,6 +173,8 @@ type DaemonStorageReply struct {
 	Refusal *DaemonStorageRefusal `json:"refusal,omitempty"`
 	// storage.status alone: this device is an Owner's (Sidecar.StorageOwnerDevice; QD-1877). It grants nothing.
 	OwnerDevice bool `json:"owner_device,omitempty"`
+	// storage.keep alone: this device keeps the repo offline.
+	KeptOffline bool `json:"kept_offline,omitempty"`
 }
 
 // Params that are not a storage method's, as a choice the acts do not take is (storage_acts.go). The text names nothing
@@ -217,6 +236,38 @@ func DaemonStorageMethods(daemon *Daemon) []*DaemonMethod {
 					return nil, err
 				}
 				return status(call.Sidecar)
+			},
+		},
+		{
+			Name:    DaemonMethodStorageKeep,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonStorageKeepParams{}
+				if err := decodeDaemonStorageParams(call, params); err != nil {
+					return nil, err
+				}
+				if params.RepoId == (Id{}) {
+					return nil, errDaemonStorageParams
+				}
+				var err error
+				switch params.Keep {
+				case DaemonStorageKeepOn, DaemonStorageKeepOff:
+					err = call.Sidecar.SetStorageKeepOffline(params.RepoId, params.Keep == DaemonStorageKeepOn)
+				case "":
+				default:
+					return nil, errDaemonStorageParams
+				}
+				kept := false
+				if err == nil {
+					kept, err = call.Sidecar.StorageKeepsOffline(params.RepoId)
+				}
+				if err != nil {
+					if reply := daemonStorageRefusal(err); reply != nil {
+						return reply, nil
+					}
+					return nil, err
+				}
+				return &DaemonStorageReply{Storage: NewDaemonStorageState(call.Sidecar.StorageStatus()), KeptOffline: kept}, nil
 			},
 		},
 		{

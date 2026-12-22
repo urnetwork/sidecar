@@ -14,6 +14,7 @@ import (
 	"io"
 	"io/fs"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -241,6 +242,8 @@ type harnessRgOutput struct {
 	matched   bool
 	failed    bool
 	stop      string
+	// What a spent read budget over refs left, in place of the stop's own line (rgUnsearchedFiles.notice).
+	unsearched string
 }
 
 // Shares the staging allowance across files and diagnostics.
@@ -465,6 +468,9 @@ func (self *harnessRgOutput) result(limit int) (*HarnessToolResult, error) {
 	if self.stop != "" {
 		trailer = harnessRgStopPrefix + self.stop + harnessRgStopSuffix
 	}
+	if self.stop == harnessRgReadLimit && self.unsearched != "" {
+		trailer = self.unsearched
+	}
 	visible := uint64(len(text)) + harnessRgReplacementBytes(text, utf8.DecodeRuneInString) +
 		uint64(len(trailer)+len(harnessRgStatusText(status)))
 	if limit < 0 || visible > uint64(limit) {
@@ -554,6 +560,9 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 		for _, name := range args.Paths {
 			remote = remote || strings.HasPrefix(name, "ur://")
 		}
+	} else if err != nil {
+		// refused before any operand was read apart from the options
+		remote = remote || slices.ContainsFunc(argv, func(word string) bool { return strings.HasPrefix(word, "ur://") })
 	}
 	if err == nil {
 		refused = harnessRgRefusedFlag(argv, remote)
@@ -584,6 +593,10 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 		refused = invalid.Flag
 	}
 	if refused != "" {
+		if remote {
+			output.diagnostic(true, rgEvsRefusal(refused), "\n")
+			return output.result(self.settings.OutputByteCount)
+		}
 		output.diagnostic(true, "not supported by ur rg workspace: ", strconv.Quote(refused), ". Use --help for workspace options.\n")
 		return output.result(self.settings.OutputByteCount)
 	}
@@ -1431,12 +1444,32 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 		return output.walkIssue(issue)
 	}
 	var terminal error
+	unsearched := &rgUnsearchedFiles{}
 	visit := func(file rgWalkFile) bool {
 		if args.WithFilename || args.NoFilename {
 			file.PrefixPath = args.WithFilename
 		}
 		fileOutput := output.trustedFile()
 		directory, remote := plan.roots[file.source].(*rgEvsDirectory)
+		unsearched.fileCount += 1
+		if unsearched.counting {
+			ruledOut := false
+			if remote {
+				_, ruledOut = directory.ref.candidates.excludes(ctx, file.Path, false)
+			}
+			if !ruledOut {
+				unsearched.unsearchedCount += 1
+			}
+			return ctx.Err() == nil
+		}
+		// afterRead for a file of a ref: a spent budget ends the reading, and the walk counts what it leaves
+		afterRead := func(remaining int64) bool {
+			if remote && output.stop == "" && remaining == 0 {
+				unsearched.counting = true
+				return true
+			}
+			return output.afterRead(remaining)
+		}
 		if remote && args.Mode == rgArgsModeFiles {
 			if directory.ref.names[file.Path].untrusted {
 				if !args.IncludeUntrusted {
@@ -1493,12 +1526,17 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			}
 			return false
 		}
-		if errors.Is(err, errRgWalkReadLimit) && (remote || limit < workspaceFileLimit) {
+		if errors.Is(err, errRgWalkReadLimit) && remote {
+			unsearched.counting = true
+			unsearched.unsearchedCount += 1
+			return true
+		}
+		if errors.Is(err, errRgWalkReadLimit) && limit < workspaceFileLimit {
 			output.stop = harnessRgReadLimit
 			return false
 		}
 		if errors.Is(err, errRgWalkWithheld) {
-			return output.afterRead(readRemaining)
+			return afterRead(readRemaining)
 		}
 		var utf16Reader *harnessRgUTF16Reader
 		firstRead, binaryAt := 0, -1
@@ -1521,7 +1559,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 		}
 		if err != nil {
 			walkIssue(rgWalkIssue{Path: file.DisplayPath, Err: err})
-			return output.afterRead(readRemaining)
+			return afterRead(readRemaining)
 		}
 
 		printFile := file
@@ -1575,7 +1613,7 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 				fileOutput.binaryWarning(file, warningAt)
 			}
 		}
-		return output.afterRead(readRemaining)
+		return afterRead(readRemaining)
 	}
 	result, err := plan.walk(ctx, options, self.search.walk, visit, walkIssue)
 	if err != nil {
@@ -1583,6 +1621,10 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 	}
 	if terminal != nil {
 		return nil, terminal
+	}
+	if 0 < unsearched.unsearchedCount && output.stop == "" {
+		output.stop = harnessRgReadLimit
+		output.unsearched = unsearched.notice(self.search.readByteCount)
 	}
 	output.refNotices(plan)
 	switch result.Stop {
