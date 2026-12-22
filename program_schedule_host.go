@@ -190,9 +190,32 @@ func (self *programScheduleComponent) watch(generation *programScheduleGeneratio
 			self.host.Report(notice)
 		}
 	}
-	err = self.local.watchProgramSchedules(generation.ctx, run, report, current, func(delta int64) { generation.count.Add(delta) })
-	if err != nil && current() {
-		report(ProgramScheduleNotice{Err: ErrProgramScheduleRefused})
+	// A device whose member has no readable vault yet, or lost it, arms nothing and looks again: only a new
+	// generation would otherwise start its schedules once the vault reads.
+	settings := self.local.settings.Program
+	if settings == nil {
+		settings = DefaultProgramSettings()
+	}
+	interval := settings.ScheduleReadRetryInterval
+	clock := self.local.settings.programScheduleClock()
+	for first := true; ; first = false {
+		began := clock.Now()
+		err = self.local.watchProgramSchedules(generation.ctx, run, report, current, func(delta int64) { generation.count.Add(delta) })
+		if err == nil || !current() {
+			return
+		}
+		if first || interval < clock.Now().Sub(began) {
+			self.local.log.Warningf("[programs]this device's schedules are not read; it looks again every %s", interval)
+			report(ProgramScheduleNotice{Err: ErrProgramScheduleRefused})
+		}
+		if interval <= 0 {
+			return
+		}
+		select {
+		case <-generation.ctx.Done():
+			return
+		case <-clock.After(interval):
+		}
 	}
 }
 

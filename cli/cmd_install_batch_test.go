@@ -188,8 +188,11 @@ func TestInstallChecklistGrokNativeAndLinkedConfig(t *testing.T) {
 		t.Fatal("lost mode or server")
 	}
 	hooks := readTestCodexInstallFile(t, filepath.Join(env["GROK_HOME"], "hooks/ur.json"))
-	if !strings.Contains(string(hooks), "ur hook grok") {
-		t.Fatal("wrong native hook")
+	if commands := strings.Count(string(hooks), "ur hook grok"); commands == 0 || strings.Count(string(hooks), "ur hook grok "+mcp.GrokHookTuiFlag) != commands {
+		t.Fatalf("wrong native hook: %s", hooks)
+	}
+	if shared := string(readTestCodexInstallFile(t, filepath.Join(home, ".cursor/hooks.json"))); !strings.Contains(shared, "ur hook grok") || strings.Contains(shared, mcp.GrokHookTuiFlag) {
+		t.Fatalf("the Agents Window's hooks name the TUI: %s", shared)
 	}
 	seals, _, err := mcp.ReadHarnessSeals(state, cli.ingest.HarnessConfigByteCount)
 	if err != nil || len(seals) != 1 || len(seals[0].Files) != 4 {

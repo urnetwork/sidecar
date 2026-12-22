@@ -63,6 +63,9 @@ type Sidecar struct {
 	hostStores func() []SidecarHostCredentialStore
 	// One enrollment at a time, held across its requests, so never stateLock (identity_enroll.go).
 	enrollLock sync.Mutex
+	// Taken before enrollLock by each short check of the committed enrollment, so two checks wait for one another
+	// (lockEnrollCheck).
+	enrollCheckLock sync.Mutex
 	// One agent subkey change at a time, a mint, a renewal or a revocation, so a revocation is never undone by a
 	// mint that read the record before it (identity_agent.go). Never held with stateLock.
 	agentSubkeyLock sync.Mutex

@@ -366,6 +366,12 @@ func TestProgramTemplateUpdateRetry(t *testing.T) {
 	if err != nil || !preview.Proposal || preview.CanInstall || host.opens != 2 {
 		t.Fatalf("personal edit %v %v", preview, err)
 	}
+	// The release has nothing newer to offer, so its diff holds nothing that would undo the edit.
+	for _, change := range preview.Changes {
+		if change.Action != "baseline" {
+			t.Fatalf("the proposal replaces the person's own change: %+v", change)
+		}
+	}
 }
 
 // An existing formatter and linter stay in charge. The release adds its own

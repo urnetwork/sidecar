@@ -93,6 +93,33 @@ func TestComputeTierRowMovesOnlyForward(t *testing.T) {
 	}
 }
 
+// A paid month takes the network's tier where it is the plan's own or no plan renews, and never from another plan.
+func TestComputePaidPeriodTakesTheTierOfItsOwnPlan(t *testing.T) {
+	stripeRef, storeRef := "sub_a", "1000"
+	stripePlan := func(enabled bool) *model.ComputeAutoRenew {
+		return &model.ComputeAutoRenew{Enabled: enabled, Market: model.ComputeMarketStripe, StripeSubscriptionId: &stripeRef}
+	}
+	storePlan := &model.ComputeAutoRenew{Enabled: true, Market: model.ComputeMarketAppStore, StoreRef: &storeRef}
+	for name, c := range map[string]struct {
+		monthly *model.ComputeAutoRenew
+		market  model.ComputeMarket
+		ref     string
+		want    bool
+	}{
+		"no plan yet":                      {nil, model.ComputeMarketAppStore, "1000", true},
+		"the App Store plan's own month":   {storePlan, model.ComputeMarketAppStore, "1000", true},
+		"another App Store subscription's": {storePlan, model.ComputeMarketAppStore, "2000", false},
+		"Stripe's beside an App Store one": {storePlan, model.ComputeMarketStripe, "sub_a", false},
+		"the Stripe plan's own month":      {stripePlan(true), model.ComputeMarketStripe, "sub_a", true},
+		"a store's beside a Stripe one":    {stripePlan(true), model.ComputeMarketAppStore, "1000", false},
+		"a store's after a Stripe one":     {stripePlan(false), model.ComputeMarketAppStore, "1000", true},
+	} {
+		if got := computeMonthlyLeavesTier(c.monthly, &ComputeTierChange{Market: c.market, MarketRef: c.ref}); got != c.want {
+			t.Errorf("%s: takes the tier %t, want %t", name, got, c.want)
+		}
+	}
+}
+
 // A change that names no network, subscription or state, a market that sells no tier, a reference past its bound, a
 // period that does not end after it starts, or a period of a tier not sold is refused before the database; and a
 // refund's end names its period and ends.

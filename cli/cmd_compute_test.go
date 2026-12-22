@@ -36,7 +36,7 @@ var testUrComputeConfirmMethods = []string{sidecar.DaemonMethodComputeRedeem, si
 func (self *testUrComputeStand) methods() []*sidecar.DaemonMethod {
 	methods := []*sidecar.DaemonMethod{}
 	for _, name := range []string{
-		"compute.auto_renew.set", urEnclaveReserveResolve, sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeInvoice, sidecar.DaemonMethodComputeCheckout,
+		"compute.auto_renew.set", urEnclaveReserveResolve, urEnclaveSummaryMethod, sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeInvoice, sidecar.DaemonMethodComputeCheckout,
 		sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputePaygo, sidecar.DaemonMethodComputeReserve, sidecar.DaemonMethodComputeRequest, sidecar.DaemonMethodComputeNotNow, sidecar.DaemonMethodComputeNeeded,
 		sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeSpend,
 		sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun,
@@ -287,6 +287,22 @@ func TestUrComputeRedeemRefusedUnderAHarness(t *testing.T) {
 	// the guard is the daemon's: a caller it cannot name is refused too
 	if !guard(context.Background(), &sidecar.DaemonCall{}) {
 		t.Error("a caller with no pid passed the harness check")
+	}
+}
+
+// Nor does one refund a purchase, though it confirms the call: the daemon refuses it before the refund runs.
+func TestUrComputeRefundRefusedUnderAHarness(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.underHarness = true
+	cli, output := testUrComputeCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "compute", "refund", sidecar.NewId().String()}); code == urExitOk {
+		t.Fatal("refunded under a harness")
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != 0 {
+		t.Errorf("the refund method ran: %v", calls)
+	}
+	if !strings.Contains(output.stderr.String(), "a purchase is refunded by a person") {
+		t.Errorf("stderr: %s", output.stderr.String())
 	}
 }
 

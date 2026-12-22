@@ -211,7 +211,7 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 		count, err := io.Copy(digest, io.LimitReader(artifact, self.TemplateToolMaxByteCount+1))
 		closeErr := artifact.Close()
 		if err != nil || closeErr != nil || count == 0 || count > self.TemplateToolMaxByteCount || ProgramSha256(digest.Sum(nil)) != expected || expected != preview.ToolPins[key] || expected == (ProgramSha256{}) {
-			return fmt.Errorf("%w: %s failed verification", ErrProgramInvalid, check.Tool)
+			return templateToolMismatch(check)
 		}
 		verified[key] = expected
 	}
@@ -237,14 +237,14 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 		}
 		cancel()
 		if err != nil {
-			return err
+			return templateCommandError(err, check, preview.Runner)
 		}
 		if len(output) > self.TemplateOutputMaxByteCount {
 			return fmt.Errorf("%w: %s output too large", ErrProgramInvalid, check.Tool)
 		}
 		findings, err := templateReadCheck(check.Reader, output, exit)
 		if err != nil {
-			return fmt.Errorf("%s: %w", check.Tool, err)
+			return &templateBrokenCheck{tool: check.Tool}
 		}
 		if preview.Template == "ci-gate" && len(findings) != 0 {
 			return fmt.Errorf("%w: %s gate failed", ErrProgramInvalid, check.Tool)

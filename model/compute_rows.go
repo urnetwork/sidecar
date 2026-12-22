@@ -560,7 +560,7 @@ type ComputePaygo struct {
 }
 
 // Whether the row is one §48.9 allows under settings: a subscription, positive amounts, a billing threshold within
-// the first invoice's bound until it is paid, blocks no more than the cap, and a state.
+// the first invoice's bound until it is paid, and a state. The period's blocks may pass a cap lowered after them.
 func (self *ComputePaygo) Check(settings *ComputeLedgerSettings) error {
 	switch {
 	case self.StripeSub == "":
@@ -569,8 +569,6 @@ func (self *ComputePaygo) Check(settings *ComputeLedgerSettings) error {
 		return fmt.Errorf("compute paygo: an amount out of range")
 	case !self.FirstPaid && settings.PaygoFirstBillAtMaxNanoUsd < self.BillAtNanoUsd:
 		return fmt.Errorf("compute paygo: a billing threshold above %d nano-USD before the first invoice is paid", settings.PaygoFirstBillAtMaxNanoUsd)
-	case self.CapNanoUsd < self.PeriodBlocksNanoUsd:
-		return fmt.Errorf("compute paygo: the period's blocks pass its cap")
 	case !self.State.Valid():
 		return fmt.Errorf("compute paygo: %s is no state", self.State)
 	}
