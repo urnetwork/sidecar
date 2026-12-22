@@ -40,7 +40,8 @@ func TestRemoteHarnessesListMergesEnclavesAndDevices(t *testing.T) {
 	net.registerRemoteHarnessKey(desktop, "desktop", bridge.KeyPurpose_KEY_PURPOSE_SSH)
 	net.registerRemoteHarnessKey(phone, "phone", bridge.KeyPurpose_KEY_PURPOSE_SSH)
 	id := NewEnclaveId()
-	opened, changes, observed := 0, 0, 0
+	opened, changes, observed, unasked := 0, 0, 0, false
+	errDialed := errors.New("the fixture was dialed")
 	var notify func()
 	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
 		Watch: func(changed func()) func() {
@@ -58,6 +59,9 @@ func TestRemoteHarnessesListMergesEnclavesAndDevices(t *testing.T) {
 			if target.CallerId != net.sponsorDevice.sidecarId || target.MemberId != net.member || target.NetworkId != net.networkId {
 				return nil, ErrRemoteHarnessUnavailable
 			}
+			if unasked {
+				return nil, nil
+			}
 			return &RemoteHarnessObservation{
 				Allowed: target.EnclaveId != id, Answered: target.DeviceId != phone.sidecarId,
 				Agents: []HarnessManageAgent{{Name: "agent"}},
@@ -65,7 +69,7 @@ func TestRemoteHarnessesListMergesEnclavesAndDevices(t *testing.T) {
 		},
 		Open: func(context.Context, RemoteHarnessTarget, Id) (*HarnessRemoteSessionArgs, error) {
 			opened++
-			return nil, ErrRemoteHarnessUnavailable
+			return nil, errDialed
 		},
 	})
 	if err != nil {
@@ -114,6 +118,13 @@ func TestRemoteHarnessesListMergesEnclavesAndDevices(t *testing.T) {
 	}
 	if _, err := core.AttachRemoteHarness(t.Context(), "enclave:studio", NewId()); !errors.Is(err, ErrRemoteHarnessUnavailable) || opened != 0 {
 		t.Fatal("opened a denied target", err)
+	}
+	// a probe that went unanswered, or none since the configuration moved, says nothing about an opening now
+	for index, silent := range []bool{false, true} {
+		unasked = silent
+		if _, err := core.AttachRemoteHarness(t.Context(), "device:"+phone.sidecarId.String(), NewId()); !errors.Is(err, errDialed) || opened != index+1 {
+			t.Fatalf("a person's opening of a device last heard asleep, unasked %t: %v after %d dials", silent, err, opened)
+		}
 	}
 }
 
