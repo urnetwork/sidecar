@@ -88,6 +88,29 @@ func (self *EnclaveCathedralPins) RoomImage(nowMs int64) (*EnclaveRoomImage, err
 	return nil, fmt.Errorf("%w: it pins no current room image with its payload root", ErrEnclavePolicyPins)
 }
 
+// Checks what a B names against its version's pin at nowMs. A pin that says its payload root holds B to that root until
+// the image's end; one without it holds nothing here, since no shipped device makes a room of it.
+func (self *EnclaveCathedralPins) CheckRoom(version string, payloadRootSha256 []byte, nowMs int64) error {
+	if self == nil {
+		return fmt.Errorf("%w: it names no provider", ErrEnclavePolicyPins)
+	}
+	for _, image := range self.RoomImages {
+		if image == nil || image.Version != version {
+			continue
+		}
+		switch {
+		case image.PayloadRootSha256 == "":
+			return nil
+		case image.PayloadRootSha256 != hex.EncodeToString(payloadRootSha256):
+			return fmt.Errorf("%w: room image %q has another payload root", ErrEnclavePolicyPins, version)
+		case image.ExpiresMs <= nowMs:
+			return fmt.Errorf("%w: room image %q has ended", ErrEnclavePolicyPins, version)
+		}
+		return nil
+	}
+	return fmt.Errorf("%w: it pins no room image %q", ErrEnclavePolicyPins, version)
+}
+
 // The digest pinned for version, empty for a version the policy does not pin.
 func (self *EnclaveCathedralPins) ImageSha256(version string) string {
 	for _, image := range self.RoomImages {
