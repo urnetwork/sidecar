@@ -127,7 +127,7 @@ func FormatSafetyNumber(number string) string {
 	return strings.Join(lines, "\n")
 }
 
-// This sidecar's own safety number, over the genesis its anchor holds and its identity key's hash: what `ur login`
+// This sidecar's own safety number, over the genesis of the log it follows (LogAnchor) and its identity key's hash: what `ur login`
 // shows a device with no invite's or auth key's anchor, and what its admitter must see before signing its admission
 // (§5.6's genesis row). ErrSidecarStoreAbsent before an anchor is recorded, ErrSidecarNoIdentity before enrollment.
 func (self *Sidecar) SafetyNumber() (string, error) {
@@ -135,7 +135,7 @@ func (self *Sidecar) SafetyNumber() (string, error) {
 	if identity == nil {
 		return "", ErrSidecarNoIdentity
 	}
-	anchor, err := self.Anchor()
+	anchor, err := self.LogAnchor()
 	if err != nil {
 		return "", err
 	}

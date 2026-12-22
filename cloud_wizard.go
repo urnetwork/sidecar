@@ -1123,7 +1123,7 @@ func (self *Sidecar) cloudWizardSidecarId() (Id, error) {
 
 // The anchor, the authority's head and, where a store is designated, its holder.
 func (self *Sidecar) cloudInviteAnchor() (*CloudInviteAnchor, error) {
-	anchor, err := self.Anchor()
+	anchor, err := self.LogAnchor()
 	if err != nil {
 		return nil, err
 	}
