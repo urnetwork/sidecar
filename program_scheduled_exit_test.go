@@ -336,6 +336,13 @@ func TestScheduledChildDisclosureStopLeavesTheRunGoing(t *testing.T) {
 	helper.Name = "helper"
 	run.models[helper.Name], run.reviewers[helper.Name], run.disclosures[helper.Name] = helper.Model, helper.Reviewer, *helper
 	log := harnessCollect(t, entry)
+	t.Cleanup(func() {
+		if t.Failed() {
+			for i, request := range world.router.made() {
+				t.Logf("request %d of %s ends with %q", i+1, request.Model, request.Messages[len(request.Messages)-1].Text())
+			}
+		}
+	})
 	// the idle entry hears the child's end and answers from it
 	world.router.script(refused, harnessTextCall("The helper stopped. Its half is left undone."), refused)
 	child, err := world.harness.Launch(run.bind(t.Context()), entry.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel,
