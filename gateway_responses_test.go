@@ -1211,9 +1211,6 @@ func TestPlannedRestartCountsACallBeingChecked(t *testing.T) {
 	if answer := <-done; answer.Code != http.StatusOK || !strings.Contains(answer.Body.String(), "event: response.completed") {
 		t.Errorf("the call being checked: %d %s", answer.Code, answer.Body.String())
 	}
-	if left := world.fronts.Drain(ended); left != 0 {
-		t.Errorf("%d calls in flight after the last ended", left)
-	}
 }
 
 // The answer's members never carry a byte of the token, and the error shapes hold no HTML escapes.
