@@ -8,7 +8,8 @@ package model
 import operator "github.com/urnetwork/operator-core"
 
 func init() {
-	RegisterComputeMigrationPart(ComputeMigrationGroupC3, ComputeMigrationOwnerEnc, computeEnclaveMigrations())
+	// each step's position is its version, so a month's follow the rest (compute_reserve.go)
+	RegisterComputeMigrationPart(ComputeMigrationGroupC3, ComputeMigrationOwnerEnc, append(computeEnclaveMigrations(), computeEnclaveMonthMigrations()...))
 }
 
 // Additive statements in the order server's pending migrations apply them.
