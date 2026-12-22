@@ -78,6 +78,8 @@ type ProgramImportObservationForTest struct {
 	Failure      string
 	Agent        HarnessManageAgent
 	Commands     map[string]string
+	// The egress mode in force at the guest. Empty is unknown.
+	Egress EnclaveEgressMode
 }
 
 // The hooks a provider calls before a turn and for an authenticated send to a stopped import.
@@ -299,7 +301,7 @@ func (self *programImportRoomsSource) importObservation(ctx context.Context, tar
 		target: seen.Target, memberId: seen.MemberId, billingAgentId: seen.BillingAgentId, exclusive: true,
 		snapshot: seen.Snapshot, seal: seen.Seal, revision: seen.Revision, period: seen.Period, holds: seen.HoldNanoUsds,
 		uncertain: seen.Uncertain, restored: seen.Restored, tainted: seen.Tainted, gatewayOnly: seen.GatewayOnly,
-		failure: seen.Failure, agent: seen.Agent, commands: seen.Commands,
+		failure: seen.Failure, agent: seen.Agent, commands: seen.Commands, egress: seen.Egress,
 	}, nil
 }
 

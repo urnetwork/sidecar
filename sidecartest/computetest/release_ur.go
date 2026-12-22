@@ -17,6 +17,8 @@
 //	           who updates it, for a computer laid out as another system's (package computer's Macos)
 //	Harnesses  settings_mcp.go's InstallHarnesses, the harnesses ur install offers
 //	GrokTui    cmd_install_find.go's switch for the entries of Grok Build's TUI
+//	ChromeIds  the extension ids native_host_ids.json gets at a release, which the native host's manifests name and it
+//	           serves (commands.go)
 //
 // Everything else is the build's own code. The region is in the binary, so a release's signed sums cover it, as they
 // cover a real release's pins.
@@ -72,6 +74,7 @@ type fakeReleaseRegion struct {
 	Goos       string            `json:"goos,omitempty"`
 	Harnesses  []string          `json:"harnesses,omitempty"`
 	GrokTui    bool              `json:"grokTui,omitempty"`
+	ChromeIds  []string          `json:"chromeIds,omitempty"`
 }
 
 // The file the overlay adds to the root package.
@@ -89,15 +92,27 @@ import (
 var computetestReleaseRegionData []byte
 
 type ComputetestReleaseRegion struct {
-	Version    string
-	Rsa        string
-	Mldsa      string
-	Number     int
-	Featured   json.RawMessage
-	Identities map[string]string
-	Goos       string
-	Harnesses  []string
-	GrokTui    bool
+	Version     string
+	Rsa         string
+	Mldsa       string
+	Number      int
+	Featured    json.RawMessage
+	Identities  map[string]string
+	Goos        string
+	Harnesses   []string
+	GrokTui     bool
+	ChromeIds   []string
+}
+
+func ComputetestNativeHostIds(shipped []byte) []byte {
+	if ComputetestRelease().ChromeIds == nil {
+		return shipped
+	}
+	ids, err := json.Marshal(map[string][]string{"chrome": ComputetestRelease().ChromeIds, "firefox": {}})
+	if err != nil {
+		panic(err)
+	}
+	return ids
 }
 
 func computetestHarnesses(shipped []string) []string {
@@ -183,6 +198,8 @@ var fakeReleaseReplacements = []*fakeReleaseReplacement{
 	{"cli/unit_linux.go", regexp.MustCompile(`(?m)^(\t\tgoos: +)"linux",$`), `${1}sidecar.ComputetestGoos("linux"),`},
 	{"settings_mcp.go", regexp.MustCompile(`(?m)^(\t+InstallHarnesses:\s+)(\[\]string\{.*\}),$`), `${1}computetestHarnesses(${2}),`},
 	{"cli/cmd_install_find.go", regexp.MustCompile(`(?m)^(\tsettings := &urInstallSettings\{)`), `${1}grokTui: sidecar.ComputetestRelease().GrokTui, `},
+	{"cli/commands.go", regexp.MustCompile(`(?m)^(\t+nativeHostIds:\s+)embeddedNativeHostIds,$`),
+		`${1}func() (*nativeHostIds, error) { return parseNativeHostIds(sidecar.ComputetestNativeHostIds(nativeHostIdsJson)) },`},
 }
 
 // What BuildFakeReleaseUr builds.
@@ -350,11 +367,15 @@ type FakeReleaseUrArgs struct {
 	Harnesses []string
 	// ur install grok writes the entries of Grok Build's TUI too, as a release that turned them on.
 	GrokTui bool
+	// The Chromium extension ids the release was given, whose native host manifests ur install-daemon writes; nil keeps
+	// the tree's list, which is empty until the extension is published.
+	ChromeIds []string
 }
 
 // The release's two programs: this `ur` as args has it, and a stand-in for ur-engine, which needs an engine's build.
 func (self *FakeReleaseUr) Program(args *FakeReleaseUrArgs) (*FakeReleaseProgram, error) {
-	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1, Goos: args.Goos, Harnesses: args.Harnesses, GrokTui: args.GrokTui}
+	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1, Goos: args.Goos, Harnesses: args.Harnesses, GrokTui: args.GrokTui,
+		ChromeIds: args.ChromeIds}
 	if args.Pair != nil {
 		region.Rsa, region.Mldsa, region.Number = args.Pair.RsaLine(), args.Pair.MldsaLine(), args.Pair.Number
 	}

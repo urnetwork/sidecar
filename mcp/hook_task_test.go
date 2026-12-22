@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 // Parse through the harness's actual hook reader. Neither a second
@@ -86,6 +88,13 @@ func TestAttachedHookSeparateModes(t *testing.T) {
 		`{"attached":{"version":1,"wait":true,"version":1}}`,
 		`{"attached":{"version":1},"oversize":true,"byte_count":2}`,
 		`{"attached":{"version":1,"session":"ours"},"payload":{},"byte_count":2}`,
+
+		`{"attached":{"version":1,"ask":true}}`,
+		`{"attached":{"version":2,"ask":true,"session":"ours"}}`,
+		`{"attached":{"version":1,"ask":true,"session":"x/y"}}`,
+		`{"attached":{"version":1,"ask":true,"wait":true,"session":"ours"}}`,
+		`{"attached":{"version":2,"ask":true,"sidecar":true,"session":"ours"}}`,
+		`{"attached":{"version":1,"ask":true,"session":"ours"},"payload":{},"byte_count":2}`,
 	} {
 		answer, err := handler(t.Context(), &sidecar.DaemonCall{Params: json.RawMessage(payload)})
 		if err == nil || answer != nil {
@@ -93,9 +102,103 @@ func TestAttachedHookSeparateModes(t *testing.T) {
 		}
 	}
 	if !(&HookEventParams{Attached: &HookTaskRequest{Version: 2, Sidecar: true}}).validTask() || !(&HookEventParams{}).validTask() || !(&HookEventParams{Attached: &HookTaskRequest{Version: 1, Wait: true}}).validTask() ||
-		!(&HookEventParams{Payload: json.RawMessage("{}"), ByteCount: 2, Attached: &HookTaskRequest{Version: 1}}).validTask() {
+		!(&HookEventParams{Payload: json.RawMessage("{}"), ByteCount: 2, Attached: &HookTaskRequest{Version: 1}}).validTask() ||
+		!(&HookEventParams{Attached: &HookTaskRequest{Version: 1, Ask: true, Session: "ours"}}).validTask() {
 		t.Fatal("ordinary forms refused")
 	}
+}
+
+// A relay of harness's process on env's network, as a handshake leaves it, with the device's queue. The host has no
+// session and no vault, so what answers here reads neither.
+func testAttachedHookRelay(env *hookTestEnv, harness *sidecartest.FakeHarness, current func() bool) *sidecar.HarnessSessionQueue {
+	queue := sidecar.NewHarnessSessionQueue(nil)
+	bindings := &env.server.attached
+	bindings.stateLock.Lock()
+	defer bindings.stateLock.Unlock()
+	bindings.queue = queue
+	bindings.hosts = map[sidecar.Id]*sidecar.AttachedHarnessHost{env.networkId: {}}
+	bindings.relays = map[*McpSession]*sidecar.AttachedHarnessRelay{{}: {
+		NetworkId: env.networkId, Binary: claudeHookHarness, Process: harness.Process().Identity, Current: current,
+	}}
+	return queue
+}
+
+// `ur hook` asks at the end of a session's turn whether a task waits for it. The daemon says so for the one session of
+// the caller's own harness that has one, waiting or running, and answers nothing for any other.
+func TestAttachedHookAsksForATask(t *testing.T) {
+	env := newHookTestEnv(t)
+	harness, other := env.harness(claudeHookHarness), env.harness(claudeHookHarness)
+	queue := testAttachedHookRelay(env, harness, func() bool { return true })
+	handler := env.server.DaemonMethods()[0].Handler
+	ask := func(harness *sidecartest.FakeHarness, session string) bool {
+		t.Helper()
+		pid := int64(harness.ShellChild("ur").Identity.Pid)
+		params, err := json.Marshal(&HookEventParams{Attached: &HookTaskRequest{Version: 1, Ask: true, Session: session}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, err := handler(t.Context(), &sidecar.DaemonCall{NetworkId: env.networkId, Params: params, Hello: &sidecar.DaemonHello{
+			Mode: sidecar.DaemonModeHook, Version: sidecar.Version, Harness: claudeHookHarness, Pid: pid, PeerPid: pid,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if answer == nil {
+			return false
+		}
+		reply, ok := answer.(*HookTaskReply)
+		if !ok || !reply.Waits(session) || reply.Waits("another") {
+			t.Fatalf("answered %+v", answer)
+		}
+		return true
+	}
+	if ask(harness, "ours") {
+		t.Fatal("a task waits where none was sent")
+	}
+	id := sidecar.NewId()
+	facts := sidecar.HarnessSessionFacts{Session: env.networkId.String() + "/" + claudeHookHarness + "/ours", Busy: true}
+	if _, err := queue.Offer(facts, sidecar.HarnessSessionRequest{Id: id, WhenBusy: sidecar.HarnessWhenBusyQueue}); err != nil {
+		t.Fatal(err)
+	}
+	if !ask(harness, "ours") || ask(harness, "another") || ask(other, "ours") {
+		t.Fatal("a waiting task is its own session's alone")
+	}
+	// started, it still holds the session: its turn's end is where it is steered, stopped or finished
+	if _, ok := queue.Idle(facts.Session); !ok {
+		t.Fatal("the task did not start")
+	}
+	if _, err := queue.Take(id); err != nil {
+		t.Fatal(err)
+	}
+	if !ask(harness, "ours") {
+		t.Fatal("a running task holds no session")
+	}
+	queue.Finish(id)
+	if ask(harness, "ours") {
+		t.Fatal("a finished task still waits")
+	}
+}
+
+// A turn's end that asks for no task is not held for the session's registration, which can take as long as the
+// network does: the daemon goes on with it alone.
+func TestAttachedHookWithNoTaskIsNotHeld(t *testing.T) {
+	env := newHookTestEnv(t)
+	ingest := env.server.settings.Ingest
+	ingest.HookExitTimeout, ingest.HookTaskTimeout, ingest.AttachedObserveTimeout = time.Nanosecond, time.Hour, time.Hour
+	harness := env.harness(claudeHookHarness)
+	release := make(chan struct{})
+	testAttachedHookRelay(env, harness, func() bool { <-release; return false })
+	finished := make(chan error, 1)
+	go func() { finished <- harness.Hook(harness.Payload("ours", "Stop", nil)) }()
+	select {
+	case err := <-finished:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(mcpTestTimeout):
+		t.Error("the turn's end waited for the registration")
+	}
+	close(release)
 }
 
 // No task reply overrides an outward permission check or grants standing access.

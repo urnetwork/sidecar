@@ -74,6 +74,8 @@ type HarnessAgentRegistration struct {
 	Program *Id
 	// The status card authenticated by the native registration, when present.
 	statusCardId Id
+	// The spec's, for the agent's own repos.
+	fileStatement EvsFileStatementFunction
 }
 
 // One node the loop journals (§24.4, §24.5): an entry of the run's session tree, which CTXH's journal records as a

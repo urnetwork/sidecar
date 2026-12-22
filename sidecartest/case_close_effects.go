@@ -164,6 +164,8 @@ type caseLedgerWant struct {
 	amount  int64
 	// amount is the least the cause drew, and not all of it
 	atLeast bool
+	// amount is the most the cause may have drawn, in one line or in none
+	atMost bool
 }
 
 // One ledger of the case: transfer in bytes, compute in nanodollars.
@@ -200,6 +202,18 @@ func (self *CaseLedger) DrawsAtLeast(cause string, account string, least int64) 
 		return
 	}
 	self.wantAmount("draws at least", cause, &caseLedgerWant{account: account, amount: -least, atLeast: true})
+}
+
+// cause may have drawn on account, once and at most most: for a meter the case does not steer, such as a relay's, which
+// carries a person's frames between their own devices only where no direct path stands. The account must still come to
+// its lines exactly.
+func (self *CaseLedger) DrawsAtMost(cause string, account string, most int64) {
+	if most <= 0 {
+		self.log.Add(self.name+" ledger", "draws at most", cause, &CaseUnscriptedError{Piece: self.name + " ledger", Call: "draws at most", Why: "a cause that may draw nothing moves nothing"})
+		self.want("draws at most", cause, account, 0)
+		return
+	}
+	self.wantAmount("draws at most", cause, &caseLedgerWant{account: account, amount: -most, atMost: true})
 }
 
 func (self *CaseLedger) want(call string, cause string, account string, amount int64) {
@@ -321,6 +335,9 @@ func (self *CaseLedger) reconcile(ctx context.Context, reading *CaseReading) err
 		if want.amount == 0 {
 			wantLineCount = 0
 		}
+		if want.atMost && len(lines) == 0 {
+			continue
+		}
 		if len(lines) != wantLineCount {
 			reading.Findf("%s has %d lines on the %s ledger, want %d", cause, len(lines), self.name, wantLineCount)
 		}
@@ -329,6 +346,9 @@ func (self *CaseLedger) reconcile(ctx context.Context, reading *CaseReading) err
 			held := line.Amount == want.amount
 			if want.atLeast {
 				amount, held = "want at least ", line.Amount <= want.amount
+			}
+			if want.atMost {
+				amount, held = "want at most ", want.amount <= line.Amount && line.Amount < 0
 			}
 			if line.Account != want.account || !held {
 				reading.Findf("%s moved %d %s on %s, %s%d on %s", cause, line.Amount, self.unit, line.Account, amount, want.amount, want.account)

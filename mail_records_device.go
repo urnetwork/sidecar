@@ -54,6 +54,8 @@ func (self *MailClient) mailRecordWorkers() (*SmtpDkimKeys, *MailReceiver) {
 type mailRecordRepair struct {
 	approval string
 	allowed  func() bool
+	// A send's own check, which leaves a selector posted within DkimServeHoldTimeout to the name servers.
+	signing bool
 }
 
 // The background restore and first signing check never authorize substitution.
