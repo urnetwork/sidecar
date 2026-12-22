@@ -119,6 +119,8 @@ func (self *cloudCreateRun) makeEnclaveBootstrap(record *CloudStackRecord) error
 	switch {
 	case errors.Is(err, ErrComputePolicyNotCurrent):
 		return cloudRefusal(CloudCodeEvidence, "this device holds no current policy, which an enclave's evidence is checked by")
+	case errors.Is(err, ErrCloudEnclaveRelease):
+		return cloudRefusal(CloudCodeEvidence, "this device has no signed measurements of the enclave image on Google Cloud's AMD machines, which their evidence is checked by")
 	case errors.Is(err, ErrCloudEnclaveEvidence):
 		return cloudRefusal(CloudCodeEvidence, "the verified policy pins no enclave image for this cloud")
 	case errors.Is(err, ErrCloudEnclaveInvalid):
@@ -169,12 +171,13 @@ func (self *cloudCreateRun) enclaveEvidence(ctx context.Context, record *CloudSt
 		return err
 	}
 	verified, err := wizard.args.Enclaves.Verify(ctx, &CloudEnclaveVerifyArgs{
-		Approved:  stored.Action.GetEnclave(),
-		Region:    record.Resources.Region,
-		Bootstrap: record.Bootstrap,
-		Nonce:     record.Nonce,
-		Enrolled:  CloudEnclaveEnrolled{SidecarId: *record.SidecarId, SafetyNumber: record.SafetyNumber},
-		Vm:        vm,
+		Approved:    stored.Action.GetEnclave(),
+		Region:      record.Resources.Region,
+		MachineType: record.MachineType,
+		Bootstrap:   record.Bootstrap,
+		Nonce:       record.Nonce,
+		Enrolled:    CloudEnclaveEnrolled{SidecarId: *record.SidecarId, SafetyNumber: record.SafetyNumber},
+		Vm:          vm,
 	})
 	switch {
 	case errors.Is(err, ErrCloudEnclaveVmStands):

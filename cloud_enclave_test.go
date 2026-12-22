@@ -126,6 +126,15 @@ func (self *testCloudEnclaveAuthority) configVerifiedState() *ConfigState {
 
 func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testCloudEnclaveWorld {
 	t.Helper()
+	return newTestCloudEnclaveWorldOn(t, role, func(bootstrap []byte) *testEnclaveVerifyWorld {
+		return newTestEnclaveVerifyWorldOf(t, ComputePolicyCpuTdx, bootstrap)
+	}, nil)
+}
+
+// newTestCloudEnclaveWorld's world on the evidence world verifyOf makes for B, the provider taking its collateral
+// through collateral.
+func newTestCloudEnclaveWorldOn(t *testing.T, role protocol.EnclaveRole, verifyOf func(bootstrap []byte) *testEnclaveVerifyWorld, collateral cloudAttestCollateralGetter) *testCloudEnclaveWorld {
+	t.Helper()
 	admit := newTestEnclaveAdmitWorld(t, role == protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER, 0)
 	t.Cleanup(admit.sidecar.InstallAuthority(&testCloudEnclaveAuthority{testActAuthority: newTestActAuthority(), net: admit.net}))
 	identity := admit.sidecar.currentIdentity()
@@ -143,9 +152,9 @@ func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testClou
 		t.Fatal(err)
 	}
 	world.bootstrap = bootstrap
-	world.verify = newTestEnclaveVerifyWorldOf(t, ComputePolicyCpuTdx, bootstrap)
+	world.verify = verifyOf(bootstrap)
 	world.verify.provider.Id = EnclaveProviderGcp
-	world.expiresMs = max(world.verify.tdx.clock.Now().UnixMilli(), admit.net.timeMs) + 30*24*60*60*1000
+	world.expiresMs = max(testAttestNow.UnixMilli(), admit.net.timeMs) + 30*24*60*60*1000
 	world.verify.profile.ExpiresMs = world.expiresMs
 
 	// the sidecar the VM enrolled as: its own binding, whose identity key hash and ClientKey the evidence binds
@@ -189,9 +198,10 @@ func newTestCloudEnclaveWorld(t *testing.T, role protocol.EnclaveRole) *testClou
 			}
 			return world.record, nil
 		},
-		Anchor:   func() (*SidecarAnchor, error) { return anchor, nil },
-		Settings: world.settings,
-		Clock:    world.clock,
+		Anchor:     func() (*SidecarAnchor, error) { return anchor, nil },
+		Collateral: collateral,
+		Settings:   world.settings,
+		Clock:      world.clock,
 	})
 	if err != nil {
 		t.Fatal(err)
