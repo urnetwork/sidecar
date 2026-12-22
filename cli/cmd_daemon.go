@@ -897,6 +897,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		} else {
 			log.Warningf("[ur]this daemon cannot name its own ur, so its git tier takes no push: %s", err)
 		}
+		// a mount an earlier daemon served over http is served again, with no ur mount add
+		urDaemonClients.MountsLoaded = func(running *sidecar.Sidecar, mounts *sidecar.EvsMounts) {
+			if _, err := daemon.GitHttp().Serve(running, mounts); err != nil && !errors.Is(err, sidecar.ErrDaemonGitHttpNoMount) {
+				log.Warningf("[ur]git's http did not start: %s", err)
+			}
+		}
 	}
 	// §6.5's local engine, ur-engine's process client, and the pull its models come through: one for the instance, which
 	// every network it hosts shares (cmd_models.go); none on a daemon whose state is in memory

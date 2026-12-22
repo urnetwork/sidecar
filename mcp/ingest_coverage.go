@@ -76,9 +76,10 @@ func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor 
 		}
 	}
 	gaps := []string{}
+	var files *protocol.FileCounts
 	if runs, err := run.network.Runs(); err == nil {
 		if file, err := runs.Get(run.runId); err == nil {
-			gaps = slices.Clone(file.Gaps)
+			gaps, files = slices.Clone(file.Gaps), file.Files.Coverage()
 		}
 	}
 	for i, gap := range gaps {
@@ -111,6 +112,7 @@ func (self *Ingest) coverWithLock(ctx context.Context, run *ingestRun, redactor 
 			Version:  self.server.settings.Version,
 			Sources:  sources,
 			Gaps:     gaps,
+			Files:    files,
 			FirstSeq: firstSeq,
 			LastSeq:  lastSeq,
 		},

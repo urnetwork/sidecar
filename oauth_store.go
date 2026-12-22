@@ -307,11 +307,13 @@ func connectionRepoHoldsNone(err error) bool {
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING)
 }
 
-// Whether a read's error is one that another device's work on the repo passes through: a group whose first generation
-// has not reached this device, a repo that evs has not activated, or a scope that api no longer gives, or does not give
-// yet. A repo may also stay so, and one that does may hold a connection, so a caller waits only for a time.
+// Whether a read's error is one that another device's work on the repo passes through: a RepoCreate that this device's
+// config client has published and not yet handed to its key client (ConfigClient.publish saves the log between the two),
+// a group whose first generation has not reached this device, a repo that evs has not activated, or a scope that api no
+// longer gives, or does not give yet. A repo may also stay so, and one that does may hold a connection, so a caller
+// waits only for a time.
 func connectionRepoUnsettled(err error) bool {
-	return errors.Is(err, ErrGkmKeyMissing) ||
+	return errors.Is(err, ErrGkmNoRepo) || errors.Is(err, ErrGkmKeyMissing) ||
 		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) ||
 		(errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused)
 }

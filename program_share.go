@@ -403,21 +403,9 @@ func (self *Sidecar) programReviewedShareSource(ctx context.Context, args *Progr
 	if err != nil {
 		return nil, err
 	}
-	labels, err := self.NetworkLabels()
+	zone, err := self.programShareZone(ctx, read.scope.NetworkId())
 	if err != nil {
 		return nil, err
-	}
-	zone := ""
-	for _, row := range labels.Networks() {
-		if row.NetworkId == read.scope.NetworkId() {
-			zone, err = ProgramShareZone(row)
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-	if zone == "" {
-		return nil, ErrProgramShareNoLabel
 	}
 	rows := []*bridge.SidecarRow{}
 	for _, id := range state.SidecarIds() {
@@ -441,6 +429,33 @@ func (self *Sidecar) programReviewedShareSource(ctx context.Context, args *Progr
 			})
 		},
 	}, nil
+}
+
+// The zone a link of networkId's stands under, by this device's label table. Only `ur daemon` keeps that table read
+// (dns_label_refresh.go), so where it holds no label yet, as in a phone's app, api is asked for it once.
+func (self *Sidecar) programShareZone(ctx context.Context, networkId Id) (string, error) {
+	labels, err := self.NetworkLabels()
+	if err != nil {
+		return "", err
+	}
+	held := func() (string, error) {
+		rows := slices.DeleteFunc(labels.Networks(), func(row NetworkLabelRow) bool { return row.NetworkId != networkId })
+		if len(rows) == 0 {
+			return "", ErrProgramShareNoLabel
+		}
+		return ProgramShareZone(rows[len(rows)-1])
+	}
+	zone, err := held()
+	root := self.userRoot()
+	if !errors.Is(err, ErrProgramShareNoLabel) || root == "" || self.sidecarApi == nil {
+		return zone, err
+	}
+	asked, _, end := serviceCallContext(ctx, self.settings.Program.ReviewCheckTimeout, self.settings.ClockOrReal())
+	defer end()
+	if err := self.refreshNetworkLabel(asked, self.sidecarApi, root); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrProgramShareNoLabel, err)
+	}
+	return held()
 }
 
 // writePrivate's write for a share, which renders the same frozen definition each time the share needs its bytes: at
