@@ -185,7 +185,10 @@ func templateTestReport(reader string, output []byte) ([]string, error) {
 			}
 			switch event.Action {
 			case "fail", "skip", "build-fail":
-				findings = append(findings, name)
+				if event.Action != "skip" || event.Test != "" {
+					// a package that skips has no tests: nothing in it was skipped
+					findings = append(findings, name)
+				}
 			case "pass":
 				if event.Test != "" {
 					collected[name] = true
