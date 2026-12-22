@@ -73,6 +73,9 @@ func programScheduleMethods(resolve func(context.Context, *DaemonCall, string) (
 				}
 				params.Schedule.Runner = devices.SidecarId.String()
 			}
+			if params.Own {
+				return schedules.ReviewOwn(ctx, program, params.Schedule)
+			}
 			return schedules.Review(ctx, program, params.Schedule)
 		}},
 		{Name: DaemonMethodProgramSchedule, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {

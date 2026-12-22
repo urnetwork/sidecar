@@ -84,7 +84,8 @@ type FakeFileSiteSettings struct {
 	// What an endless answer writes at a time. Positive.
 	ChunkByteCount int
 	// The most an endless answer sends before it drops the connection and Err says the reader was unbounded, so a
-	// broken reader fails its test and never fills a disk. Positive.
+	// broken reader fails its test and never fills a disk. Positive, and well above what a connection's buffers hold
+	// (10 MiB on a stock Linux): the site counts what it sent, and a reader that stopped at once is still sent that much.
 	EndlessMaxByteCount int64
 }
 
