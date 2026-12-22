@@ -304,7 +304,7 @@ func (self *Harness) RunWaits(runId Id) *HarnessRunWaits {
 // earlier holder's release, the local fsync, or the next free agent slot.
 func (self harnessWaitRow) eventDeadline() bool {
 	switch self.row {
-	case "K-6", "K-19", "K-20", "K-23", "K-25", "K-26", "K-33", "K-91", "K-92", "K-97":
+	case "K-6", "K-19", "K-20", "K-23", "K-25", "K-26", "K-33", "K-91", "K-92", "K-93", "K-97":
 		return true
 	}
 	return false

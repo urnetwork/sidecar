@@ -132,6 +132,7 @@ func harnessWaitAnswerForRun(ctx context.Context, run *HarnessRun, caller *harne
 	out := &harnessAgentOut{Agent: target.id.String(), Name: target.name, Status: "settled"}
 	target.stateLock.Lock()
 	message, stopReason := target.lastMessage, target.lastStopReason
+	out.StopMessage = target.lastDisclosureStop
 	out.Branches = target.lastBranches
 	out.LeftOpen = target.lastLeftOpen
 	target.stateLock.Unlock()
