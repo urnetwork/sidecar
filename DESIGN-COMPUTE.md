@@ -13888,16 +13888,13 @@ thinking  spare time goes to later work, or to competing attempts picked by chec
           57% of the cost (Danger of Overthinking)
 helpers   helping work writes only its own scratch, holds no key a pass-1 call holds, runs at the lowest
           priority (35.19), and its results are kept only if used
-on        in an enclave it warms the build cache beside a build; on the person's device, while an agent waits
-devices   for a model that runs elsewhere, it reads that agent's own workspace files into memory for the next
-          search, each file once, within the caps on bytes and entries; the bytes go nowhere, so the read adds
-          no taint or mark, and it runs no command; it takes only room that is free, never waits or displaces
-          other work, and is joined before the turn goes on
 help      while the first pass is open and on time, the Harness helps the run's own agent over its pinned
           repository: once another pass-1 step is done and one is still open, and once a pass-1 call has waited
           IdleWait, 15 s, for a key, the agent's or a child's, it looks for a host with room no other work
           waits for, and looks again each 15 s of the wait until there was some; it never waits for room
-          itself, and a pass-1 call that needs the room stops it at once
+          itself, and a pass-1 call that needs the room stops it at once; none starts before the agent itself
+          used the enclave's container, since a command there closes private reads to the run (§7.8), and none
+          runs in a run that read something private where §7.8 refuses the Harness's own commands
 wider     the run's whole test, configured or the repository's, runs on a copy of the files as they stand, made
           with nothing written in their repository; each state is tested once, at most IdleTestCount, 4, times
           in a first pass; a failure goes to the agent as untrusted evidence at the next turn; a pass is not
@@ -13912,6 +13909,11 @@ kept      once all of a step's attempts have ended, the first in the order they 
           changed, the agent's own work stands and the agent is shown the change as untrusted text; when the
           step is done, or the first pass is delivered or out of time, attempts left over end unused; every
           attempt's cost shows on the meter and the run's result
+on        in an enclave it warms the build cache beside a build; on the person's device, while an agent waits
+devices   for a model that runs elsewhere, it reads that agent's own workspace files into memory for the next
+          search, each file once, within the caps on bytes and entries; the bytes go nowhere, so the read adds
+          no taint or mark, and it runs no command; it takes only room that is free, never waits or displaces
+          other work, and is joined before the turn goes on
 idle      idle cores with ready work show on the meter as a bottleneck: "CPU 61% on 3 hosts · 5 cores idle
           with work ready"
 ```
