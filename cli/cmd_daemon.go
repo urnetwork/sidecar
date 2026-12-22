@@ -1019,13 +1019,14 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			startUrNetworkLabels(running, nil, log)
 			// the network's one judge of its log, which starts at the Sidecar's first client generation; one that does
 			// not start leaves this network unjudged and the others following (CORE-M6-01)
-			if follower := startUrConfigFollower(running, log); follower != nil {
+			follow := func(follower *sidecar.SidecarConfigFollower) { network.bridges.follow(running, follower) }
+			if follower := startUrConfigFollowerJoining(running, follow, log); follower != nil {
 				startUrDesktopTls(ctx, running, follower, stateDirectory, network, log)
 				// the member's active shares on their share hosts, once the TLS component it publishes through stands
 				// (§29.11; daemon_program_shares.go)
 				startUrProgramShares(ctx, running, log)
 				// the network's bridge once its follower stands, whether or not ur tun ever asks (QD-1478)
-				network.bridges.follow(running, follower)
+				follow(follower)
 			}
 			return running, nil
 		}
