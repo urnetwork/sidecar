@@ -583,6 +583,13 @@
         "content": "[lint]\nextend-select = [\"RUF100\", \"PGH004\"]\n"
       },
       {
+        "when": "cargo-package",
+        "language": "Rust",
+        "path": "Cargo.toml",
+        "strategy": "merge",
+        "content": "[lints.clippy]\nallow_attributes_without_reason = \"warn\"\n"
+      },
+      {
         "language": "Rust",
         "path": "clippy.toml",
         "strategy": "adopt",

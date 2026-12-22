@@ -288,6 +288,7 @@ func templateOptions(files map[string]string) map[string]bool {
 			selected["mypy"] = true
 		}
 	}
+	selected["cargo-package"] = templateCargoLints(files["Cargo.toml"])
 	selected["biome"] = !selected["eslint"] || !selected["prettier"]
 	selected["biome-check"] = !selected["eslint"] && !selected["prettier"]
 	selected["biome-format"] = selected["eslint"] && !selected["prettier"]
@@ -295,6 +296,24 @@ func templateOptions(files map[string]string) map[string]bool {
 	selected["ruff-format"] = !selected["black"]
 	selected["basedpyright"] = !selected["mypy"]
 	return selected
+}
+
+// Whether a manifest can have lints of its own: cargo refuses them in a workspace's virtual manifest, and beside the
+// ones a package takes from its workspace.
+func templateCargoLints(manifest string) bool {
+	table, isPackage := "", false
+	for line := range strings.Lines(manifest) {
+		if header := templateTomlTable.FindStringSubmatch(strings.TrimRight(line, "\r\n")); header != nil {
+			table = header[1]
+			isPackage = isPackage || table == "package"
+			continue
+		}
+		key, value, _ := strings.Cut(strings.ReplaceAll(line, " ", ""), "=")
+		if table == "lints" && key == "workspace" && strings.HasPrefix(value, "true") || table == "" && key == "lints.workspace" {
+			return false
+		}
+	}
+	return isPackage
 }
 
 // Plans a release install from the member's read-only snapshot. A missing runner still allows a preview.
