@@ -100,6 +100,9 @@ func (self *ProgramSettings) fetchImport(ctx context.Context, reader ProgramImpo
 		if pin == "" {
 			result.commit, err = reader.ResolvePublicRef(ctx, source.address, source.ref)
 		}
+		if errors.Is(err, ErrProgramImportPrivate) {
+			return nil, ErrProgramImportPrivate
+		}
 		if err != nil || !importCommit(result.commit) {
 			return nil, ErrProgramImportTree
 		}
@@ -149,6 +152,8 @@ func (self *ProgramSettings) fetchImport(ctx context.Context, reader ProgramImpo
 }
 
 var (
+	// The host shows this repository to no reader without a sign-in. A host answers the same for one that isn't there.
+	ErrProgramImportPrivate = errors.New("Only public repos for now")
 	// A site needs a nonempty digest-bearing index.
 	ErrProgramImportSite = errors.New("No skills found at this address.")
 	// A previously reviewed source is no longer the same pinned pack.
