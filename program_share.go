@@ -225,6 +225,8 @@ type ProgramSharesArgs struct {
 	Policy func() (protocol.ProgramsShareMode, error)
 	// Whether this sidecar is tagged and so acts for no person; nil reads untagged.
 	Tagged func() bool
+	// Called once after each share made and each revocation written here; nil calls nothing.
+	Changed func()
 	// Nil reads real time.
 	Clock Clock
 	// Nil takes each one's defaults.
@@ -258,6 +260,7 @@ type ProgramShares struct {
 	reviewed  func(context.Context, *ProgramShareArgs) (*ProgramShareSource, error)
 	policy    func() (protocol.ProgramsShareMode, error)
 	tagged    func() bool
+	changed   func()
 	clock     Clock
 	settings  ProgramShareSettings
 	program   ProgramSettings
@@ -281,6 +284,7 @@ func NewProgramShares(args *ProgramSharesArgs) (*ProgramShares, error) {
 		source:    args.Source,
 		policy:    args.Policy,
 		tagged:    args.Tagged,
+		changed:   args.Changed,
 		clock:     args.Clock,
 		settings:  *DefaultProgramShareSettings(),
 		program:   *DefaultProgramSettings(),
@@ -290,6 +294,9 @@ func NewProgramShares(args *ProgramSharesArgs) (*ProgramShares, error) {
 	}
 	if shares.tagged == nil {
 		shares.tagged = func() bool { return false }
+	}
+	if shares.changed == nil {
+		shares.changed = func() {}
 	}
 	shares.clock = clockOrReal(shares.clock)
 	if args.Settings != nil {
@@ -330,6 +337,7 @@ func newSidecarProgramShares(sidecar *Sidecar) (*ProgramShares, error) {
 		Source:    sidecar.programShareSource,
 		Policy:    sidecar.ProgramsShare,
 		Tagged:    func() bool { return listenersSidecarTagged(sidecar) },
+		Changed:   sidecar.refreshProgramShares,
 	}
 	if settings := sidecar.settings; settings != nil {
 		args.Program = settings.Program
@@ -343,6 +351,20 @@ func newSidecarProgramShares(sidecar *Sidecar) (*ProgramShares, error) {
 	shares.storeRef = sidecar.headCheckStoreRef
 	shares.unregister = sidecar.RegisterEffectLookup(SidecarActionProgramShare, shares.Lookup)
 	return shares, nil
+}
+
+// Tells this device's share server, where it runs one, that a share was made or revoked, so its host registers or
+// withdraws now and not at the next interval (§29.11). A phone and ur.io's page run none.
+func (self *Sidecar) refreshProgramShares() {
+	leg, ok := self.leg.(*sidecarConnectLeg)
+	if !ok {
+		return
+	}
+	for _, component := range leg.componentList() {
+		if server, ok := component.(interface{ Refresh() }); ok && component.Name() == programSharesComponentName {
+			server.Refresh()
+		}
+	}
 }
 
 // This Sidecar's program shares, or an error wrapping ErrComputeComponentUnavailable that says why there are none.
@@ -909,11 +931,14 @@ func (self *ProgramShares) writeShare(ctx context.Context, approvalId Id, canoni
 	if err != nil {
 		return nil, err
 	}
-	if 0 < self.settings.LandTimeout && refs[len(refs)-1].Seq != 0 {
-		// written now: the entries are signed in the journal whatever the wait comes to, so a failed wait answers done
-		landCtx, cancel := context.WithTimeout(ctx, self.settings.LandTimeout)
-		_ = record.Land(landCtx, refs)
-		cancel()
+	if refs[len(refs)-1].Seq != 0 {
+		if 0 < self.settings.LandTimeout {
+			// written now: the entries are signed in the journal whatever the wait comes to, so a failed wait answers done
+			landCtx, cancel := context.WithTimeout(ctx, self.settings.LandTimeout)
+			_ = record.Land(landCtx, refs)
+			cancel()
+		}
+		self.changed()
 	}
 	return refs[len(refs)-1].EntryId.Bytes(), nil
 }
@@ -1164,10 +1189,13 @@ func (self *ProgramShares) revoke(ctx context.Context, matches func(body *protoc
 	if err != nil {
 		return nil, err
 	}
-	if 0 < self.settings.LandTimeout && len(refs) != 0 {
-		landCtx, cancel := context.WithTimeout(ctx, self.settings.LandTimeout)
-		_ = record.Land(landCtx, refs)
-		cancel()
+	if len(refs) != 0 {
+		if 0 < self.settings.LandTimeout {
+			landCtx, cancel := context.WithTimeout(ctx, self.settings.LandTimeout)
+			_ = record.Land(landCtx, refs)
+			cancel()
+		}
+		self.changed()
 	}
 	return result, nil
 }
