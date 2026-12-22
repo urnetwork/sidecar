@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A repository on disk for the enclave profile. Its commands run in the
@@ -136,6 +137,65 @@ head -c 300000 /dev/zero | tr '\0' x > long.txt`)
 	run(`printf 'again\n' >> "added file.txt"`)
 	if reviewer.sameFiles(t.Context()) || agent.holdsReviewTree(t.Context(), input.tree) {
 		t.Fatal("a later change borrowed the earlier check")
+	}
+}
+
+// IREV-4. Send anyway sends what the preview showed, whatever else the run did
+// to its checkout while the action waited. A passed verdict covers only the
+// files it judged, and an edited action needs a new answer either way.
+func TestHarnessReviewSendAnywayAfterOtherWork(t *testing.T) {
+	dir, command := newTestHarnessReviewRepository(t)
+	agent, reviewer := newTestHarnessReviewAgent(t, dir)
+	judged, err := reviewer.input(t.Context(), "Done.", nil)
+	if err != nil || judged.tree == "" {
+		t.Fatalf("judged %q, %v", judged.tree, err)
+	}
+	person := newTestApprovalWorld(t)
+	person.lookups[SidecarActionDeliveryReview] = harnessReviewLookup
+	agent.harness.clock = person.clock
+	gate := &harnessReviewMailGate{mail: newMailConfigTestGate(), person: person}
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	run := newHarnessTestRun(t, runs, &HarnessRunArgs{Gate: gate, RunId: person.runId, AgentId: person.agentId})
+	draft := &MailSendArgs{From: "dana@sidecar.example", To: []string{"kim@outside.example"}, Subject: "Totals", Text: "Synthetic totals"}
+	action, err := mailSendAction(draft, &mailSendPlan{fromAddress: draft.From, recipients: draft.To}, DefaultMailSendSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := &HarnessAuthorizeRequest{Kind: SidecarActionMail, Action: action,
+		Effect: &mailSendEffect{content: &mailSendContent{draft: draft}, approved: action.Action}}
+	preview, err := agent.reviewPreview(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := &HarnessReview{Model: "sample-model-high", Verdict: HarnessReviewVerdict{Severity: "major", Criteria: []string{"Right totals?"},
+		Reasons: []HarnessReviewReason{{Criterion: "Right totals?", Finding: "It adds up to 9.", Evidence: "total.txt"}}}}
+	waiting := func(held bool) *HarnessCall {
+		call := NewHarnessCall(&HarnessCallArgs{Run: run, Profile: HarnessProfileEnclave, ToolCallId: "send", ToolName: "send"})
+		call.agent, call.reviewRequired = agent, true
+		call.review = &harnessReviewBinding{digest: action.PayloadSha256(), preview: preview, files: judged.reviewedFiles(), tree: judged.tree}
+		if held {
+			var err error
+			if call.review.review, err = newHarnessReviewAction(run.Id(), request, "Done.", preview, failed, person.clock.Now(), time.Time{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return call
+	}
+	passed, held := waiting(false), waiting(true)
+	if err := passed.releaseDelivery(t.Context(), request); err != nil {
+		t.Fatalf("an unchanged checkout refused a passed verdict: %v", err)
+	}
+	command(`printf 'built\n' > "other work.txt"`)
+	if err := passed.releaseDelivery(t.Context(), request); !errors.Is(err, ErrHarnessReviewBlocked) {
+		t.Fatalf("a passed verdict covered a later change: %v", err)
+	}
+	draft.Text += " edited"
+	if err := held.releaseDelivery(t.Context(), request); !errors.Is(err, ErrHarnessReviewBlocked) || gate.approvals != 0 {
+		t.Fatalf("an edited message was put to the person as the one they saw: %v", err)
+	}
+	draft.Text = "Synthetic totals"
+	if err := held.releaseDelivery(t.Context(), request); err != nil || !held.review.released || gate.approvals != 1 {
+		t.Fatalf("Send anyway was refused after the run's other work: %v, %d approvals", err, gate.approvals)
 	}
 }
 
