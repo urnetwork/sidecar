@@ -170,8 +170,9 @@
 //     made on any machine but for the rpm, which rpmbuild makes; with a stub ur that answers --version and may fail at
 //     its start or its self-test.
 //   - release_ur.go, FakeReleaseUr: the real ur in a release's shape. sidecartest/cmd/releaseur builds it once on the
-//     host with a release's own declarations read from a region of the file, and a test stamps a version, test release keys and a
-//     featured list into a copy, so no test builds ur per version and no production key or shipped list is touched.
+//     host with a release's own declarations read from a region of the file, and a test stamps a version, test release
+//     keys and a featured list into a copy, so no test builds ur per version and no production key or shipped list is
+//     touched.
 //   - pack.go and pack_fixtures.go, FakePack: the packs people import, one for each form §43.6 names and each refusal
 //     IMP tests, as files, a git tree, a tar or a zip. Nothing in one may run: each program in it leaves a marker
 //     (FakePackMarkers) if anything runs it.
