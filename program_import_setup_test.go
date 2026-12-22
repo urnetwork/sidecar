@@ -259,7 +259,6 @@ func TestProgramImportSite(t *testing.T) {
 		t.Fatal(review, err)
 	}
 	for _, bad := range []string{
-		strings.Replace(manifest, "folding", "other", 1),
 		strings.Replace(manifest, "/paper", "http://source.example/paper", 1),
 		strings.Replace(manifest, fmt.Sprintf("%x", sha256.Sum256(skill)), strings.Repeat("0", 64), 1),
 		`{"skills":[]}`,

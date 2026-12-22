@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -84,8 +85,13 @@ func TestProgramFeaturedFolderEvidence(t *testing.T) {
 	} {
 		review, checkout, fields := testFeaturedFolder(t)
 		alter(review, checkout, fields)
-		if fields.Featured == nil || review.verifyCheckout(checkout, fields) == nil {
+		err := review.verifyCheckout(checkout, fields)
+		if fields.Featured == nil || err == nil {
 			t.Errorf("incorrect evidence control %s", name)
+		}
+		// only the pinned files' own licence is told apart from a tree that isn't the pin's (CO-102)
+		if errors.Is(err, ErrProgramFeaturedLicence) != (name == "wrong release licence") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

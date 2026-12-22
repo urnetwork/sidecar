@@ -11,7 +11,6 @@
 package computetest
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -119,12 +118,11 @@ func (self *fakeGitCall) refuse(refusal *FakeGitRefusal) {
 	self.json(refusal.Status, body)
 }
 
-// Answers err: a refusal as it is, anything else as the fake's own failure, kept for Err.
+// Answers err: a refusal as it is, anything else as the fake's own failure.
 func (self *fakeGitCall) refuseError(err error) {
 	var refusal *FakeGitRefusal
 	if !errors.As(err, &refusal) {
-		self.host.keep(fmt.Errorf("%s: %w", self.request.Operation, err))
-		refusal = fakeGitRefuse(http.StatusInternalServerError, "%v", err)
+		refusal = self.host.fail(self.r.Context(), fmt.Errorf("%s: %w", self.request.Operation, err))
 	}
 	self.refuse(refusal)
 }
@@ -224,6 +222,7 @@ var (
 	fakeGitReadsContents = fakeGitNeed{role: FakeGitRoleRead, permission: "contents:read"}
 	fakeGitReadsPulls    = fakeGitNeed{role: FakeGitRoleRead, permission: "pull_requests:read"}
 	fakeGitReadsChecks   = fakeGitNeed{role: FakeGitRoleRead, permission: "checks:read"}
+	fakeGitReadsStatuses = fakeGitNeed{role: FakeGitRoleRead, permission: "statuses:read"}
 	fakeGitReadsActions  = fakeGitNeed{role: FakeGitRoleRead, permission: "actions:read"}
 	fakeGitReadsAny      = fakeGitNeed{role: FakeGitRoleRead, permission: "metadata:read"}
 )
@@ -274,7 +273,7 @@ func (self *FakeGitHost) apiRoutes(mux *http.ServeMux, site *FakeGitSite, prefix
 	handle("GET", repo+"/tags", "tags", at(fakeGitReadsContents, (*fakeGitCall).serveTags))
 	handle("GET", repo+"/commits", "commits", at(fakeGitReadsContents, (*fakeGitCall).serveCommits))
 	handle("GET", repo+"/commits/{ref...}", "commits.read", (*fakeGitCall).serveCommitPath)
-	handle("GET", repo+"/statuses/{ref...}", "statuses", at(fakeGitReadsChecks, func(call *fakeGitCall, repository *fakeGitRepository) {
+	handle("GET", repo+"/statuses/{ref...}", "statuses", at(fakeGitReadsStatuses, func(call *fakeGitCall, repository *fakeGitRepository) {
 		call.serveStatuses(repository, call.r.PathValue("ref"), false)
 	}))
 	handle("POST", repo+"/statuses/{ref}", "statuses.create", at(fakeGitNeed{role: FakeGitRoleWrite, permission: "statuses:write"}, (*fakeGitCall).serveCreateStatus))
@@ -834,8 +833,8 @@ func (self *fakeGitCall) serveCommitPath() {
 	}{
 		{end: "/pulls", need: fakeGitReadsPulls, serve: self.serveCommitPulls},
 		{end: "/check-runs", need: fakeGitReadsChecks, serve: self.serveCheckRuns},
-		{end: "/status", need: fakeGitReadsChecks, serve: func(repository *fakeGitRepository, ref string) { self.serveStatuses(repository, ref, true) }},
-		{end: "/statuses", need: fakeGitReadsChecks, serve: func(repository *fakeGitRepository, ref string) { self.serveStatuses(repository, ref, false) }},
+		{end: "/status", need: fakeGitReadsStatuses, serve: func(repository *fakeGitRepository, ref string) { self.serveStatuses(repository, ref, true) }},
+		{end: "/statuses", need: fakeGitReadsStatuses, serve: func(repository *fakeGitRepository, ref string) { self.serveStatuses(repository, ref, false) }},
 		{end: "", need: fakeGitReadsContents, serve: self.serveCommit},
 	} {
 		if commit, ok := strings.CutSuffix(ref, asked.end); ok {
@@ -1013,9 +1012,4 @@ func (self *fakeGitCall) serveGraphql() {
 // A path's parts escaped for an address.
 func fakeGitEscape(name string) string {
 	return (&url.URL{Path: name}).EscapedPath()
-}
-
-// Whether ctx's end is why err came, so a client that left isn't a failure of the fake's.
-func fakeGitLeft(ctx context.Context, err error) bool {
-	return err != nil && ctx.Err() != nil
 }

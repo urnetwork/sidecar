@@ -29,6 +29,7 @@
 package sidecar
 
 import (
+	"context"
 	"slices"
 	"sync"
 	"time"
@@ -196,6 +197,11 @@ func (self *ComputeClient) Needed(action string) {
 		return
 	}
 	self.ask()
+	self.raiseNeeded(action)
+}
+
+// Whether action's prompt was raised, not muted by Not now.
+func (self *ComputeClient) raiseNeeded(action string) bool {
 	now := self.clock.Now()
 	self.stateLock.Lock()
 	muted := self.closed || now.Before(self.notNow[action])
@@ -203,6 +209,47 @@ func (self *ComputeClient) Needed(action string) {
 	if !muted {
 		self.host.emitEvent(SidecarEvent{Kind: SidecarEventComputeNeeded, Outcome: action})
 	}
+	return !muted
+}
+
+// A host that can read its member's enclave settings.
+type computeEnclaveNamer interface {
+	// The enclave's name, or "" where its settings are not this member's.
+	computeEnclaveName(ctx context.Context, enclaveId Id) (string, error)
+}
+
+// Raises compute_needed for an enclave whose next month the balance can't reserve, once for that month (§48.13). Only a
+// device of the enclave's sponsor can name it, so no other member's device raises it. A name that does not read, or a
+// prompt muted by Not now, is tried again at the next read.
+func (self *ComputeClient) raiseMonthsDue(ctx context.Context, balance *ComputeBalance) {
+	namer, ok := self.host.(computeEnclaveNamer)
+	if !ok {
+		return
+	}
+	for _, month := range balance.MonthsDue {
+		if self.monthRaised(month) {
+			continue
+		}
+		if name, err := namer.computeEnclaveName(ctx, month.EnclaveId); err != nil || name == "" {
+			continue
+		}
+		if !self.raiseNeeded(ComputeActionEnclave) {
+			continue
+		}
+		self.stateLock.Lock()
+		if self.monthsRaised == nil {
+			self.monthsRaised = map[Id]int64{}
+		}
+		self.monthsRaised[month.EnclaveId] = month.PeriodEndMs
+		self.stateLock.Unlock()
+	}
+}
+
+// Whether month's prompt was raised here before, whatever the month costs now.
+func (self *ComputeClient) monthRaised(month *ComputeMonthDue) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.monthsRaised[month.EnclaveId] == month.PeriodEndMs
 }
 
 // Silence just this kind of action until a day after Not now.

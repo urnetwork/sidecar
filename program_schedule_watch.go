@@ -63,7 +63,9 @@ type programScheduleWatch struct {
 }
 
 // A worker sends results serially to the owner's report callback. Its
-// channel stays open when idle and closes when the schedule goes off.
+// channel stays open when idle and closes when the schedule goes off. A run
+// that stopped or reached its pause limit has used up its own occurrence, and
+// the trigger's next one still comes due (§29.10).
 func (self *ProgramScheduler) follow(ctx context.Context, id Id, watch *programScheduleWatch, events chan<- ProgramScheduleNotice) {
 	send := func(notice ProgramScheduleNotice) {
 		select {
@@ -71,18 +73,18 @@ func (self *ProgramScheduler) follow(ctx context.Context, id Id, watch *programS
 		case <-ctx.Done():
 		}
 	}
-	var last ProgramScheduleResult
-	err := self.WatchSchedule(ctx, id, watch.changes, func(result ProgramScheduleResult) {
-		last = result
-		if result.Outcome != ProgramScheduleStopped && result.Outcome != ProgramSchedulePausedTimeout {
-			send(ProgramScheduleNotice{ScheduleId: id, Result: result})
+	err := self.watchSchedule(ctx, id, watch.changes, func(result ProgramScheduleResult, err error) bool {
+		ended := result.Outcome == ProgramScheduleStopped || result.Outcome == ProgramSchedulePausedTimeout
+		if ctx.Err() != nil || err != nil && !ended {
+			return err == nil
 		}
+		if result.Outcome != "" {
+			send(ProgramScheduleNotice{ScheduleId: id, Result: result, Err: err})
+		}
+		return true
 	})
 	if err != nil && ctx.Err() == nil {
-		if last.Outcome != ProgramScheduleStopped && last.Outcome != ProgramSchedulePausedTimeout {
-			last = ProgramScheduleResult{}
-		}
-		send(ProgramScheduleNotice{ScheduleId: id, Result: last, Err: err})
+		send(ProgramScheduleNotice{ScheduleId: id, Err: err})
 	}
 }
 

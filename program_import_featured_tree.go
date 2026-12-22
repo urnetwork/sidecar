@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -100,9 +101,11 @@ func (self *featuredReview) verifyCheckout(checkout *importCheckout, fields *pro
 	expected := map[string]ProgramFeaturedFolder{}
 	for _, folder := range pin.Folders {
 		oid, digest, err := checkout.tree.featuredFolder(folder.Path)
-		if err != nil || oid.String() != folder.Tree || hex.EncodeToString(digest[:]) != folder.Sha256 ||
-			checkout.tree.licence(folder.Path) != folder.Licence {
+		if err != nil || oid.String() != folder.Tree || hex.EncodeToString(digest[:]) != folder.Sha256 {
 			return errFeaturedInvalid
+		}
+		if checkout.tree.licence(folder.Path) != folder.Licence {
+			return fmt.Errorf("%s: %w", folder.Path, ErrProgramFeaturedLicence)
 		}
 		expected[folder.Path] = folder
 	}
