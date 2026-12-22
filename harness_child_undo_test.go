@@ -12,14 +12,19 @@ import (
 
 // DUE-9. A later child that shares its parent's folder and is stopped by its
 // deadline puts back what it changed, and its step is not called done. One
-// that answers in time keeps its work.
+// that answers in time keeps its work. In an agents' enclave the files are the
+// container's, where the undo put back the edited ones and left the new one.
 func TestHarnessLaterChildUndoesUnfinishedWork(t *testing.T) {
-	for _, late := range []bool{true, false} {
+	for _, sample := range []struct{ late, enclave bool }{{late: true}, {}, {late: true, enclave: true}} {
+		late := sample.late
 		specs := harnessAgentTestSpecs()
 		specs["write"] = harnessToolSpecs["write"]
 		world := newHarnessTestWorld(t, nil, specs, nil)
 		t.Cleanup(func() { world.clock.Advance(time.Second) })
 		parent := world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
+		if sample.enclave {
+			parent.workspace.container = &testHarnessEnclaveFiles{root: parent.workspace.root, live: true, before: func() {}}
+		}
 		start := world.clock.Now()
 		parent.startDeadline(&harnessInput{requested: start, text: "in 60 minutes", origin: HarnessPersonOrigin()})
 		for name, content := range map[string]string{"menu.json": `{"menu":"soup"}`, "seats.json": `{"seats":4}`} {
@@ -78,7 +83,10 @@ func TestHarnessLaterChildUndoesUnfinishedWork(t *testing.T) {
 			menu, songs = `{"menu":"soup"}`, ""
 		}
 		if held("menu.json") != menu || held("songs.json") != songs || held("seats.json") != `{"seats":6}` {
-			t.Fatalf("late %t left the menu %s, the songs %s and the seats %s", late, held("menu.json"), held("songs.json"), held("seats.json"))
+			t.Fatalf("late %t, enclave %t left the menu %s, the songs %s and the seats %s", late, sample.enclave, held("menu.json"), held("songs.json"), held("seats.json"))
+		}
+		if found := parent.workspace.names.snapshot().paths["songs.json"]; (found == nil) != late {
+			t.Fatalf("late %t, enclave %t: a search finds the songs as %v", late, sample.enclave, found)
 		}
 		branches := []string{}
 		world.journal.stateLock.Lock()
