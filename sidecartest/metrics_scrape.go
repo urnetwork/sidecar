@@ -5,8 +5,10 @@
 // network's id (CheckNone).
 //
 // MetricsHistory keeps the scrapes of several processes in time, each under its own instance, as a collector that is
-// pushed to does; a process that restarts is a new instance whose counters start again. PromtoolSeries writes them as
-// the input_series of a `promtool test rules` file, so a dashboard's own expressions run over what was scraped.
+// pushed to does; a process that restarts is a new instance whose counters start again. A test whose services share its
+// one process restarts one with Since: what the counters hold past a scrape is what a process started then reports.
+// PromtoolSeries writes the history as the input_series of a `promtool test rules` file (PromtoolTestFile), so a
+// dashboard's own expressions run over what was scraped (server/monitort3's T3Dashboard).
 //
 // A scrape is not changed once parsed. MetricsHistory is safe for concurrent use.
 
@@ -203,6 +205,39 @@ func (self *MetricsScrape) Rise(before *MetricsScrape, prefix string) map[string
 	return rises
 }
 
+// What a process that started at before would report: each counter less what it held then, one that has not moved left
+// out, since a counter's series appears at its first count. A gauge is as it stands.
+func (self *MetricsScrape) Since(before *MetricsScrape) *MetricsScrape {
+	was := map[string]float64{}
+	for _, sample := range before.Samples {
+		was[sample.String()] = sample.Value
+	}
+	since := &MetricsScrape{Samples: []*MetricsSample{}, Types: maps.Clone(self.Types)}
+	for _, sample := range self.Samples {
+		value := sample.Value
+		if self.counts(sample.Name) {
+			if value -= was[sample.String()]; value == 0 {
+				continue
+			}
+		}
+		since.Samples = append(since.Samples, &MetricsSample{Name: sample.Name, Labels: maps.Clone(sample.Labels), Value: value})
+	}
+	return since
+}
+
+// Whether name only rises: a counter, or a histogram's or a summary's count, sum or bucket.
+func (self *MetricsScrape) counts(name string) bool {
+	if self.Types[name] == "counter" {
+		return true
+	}
+	for _, suffix := range []string{"_bucket", "_count", "_sum"} {
+		if family, ok := strings.CutSuffix(name, suffix); ok && (self.Types[family] == "histogram" || self.Types[family] == "summary") {
+			return true
+		}
+	}
+	return false
+}
+
 // nil when every series whose name begins with prefix is a metric nameLabels lists, with exactly the labels listed.
 func (self *MetricsScrape) CheckLabels(prefix string, nameLabels map[string][]string) error {
 	for _, sample := range self.Family(prefix) {
@@ -217,7 +252,7 @@ func (self *MetricsScrape) CheckLabels(prefix string, nameLabels map[string][]st
 	return nil
 }
 
-// nil when no series' name, label or label value holds any of values, "" aside.
+// nil when no series' name, label or label value holds any of values, "" aside. IdentityForms gives an id's.
 func (self *MetricsScrape) CheckNone(values ...string) error {
 	for _, sample := range self.Samples {
 		for i, value := range values {
@@ -299,7 +334,45 @@ func (self *MetricsHistory) PromtoolSeries(prefix string, labels map[string]stri
 	return series
 }
 
-// A value as promtool's series notation takes it, which knows no exponent.
+// One sample a promtool expression test expects: its labels as {name="value"}, and its value.
+type PromtoolSample struct {
+	Labels string  `json:"labels"`
+	Value  float64 `json:"value"`
+}
+
+// One expression at one time, counted from the series' start, and every sample it answers then.
+type PromtoolExpression struct {
+	Expr     string            `json:"expr"`
+	EvalTime string            `json:"eval_time"`
+	Samples  []*PromtoolSample `json:"exp_samples"`
+}
+
+// A `promtool test rules` file of expressions over series sampled each interval. JSON is YAML too, so its marshaling
+// is the file, with every expression's quotes kept.
+type PromtoolTestFile struct {
+	EvaluationInterval string          `json:"evaluation_interval"`
+	Tests              []*PromtoolTest `json:"tests"`
+}
+
+type PromtoolTest struct {
+	Interval    string                `json:"interval"`
+	Series      []*PromtoolSeries     `json:"input_series"`
+	Expressions []*PromtoolExpression `json:"promql_expr_test"`
+}
+
+func NewPromtoolTestFile(interval time.Duration, series []*PromtoolSeries, expressions ...*PromtoolExpression) *PromtoolTestFile {
+	return &PromtoolTestFile{
+		EvaluationInterval: PromtoolDuration(interval),
+		Tests:              []*PromtoolTest{{Interval: PromtoolDuration(interval), Series: series, Expressions: expressions}},
+	}
+}
+
+// A duration as promtool reads one, in whole milliseconds.
+func PromtoolDuration(duration time.Duration) string {
+	return strconv.FormatInt(duration.Milliseconds(), 10) + "ms"
+}
+
+// A value as promtool's series notation takes it, in full.
 func metricsPromtoolValue(value float64) string {
 	switch {
 	case math.IsNaN(value):

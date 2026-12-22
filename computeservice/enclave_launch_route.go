@@ -182,6 +182,8 @@ func (self *EnclaveBroker) dispatch(req *ComputeRequest, launch *EnclaveLaunchRe
 			req.Refuse(refusal)
 			return
 		}
+		// the device reads unavailable alone, so the cause is said here, naming no network and no enclave
+		req.engine.log.Warningf("[compute] an enclave launch was not taken: %v", err)
 		req.Unavailable()
 		return
 	}

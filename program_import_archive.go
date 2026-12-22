@@ -73,7 +73,7 @@ func (self *ProgramImportReview) MarshalJSON() ([]byte, error) {
 		return json.Marshal((*ordinarySheet)(self))
 	}
 	if self.FileKind != ProgramKindImport || self.Trusted || self.ReviewId != "" ||
-		self.Reference == nil || self.Offer == nil || self.Name != self.Reference.Name {
+		self.Reference == nil || self.Name != self.Reference.Name {
 		return nil, ErrProgramImportShared
 	}
 	return json.Marshal(&struct {

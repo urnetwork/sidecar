@@ -104,7 +104,9 @@ func TestEnc6NativeConfidentialStoreCandidateAdmissionRefusesPersistentDisk(t *t
 				t.Fatalf("start fake cloud replacement: %+v, %v", status, err)
 			}
 
-			// A network indexer enclave is tagged and not a member device. Bit 3 applies to an agents' enclave.
+			// A network indexer enclave is tagged and not a member device. Bit 3 applies to an agents' enclave. The policy's
+			// own tags of these names are not the derived atoms an enclave's admission names (QD-1531), so the disk's bit
+			// rides on neither.
 			replacement := network.Device(vm.VmId, sidecar.Id{})
 			expires := network.Clock().Now().Add(time.Hour).UnixMilli()
 			const persistentDisk = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_PERSISTENT_DISK)
@@ -115,7 +117,7 @@ func TestEnc6NativeConfidentialStoreCandidateAdmissionRefusesPersistentDisk(t *t
 			client = world.standing(reader, network)
 			verdict := client.Log().Check(signed, network.Clock().Now().UnixMilli())
 			if verdict.Accepted() || !errors.Is(verdict.Refusal, sidecar.ErrConfigRule) ||
-				!strings.Contains(verdict.Refusal.Error(), "unknown capability bits 0x10") {
+				!strings.Contains(verdict.Refusal.Error(), "bit 4 on an admission that is neither bit 3's nor under tag:enclave-<id>") {
 				t.Fatalf("independent client's capability verdict: %v", verdict.Refusal)
 			}
 			if !proto.Equal(client.Pin(), before) || client.State().SidecarRow(replacement.SidecarId) != nil {

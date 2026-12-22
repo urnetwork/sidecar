@@ -1,12 +1,14 @@
 //go:build !ios_extension && !sidecar_http
 
-// Data-only detection for local marketplace entries, plugins, setup and skills (§43.6).
-// A selected item is always identified by its source path, even when names collide.
+// Data-only detection of every format an import reads (§43.6): Agent Plugins, Claude Code and Codex
+// marketplaces and plugins, a Gemini CLI extension, a pack's own setup, skill folders, MCP servers and
+// context files alone. A selected item is always identified by its source path, even when names collide.
 
 package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,6 +40,16 @@ type ProgramImportItem struct {
 	Enabled bool   `json:"enabled"`
 	Blocked bool   `json:"blocked"`
 	Reason  string `json:"reason,omitempty"`
+	// The one harness whose own installer takes this plugin whole; empty where each does.
+	only string
+}
+
+// Where an Agent Plugins manifest's $schema starts, at any version of the format.
+const importAgentPluginsSchema = "https://agent-plugins.org/schemas/"
+
+// The context files each harness reads, in the order one is picked where the harness's own is absent.
+func importContextFiles() []string {
+	return []string{"AGENTS.md", "CLAUDE.md", "GEMINI.md"}
 }
 
 // The allowed skill alphabet, including the names reserved by the image.
@@ -89,9 +101,19 @@ type importDetection struct {
 	formats []string
 	harness string
 	items   []ProgramImportItem
-	folders []string
+	folders []importFolder
 	names   map[string]bool
 	image   []string
+	// each format met, by the harness it runs on
+	found map[string]string
+}
+
+// A folder a manifest names, whose files are read as the root's are.
+type importFolder struct {
+	path string
+	// Another vendor's copy of the Claude Code layout, read for its skills and MCP servers alone until that
+	// vendor's harness runs imports.
+	limited bool
 }
 
 // A valid display label never contributes a path separator or hidden control to a card.
@@ -108,34 +130,73 @@ func importMetadata(data []byte, value any) error {
 	return nil
 }
 
-// Reports local plugin sources and foreign entries separately. No foreign URL is fetched.
-func (self *importDetection) marketplace(data []byte, tree importTree) error {
-	var doc struct {
-		Name    string `json:"name"`
-		Plugins []struct {
-			Name   string          `json:"name"`
-			Source json.RawMessage `json:"source"`
-		} `json:"plugins"`
-	}
-	if importMetadata(data, &doc) != nil || !importItemName(doc.Name) || len(doc.Plugins) == 0 {
-		return ErrProgramImportTree
-	}
-	self.formats = append(self.formats, "Claude Code marketplace")
-	self.harness = "claude"
-	for _, plugin := range doc.Plugins {
-		if !importItemName(plugin.Name) {
-			return ErrProgramImportTree
+// Where a marketplace's entry keeps its plugin in this tree: a relative path, or Codex's object naming one. The
+// repository's root is itself a plugin's folder for many packs. Not ok for a source outside the tree.
+func importLocalSource(raw json.RawMessage) (string, bool) {
+	var location string
+	if json.Unmarshal(raw, &location) != nil {
+		var local struct {
+			Source string `json:"source"`
+			Path   string `json:"path"`
 		}
-		row := ProgramImportItem{Path: "plugin:" + plugin.Name, Name: plugin.Name + "@" + doc.Name, Kind: "plugin", Folder: "."}
-		var location string
-		if json.Unmarshal(plugin.Source, &location) == nil && strings.HasPrefix(location, "./") {
-			dir := strings.TrimSuffix(strings.TrimPrefix(location, "./"), "/")
-			if !fs.ValidPath(dir) || dir == "." || !slices.ContainsFunc(slices.Collect(maps.Keys(tree)), func(file string) bool { return strings.HasPrefix(file, dir+"/") }) {
+		if json.Unmarshal(raw, &local) != nil || local.Source != "local" {
+			return "", false
+		}
+		location = local.Path
+	}
+	folder, relative := strings.CutPrefix(location, "./")
+	if !relative {
+		return "", false
+	}
+	return cmp.Or(strings.TrimSuffix(folder, "/"), "."), true
+}
+
+// Whether the tree holds a folder's files. A path that leaves the tree holds none.
+func (tree importTree) holds(folder string) bool {
+	if folder == "." {
+		return true
+	}
+	return fs.ValidPath(folder) && slices.ContainsFunc(slices.Collect(maps.Keys(tree)), func(file string) bool { return strings.HasPrefix(file, folder+"/") })
+}
+
+// A marketplace's manifest, in Claude Code's layout, which Codex and other vendors share.
+type importMarketplace struct {
+	Name    string `json:"name"`
+	Plugins []struct {
+		Name   string          `json:"name"`
+		Source json.RawMessage `json:"source"`
+	} `json:"plugins"`
+}
+
+func readImportMarketplace(data []byte) (*importMarketplace, error) {
+	market := &importMarketplace{}
+	if importMetadata(data, market) != nil || !importItemName(market.Name) || len(market.Plugins) == 0 {
+		return nil, ErrProgramImportTree
+	}
+	for _, plugin := range market.Plugins {
+		if !importItemName(plugin.Name) {
+			return nil, ErrProgramImportTree
+		}
+	}
+	return market, nil
+}
+
+// Reports local plugin sources and foreign entries separately. No foreign URL is fetched. Codex's entries carry a
+// prefix of their own, since a pack for both harnesses lists one plugin in each marketplace.
+func (self *importDetection) marketplace(data []byte, tree importTree, prefix string, only string) error {
+	market, err := readImportMarketplace(data)
+	if err != nil {
+		return err
+	}
+	for _, plugin := range market.Plugins {
+		row := ProgramImportItem{Path: prefix + plugin.Name, Name: plugin.Name + "@" + market.Name, Kind: "plugin", Folder: ".", only: only}
+		if folder, ok := importLocalSource(plugin.Source); ok {
+			if !tree.holds(folder) {
 				return ErrProgramImportTree
 			}
-			row.Folder = dir
+			row.Folder = folder
 			row.Enabled = true
-			self.folders = append(self.folders, dir)
+			self.folders = append(self.folders, importFolder{path: folder})
 		} else {
 			var external struct {
 				Repo string `json:"repo"`
@@ -146,6 +207,69 @@ func (self *importDetection) marketplace(data []byte, tree importTree) error {
 			if importRepository(external.Repo) {
 				row.Reason = "From another repository: import " + external.Repo + " to use it."
 			}
+		}
+		self.items = append(self.items, row)
+	}
+	return nil
+}
+
+// One plugin at the root. A marketplace that names the root already has its row.
+func (self *importDetection) plugin(file string, data []byte, only string) error {
+	var plugin struct {
+		Name string `json:"name"`
+	}
+	if importMetadata(data, &plugin) != nil || !importItemName(plugin.Name) {
+		return ErrProgramImportTree
+	}
+	if !slices.ContainsFunc(self.items, func(row ProgramImportItem) bool {
+		return row.Kind == "plugin" && row.Folder == "." && !row.Blocked && row.only == only
+	}) {
+		self.items = append(self.items, ProgramImportItem{Path: file, Name: plugin.Name, Kind: "plugin", Enabled: true, Folder: ".", only: only})
+	}
+	return nil
+}
+
+// A Gemini CLI extension's servers and its context file. Its commands, hooks and policies are read with the other files.
+func (self *importDetection) extension(data []byte, tree importTree) error {
+	var extension struct {
+		Name    string                     `json:"name"`
+		Servers map[string]json.RawMessage `json:"mcpServers"`
+		Context json.RawMessage            `json:"contextFileName"`
+	}
+	if importMetadata(data, &extension) != nil || !importItemName(extension.Name) {
+		return ErrProgramImportTree
+	}
+	if err := self.servers("gemini-extension.json", ".", extension.Servers); err != nil {
+		return err
+	}
+	// one name or a list of them, GEMINI.md where it names none
+	names := []string{"GEMINI.md"}
+	if len(extension.Context) != 0 {
+		var name string
+		if json.Unmarshal(extension.Context, &name) == nil {
+			names = []string{name}
+		} else if json.Unmarshal(extension.Context, &names) != nil {
+			return ErrProgramImportTree
+		}
+	}
+	for _, name := range names {
+		if _, ok := tree[name]; ok {
+			self.items = append(self.items, ProgramImportItem{Path: name, Name: path.Base(name), Kind: "context", Folder: path.Dir(name), Enabled: true})
+		}
+	}
+	return nil
+}
+
+// A server for each name a manifest declares, off until the person turns it on.
+func (self *importDetection) servers(file string, folder string, servers map[string]json.RawMessage) error {
+	for _, server := range slices.Sorted(maps.Keys(servers)) {
+		if !importItemName(server) {
+			return ErrProgramImportTree
+		}
+		row := ProgramImportItem{Path: file + ":" + server, Name: server, Kind: "server", Folder: folder}
+		if importRequiresAccount(servers[server]) {
+			row.Blocked = true
+			row.Reason = "This server requires a key, sign-in or paid account."
 		}
 		self.items = append(self.items, row)
 	}
@@ -243,44 +367,29 @@ func (self *importCheckout) detect(image []string) (*importDetection, error) {
 // The default harness follows the first format. The caller can narrow the enabled
 // items before any side effect, including for a plugin that contains optional hooks.
 func (tree importTree) detect(image []string) (*importDetection, error) {
-	result := &importDetection{names: map[string]bool{}, image: image}
-	if file, ok := tree[".claude-plugin/marketplace.json"]; ok {
-		if err := result.marketplace(file.data, tree); err != nil {
-			return nil, err
-		}
-	}
-	if file, ok := tree[".claude-plugin/plugin.json"]; ok {
-		var plugin struct {
-			Name string `json:"name"`
-		}
-		if importMetadata(file.data, &plugin) != nil || !importItemName(plugin.Name) {
-			return nil, ErrProgramImportTree
-		}
-		result.formats = append(result.formats, "Claude Code plugin")
-		result.harness = "claude"
-		result.items = append(result.items, ProgramImportItem{Path: ".claude-plugin/plugin.json", Name: plugin.Name, Kind: "plugin", Enabled: true, Folder: "."})
+	result := &importDetection{names: map[string]bool{}, image: image, found: map[string]string{}}
+	if err := result.manifests(tree); err != nil {
+		return nil, err
 	}
 	for _, script := range []string{"setup", "setup.sh", "install.sh"} {
 		if file, ok := tree[script]; ok && file.executable {
-			result.formats = append(result.formats, "A pack with its own setup")
-			if result.harness == "" {
-				result.harness = "claude"
-				if bytes.Contains(file.data, []byte("codex")) && !bytes.Contains(file.data, []byte("claude")) {
-					result.harness = "codex"
-				}
+			harness := "claude"
+			if bytes.Contains(file.data, []byte("codex")) && !bytes.Contains(file.data, []byte("claude")) {
+				harness = "codex"
 			}
+			result.found[importFormatSetup] = harness
 			result.items = append(result.items, ProgramImportItem{Path: script, Name: "setup", Kind: "setup", Folder: "."})
 			break
 		}
 	}
 	keys := slices.Sorted(maps.Keys(tree))
 	seen := map[string]bool{}
-	for _, folder := range append(slices.Clone(result.folders), ".") {
+	for _, folder := range append(slices.Clone(result.folders), importFolder{path: "."}) {
 		for _, name := range keys {
 			relative := name
-			if folder != "." {
+			if folder.path != "." {
 				var found bool
-				relative, found = strings.CutPrefix(name, folder+"/")
+				relative, found = strings.CutPrefix(name, folder.path+"/")
 				if !found {
 					continue
 				}
@@ -288,50 +397,26 @@ func (tree importTree) detect(image []string) (*importDetection, error) {
 			if seen[name] {
 				continue
 			}
-			file := tree[name]
-			switch {
-			case importSkillPath(relative):
-				if err := result.skill(name, file.data); err != nil {
-					return nil, err
-				}
-			case relative == "hooks/hooks.json" || relative == "hooks.json":
-				result.items = append(result.items, ProgramImportItem{Path: name, Name: "hooks", Kind: "hooks", Folder: folder})
-			case relative == "mcp.json" || relative == ".mcp.json":
-				var doc struct {
-					Servers map[string]json.RawMessage `json:"mcpServers"`
-				}
-				if importMetadata(file.data, &doc) != nil {
-					return nil, ErrProgramImportTree
-				}
-				for _, server := range slices.Sorted(maps.Keys(doc.Servers)) {
-					if !importItemName(server) {
-						return nil, ErrProgramImportTree
-					}
-					row := ProgramImportItem{Path: name + ":" + server, Name: server, Kind: "server", Folder: folder}
-					if importRequiresAccount(doc.Servers[server]) {
-						row.Blocked = true
-						row.Reason = "This server requires a key, sign-in or paid account."
-					}
-					result.items = append(result.items, row)
-				}
-			case strings.HasPrefix(relative, "commands/") || strings.HasPrefix(relative, "agents/") || strings.HasPrefix(relative, "output-styles/") || strings.HasPrefix(relative, "bin/") || relative == ".lsp.json" || relative == "monitors.json":
-				kind, _, _ := strings.Cut(relative, "/")
-				if kind == "commands" && bytes.Contains(file.data, []byte("$ARGUMENTS")) {
-					kind = "argument command"
-				}
-				row := ProgramImportItem{Path: name, Name: path.Base(name), Kind: kind, Folder: folder, Enabled: true}
-				result.items = append(result.items, row)
-			default:
-				continue
+			listed, err := result.file(tree, folder, name, relative)
+			if err != nil {
+				return nil, err
 			}
-			seen[name] = true
+			seen[name] = listed
 		}
 	}
 	if len(result.names) > 0 {
-		result.formats = append(result.formats, "Agent Skills")
-		if result.harness == "" {
-			result.harness = "codex"
+		result.found[importFormatSkills] = "codex"
+	}
+	if len(result.found) == 0 {
+		result.contextAlone(tree)
+	}
+	for _, format := range importFormats() {
+		harness, ok := result.found[format]
+		if !ok {
+			continue
 		}
+		result.formats = append(result.formats, format)
+		result.harness = cmp.Or(result.harness, harness)
 	}
 	if len(result.formats) == 0 {
 		return nil, ErrProgramImportUnrecognized
@@ -339,22 +424,195 @@ func (tree importTree) detect(image []string) (*importDetection, error) {
 	return result, nil
 }
 
+// The manifests that name a pack's plugins, each vendor's at its own place.
+func (self *importDetection) manifests(tree importTree) error {
+	if file, ok := tree["plugin.json"]; ok {
+		// many tools keep a plugin.json: only the schema says it is this format's
+		var manifest struct {
+			Schema string `json:"$schema"`
+		}
+		if importMetadata(file.data, &manifest) == nil && strings.HasPrefix(manifest.Schema, importAgentPluginsSchema) {
+			self.found[importFormatAgentPlugins] = "codex"
+			if err := self.plugin("plugin.json", file.data, "codex"); err != nil {
+				return err
+			}
+		}
+	}
+	if file, ok := tree[".claude-plugin/marketplace.json"]; ok {
+		self.found[importFormatClaudeMarketplace] = "claude"
+		if err := self.marketplace(file.data, tree, "plugin:", ""); err != nil {
+			return err
+		}
+	}
+	if file, ok := tree[".claude-plugin/plugin.json"]; ok {
+		self.found[importFormatClaudePlugin] = "claude"
+		if err := self.plugin(".claude-plugin/plugin.json", file.data, ""); err != nil {
+			return err
+		}
+	}
+	if file, ok := tree[".agents/plugins/marketplace.json"]; ok {
+		self.found[importFormatCodex] = "codex"
+		if err := self.marketplace(file.data, tree, "codex-plugin:", "codex"); err != nil {
+			return err
+		}
+	}
+	if file, ok := tree[".codex-plugin/plugin.json"]; ok {
+		self.found[importFormatCodex] = "codex"
+		if err := self.plugin(".codex-plugin/plugin.json", file.data, "codex"); err != nil {
+			return err
+		}
+	}
+	if file, ok := tree["gemini-extension.json"]; ok {
+		self.found[importFormatGemini] = "codex"
+		if err := self.extension(file.data, tree); err != nil {
+			return err
+		}
+	}
+	for _, vendor := range []string{".grok-plugin", ".cursor-plugin", ".github/plugin", ".antigravity-plugin"} {
+		file, ok := tree[vendor+"/marketplace.json"]
+		if !ok {
+			continue
+		}
+		// no installer of ours reads these, so one that can't be read names no folder
+		market, err := readImportMarketplace(file.data)
+		if err != nil {
+			continue
+		}
+		for _, plugin := range market.Plugins {
+			if folder, ok := importLocalSource(plugin.Source); ok && folder != "." && tree.holds(folder) {
+				self.folders = append(self.folders, importFolder{path: folder, limited: true})
+			}
+		}
+	}
+	return nil
+}
+
+// Whether the root's hooks are a Gemini CLI extension's own. A pack for several harnesses keeps its plugin's there.
+func (self *importDetection) geminiHooks(folder string) bool {
+	_, gemini := self.found[importFormatGemini]
+	return gemini && folder == "." && !slices.ContainsFunc(self.items, func(row ProgramImportItem) bool { return row.Kind == "plugin" && row.Folder == "." && !row.Blocked })
+}
+
+// Lists the file name holds, relative to its plugin's folder. False where it is no item's.
+func (self *importDetection) file(tree importTree, folder importFolder, name string, relative string) (bool, error) {
+	data := tree[name].data
+	switch {
+	case importSkillPath(relative):
+		if _, ok := tree[path.Join(path.Dir(name), "agents/openai.yaml")]; ok {
+			self.found[importFormatCodex] = "codex"
+		}
+		return true, self.skill(name, data)
+	case relative == "mcp.json" || relative == ".mcp.json":
+		var doc struct {
+			Servers map[string]json.RawMessage `json:"mcpServers"`
+		}
+		if importMetadata(data, &doc) != nil {
+			return false, ErrProgramImportTree
+		}
+		if len(doc.Servers) != 0 && (folder.path == "." || folder.limited) {
+			self.found[importFormatServers] = "codex"
+		}
+		return true, self.servers(name, folder.path, doc.Servers)
+	case folder.limited:
+		return false, nil
+	case relative == "hooks/hooks.json" || relative == "hooks.json":
+		row := ProgramImportItem{Path: name, Name: "hooks", Kind: "hooks", Folder: folder.path}
+		if self.geminiHooks(folder.path) {
+			row.Blocked = true
+			row.Reason = "Only Gemini CLI runs an extension's hooks."
+		}
+		self.items = append(self.items, row)
+		return true, nil
+	case self.found[importFormatGemini] != "" && folder.path == "." && strings.HasPrefix(relative, "policies/"):
+		self.items = append(self.items, ProgramImportItem{Path: name, Name: path.Base(name), Kind: "policies", Folder: ".",
+			Blocked: true, Reason: "Only Gemini CLI reads an extension's policies."})
+		return true, nil
+	case strings.HasPrefix(relative, "commands/") && path.Ext(relative) == ".toml":
+		self.items = append(self.items, ProgramImportItem{Path: name, Name: path.Base(name), Kind: "commands", Folder: folder.path,
+			Blocked: true, Reason: "Only Gemini CLI reads a TOML command."})
+		return true, nil
+	case relative == "agents/openai.yaml":
+		// a root skill's own, for Codex: it describes the skill and is no agent
+		return false, nil
+	case strings.HasPrefix(relative, "commands/") || strings.HasPrefix(relative, "agents/") || strings.HasPrefix(relative, "output-styles/") || strings.HasPrefix(relative, "bin/") || relative == ".lsp.json" || relative == "monitors.json":
+		kind, _, _ := strings.Cut(relative, "/")
+		if kind == "commands" && bytes.Contains(data, []byte("$ARGUMENTS")) {
+			kind = "argument command"
+		}
+		self.items = append(self.items, ProgramImportItem{Path: name, Name: path.Base(name), Kind: kind, Folder: folder.path, Enabled: true})
+		return true, nil
+	}
+	return false, nil
+}
+
+// A tree that holds nothing but the file a harness reads as its instructions.
+func (self *importDetection) contextAlone(tree importTree) {
+	for _, name := range importContextFiles() {
+		if _, ok := tree[name]; !ok {
+			continue
+		}
+		harness := "codex"
+		if name == "CLAUDE.md" {
+			harness = "claude"
+		}
+		if self.found[importFormatContext] != "claude" {
+			self.found[importFormatContext] = harness
+		}
+		self.items = append(self.items, ProgramImportItem{Path: name, Name: name, Kind: "context", Folder: "."})
+	}
+}
+
+// Turns on the one context file harness gets where a tree holds nothing else: its own, else the first there is.
+func (self *importDetection) pickContext(harness string) {
+	if _, alone := self.found[importFormatContext]; !alone {
+		return
+	}
+	own := "AGENTS.md"
+	if harness == "claude" {
+		own = "CLAUDE.md"
+	}
+	picked := max(0, slices.IndexFunc(self.items, func(row ProgramImportItem) bool { return row.Path == own }))
+	for i := range self.items {
+		self.items[i].Enabled = i == picked
+		if i != picked {
+			self.items[i].Reason = "A harness takes one context file."
+		}
+	}
+}
+
+// Whether folder is a plugin Codex reads as its own.
+func (self *importDetection) codexPlugin(folder string) bool {
+	return slices.ContainsFunc(self.items, func(row ProgramImportItem) bool {
+		return row.Kind == "plugin" && row.only == "codex" && row.Folder == folder && !row.Blocked
+	})
+}
+
 // Applies overrides only to declared items and checks the final namespace after all swaps.
 func (self *importDetection) selectItems(harness string, changes map[string]bool) error {
 	choices := maps.Clone(changes)
 	names := map[string]bool{}
 	paths := map[string]bool{}
+	self.pickContext(harness)
+	contextCount := 0
 	for i := range self.items {
 		row := &self.items[i]
 		if paths[row.Path] {
 			return ErrProgramImportTree
 		}
 		paths[row.Path] = true
-		if harness == "codex" && slices.Contains([]string{"agents", "argument command", "output-styles", "bin", ".lsp.json", "monitors.json"}, row.Kind) {
+		if row.only != "" && row.only != harness {
+			row.Enabled = false
+			row.Blocked = true
+			row.Reason = "Claude Code doesn't read this format, so its skills and servers are placed one by one."
+		} else if harness == "codex" && row.Kind == "plugin" && row.only == "" && !row.Blocked && self.codexPlugin(row.Folder) {
+			row.Enabled = false
+			row.Blocked = true
+			row.Reason = "Codex installs the pack's own Codex plugin."
+		} else if harness == "codex" && slices.Contains([]string{"agents", "argument command", "output-styles", "bin", ".lsp.json", "monitors.json"}, row.Kind) {
 			row.Enabled = false
 			row.Blocked = true
 			row.Reason = "Codex drops this item."
-		} else if harness == "codex" && row.Kind == "commands" {
+		} else if harness == "codex" && row.Kind == "commands" && !row.Blocked {
 			row.Reason = "Codex imports the command as a skill."
 		}
 		key := row.Path
@@ -376,6 +634,12 @@ func (self *importDetection) selectItems(harness string, changes map[string]bool
 			}
 			names[row.Name] = true
 		}
+		if row.Enabled && row.Kind == "context" {
+			contextCount += 1
+		}
+	}
+	if _, alone := self.found[importFormatContext]; alone && 1 < contextCount {
+		return ErrProgramImportTree
 	}
 	if len(choices) > 0 {
 		return ErrProgramImportTree
