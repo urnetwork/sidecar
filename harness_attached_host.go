@@ -83,6 +83,9 @@ type attachedHostSession struct {
 // A single writer. The lock serializes publications with closure, including
 // an in-progress periodic write, so a stale snapshot cannot resurrect a session.
 type AttachedHarnessHost struct {
+	// The harness sessions this host started for runs. Their hooks reach it as any session's do.
+	ownSessions map[string]bool
+
 	claims         *harnessSessionClaims
 	finishObserver attachedFinishObserver
 	inspections    map[*attachedFinishReservation]struct{}
@@ -98,8 +101,6 @@ type AttachedHarnessHost struct {
 	eligible       func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error
 	next           time.Time
 	stop           func() bool
-	// The harness sessions this host started for runs. Their hooks reach it as any session's do.
-	ownSessions map[string]bool
 }
 
 // No gateway grant or active run handle may offer models as the person's
