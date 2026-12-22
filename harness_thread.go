@@ -248,6 +248,11 @@ func harnessThreadViewRuns(version *ThreadVersion, runId func(Id) string) *Harne
 	}
 	if thread.Close != nil {
 		view.Closed = thread.Close.Text
+		if who := thread.Close.Who; who != "" {
+			view.Closed += ", by " + who
+		} else if thread.State == ThreadStateGoneUnmerged && thread.Close.By == ThreadCloserUnknown {
+			view.Closed += ", by unknown"
+		}
 	}
 	view.Count = thread.Where.Count
 	return view

@@ -280,6 +280,18 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 		}
 		return decision, host.previewPullClose(ctx, decision, choice, place)
 	}
+	if choice.Verb != ThreadFinish && threadGone(t) {
+		// the branch no longer holds the work, so there is nothing to archive, remove or put back
+		if choice.Verb == ThreadRestore {
+			decision.preview.Lines = append(decision.preview.Lines, "Reopen this thread. Its work is not brought back.")
+			return decision, nil
+		}
+		decision.preview.Lines = append(decision.preview.Lines, "Drop only this thread. Its work is already gone from the branch, so nothing is removed. Restore the thread within 30 days.")
+		if t.Where.Oid != nil {
+			decision.preview.Lines = append(decision.preview.Lines, "Last commit "+t.Where.Oid.String())
+		}
+		return decision, nil
+	}
 	if t.Kind == ThreadKindWork {
 		return decision, self.threadPreviewWork(ctx, choice, decision, []*ThreadVersion{v})
 	}
@@ -301,6 +313,14 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 		decision.preview.Lines = append(decision.preview.Lines, "Reopen this thread")
 	}
 	return decision, nil
+}
+
+// The close of a thread dropped once its work was gone, which tells its Restore that no archive holds the work.
+const threadDroppedGone = "Dropped, its work already gone"
+
+// Whether the work a thread names is gone from the repository (§36.9's gone), or was when the person dropped it.
+func threadGone(t *Thread) bool {
+	return t.Kind == ThreadKindWork && (t.State == ThreadStateGoneUnmerged || t.State == ThreadStateDropped && t.Close != nil && t.Close.Text == threadDroppedGone)
 }
 
 // The interval is half open. A clock that jumped backwards cannot bring a future close into the review.
@@ -381,7 +401,11 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 		_, err = decision.mark(ctx, ThreadStateOpen, 0, "")
 	case ThreadDrop:
 		var dropped *ThreadVersion
-		dropped, err = decision.mark(ctx, ThreadStateDropped, ThreadEvidenceDropped, "Dropped")
+		text := "Dropped"
+		if decision.version.Thread.What != ThreadWhatPullRequest && threadGone(decision.version.Thread) {
+			text = threadDroppedGone
+		}
+		dropped, err = decision.mark(ctx, ThreadStateDropped, ThreadEvidenceDropped, text)
 		if err == nil && decision.pull != nil {
 			return decision.pull.request(ctx, dropped.EntryId)
 		}
