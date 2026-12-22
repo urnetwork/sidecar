@@ -80,6 +80,9 @@ func (self *harnessAgent) stepTargets(ctx context.Context, step AgentWorkStep) [
 		if refresh {
 			run := context.WithValue(ctx, harnessSchedulerAgent{}, self)
 			if _, err := pool.refresh(run, source, false); err != nil {
+				if self.harness.log != nil {
+					self.harness.log.Warningf("[harness]no step can go to %s, whose report did not come: %v", source.SidecarId, err)
+				}
 				continue
 			}
 		}
