@@ -549,8 +549,7 @@ func (self *harnessSessionJournal) renderCallWithLock(args *HarnessRenderArgs, r
 	}
 	exact := true
 	for _, node := range path {
-		// a marker, a stub or mail kept by reference stands where the request sent held something else
-		if 0 < node.journaled.Redactions || 0 < node.journaled.Stubs || node.journaled.Form == SessionItemMailReference {
+		if harnessNodeMarked(node.journaled) {
 			exact = false
 		}
 		for _, part := range node.journaled.Parts {
@@ -613,15 +612,29 @@ func harnessSealedSessionEntry(entry *RecordEntryRef) bool {
 		entry.Leaf != ([sha256.Size]byte{}) && entry.Commitment != ([sha256.Size]byte{})
 }
 
-// Retains the exact render only when its entire path is the run's own, by its writer in one vault, below the nodes a
+// Whether a marker, a stub or mail kept by reference stands in the recorded item where the request sent held something
+// else.
+func harnessNodeMarked(journaled *SessionJournaled) bool {
+	return 0 < journaled.Redactions || 0 < journaled.Stubs || journaled.Form == SessionItemMailReference
+}
+
+// Whether a marked node's recorded item holds the reference of each of its parts, and every part is kept.
+func harnessMarkedNodeHeld(journaled *SessionJournaled) bool {
+	return sessionPartRefsCheck(journaled.Item, journaled.Parts) == nil &&
+		!slices.ContainsFunc(journaled.Parts, func(part *protocol.SessionPart) bool { return part.GetOmitted() })
+}
+
+// Retains the render only when its entire path is the run's own, by its writer in one vault, below the nodes a
 // continuation took from the same vault (§24.7), and each node's recorded item is its live item whole, so the request
 // sent (live, one node per path node) is the one the recorded context's request_sha256 names with each part by its
-// reference (§24.5, §24.6). A node is the writer's either as this native journal sealed it, or, in a reopened run
-// (§24.7's resume), as the writer's own observed entry read back verified from the same vault; the input is always one
-// this journal sealed. A continued run's nodes may be any writer's the reader trusts: a rebuild crosses into them.
+// reference (§24.5, §24.6). A redacted or stubbed node, or mail by reference, differs from its live item by what the
+// record keeps out, and the context that names it says that it is not exact. A node is the writer's either as this
+// native journal sealed it, or, in a reopened run (§24.7's resume), as the writer's own observed entry read back
+// verified from the same vault; the input is always one this journal sealed. A continued run's nodes may be any
+// writer's the reader trusts: a rebuild crosses into them.
 func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*SessionRenderNode, request *InferRequest, call *protocol.CallContext) {
 	input := path[len(path)-1]
-	if !call.GetExact() || len(live) != len(path) || input.native == nil || !harnessSealedSessionEntry(input.journaled.Entry) {
+	if len(live) != len(path) || input.native == nil || !harnessSealedSessionEntry(input.journaled.Entry) {
 		return
 	}
 	record, ok := input.native.record.(*SidecarRecord)
@@ -654,6 +667,12 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*S
 			// reopened: recorded is set only for the writer's own observed entry (harnessNodesFromSessionView)
 			return
 		}
+		if harnessNodeMarked(held.journaled) {
+			if call.GetExact() || !harnessMarkedNodeHeld(held.journaled) {
+				return
+			}
+			continue
+		}
 		liveItem := live[i].Item
 		if 0 < i && path[i-1].node.RunId != held.node.RunId {
 			// a continuation's root is recorded without its parent's key, another run's, which its link names instead
@@ -682,6 +701,16 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*S
 	self.context = proto.CloneOf(call)
 }
 
+// Whether the request dispatched is the one rendered: byte for byte, or, over a context that says it is not exact, with
+// the markers alone that the live check put in it on its way out (§37.8).
+func (self *harnessTurnReceipt) dispatchedAsRendered() bool {
+	if self.context == nil || !self.dispatched.requestHashed {
+		return false
+	}
+	return self.dispatched.requestSha256 == self.sentSha256 ||
+		!self.context.GetExact() && self.dispatched.masked && self.dispatched.renderedSha256 == self.sentSha256
+}
+
 // Whether entry is the kind of node this call's answer is journaled as.
 func (self *harnessTurnReceipt) writes(entry *HarnessPiEntry) bool {
 	if self.advisory {
@@ -697,7 +726,7 @@ func (self *harnessTurnReceipt) writes(entry *HarnessPiEntry) bool {
 func (self *harnessTurnReceipt) takeAppend(journal *harnessSessionJournal, store *SessionJournal, node *HarnessJournalNode, sessionNode *SessionNode, output *SessionJournaled) {
 	if self.journal != journal || self.store == nil || self.store != store || self.context == nil || !self.ended ||
 		node.RunId != self.runId || node.AgentId != self.agentId || sessionNode.ParentKey != self.inputKey ||
-		!self.dispatched.requestHashed || self.dispatched.requestSha256 != self.sentSha256 ||
+		!self.dispatchedAsRendered() ||
 		output == nil || output.Key != node.Entry.Id() || output.NodeId == (Id{}) || !harnessSealedSessionEntry(output.Entry) ||
 		output.Entry.LogId != self.vault || output.Redactions != 0 || output.Stubs != 0 || output.SameAs != nil {
 		return
@@ -1185,7 +1214,7 @@ func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId
 	vault := Id{}
 	if messageEnded && receipt.output != nil {
 		vault = receipt.output.LogId
-	} else if receipt.cut && receipt.context != nil && receipt.dispatched.requestHashed && receipt.dispatched.requestSha256 == receipt.sentSha256 {
+	} else if receipt.cut && receipt.dispatchedAsRendered() {
 		vault = receipt.vault
 	}
 	if vault == (Id{}) || self.args.Writer == nil {

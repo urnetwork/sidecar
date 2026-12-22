@@ -607,17 +607,17 @@ func (self *harnessAgent) inferWithObservedWork(ctx context.Context, request *In
 	// Mask the request before either router can dispatch it.
 	checked := self.liveCheckRequest(request, expected)
 	self.noteRedactedHistory(ctx, request, checked)
-	request = checked
 	open := self.harness.router.Infer
 	if router, ok := self.harness.router.(harnessSelectionRouter); ok && (expected != nil || observed != nil) {
 		open = func(ctx context.Context, request *InferRequest) (<-chan *InferEvent, error) {
 			return router.inferObserved(ctx, request, expected, observed)
 		}
 	}
-	events, err := open(ctx, request)
+	events, err := open(ctx, checked)
 	if err != nil {
 		return err
 	}
+	observed.maskedFrom(request, checked)
 	self.relayInferenceWork(ctx, events, activity, waitRow, receive)
 	return nil
 }
