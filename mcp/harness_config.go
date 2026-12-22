@@ -40,6 +40,44 @@ func harnessConfigError(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrHarnessConfig, fmt.Sprintf(format, args...))
 }
 
+// A file that doesn't parse, with the line its reader stopped on: a file cut short stops on its last line. It reads as
+// the reader's own refusal until a plan names the file.
+type harnessSyntaxError struct {
+	path string
+	line int
+	err  error
+}
+
+func (self *harnessSyntaxError) Error() string {
+	if self.path == "" {
+		return self.err.Error()
+	}
+	return fmt.Sprintf("%s doesn't parse at line %d", self.path, self.line)
+}
+
+func (self *harnessSyntaxError) Unwrap() error {
+	return self.err
+}
+
+// A reader's refusal at the position it stopped at.
+func harnessSyntaxErrorAt(content []byte, position int, err error) error {
+	read := bytes.TrimRight(content, " \t\r\n")
+	if position < len(read) {
+		read = content[:position]
+	}
+	return &harnessSyntaxError{line: 1 + bytes.Count(read, []byte("\n")), err: err}
+}
+
+// What stopped the work on a harness's file, naming the file, and the line where it doesn't parse (DESIGN-COMPUTE
+// §38.11).
+func harnessFileError(path string, err error) error {
+	var syntax *harnessSyntaxError
+	if errors.As(err, &syntax) {
+		return &harnessSyntaxError{path: path, line: syntax.line, err: syntax.err}
+	}
+	return fmt.Errorf("%s: %w", path, err)
+}
+
 // What a JSON value is.
 type harnessJsonKind int
 
@@ -79,11 +117,16 @@ type harnessJsonReader struct {
 }
 
 // The document's root value, nil for a document of only space and comments. A UTF-8 byte order mark is skipped.
-func harnessParseJson(content []byte, maxDepth int) (*harnessJsonNode, error) {
+func harnessParseJson(content []byte, maxDepth int) (root *harnessJsonNode, err error) {
 	if !utf8.Valid(content) {
 		return nil, harnessConfigError("not utf-8")
 	}
 	reader := &harnessJsonReader{content: content, maxDepth: maxDepth}
+	defer func() {
+		if err != nil {
+			err = harnessSyntaxErrorAt(content, reader.position, err)
+		}
+	}()
 	if bytes.HasPrefix(content, []byte("\xef\xbb\xbf")) {
 		reader.position = 3
 	}
@@ -93,7 +136,7 @@ func harnessParseJson(content []byte, maxDepth int) (*harnessJsonNode, error) {
 	if reader.position == len(content) {
 		return nil, nil
 	}
-	root, err := reader.value()
+	root, err = reader.value()
 	if err != nil {
 		return nil, err
 	}
@@ -660,16 +703,21 @@ type harnessTomlReader struct {
 }
 
 // The document's tables: every header and key = value of TOML 1.0, a value of any kind read in full.
-func harnessParseToml(content []byte, maxDepth int) (*harnessTomlDocument, error) {
+func harnessParseToml(content []byte, maxDepth int) (document *harnessTomlDocument, err error) {
 	if !utf8.Valid(content) {
 		return nil, harnessConfigError("not utf-8")
 	}
 	reader := &harnessTomlReader{content: content, maxDepth: maxDepth}
+	defer func() {
+		if err != nil {
+			err = harnessSyntaxErrorAt(content, reader.position, err)
+		}
+	}()
 	if bytes.HasPrefix(content, []byte("\xef\xbb\xbf")) {
 		reader.position = 3
 	}
 	root := &harnessTomlTable{start: 0}
-	document := &harnessTomlDocument{tables: []*harnessTomlTable{root}}
+	document = &harnessTomlDocument{tables: []*harnessTomlTable{root}}
 	table := root
 	for {
 		reader.skipBlank()

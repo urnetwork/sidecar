@@ -495,8 +495,9 @@ type HarnessInstallPlan struct {
 	scopedSeal   [sha256.Size]byte
 	scopedFiles  []*harnessFile
 	proofPreview *harnessProofPreview
-	// One shared file changed after preview. Capture the insertion the writer actually applied.
-	replanned bool
+	// The shared files that changed after the preview, planned again from their new bytes. Capture the insertion the
+	// writer actually applied.
+	replanned []string
 	args      *HarnessInstallArgs
 	template  *harnessTemplate
 	project   *harnessInstallProject
@@ -667,7 +668,7 @@ func PlanHarnessInstall(args *HarnessInstallArgs) (*HarnessInstallPlan, error) {
 		}
 		filePlan, err := planHarnessFileWithRead(file, template, args.Ingest, readFile)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", file.path, err)
+			return nil, harnessFileError(file.path, err)
 		}
 		_, skill := file.kind.(*harnessSkillFile)
 		if !skill && scope == nil && plan.project == nil {
@@ -763,6 +764,18 @@ func planHarnessProjectFile(args *HarnessInstallArgs, read func(string, *sidecar
 		return nil, err
 	}
 	return &HarnessFilePlan{Path: path, After: []byte(content), Mode: harnessFileMode(args.ProjectDirectory)}, nil
+}
+
+// The files the write planned again, since each changed between the preview and the write: what they hold now is their
+// newer bytes with ur's entries.
+func (self *HarnessInstallPlan) Replanned() []string {
+	return slices.Clone(self.replanned)
+}
+
+func (self *HarnessInstallPlan) noteReplanned(path string) {
+	if !slices.Contains(self.replanned, path) {
+		self.replanned = append(self.replanned, path)
+	}
 }
 
 // Whether the plan changes anything: a file, the seal, or the telemetry pair it names.
@@ -939,10 +952,10 @@ func (self *HarnessInstallPlan) Write() error {
 	}
 	for _, file := range self.Files {
 		if err := self.writeFile(file); err != nil {
-			return fmt.Errorf("%s: %w", file.Path, err)
+			return harnessFileError(file.Path, err)
 		}
 	}
-	if edits != nil && self.replanned {
+	if edits != nil && len(self.replanned) != 0 {
 		edits, err = self.prepareInstallEdits()
 		if err != nil {
 			return err
@@ -1068,7 +1081,7 @@ func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 		replanned.sealed = current.sealed
 		replanned.target = file.target
 		*file = *replanned
-		self.replanned = true
+		self.noteReplanned(file.Path)
 		current = file
 	}
 	return errors.New("the harness kept rewriting the file: run ur install again")
