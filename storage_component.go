@@ -451,6 +451,7 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	self.removeSource = removeSource
 	self.closeDriver = closeDriver
 	self.stateLock.Unlock()
+	self.sidecar.ownStoreOpened()
 	self.sidecar.StorageChanged()
 	return nil
 }
