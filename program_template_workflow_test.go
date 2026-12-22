@@ -234,6 +234,7 @@ func TestProgramTemplateAdvisoryWorkflow(t *testing.T) {
 	survivor := `[ "$*" = "unleash --output=mutants.json --diff=origin/main" ] || exit 64
 echo "      KILLED INCREMENT_DECREMENT at queue.go:20:3"
 echo "       LIVED CONDITIONALS_BOUNDARY at queue.go:12:7"
+echo "       LIVED CONDITIONALS_NEGATION at queue.go:12:7"
 exit 10`
 	for _, holds := range []bool{false, true} {
 		preview := &ProgramTemplatePreview{Template: "mutation", Checks: []ProgramTemplateCheck{
