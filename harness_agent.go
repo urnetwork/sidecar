@@ -1249,7 +1249,7 @@ func (self *harnessAgent) endRun() {
 	self.workEnded()
 	if paused && self.foreground() {
 		// the app came back while the run was still settling, when Resume finds it running and nobody asks again
-		if err := self.Resume(self.lifeCtx); err != nil && self.lifeCtx.Err() == nil {
+		if err := self.Resume(self.lifeCtx); err != nil && !errors.Is(err, ErrHarnessAgentRunning) && self.lifeCtx.Err() == nil {
 			self.harness.log.Warningf("[harness]an agent did not resume in the foreground: %v", err)
 		}
 	}
