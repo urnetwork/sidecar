@@ -467,7 +467,12 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 			self.stateLock.Unlock()
 		}
 		if mode != harnessAdvisorySummary {
-			self.emitResponseUsage(model, &harnessResponseUsage{Call: usage, RunNanoUsd: total, Billing: harnessMeterBilling(selection.Entry)}, nil)
+			var meter *HarnessTurnMeter
+			if mode == harnessAdvisoryDelivery {
+				// no tool turn follows to show the last consult on the meter's mentor line
+				meter = self.settleMeter(ctx, self.lastResponse, self.lastTurn)
+			}
+			self.emitResponseUsage(model, &harnessResponseUsage{Call: usage, RunNanoUsd: total, Billing: harnessMeterBilling(selection.Entry)}, meter)
 		}
 		ent := NewHarnessPiUsageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
 			usageKind, "", model, harnessPiUsageOf(usage))

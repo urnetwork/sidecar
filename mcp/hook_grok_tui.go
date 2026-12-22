@@ -1,3 +1,5 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind
+
 // Grok Build's TUI runs the hooks of its own ~/.grok/hooks/ur.json and beside them those it loads from Claude Code's and
 // Cursor's files (DESIGN-COMPUTE §38.6), so one event of its session would reach the daemon up to three times, once as
 // Claude Code's. The command in its own file carries --tui, and while that file is installed the daemon takes the

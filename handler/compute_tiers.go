@@ -193,14 +193,8 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 	answer := &computePrivateTiers{
 		SalesOpen: controller.ComputeSalesOpen(env, ctx, caller.NetworkId),
 		Plans:     public.Plans, PriceList: prices,
-		NetworkPlan: "network_pro", MayBuy: caller.MayBuy(),
+		NetworkPlan: computeNetworkPlanOf(caller), MayBuy: caller.MayBuy(),
 		Paygo: ComputePaygoBodyOf(ledger, paygo),
-	}
-	if caller.Community {
-		answer.NetworkPlan = "community"
-	}
-	if caller.Team {
-		answer.NetworkPlan = "team"
 	}
 	level := model.ComputeTierLevel(0)
 	if row != nil && row.State != model.ComputeTierStateEnded {
@@ -214,6 +208,17 @@ func ComputePrivateTiersOf(env operator.Env, ctx context.Context, caller *Comput
 		}
 	}
 	return answer, nil
+}
+
+// The plan the sheet marks as the caller's network's, beside the compute plan its period names.
+func computeNetworkPlanOf(caller *ComputeApiCaller) string {
+	switch {
+	case caller.Team:
+		return "team"
+	case caller.Community || caller.NoPlan:
+		return "community"
+	}
+	return "network_pro"
 }
 
 // The one accepted argument is an action kind. The caller cannot name

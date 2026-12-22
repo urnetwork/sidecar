@@ -483,6 +483,8 @@ func (self *FakePlanIssuer) servePlanToken(w http.ResponseWriter, request *http.
 		self.oauth.serveHttp(w, request)
 		return
 	}
+	var stop *FakeOauthStop
+	var presentation *FakeOauthPresentation
 	body, refusal := func() (map[string]any, *fakeOauthError) {
 		self.oauth.stateLock.Lock()
 		defer self.oauth.stateLock.Unlock()
@@ -492,7 +494,12 @@ func (self *FakePlanIssuer) servePlanToken(w http.ResponseWriter, request *http.
 		}
 		switch grantType {
 		case FakeOauthGrantRefreshToken:
-			return self.refreshWithLock(client, form, fakeConnectionId(request.Context()))
+			token := form.Get("refresh_token")
+			presentation = self.oauth.presentWithLock(FakeOauthEndpointToken, FakeOauthRefreshToken, token, client.args.Id, fakeConnectionId(request.Context()))
+			body, refusal := self.refreshWithLock(client, form, presentation)
+			// a test's stop holds a renewal here as at the plain issuer, once it is applied
+			stop = self.oauth.takeStopWithLock(grantType, client.args.Id, token)
+			return body, refusal
 		case fakePlanDeviceGrant:
 			if self.kind == FakePlanGrok {
 				return self.pollWithLock(client, form.Get("device_code"))
@@ -500,6 +507,9 @@ func (self *FakePlanIssuer) servePlanToken(w http.ResponseWriter, request *http.
 		}
 		return nil, &fakeOauthError{status: http.StatusBadRequest, code: FakeOauthUnsupportedGrantType}
 	}()
+	if stop != nil && !stop.hold(request.Context(), presentation) {
+		panic(http.ErrAbortHandler)
+	}
 	if refusal != nil {
 		self.oauth.writeError(w, refusal)
 		return
@@ -507,10 +517,8 @@ func (self *FakePlanIssuer) servePlanToken(w http.ResponseWriter, request *http.
 	fakeOauthWriteJson(w, http.StatusOK, body)
 }
 
-func (self *FakePlanIssuer) refreshWithLock(client *fakeOauthClient, form url.Values, connectionId uint64) (map[string]any, *fakeOauthError) {
-	token := form.Get("refresh_token")
-	presentation := self.oauth.presentWithLock(FakeOauthEndpointToken, FakeOauthRefreshToken, token, client.args.Id, connectionId)
-	refresh := self.oauth.refreshTokens[token]
+func (self *FakePlanIssuer) refreshWithLock(client *fakeOauthClient, form url.Values, presentation *FakeOauthPresentation) (map[string]any, *fakeOauthError) {
+	refresh := self.oauth.refreshTokens[presentation.Token]
 	if refresh != nil && refresh.grant.clientId == client.args.Id && !refresh.grant.ended {
 		grant := refresh.grant
 		presentation.GrantId, presentation.Generation = grant.id, refresh.generation

@@ -138,6 +138,40 @@ func (self *sshDeviceGrant) verify() error {
 	return nil
 }
 
+// Check the grant under the newest configuration this device was told of. The
+// act being checked may itself have changed that, as the first agent on a host
+// does, and a device refuses everything until it has followed a change it knows
+// of. So a check that meets one waits for it, for a bounded time, and is made
+// again. Only a configuration that stands refuses.
+func (self *sshDeviceGrant) verifyFollowed(ctx context.Context) error {
+	if self == nil || self.local == nil || self.local.registry == nil || self.local.settings == nil {
+		return ErrSshDeviceKeyRefused
+	}
+	client := self.local.registry.client
+	for {
+		before := sshKeyConfigState(client)
+		err := self.verify()
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		after := sshKeyConfigState(client)
+		if after != nil && after == before || after == nil && !sshFollowConfig(ctx, client, self.local.settings) {
+			return err
+		}
+	}
+}
+
+// Wait until this device has followed the newest configuration it was told of.
+// The answer is false where there was none to wait for, or it never came.
+func sshFollowConfig(ctx context.Context, client *ConfigClient, settings *SshSettings) bool {
+	if client == nil || settings == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(ctx, settings.ConfigWaitTimeout)
+	defer cancel()
+	return client.waitHinted(ctx)
+}
+
 // Verify a presented device host key against its live row. Include the
 // selected device's id in a refusal so it cannot be mistaken for another.
 func (self *SshKeyRegistry) VerifyDeviceHostKey(deviceId Id, key ssh.PublicKey) error {
@@ -281,7 +315,7 @@ func (self *sshDeviceLink) sessionArgs(grant *sshDeviceGrant) *HarnessRemoteSess
 			if ctx.Err() != nil || link != self || peer != grant.source.Id {
 				return ErrHarnessRpcRefused
 			}
-			return grant.verify()
+			return grant.verifyFollowed(ctx)
 		},
 	}
 }

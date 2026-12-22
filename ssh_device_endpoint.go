@@ -107,7 +107,7 @@ func (self *SshDeviceEndpoint) checkFlow(ctx context.Context, conn net.Conn, gra
 		subject.Id != grant.source.Id || subject.Deny != 0 {
 		return ErrSshDeviceKeyRefused
 	}
-	return grant.verify()
+	return grant.verifyFollowed(ctx)
 }
 
 // Authenticate one client over one delivered flow. PublicKeyCallback
@@ -133,6 +133,7 @@ func (self *SshDeviceEndpoint) Serve(ctx context.Context, conn net.Conn) error {
 			return nil, nil
 		},
 		VerifiedPublicKeyCallback: func(meta ssh.ConnMetadata, key ssh.PublicKey, _ *ssh.Permissions, algorithm string) (*ssh.Permissions, error) {
+			sshFollowConfig(ctx, self.local.registry.client, self.local.settings)
 			peer, live := self.local.registry.Sidecar(key)
 			if !live || algorithm != ssh.KeyAlgoED25519 || meta.User() != "agent" && (meta.User() != "root" || self.enclave == nil || self.commands == nil) {
 				return nil, ErrSshDeviceKeyRefused

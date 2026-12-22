@@ -19,6 +19,21 @@ type harnessRepositoryContainer interface {
 	Plan() *EnclaveContainerPlan
 }
 
+// The daemon's role stands before the container it serves, so what that
+// container is decides here.
+type harnessServedContainer interface {
+	served() HarnessContainer
+}
+
+// Whether the agents' commands may have a repository to work in.
+func harnessHoldsRepository(container HarnessContainer) bool {
+	if role, ok := container.(harnessServedContainer); ok {
+		container = role.served()
+	}
+	_, ok := container.(harnessRepositoryContainer)
+	return ok
+}
+
 // A fixed inventory, without environment values or the contents of files.
 // A marker on the first line selects one of the built-in test commands.
 const harnessEnvironmentProbe = `if [[ "$PWD" = / && -d /workspace/.git && ! -L /workspace ]]; then
@@ -101,7 +116,7 @@ func (self *harnessAgent) noteEnvironment(ctx context.Context, messages *[]*Harn
 	if self.profile != HarnessProfileEnclave || self.environmentRead {
 		return nil
 	}
-	if _, ok := self.harness.container.(harnessRepositoryContainer); !ok {
+	if !harnessHoldsRepository(self.harness.container) {
 		return nil
 	}
 	output, err := self.enclaveCheck(ctx, harnessEnvironmentProbe, false)
@@ -110,11 +125,7 @@ func (self *harnessAgent) noteEnvironment(ctx context.Context, messages *[]*Harn
 	}
 	marker, inventory, _ := strings.Cut(output.Stdout, "\n")
 	if marker == "workspace" && self.enclaveDir == "" {
-		func() {
-			self.stateLock.Lock()
-			defer self.stateLock.Unlock()
-			self.enclaveDir = harnessAttemptSource
-		}()
+		self.enterFolder(harnessAttemptSource)
 		marker, inventory, _ = strings.Cut(inventory, "\n")
 	}
 	switch marker {

@@ -56,6 +56,25 @@ func (join *MailSearchJoin) pinRepo(repo Id) func() bool {
 	}
 }
 
+// Whether the last whole table read names repo, however long ago that was and whatever was written since.
+func (join *MailSearchJoin) names(repo Id) bool {
+	join.stateLock.Lock()
+	defer join.stateLock.Unlock()
+	return !join.syncedAt.IsZero() && (join.reader.args.MailboxId == repo || slices.Contains(join.groupIds, repo))
+}
+
+// What a remote search of this member's mail is served under: the last whole table names repo. Its age does not count,
+// as it does for a local search: the requester joins its own flags and erasures to each hit
+// (search_member_requester_rows.go), a query never makes this device read, and an indexer nobody searches on would
+// otherwise refuse all but the seconds after each resync.
+func (self *memberSearchSource) servedMail(repo Id) func() bool {
+	join := self.mailJoin()
+	if join == nil || !join.names(repo) {
+		return nil
+	}
+	return func() bool { return self.mailJoin() == join && join.names(repo) }
+}
+
 // Search joins only the current bound member's flags and reads them from RAM.
 func (self *memberSearchSource) MailFlags(ctx context.Context, repo Id, month MailYearMonth, message Id) (*SearchMailFlags, bool, error) {
 	join := self.mailJoin()
@@ -110,6 +129,11 @@ func (self *memberSearchSource) holdMailbox(repo *SearchScopeRepo, state *Config
 			held = current
 		}
 	}
+	holdMailboxRefs(repo, held)
+}
+
+// Admits repo's refs only while held stands; nil leaves them out.
+func holdMailboxRefs(repo *SearchScopeRepo, held func() bool) {
 	if held == nil {
 		for _, ref := range repo.Refs {
 			ref.Unbuilt = true

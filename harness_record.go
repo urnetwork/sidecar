@@ -69,6 +69,9 @@ type harnessSessionNode struct {
 	node      *HarnessJournalNode
 	journaled *SessionJournaled
 	native    *SessionJournal
+	// The vault a continuation read and verified the node in when it took it (session_continue.go), zero for a node no
+	// continuation took.
+	continuedLogId Id
 }
 
 // One run's nodes, by key, and its last call's context.
@@ -587,11 +590,12 @@ func harnessSealedSessionEntry(entry *RecordEntryRef) bool {
 		entry.Leaf != ([sha256.Size]byte{}) && entry.Commitment != ([sha256.Size]byte{})
 }
 
-// Retains the exact render only when its entire path belongs to the same run, writer and vault, and each node's
-// recorded item is its live item whole, so the request sent (live, one node per path node) is the one the recorded
-// context's request_sha256 names with each part by its reference (§24.5, §24.6). A node is the writer's either as
-// this native journal sealed it, or, in a reopened run (§24.7's resume), as the writer's own observed entry read back
-// verified from the same vault; the input is always one this journal sealed.
+// Retains the exact render only when its entire path is the run's own, by its writer in one vault, below the nodes a
+// continuation took from the same vault (§24.7), and each node's recorded item is its live item whole, so the request
+// sent (live, one node per path node) is the one the recorded context's request_sha256 names with each part by its
+// reference (§24.5, §24.6). A node is the writer's either as this native journal sealed it, or, in a reopened run
+// (§24.7's resume), as the writer's own observed entry read back verified from the same vault; the input is always one
+// this journal sealed. A continued run's nodes may be any writer's the reader trusts: a rebuild crosses into them.
 func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*SessionRenderNode, request *InferRequest, call *protocol.CallContext) {
 	input := path[len(path)-1]
 	if !call.GetExact() || len(live) != len(path) || input.native == nil || !harnessSealedSessionEntry(input.journaled.Entry) {
@@ -602,11 +606,22 @@ func (self *harnessTurnReceipt) takeRender(path []*harnessSessionNode, live []*S
 		return
 	}
 	vault := input.journaled.Entry.LogId
+	// the run's own nodes, which its first one links to the node before it where the run continues another
+	own := slices.IndexFunc(path, func(held *harnessSessionNode) bool { return held.node.RunId == self.runId })
+	if own < 0 {
+		return
+	}
+	if linked := path[own].node.ParentRunId; own == 0 && linked != nil || 0 < own && (linked == nil || *linked != path[own-1].node.RunId) {
+		return
+	}
 	for i, held := range path {
-		if held.node.RunId != self.runId || held.node.ParentRunId != nil {
+		if i < own {
+			if held.continuedLogId != vault || held.node.untrustedAccounting {
+				return
+			}
+		} else if held.node.RunId != self.runId || own < i && held.node.ParentRunId != nil {
 			return
-		}
-		if held.native != nil {
+		} else if held.native != nil {
 			if held.native != input.native || held.node.AgentId != self.agentId || !harnessSealedSessionEntry(held.journaled.Entry) ||
 				held.journaled.Entry.LogId != vault {
 				return

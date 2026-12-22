@@ -787,8 +787,8 @@ func TestRouterLocalUnavailableSaysWhy(t *testing.T) {
 	}
 }
 
-// The catalog lists the local view and the remote catalog's entries, and a remote catalog that fails or is refused
-// leaves the local view, saying why no remote model is offered.
+// The catalog lists the local view and the remote catalog's entries, and a remote catalog that fails, is refused or
+// lists no model leaves the local view, saying why no remote model is offered.
 func TestRouterCatalogJoinsRemote(t *testing.T) {
 	world := newTestInferRouterWorld(t, nil)
 	catalog, err := world.router.Catalog(context.Background())
@@ -805,6 +805,7 @@ func TestRouterCatalogJoinsRemote(t *testing.T) {
 	for _, remote := range []*testInferRemoteCatalog{
 		{err: errors.New("the broker is unreachable")},
 		{entries: append(testInferRemoteEntries(), testInferRemoteEntries()[0])},
+		{entries: []*InferCatalogEntry{}},
 	} {
 		world.router.remoteCatalog = remote
 		catalog, err := world.router.Catalog(context.Background())
