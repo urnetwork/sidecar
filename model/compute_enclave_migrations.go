@@ -147,5 +147,14 @@ func computeEnclaveMigrations() []*operator.Migration {
 				)
 			`,
 		},
+		// The idle sweep reads what still runs, marked idle-stopped or not, so a stop that did not take is made again:
+		// compute_mcp_enclave_idle, which holds the unmarked rows alone, serves no query.
+		{
+			Id: "compute_mcp_enclave_session",
+			Sql: `
+				CREATE INDEX compute_mcp_enclave_session ON compute_mcp_enclave (last_session_time)
+				WHERE NOT agent_only
+			`,
+		},
 	}
 }

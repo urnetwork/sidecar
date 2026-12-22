@@ -24,7 +24,8 @@
 //	            next session wakes it with the next incarnation, which the sponsor's keeper admits (§11.7's keeper
 //	            gains this one case); a session's first request waits at most WakeWait for it (K-141), answered 503
 //	            starting with Retry-After. An agent-only network's never idle-stops: it runs at the smallest shape
-//	            while its credit lasts (§51.6, D-AG-5)
+//	            while its credit lasts (§51.6, D-AG-5). A stop that did not reach its room is made again by the next
+//	            sweep, since the sweep reads what still runs
 //	replace     make before break, in an agent-only network (§51.6, D-AG-5): the successor is another enclave of the
 //	            network, recorded beside the running one, and the row switches to it once the running incarnation
 //	            checked its evidence and admitted it; the predecessor is then stopped. The orchestrator starts an
@@ -153,8 +154,9 @@ type McpEnclaveStore interface {
 	Update(ctx context.Context, networkId sidecar.Id, change func(row *McpEnclaveRow) error) (*McpEnclaveRow, error)
 	// Removes the network's row if it still names enclaveId, so another MCP enclave may be created; the count stays.
 	Remove(ctx context.Context, networkId sidecar.Id, enclaveId sidecar.Id) error
-	// Rows of networks with a person, not idle-stopped, whose incarnation runs with no session since before, oldest
-	// first, at most limit. A row whose enclave stopped or failed is none, so it never stands before one that runs.
+	// Rows of networks with a person whose incarnation runs with no session since before, oldest first, at most limit:
+	// one marked idle-stopped too, whose stop did not take. A row whose enclave stopped or failed is none, so it never
+	// stands before one that runs.
 	Idle(ctx context.Context, before time.Time, limit int) ([]*McpEnclaveRow, error)
 	// Every MCP enclave ever created.
 	CreatedCount(ctx context.Context) (int64, error)
@@ -466,7 +468,9 @@ func (self *McpEnclaveBroker) Session(ctx context.Context, networkId sidecar.Id,
 	if err != nil && !errors.Is(err, ErrEnclaveNotFound) {
 		return nil, err
 	}
-	if !row.IdleStopped || start == nil {
+	if !row.IdleStopped || start == nil || record != nil && record.State == enclaveRunning {
+		// one marked idle-stopped that runs serves this session, which holds off the next sweep. The mark stays, since
+		// this sweep's stop may still come, and the next session wakes what it stopped
 		return self.status(row, record), nil
 	}
 	// the wake: the next incarnation, the keeper's start
@@ -502,7 +506,8 @@ func (self *McpEnclaveBroker) WakeDeadline(sessionStart time.Time) time.Time {
 }
 
 // Stops the MCP enclaves of networks with a person that had no session for IdleStopAfter, at most IdleSweepMaxCount,
-// answering how many it stopped. An agent-only network's is never one of them (§51.6).
+// answering how many it stopped, with every row's error. One that could not be stopped is the next sweep's. An
+// agent-only network's is never one of them (§51.6).
 func (self *McpEnclaveBroker) IdleSweep(ctx context.Context) (int, error) {
 	if self.settings.IdleStopAfter <= 0 {
 		return 0, nil
@@ -513,13 +518,18 @@ func (self *McpEnclaveBroker) IdleSweep(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	stopped := 0
+	var sweepErr error
 	for _, row := range rows {
-		if row.AgentOnly || row.IdleStopped || !row.LastSessionTime.Before(before) {
+		if row.AgentOnly || !row.LastSessionTime.Before(before) {
 			continue
 		}
 		ref := EnclaveIncarnation{NetworkId: row.NetworkId, EnclaveId: row.EnclaveId, Incarnation: row.Incarnation}
 		record, err := self.launcher.Read(ctx, ref)
-		if err != nil || record.State != enclaveRunning {
+		if err != nil {
+			sweepErr = errors.Join(sweepErr, err)
+			continue
+		}
+		if record.State != enclaveRunning {
 			continue
 		}
 		// mark first, so a session that lands during the stop wakes it again
@@ -530,14 +540,19 @@ func (self *McpEnclaveBroker) IdleSweep(ctx context.Context) (int, error) {
 			current.IdleStopped = true
 			return nil
 		}); err != nil {
+			// a session, a delete or a replacement came first
+			if !errors.Is(err, ErrMcpEnclaveExists) && !errors.Is(err, ErrMcpEnclaveNotFound) {
+				sweepErr = errors.Join(sweepErr, err)
+			}
 			continue
 		}
 		if _, err := self.launcher.Stop(ctx, ref); err != nil {
-			return stopped, err
+			sweepErr = errors.Join(sweepErr, err)
+			continue
 		}
 		stopped++
 	}
-	return stopped, nil
+	return stopped, sweepErr
 }
 
 // Records a make-before-break successor in an agent-only network (§51.6, D-AG-5): another enclave of the network,

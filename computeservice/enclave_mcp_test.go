@@ -83,7 +83,7 @@ func (self *testMcpEnclaveStore) Idle(ctx context.Context, before time.Time, lim
 	out := []*McpEnclaveRow{}
 	for _, row := range self.rows {
 		ref := EnclaveIncarnation{NetworkId: row.NetworkId, EnclaveId: row.EnclaveId, Incarnation: row.Incarnation}
-		if !row.AgentOnly && !row.IdleStopped && row.LastSessionTime.Before(before) && self.running(ref) {
+		if !row.AgentOnly && row.LastSessionTime.Before(before) && self.running(ref) {
 			copy := *row
 			out = append(out, &copy)
 		}
@@ -251,6 +251,26 @@ func (self *testMcpEnclaveScene) personEnclave() EnclaveIncarnation {
 	}
 	self.run(ref)
 	return ref
+}
+
+// Requires that exactly refs of the scene's enclaves are starting or running, each of them charged or about to be.
+func (self *testMcpEnclaveScene) requireLive(refs ...EnclaveIncarnation) {
+	self.t.Helper()
+	for ref, record := range self.store.records {
+		if live := record.State <= enclaveRunning; live != slices.Contains(refs, ref) {
+			self.t.Errorf("%+v is %s, among %d that may run", ref, record.State, len(refs))
+		}
+	}
+}
+
+// Holds enclaveId's lease, as its interval meter does, until the answer is called.
+func (self *testMcpEnclaveScene) holdLease(enclaveId sidecar.Id) func() {
+	self.t.Helper()
+	lease, err := self.orchestrator.tryLease(self.t.Context(), enclaveId)
+	if err != nil || lease == nil {
+		self.t.Fatalf("no lease: %v", err)
+	}
+	return func() { self.orchestrator.releaseLease(self.t.Context(), lease) }
 }
 
 // AGENT-4 (DESIGN-MCP.md §51.8; R-AG-5, D-AG-9): with no live Team plan the create answers team_required and nothing
@@ -522,5 +542,43 @@ func TestMcpEnclaveIdleSweepPassesStoppedEnclaves(t *testing.T) {
 	}
 	if record, _ := scene.orchestrator.Read(t.Context(), idle); record.State != enclaveStopped {
 		t.Fatalf("the idle enclave is %s", record.State)
+	}
+}
+
+// An idle stop that meets the enclave's lease is made again by the next sweep, and holds off no other enclave's. Until
+// then a session finds its enclave running, and after it the next one wakes it. The sweep once passed a marked
+// enclave for good, which ran on, charged, with every wake refused.
+func TestMcpEnclaveIdleStopIsMadeAgain(t *testing.T) {
+	scene := newTestMcpEnclaveScene(t)
+	other := scene.personEnclave()
+	held := scene.personEnclave()
+	scene.clock.Advance(time.Minute)
+	if _, err := scene.broker.Session(t.Context(), other.NetworkId, nil); err != nil {
+		t.Fatal(err)
+	}
+	scene.clock.Advance(scene.broker.settings.IdleStopAfter + time.Minute)
+	release := scene.holdLease(held.EnclaveId)
+	if stopped, err := scene.broker.IdleSweep(t.Context()); !errors.Is(err, ErrEnclaveLease) || stopped != 1 {
+		t.Fatalf("stopped %d beside a held lease: %v", stopped, err)
+	}
+	release()
+	scene.requireLive(held)
+
+	wake := scene.launch(EnclaveIncarnation{NetworkId: held.NetworkId, EnclaveId: held.EnclaveId, Incarnation: 2})
+	status, err := scene.broker.Session(t.Context(), held.NetworkId, wake)
+	if err != nil || status.Starting || status.Record == nil || status.Record.Ref != held || status.Record.State != enclaveRunning {
+		t.Fatalf("a session on the enclave that still runs: %+v, %v", status, err)
+	}
+	if stopped, err := scene.broker.IdleSweep(t.Context()); err != nil || stopped != 0 {
+		t.Fatalf("stopped %d just after a session: %v", stopped, err)
+	}
+	scene.clock.Advance(scene.broker.settings.IdleStopAfter + time.Minute)
+	if stopped, err := scene.broker.IdleSweep(t.Context()); err != nil || stopped != 1 {
+		t.Fatalf("stopped %d once the lease was free: %v", stopped, err)
+	}
+	scene.requireLive()
+	status, err = scene.broker.Session(t.Context(), held.NetworkId, wake)
+	if err != nil || !status.Starting || status.Row.Incarnation != 2 || status.Row.IdleStopped {
+		t.Fatalf("the wake after the stop: %+v, %v", status, err)
 	}
 }
