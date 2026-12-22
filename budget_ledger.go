@@ -623,7 +623,12 @@ func (self *sidecarBudgetGate) Admit(ctx context.Context, call *InferCall) error
 		return nil
 	}
 	if err := ledger.Check(budgets, worstCase); err != nil {
-		return refuse(err.Error())
+		refused := &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: InferQuotaReasonBudget, Message: err.Error()}
+		var exceeded *ComputeBudgetExceededError
+		if errors.As(err, &exceeded) {
+			refused.Budget, refused.Period = exceeded.Budget, exceeded.Period.String()
+		}
+		return refused
 	}
 	return nil
 }
