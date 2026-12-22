@@ -236,6 +236,9 @@ func importRef(ref string) bool {
 	return fs.ValidPath(ref) && ref != "." && !strings.HasPrefix(ref, "-") && !strings.Contains(ref, "..") && !strings.ContainsAny(ref, "~^:?*[\\@ ") && strings.IndexFunc(ref, unicode.IsControl) < 0
 }
 
+// What removing an import deletes and keeps, as its page, the terminal and the approval card say it (§43.16).
+const importRemovalLine = "This deletes the enclave and its snapshot. Your program history, branches and open pull requests stay."
+
 // The approved runtime network determines whether the private-data crossing rule applies.
 func importReach(egress string) string {
 	if egress == "none" {

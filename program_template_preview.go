@@ -66,6 +66,8 @@ type ProgramTemplateRepository struct {
 	// Host policy verified by the reader. False keeps all work in the member's repository.
 	Hosted  bool
 	Actions bool
+	// The person's connection a delivered branch leaves by, zero where there is none.
+	Connection Id
 }
 
 // An exact proposal. An adopted file is shown but absent from the write set.
@@ -146,6 +148,9 @@ type ProgramTemplatePreview struct {
 
 // Missing provider evidence must never turn into a local shell or a guessed host.
 var ErrProgramTemplateUnavailable = errors.New("template repository or agents' enclave unavailable")
+
+// The CI gate waits for the jobs of the repository's own workflow, which a phone app doesn't read (§15.3).
+var ErrProgramTemplateComputer = errors.New("this repository has workflows of its own, which the CI gate goes into: set it up on a computer")
 
 // The reader resolves the selected repository, its signed host policy and the task picker's model.
 // The runner opens only the person's enclave. No method takes a model-supplied command.
@@ -603,6 +608,9 @@ func (preview *ProgramTemplatePreview) writtenFiles(template *ProgramTemplate, f
 		written = append(written, ProgramTemplateFile{Path: ".ur/" + template.Id + "/manifest.json", Language: "Any", Strategy: "beside", Content: string(manifest) + "\n"})
 	}
 	if preview.Actions {
+		if err := templateGateReadable(preview, files, templateReadsWorkflows); err != nil {
+			return nil, err
+		}
 		written = append(written, templateWorkflowFile(preview, files))
 	}
 	return written, nil

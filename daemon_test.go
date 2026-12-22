@@ -466,3 +466,33 @@ func TestLongMethodRunsWhileItsCallerWaits(t *testing.T) {
 	}
 	<-stopped
 }
+
+// A Finishes method's work runs on past the request bound and past its caller, as a confirmed launch does once a machine
+// was asked for (ATTACH-16).
+func TestFinishesMethodRunsOnWithoutItsCaller(t *testing.T) {
+	clock := newTokenTestClock()
+	started := startTestDaemon(t, func(settings *DaemonSettings) {
+		settings.Clock = clock
+	})
+	entered, release, ended := make(chan struct{}, 1), make(chan struct{}), make(chan error, 1)
+	if err := started.daemon.RegisterMethod(&DaemonMethod{Name: "synthetic.finishes", Finishes: true, Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+		entered <- struct{}{}
+		<-call.SessionDone
+		<-release
+		ended <- ctx.Err()
+		return true, ctx.Err()
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	caller := dialTestDaemon(t, started, DaemonModeControl)
+	left := make(chan error, 1)
+	go func() { left <- caller.Call(context.Background(), "synthetic.finishes", nil, false, nil) }()
+	<-entered
+	clock.Advance(2 * started.daemon.settings.Local.RequestTimeout)
+	caller.Close()
+	<-left
+	release <- struct{}{}
+	if err := <-ended; err != nil {
+		t.Fatalf("the work was stopped: %v", err)
+	}
+}
