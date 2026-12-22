@@ -1251,3 +1251,26 @@ func (self *harnessAgent) testLegacyTransition(ctx context.Context) error {
 	self.noteCacheBreakWithLock(cacheBreak)
 	return nil
 }
+
+// HSTR-2. The page's list of agents names each run's strength, as the apps' does.
+func TestPageHostNamesTheStrength(t *testing.T) {
+	world := newHarnessStrengthTestWorld(t)
+	host, err := NewHarnessPageHost(&HarnessPageHostArgs{Harness: world.harness, Port: newHarnessTestPagePort()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(host.Close)
+	want := map[string]HarnessStrength{
+		world.agent(t, harnessStrengthTestWeakModel).Id().String():   HarnessStrengthWeak,
+		world.agent(t, harnessStrengthTestStrongModel).Id().String(): HarnessStrengthStrong,
+	}
+	listed := []*HarnessPageAgentView{}
+	if reply := harnessTestPageCall(t, host, `{"id":"l1","op":"harness_agents"}`, &listed); !reply.Ok || len(listed) != len(want) {
+		t.Fatalf("harness_agents: %+v %+v", reply, listed)
+	}
+	for _, view := range listed {
+		if view.Strength != want[view.Agent] {
+			t.Errorf("the page shows %s in a %q harness, want %q", view.Model, view.Strength, want[view.Agent])
+		}
+	}
+}

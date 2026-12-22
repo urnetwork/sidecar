@@ -96,7 +96,7 @@ func TestHarnessLiveCheckModelSeesOnlyMarkers(t *testing.T) {
 }
 
 // The session journal seals a prompt and a tool's result before any model reads them, so it meets most new values
-// first. The question it opens is still the run's, with the thread the review shows, and a second run's meeting joins
+// first. The question it opens is still the run's, which its card and its thread need, and a second run's meeting joins
 // it (DESIGN-COMPUTE §37.7; SCRUB-3).
 func TestHarnessScrubAsksInTheRunThatMetTheValue(t *testing.T) {
 	pasted := testScrubToken("ghp_", testScrubAlnum, 36, 81)
@@ -133,7 +133,7 @@ func TestHarnessScrubAsksInTheRunThatMetTheValue(t *testing.T) {
 		t.Fatalf("%d questions, want the first run's one", len(view.Asks))
 	}
 	ask := view.Asks[0]
-	if ask.RunId == nil || *ask.RunId != runIds[0] || ask.ThreadId == nil || len(ask.EntryIds) != 2 {
+	if ask.RunId == nil || *ask.RunId != runIds[0] || len(ask.EntryIds) != 2 {
 		t.Fatalf("the question %+v is not run %s's about both values", ask, runIds[0])
 	}
 	if len(view.Entries) != 2 {

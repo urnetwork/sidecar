@@ -5,6 +5,8 @@
 package sidecar
 
 import (
+	"context"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -57,9 +59,21 @@ func harnessTestParkedThread(t *testing.T, drop bool) {
 		t.Fatalf("a thread ran the call: %v, effect count %d", err, approval.effect.count())
 	}
 	if drop {
-		close := &ThreadClose{By: ThreadCloserPerson, Evidence: ThreadEvidenceDropped, AtMillis: store.Now().UnixMilli()}
-		if _, err := store.Close(t.Context(), id, ThreadStateDropped, close, RecordSourceApprover); err != nil {
+		canceled := []Id{}
+		world.harness.threads.work.cancel = func(ctx context.Context, approvalId Id) error {
+			canceled = append(canceled, approvalId)
+			return nil
+		}
+		choice := &ThreadChoice{Id: threadReviewId(id), Verb: ThreadDrop}
+		sheet, err := world.harness.PreviewThread(t.Context(), choice)
+		if err != nil {
 			t.Fatal(err)
+		}
+		if err := world.harness.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(canceled, []Id{view.ApprovalId}) {
+			t.Fatalf("dropping the call canceled %v, not its request %s", canceled, view.ApprovalId)
 		}
 	}
 	approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)

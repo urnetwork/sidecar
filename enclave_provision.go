@@ -303,8 +303,10 @@ func (self *enclaveAttempt) run(ctx context.Context, request *protocol.EnclaveCr
 		}
 		// A terminal failure records the consumed try, never a nonce,
 		// enrollment key, secret or pending instruction for a new device.
-		_, saveErr := self.save(ctx, EnclaveStepCreate)
-		return errors.Join(err, saveErr)
+		if _, saveErr := self.save(ctx, EnclaveStepCreate); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
+		return &EnclaveUnprovenStartError{Try: self.state.Tries, TryMaxCount: p.store.settings.TryMaxCount, cause: err}
 	}
 	if err = self.admit(ctx); err != nil {
 		return err

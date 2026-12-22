@@ -254,6 +254,12 @@ func TestHarnessStrongReceiptRecordsCallsWithParts(t *testing.T) {
 	}
 }
 
+// A prompt holding a key of ur's own format is sent and recorded with its marker, and every call of the run from then on
+// is recorded over a context that says it is not exact (§24.6), not lost as a gap.
+func TestHarnessStrongReceiptRecordsCallsOverARedaction(t *testing.T) {
+	testHarnessStrongParts(t, "redacted context")
+}
+
 // A mentor's consult, a judge's grade and a summary are calls of the run: each signs a model_call beside the turn's, its
 // request recomputed by a reader and its answer kept whole, and the run's cost counts it. The consult and the grade are
 // sent without the run's tools.
@@ -370,6 +376,10 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	secret := testScrubToken("ghp_", testScrubAlnum, 36, 131)
 	if scenario == "a kept back value" {
 		prompts, answers = []string{"Deploy with " + secret + ".", "Did it work?"}, []string{"It deploys with " + secret + ".", "It did."}
+	}
+	key := testScrubToken("ur_sk_", testScrubAlnum, 32, 24)
+	if scenario == "redacted context" {
+		prompts, answers = []string{"The depot's key is " + key + ".", "Which key is it?"}, []string{"Noted.", "The depot's."}
 	}
 	var turn atomic.Int32
 	infer.direct.script = func(ctx context.Context, _ *InferCall, emit InferEmit) error {
@@ -491,6 +501,33 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		}
 		return
 	}
+	if scenario == "redacted context" {
+		if len(modelCalls) != 2 || missed != 0 {
+			t.Fatalf("calls over a redaction signed %d model calls with %d missed events, want 2 and 0", len(modelCalls), missed)
+		}
+		for i, body := range modelCalls {
+			call := body.GetContext()
+			if recorded := testHarnessReceiptRecordedSha256(t, nodes, call); call.GetExact() || len(call.GetOutputNodeIds()) != 1 ||
+				!bytes.Equal(recorded[:], call.GetRequestSha256()) {
+				t.Fatalf("call %d: exact %t, %d outputs, or a reader does not recompute its recorded form", i, call.GetExact(), len(call.GetOutputNodeIds()))
+			}
+			sent, err := SessionRequestSha256Of(calls[i].Request)
+			if err != nil || receipts[i].dispatched.requestSha256 != sent || receipts[i].sentSha256 == sent {
+				t.Fatalf("call %d: the dispatch is not the masked form of the request rendered: %v", i, err)
+			}
+			for _, message := range calls[i].Request.Messages {
+				if strings.Contains(message.Text(), key) {
+					t.Fatalf("call %d sent the key", i)
+				}
+			}
+		}
+		for _, node := range nodes {
+			if bytes.Contains(node.GetItem(), []byte(key)) {
+				t.Fatal("a session entry holds the key")
+			}
+		}
+		return
+	}
 	if len(modelCalls) != 2 || missed != 0 {
 		t.Fatalf("calls with parts signed %d model calls with %d missed events, want 2 and 0", len(modelCalls), missed)
 	}
@@ -601,6 +638,7 @@ func TestHarnessTurnReceiptTakesTheWritersPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	exact := true
 	take := func(change func(reopened *harnessSessionNode, live []*SessionRenderNode, input *harnessSessionNode)) *harnessTurnReceipt {
 		t.Helper()
 		reopened, reopenedLive := testHarnessReceiptPathNode(t, runId, agentId, vault, nil, long)
@@ -611,7 +649,7 @@ func TestHarnessTurnReceiptTakesTheWritersPath(t *testing.T) {
 		}
 		receipt := &harnessTurnReceipt{runId: runId, agentId: agentId}
 		receipt.takeRender([]*harnessSessionNode{reopened, input}, live, request,
-			&protocol.CallContext{RequestSha256: make([]byte, sha256.Size), Exact: true})
+			&protocol.CallContext{RequestSha256: make([]byte, sha256.Size), Exact: exact})
 		return receipt
 	}
 	if receipt := take(nil); receipt.context == nil || receipt.sentSha256 != sent || receipt.store != native ||
@@ -666,9 +704,25 @@ func TestHarnessTurnReceiptTakesTheWritersPath(t *testing.T) {
 			reopened.journaled.Parts = nil
 		},
 	}
-	for name, change := range refusals {
-		if receipt := take(change); receipt.context != nil {
-			t.Fatalf("%s: the receipt took the render", name)
+	for _, exact = range []bool{true, false} {
+		for name, change := range refusals {
+			if receipt := take(change); receipt.context != nil {
+				t.Fatalf("%s, exact %t: the receipt took the render", name, exact)
+			}
+		}
+	}
+	// a marked node is taken over a context that says it is not exact, and only with each of its parts kept
+	for _, marked := range []struct {
+		exact, omitted, taken bool
+	}{{taken: true}, {exact: true}, {omitted: true}} {
+		exact = marked.exact
+		receipt := take(func(reopened *harnessSessionNode, live []*SessionRenderNode, _ *harnessSessionNode) {
+			reopened.journaled.Redactions = 1
+			reopened.journaled.Parts[0].Omitted = marked.omitted
+			live[0] = &SessionRenderNode{NodeId: live[0].NodeId, Item: []byte(`{"type":"what the model read"}`)}
+		})
+		if taken := receipt.context != nil; taken != marked.taken {
+			t.Fatalf("a redacted node under exact %t with an omitted part %t: taken %t", marked.exact, marked.omitted, taken)
 		}
 	}
 }

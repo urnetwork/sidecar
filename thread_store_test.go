@@ -99,6 +99,50 @@ func TestThreadRecordIsKind61SealedInTheMembersVault(t *testing.T) {
 	}
 }
 
+// Two of the person's devices may hold different work at the same path. A scan there speaks for its own device alone: it
+// closes no thread of the other's, and what it finds is a thread of its own.
+func TestThreadsOfTwoDevicesAtOnePath(t *testing.T) {
+	world := newTestRecordWorld(t)
+	first, second := world.device(true).open(), world.device(true).open()
+	laptop, studio := testThreadStore(t, first), testThreadStore(t, second)
+	const repository = "/example/app"
+	reconcile := func(store *sidecar.ThreadStore, record *sidecar.SidecarRecord, changed bool) *sidecar.ThreadReconcileResult {
+		t.Helper()
+		scan := &sidecar.ThreadScanResult{Repository: repository, DefaultBranch: "main", Worktrees: map[string]bool{repository: !changed}}
+		if changed {
+			scan.Findings = []*sidecar.Thread{{Kind: sidecar.ThreadKindWork, What: sidecar.ThreadWhatUncommitted, State: sidecar.ThreadStateOpen, Title: "app: 1 file not committed",
+				Where: sidecar.ThreadWhere{Repository: repository, Worktree: repository, Paths: []string{"notes.txt"}, Count: 1}}}
+		}
+		result, err := sidecar.ThreadReconcile(t.Context(), &sidecar.ThreadReconcileArgs{Store: store, Scan: scan,
+			Source: sidecar.ThreadSource{Kind: sidecar.ThreadSourceFolder, Folder: "/example"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := record.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.clock.Advance(time.Second)
+		return result
+	}
+	filed := reconcile(laptop, first, true)
+	if len(filed.Filed) != 1 || !filed.Filed[0].Opened {
+		t.Fatalf("the laptop filed %+v", filed)
+	}
+	if clean := reconcile(studio, second, false); len(clean.Closed)+len(clean.Gone) != 0 {
+		t.Fatalf("the studio's clean folder closed the laptop's thread: %+v", clean)
+	}
+	own := reconcile(studio, second, true)
+	if len(own.Filed) != 1 || !own.Filed[0].Opened || own.Filed[0].Version.Thread.Id == filed.Filed[0].Version.Thread.Id {
+		t.Fatalf("the studio's own changes met the laptop's thread: %+v", own)
+	}
+	if clean := reconcile(laptop, first, false); len(clean.Closed) != 1 || clean.Closed[0].Thread.Id != filed.Filed[0].Version.Thread.Id {
+		t.Fatalf("the laptop's clean folder closed %+v, not its own thread", clean)
+	}
+	if held, err := laptop.Get(t.Context(), own.Filed[0].Version.Thread.Id); err != nil || held.Thread.State != sidecar.ThreadStateOpen {
+		t.Fatalf("the studio's thread is %+v, %v", held, err)
+	}
+}
+
 // A run's end and the person's next message wait for a vault that does not answer once, for RunSyncTimeout, and then
 // go by the threads this device holds, filing beside them (D-PAR-10).
 func TestThreadRunReadsWhileStoreSlow(t *testing.T) {

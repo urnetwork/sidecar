@@ -419,6 +419,21 @@ func harnessDesignTestRow(t *testing.T, err error) string {
 	return refusal.Row
 }
 
+// HSTR-18. A typed call's path holds only names a clone can hold, as a ur command's does.
+func TestHarnessEvsPathNames(t *testing.T) {
+	for path, valid := range map[string]bool{
+		"": false, "notes": true, "notes/..week.md": true, "notes/.week": true, "...": true,
+		"/notes": false, "notes/": false, "notes//week.md": false, "..": false, "../notes": false, "notes/../week.md": false, "./notes": false,
+	} {
+		if held, err := harnessEvsPath(path, false); (err == nil) != valid || valid && held != path {
+			t.Errorf("%q is %q, %v", path, held, err)
+		}
+	}
+	if held, err := harnessEvsPath("", true); err != nil || held != "" {
+		t.Errorf("the root is %q, %v", held, err)
+	}
+}
+
 // A write or delete under inbox/ is refused in an agent repo, the agents repo and the Team inbox, before anything is
 // written, by the agents' inbox row, naming no path; a write of an agent repo's own files goes through.
 func TestHarnessEvsWriteUnderInboxRefused(t *testing.T) {

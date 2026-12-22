@@ -96,7 +96,7 @@ func TestIndexNamesRevisionsAndReplacement(t *testing.T) {
 		plan := &EvsWritePlan{RefId: refId, Paths: []*EvsPlannedPath{planned}}
 		changes := []*indexWriterChange{{planned: planned, write: &EvsPathWrite{Path: planned.Path, Content: bytes.NewReader([]byte{0, 1, 2})}, binary: true}}
 		now := time.Unix(1700000000+int64(i), 0)
-		files, removed, err := read().writeNames(ctx, plan, changes, key, writer, now.UnixMilli(), testIndexNormalizer(t), testPadKey(t, 2))
+		files, removed, err := read().writeNames(ctx, plan, changes, nil, key, writer, now.UnixMilli(), testIndexNormalizer(t), testPadKey(t, 2))
 		if err != nil {
 			t.Fatal(err)
 		}

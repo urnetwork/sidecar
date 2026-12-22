@@ -200,6 +200,7 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 		return nil, err
 	}
 	preview.PlacesCounted = preview.PlacesCounted && readErr == nil
+	preview.scanFileNames(readCtx, value, list.Settings(), harnessFindRepos(readCtx, &harnessSidecarNetwork{sidecar: self}, self.clock))
 	if len(preview.fileNames) != 0 {
 		current := record.writer.auth()
 		config, ok := current.(*configRecordAuth)
@@ -220,6 +221,33 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 	}
 	preview.NeverLeft = preview.NeverLeft && preview.PlacesCounted
 	return preview, nil
+}
+
+// Adds the repos where a file's own name holds value, which no history need
+// have linked (DESIGN-COMPUTE §39.18). It reads the names this person may read
+// and no file. A repo whose names do not answer in ctx's time is left out, as
+// its history is, and the next preview asks it again.
+func (self *RedactionPreview) scanFileNames(ctx context.Context, value []byte, settings *ScrubSettings, repos []*FileFindRepo) {
+	temporary, err := NewRedactionList(&RedactionListArgs{Settings: settings})
+	if err != nil {
+		return
+	}
+	if _, err := temporary.Redact(value); err != nil {
+		return
+	}
+	projection := scrubHistory{RedactionList: temporary, preview: true}
+	for _, repo := range repos {
+		names, err := repo.Names(ctx, nil, repo.Remote.RefMode == "git")
+		if err != nil {
+			continue
+		}
+		if slices.ContainsFunc(names.Files, func(file *FileName) bool {
+			// the rules of a short value, which stands alone, are the list's to apply
+			return strings.Contains(file.Path, string(value)) && indexNameAllowed(file.Path) && repo.Allow(file.Path) && projection.historyName(file.Path) != file.Path
+		}) {
+			self.fileNames[names.RepoId] = true
+		}
+	}
 }
 
 // Sends what this device's writer still holds, then reads what logId has past
