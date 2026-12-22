@@ -22,7 +22,12 @@ func TestFakeReleaseUrOverlayFindsItsDeclarations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(replace) != 13 {
+	files := map[string]bool{}
+	for _, replacement := range fakeReleaseReplacements {
+		files[replacement.file] = true
+	}
+	// beside the two files it adds
+	if len(replace) != len(files)+2 {
 		t.Fatalf("the overlay stands for %v", replace)
 	}
 	for name, stand := range replace {

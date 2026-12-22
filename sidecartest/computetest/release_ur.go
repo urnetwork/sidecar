@@ -12,11 +12,11 @@
 //	Version    sidecar.Version, spelled as a binary carries it, 0.4.2+1
 //	Pair       attest_policy_root.go's RSA line, cmd_release_verify.go's ML-DSA-87 line and cmd_update_keys.go's number
 //	Featured   program_import_featured.go's embedded list and its reserved names (featured.go)
+//	Models     infer_manifest.json, the engines and local models the release offers
 //	Goos       the system it takes itself to be on where it finds its state, its socket and its unit, for a computer laid
 //	           out as another system's (package computer's Macos)
 //	Harnesses  settings_mcp.go's InstallHarnesses, the harnesses ur install offers
 //	GrokTui    cmd_install_find.go's switch for the entries of Grok Build's TUI
-//	Models     infer_manifest.json, the engines and local models the release offers
 //
 // Everything else is the build's own code. The region is in the binary, so a release's signed sums cover it, as they
 // cover a real release's pins.
@@ -68,10 +68,10 @@ type fakeReleaseRegion struct {
 	Number     int               `json:"number"`
 	Featured   json.RawMessage   `json:"featured,omitempty"`
 	Identities map[string]string `json:"identities,omitempty"`
+	Models     json.RawMessage   `json:"models,omitempty"`
 	Goos       string            `json:"goos,omitempty"`
 	Harnesses  []string          `json:"harnesses,omitempty"`
 	GrokTui    bool              `json:"grokTui,omitempty"`
-	Models     json.RawMessage   `json:"models,omitempty"`
 }
 
 // The file the overlay adds to the root package.
@@ -98,14 +98,6 @@ type ComputetestReleaseRegion struct {
 	Goos       string
 	Harnesses  []string
 	GrokTui    bool
-	Models     json.RawMessage
-}
-
-func computetestModels(shipped []byte) []byte {
-	if models := ComputetestRelease().Models; models != nil {
-		return models
-	}
-	return shipped
 }
 
 func computetestHarnesses(shipped []string) []string {
@@ -151,6 +143,20 @@ func computetestIdentities(shipped map[string]featuredIdentity) map[string]featu
 	}
 	return identities
 }
+
+func computetestModels(shipped []byte) []byte {
+	region := struct{ Models json.RawMessage }{}
+	data := computetestReleaseRegionData[32:]
+	if length := binary.BigEndian.Uint64(data); length != 0 {
+		if err := json.Unmarshal(data[8:8+length], &region); err != nil {
+			panic(err)
+		}
+	}
+	if region.Models == nil {
+		return shipped
+	}
+	return region.Models
+}
 `
 
 // One declaration the overlay replaces, matched exactly once.
@@ -169,12 +175,12 @@ var fakeReleaseReplacements = []*fakeReleaseReplacement{
 		"var programFeaturedReleaseShipped []byte\n\nvar programFeaturedRelease = computetestFeatured(programFeaturedReleaseShipped)"},
 	{"program_import_featured.go", regexp.MustCompile(`(?ms)^var featuredIdentities = (map\[string\]featuredIdentity\{\n.*?\n\})$`),
 		`var featuredIdentities = computetestIdentities(${1})`},
+	{"infer_manifest.go", regexp.MustCompile(`(?m)^var inferManifestJson \[\]byte$`),
+		"var inferManifestJsonShipped []byte\n\nvar inferManifestJson = computetestModels(inferManifestJsonShipped)"},
 	{"state_dir.go", regexp.MustCompile(`(?m)^(\treturn sidecarStateDirectoryFor\(instance, )runtime\.GOOS,`), `${1}ComputetestGoos(runtime.GOOS),`},
 	{"daemon_socket_unix.go", regexp.MustCompile(`(?m)^(\treturn daemonSocketPathFor\(instance, )runtime\.GOOS,`), `${1}ComputetestGoos(runtime.GOOS),`},
 	{"cli/unit_linux.go", regexp.MustCompile(`(?m)^(\t\tgoos: +)"linux",$`), `${1}sidecar.ComputetestGoos("linux"),`},
 	{"settings_mcp.go", regexp.MustCompile(`(?m)^(\t+InstallHarnesses:\s+)(\[\]string\{.*\}),$`), `${1}computetestHarnesses(${2}),`},
-	{"infer_manifest.go", regexp.MustCompile(`(?m)^var inferManifestJson \[\]byte$`),
-		"var inferManifestJsonShipped []byte\n\nvar inferManifestJson = computetestModels(inferManifestJsonShipped)"},
 	{"cli/cmd_install_find.go", regexp.MustCompile(`(?m)^(\tsettings := &urInstallSettings\{)`), `${1}grokTui: sidecar.ComputetestRelease().GrokTui, `},
 }
 
@@ -335,19 +341,19 @@ type FakeReleaseUrArgs struct {
 	Pair *FakeReleasePair
 	// The featured skills it carries; nil carries the tree's own list.
 	Featured *FakeFeaturedRelease
+	// infer_manifest.json as the release writes it, for a ur that offers local models; nil keeps the tree's, which has none.
+	Models []byte
 	// The system it takes itself to be on, darwin for a computer laid out as a Mac; empty is the one it was built for.
 	Goos string
 	// The harnesses ur install offers, as a later release's; nil keeps the tree's.
 	Harnesses []string
 	// ur install grok writes the entries of Grok Build's TUI too, as a release that turned them on.
 	GrokTui bool
-	// infer_manifest.json as the release writes it, for a ur that offers local models; nil keeps the tree's, which has none.
-	Models []byte
 }
 
 // The release's two programs: this `ur` as args has it, and a stand-in for ur-engine, which needs an engine's build.
 func (self *FakeReleaseUr) Program(args *FakeReleaseUrArgs) (*FakeReleaseProgram, error) {
-	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1, Goos: args.Goos, Harnesses: args.Harnesses, GrokTui: args.GrokTui, Models: args.Models}
+	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1, Goos: args.Goos, Harnesses: args.Harnesses, GrokTui: args.GrokTui}
 	if args.Pair != nil {
 		region.Rsa, region.Mldsa, region.Number = args.Pair.RsaLine(), args.Pair.MldsaLine(), args.Pair.Number
 	}
@@ -357,6 +363,7 @@ func (self *FakeReleaseUr) Program(args *FakeReleaseUrArgs) (*FakeReleaseProgram
 			region.Identities[name] = identity.Repo + "\n" + identity.Category
 		}
 	}
+	region.Models = args.Models
 	data, err := json.Marshal(region)
 	if err != nil {
 		return nil, err
