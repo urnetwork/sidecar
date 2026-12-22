@@ -69,17 +69,17 @@ func TestRemoteHarnessesTargetsShareCurrentScope(t *testing.T) {
 			t.Fatal("a check of a busy scope answered while it was busy, or refused it afterwards")
 		}
 	}
-	// DUE-16 to DUE-20. An agent's own repo moves the configuration as its host starts it. That takes no device's right
-	// to reach that host away, so its links go on. A new device or a revoked key ends every copy.
+	// DUE-16 to DUE-20. A new repo moves the configuration, as an agent's own does when its host starts it. That takes no
+	// device's right to reach that host away, so its links go on. A new device or a revoked key ends every copy.
 	pinned := a.scope.state
-	repo := testConfigId("an agent's repo")
+	repo := testConfigId("a later repo")
 	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Header: net.header(), RepoId: repo.Bytes(),
-		Kind: protocol.RepoKind_REPO_KIND_AGENT, OwnerMemberId: net.member.Bytes()})
+		Kind: protocol.RepoKind_REPO_KIND_VAULT})
 	if net.log.State() == pinned || net.log.State().Repo(repo) == nil || a.scope.Current() {
-		t.Fatal("the agent's repo did not move the configuration")
+		t.Fatal("the new repo did not move the configuration")
 	}
 	if !a.currentScope() || !b.currentScope() || !opened.currentScope() {
-		t.Fatal("an agent's own repo ended the links between its member's devices")
+		t.Fatal("a new repo ended the links between its member's devices")
 	}
 	_, later, _, err := core.remoteHarnessList(t.Context(), "")
 	if err != nil {
