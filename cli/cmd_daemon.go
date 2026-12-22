@@ -1177,7 +1177,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		return mcpServer.Binder().RunForPid(ctx, core, pid)
 	}
 	// ur bash binds to the same runs, so an agent's is never taken for the person's (DESIGN-COMPUTE §37.16)
-	for _, method := range []*sidecar.DaemonMethod{daemon.SshRunMethod(settings.Ingest, runForPid), daemon.HumanBashMethod(settings.Ingest, runForPid)} {
+	for _, method := range []*sidecar.DaemonMethod{daemon.SshRunMethod(settings.Ingest, runForPid), daemon.HumanBashMethod(settings.Ingest, runForPid, mcpServer.Binder().AgentForPid)} {
 		if err := daemon.RegisterMethod(method); err != nil {
 			daemon.Close()
 			return err

@@ -51,8 +51,9 @@ func TestHumanBashCaller(t *testing.T) {
 	table.add(30, 20, 300, "sh")
 	table.add(20, 1, 200, "test harness")
 	var bound *Id
-	server := &sshRunDaemon{hosted: func() []DaemonNetwork { return []DaemonNetwork{{Sidecar: core, NetworkId: network}} }, table: table, depth: 5,
-		bound: func(ctx context.Context, s *Sidecar, pid int) (*Id, error) { return bound, nil }}
+	label := ""
+	server := &humanBashDaemon{agent: func(pid int) string { return label }, sshRunDaemon: &sshRunDaemon{hosted: func() []DaemonNetwork { return []DaemonNetwork{{Sidecar: core, NetworkId: network}} }, table: table, depth: 5,
+		bound: func(ctx context.Context, s *Sidecar, pid int) (*Id, error) { return bound, nil }}}
 	call := func(params string, confirmed bool) *DaemonCall {
 		return &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl, PeerPid: 40, Pid: 80}, NetworkId: network, Sidecar: core, SessionDone: make(chan struct{}),
 			Params: []byte(params), Confirmed: confirmed}
@@ -96,6 +97,22 @@ func TestHumanBashCaller(t *testing.T) {
 	}
 	if sent := host.requests[2]; sent.RunId != run || sent.AgentId != agent || sent.Tool != "enclave_exec" || !sent.Tainted {
 		t.Fatalf("whose the agent's command was: %+v", sent)
+	}
+	// a session that names no agent takes its harness's relay's, by a label this network can register, or runs nothing
+	for _, refused := range []string{"not a label!", "claude-laptop"} {
+		label = refused
+		if _, err := server.humanBash(ctx, call(plain, false)); !errors.Is(err, errHumanBashAgent) || len(host.requests) != 3 {
+			t.Fatalf("an agent named %q: %v", refused, err)
+		}
+	}
+	registered, _ := newAgentRegistryTestSidecar(t, NewSidecarMemoryBackend(), newFakeKeyStore(), true)
+	core.coreSecrets, core.identity = registered.coreSecrets, registered.identity
+	relayed, err := registered.ResolveAgentId(label)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.humanBash(ctx, call(plain, false)); err != nil || len(host.requests) != 4 || host.requests[3].AgentId != relayed || host.requests[3].RunId != run {
+		t.Fatalf("the relay's agent's command: %+v, %v", host.requests, err)
 	}
 	if file, err := runs.Get(run); err != nil || !file.Tainted || !slices.Contains(file.TaintReasons, RunTaintUntrustedData) {
 		t.Fatalf("the run that reads the output: %+v, %v", file, err)

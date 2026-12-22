@@ -11,8 +11,35 @@ import (
 
 var (
 	errHumanBashCaller = &humanEnclaveRefusal{reason: "ur can't tell which run this command comes from, so it runs nothing"}
-	errHumanBashAgent  = &humanEnclaveRefusal{reason: "this run names no agent, so its command runs nowhere"}
+	errHumanBashAgent  = &humanEnclaveRefusal{reason: "this run names no agent, so its command runs nowhere; name one in the project's .ur"}
 )
+
+// What humanBash reads of its caller beyond ur ssh's rules.
+type humanBashDaemon struct {
+	*sshRunDaemon
+	// The label of the agent whose relay is open under the process's harness, empty for none.
+	agent func(pid int) string
+}
+
+// The agent an attached run's command is attributed to: its session's own, by its hello or its project's .ur, else its
+// harness's relay's. It grants nothing the run hasn't.
+func (self *humanBashDaemon) agentOf(call *DaemonCall) (Id, error) {
+	if call.Agent != nil && call.Agent.Id != nil && *call.Agent.Id != (Id{}) {
+		return *call.Agent.Id, nil
+	}
+	if call.Agent != nil || self.agent == nil {
+		return Id{}, errHumanBashAgent
+	}
+	named, err := ParseSidecarAgent(self.agent(int(call.Hello.PeerPid)))
+	if err != nil {
+		return Id{}, errHumanBashAgent
+	}
+	id, err := call.Sidecar.ResolveAgentId(named.Label)
+	if err != nil || id == (Id{}) {
+		return Id{}, errHumanBashAgent
+	}
+	return id, nil
+}
 
 // Whether params name an enclave of the person's to run in, before anyone is asked to confirm a command. A host of the
 // core's own answers for itself when it begins.
@@ -25,7 +52,7 @@ func (self *Sidecar) humanBashPlace(ctx context.Context, params *HumanBashParams
 }
 
 // Runs one command for the process that called. A caller whose run can't be read gets nothing run.
-func (self *sshRunDaemon) humanBash(ctx context.Context, call *DaemonCall) (any, error) {
+func (self *humanBashDaemon) humanBash(ctx context.Context, call *DaemonCall) (any, error) {
 	var in HumanBashParams
 	if call == nil || call.Hello == nil || call.Sidecar == nil || !sshControlFields(call.Params, &in, "network", "enclave", "command") || in.Network != call.Network {
 		return nil, ErrHumanInputField
@@ -56,10 +83,9 @@ func (self *sshRunDaemon) humanBash(ctx context.Context, call *DaemonCall) (any,
 			return &DaemonHumanBashReply{NeedsTerminal: true}, nil
 		}
 	} else {
-		if call.Agent == nil || call.Agent.Id == nil || *call.Agent.Id == (Id{}) {
-			return nil, errHumanBashAgent
+		if agent, err = self.agentOf(call); err != nil {
+			return nil, err
 		}
-		agent = *call.Agent.Id
 		// every run above this process reads what comes back
 		runs, err := call.Sidecar.Runs()
 		if err != nil {
@@ -82,9 +108,10 @@ func (self *sshRunDaemon) humanBash(ctx context.Context, call *DaemonCall) (any,
 	return &DaemonHumanBashReply{HumanBashResult: *result}, nil
 }
 
-// Register on the desktop daemon beside SshRunMethod, with the same binder. A dialog or an approval can outlast a
-// request, so the call ends with its caller's session instead.
-func (self *Daemon) HumanBashMethod(ingest *SidecarIngestSettings, bound func(context.Context, *Sidecar, int) (*Id, error)) *DaemonMethod {
-	host := &sshRunDaemon{hosted: self.Sidecars, bound: bound, table: SystemProcessTable(), depth: ingest.AncestorDepthCount}
+// Register on the desktop daemon beside SshRunMethod, with the same binder. agent answers the label of the relay open
+// under a process's harness, and may be nil. A dialog or an approval can outlast a request, so the call ends with its
+// caller's session instead.
+func (self *Daemon) HumanBashMethod(ingest *SidecarIngestSettings, bound func(context.Context, *Sidecar, int) (*Id, error), agent func(pid int) string) *DaemonMethod {
+	host := &humanBashDaemon{sshRunDaemon: &sshRunDaemon{hosted: self.Sidecars, bound: bound, table: SystemProcessTable(), depth: ingest.AncestorDepthCount}, agent: agent}
 	return &DaemonMethod{Name: HumanBashMethod, Network: true, Long: true, Handler: host.humanBash}
 }
