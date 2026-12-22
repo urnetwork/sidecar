@@ -19,8 +19,8 @@ type testMcpEnclaveStore struct {
 	stateLock    sync.Mutex
 	rows         map[sidecar.Id]*McpEnclaveRow
 	createdCount int64
-	// whether an incarnation runs, which Postgres reads in compute_enclave
-	running func(ref EnclaveIncarnation) bool
+	// whether ref or a newer incarnation of its enclave, started before before, runs: Postgres reads it in compute_enclave
+	running func(ref EnclaveIncarnation, before time.Time) bool
 }
 
 func newTestMcpEnclaveStore() *testMcpEnclaveStore {
@@ -84,8 +84,7 @@ func (self *testMcpEnclaveStore) Idle(ctx context.Context, before time.Time, lim
 	defer self.stateLock.Unlock()
 	out := []*McpEnclaveRow{}
 	for _, row := range self.rows {
-		ref := EnclaveIncarnation{NetworkId: row.NetworkId, EnclaveId: row.EnclaveId, Incarnation: row.Incarnation}
-		if !row.AgentOnly && row.LastSessionTime.Before(before) && self.running(ref) {
+		if !row.AgentOnly && row.LastSessionTime.Before(before) && self.running(row.ref(), before) {
 			copy := *row
 			out = append(out, &copy)
 		}
@@ -160,9 +159,14 @@ func newTestMcpEnclaveScene(t *testing.T) *testMcpEnclaveScene {
 		t: t, orchestrator: orchestrator, store: store, provider: provider, clock: clock, request: request,
 		mcpStore: newTestMcpEnclaveStore(), accounts: newTestMcpEnclaveAccounts(), metrics: sidecartest.NewFakeMetrics(nil),
 	}
-	scene.mcpStore.running = func(ref EnclaveIncarnation) bool {
-		record := store.records[ref]
-		return record != nil && record.State == enclaveRunning
+	scene.mcpStore.running = func(ref EnclaveIncarnation, before time.Time) bool {
+		for _, record := range store.records {
+			if record.Ref.NetworkId == ref.NetworkId && record.Ref.EnclaveId == ref.EnclaveId && ref.Incarnation <= record.Ref.Incarnation &&
+				record.State == enclaveRunning && record.CreatedTime.Before(before) {
+				return true
+			}
+		}
+		return false
 	}
 	broker, err := NewMcpEnclaveBroker(&McpEnclaveBrokerArgs{
 		Launcher: orchestrator, Store: scene.mcpStore, Plans: scene.accounts, Networks: scene.accounts,
@@ -263,6 +267,19 @@ func (self *testMcpEnclaveScene) successor() EnclaveIncarnation {
 		self.t.Fatal(err)
 	}
 	return ref
+}
+
+// Starts the incarnation after ref beside the broker, as a sponsor's device does by compute/v1/enclaves, and as a wake
+// whose row was not written leaves it, and runs it.
+func (self *testMcpEnclaveScene) restart(ref EnclaveIncarnation) (EnclaveIncarnation, sidecar.Id) {
+	self.t.Helper()
+	ref.Incarnation++
+	launch := self.launch(ref)
+	if _, err := self.orchestrator.Start(self.t.Context(), launch); err != nil {
+		self.t.Fatal(err)
+	}
+	self.run(ref)
+	return ref, launch.SidecarId
 }
 
 // Requires that exactly refs of the scene's enclaves are starting or running, each of them charged or about to be.
@@ -733,6 +750,107 @@ func TestMcpEnclaveSessionWaitsForAStoppingRoom(t *testing.T) {
 	status, err = scene.broker.Session(t.Context(), idle.NetworkId, wake)
 	if err != nil || !status.Starting || status.Row.Incarnation != 2 {
 		t.Fatalf("the wake once the room is gone: %+v, %v", status, err)
+	}
+}
+
+// The broker acts on the incarnation that runs, also where it started beside the broker or its wake's row was lost. The
+// row once named the ended one for good: the sweep never stopped the enclave, which ran on, charged, a stop and the
+// status met the ended one, a wake was refused, and a delete was too.
+func TestMcpEnclaveFollowsAnIncarnationStartedBesideIt(t *testing.T) {
+	scene := newTestMcpEnclaveScene(t)
+	idleAfter := scene.broker.settings.IdleStopAfter + time.Minute
+	sweep := func(want int) {
+		t.Helper()
+		if stopped, err := scene.broker.IdleSweep(t.Context()); err != nil || stopped != want {
+			t.Fatalf("stopped %d, want %d: %v", stopped, want, err)
+		}
+	}
+	ref := scene.personEnclave()
+	networkId := ref.NetworkId
+	scene.clock.Advance(idleAfter)
+	sweep(1)
+
+	// it is idle from its start, not from a session before it
+	ref, _ = scene.restart(ref)
+	sweep(0)
+	scene.requireLive(ref)
+	scene.clock.Advance(idleAfter)
+	sweep(1)
+	scene.requireLive()
+	row, err := scene.mcpStore.Read(t.Context(), networkId)
+	if err != nil || row.Incarnation != ref.Incarnation || !row.IdleStopped {
+		t.Fatalf("the row after the second idle stop: %+v, %v", row, err)
+	}
+
+	// a session finds it, whatever start it brings
+	ref, sidecarId := scene.restart(ref)
+	status, err := scene.broker.Session(t.Context(), networkId, scene.launch(ref))
+	if err != nil || status.Starting || status.Record == nil || status.Record.Ref != ref || status.Record.State != enclaveRunning ||
+		status.Row.Incarnation != ref.Incarnation || status.Row.SidecarId != sidecarId || status.Row.IdleStopped {
+		t.Fatalf("a session on the restarted enclave: %+v, %v", status, err)
+	}
+
+	// so do the sponsor's stop, the status and the delete
+	for _, act := range []string{"stop", "status", "delete"} {
+		if _, err := scene.orchestrator.Stop(t.Context(), ref); err != nil {
+			t.Fatal(err)
+		}
+		ref, _ = scene.restart(ref)
+		var err error
+		switch act {
+		case "stop":
+			status, err = scene.broker.Stop(t.Context(), networkId)
+			scene.requireLive()
+		case "status":
+			status, err = scene.broker.Status(t.Context(), networkId)
+			scene.requireLive(ref)
+		case "delete":
+			err = scene.broker.Delete(t.Context(), networkId)
+			scene.requireLive()
+		}
+		if err != nil || act != "delete" && status.Record.Ref != ref {
+			t.Fatalf("%s: %+v, %v", act, status, err)
+		}
+	}
+
+	// and a replacement, of the enclave it leaves behind
+	agent := newTestMcpEnclaveScene(t)
+	predecessor := agent.agentEnclave()
+	if _, err := agent.orchestrator.Stop(t.Context(), predecessor); err != nil {
+		t.Fatal(err)
+	}
+	predecessor, _ = agent.restart(predecessor)
+	successor := agent.successor()
+	agent.requireLive(predecessor, successor)
+	if _, err := agent.broker.Replaced(t.Context(), successor.NetworkId, successor.EnclaveId); err != nil {
+		t.Fatal(err)
+	}
+	agent.requireLive(successor)
+}
+
+// A wake whose room its provider refused does not end the waking: the next session wakes the enclave with the
+// incarnation after it. Every later wake was once refused.
+func TestMcpEnclaveWakesAgainAfterAWakeThatFailed(t *testing.T) {
+	scene := newTestMcpEnclaveScene(t)
+	ref := scene.personEnclave()
+	scene.clock.Advance(scene.broker.settings.IdleStopAfter + time.Minute)
+	if stopped, err := scene.broker.IdleSweep(t.Context()); err != nil || stopped != 1 {
+		t.Fatalf("stopped %d: %v", stopped, err)
+	}
+	ref.Incarnation++
+	scene.provider.createErr = ErrCathedralRefused
+	if _, err := scene.broker.Session(t.Context(), ref.NetworkId, scene.launch(ref)); !errors.Is(err, ErrEnclaveProvider) {
+		t.Fatalf("a wake its provider refused: %v", err)
+	}
+	scene.provider.createErr = nil
+	status, err := scene.broker.Status(t.Context(), ref.NetworkId)
+	if err != nil || status.Record.Ref != ref || status.Record.State != enclaveFailed || !status.Row.IdleStopped {
+		t.Fatalf("the status after it: %+v, %v", status, err)
+	}
+	ref.Incarnation++
+	status, err = scene.broker.Session(t.Context(), ref.NetworkId, scene.launch(ref))
+	if err != nil || !status.Starting || status.Record.Ref != ref || status.Row.Incarnation != ref.Incarnation || status.Row.IdleStopped {
+		t.Fatalf("the next wake: %+v, %v", status, err)
 	}
 }
 
