@@ -698,6 +698,14 @@ func (self *recordWriter) auth() RecordAuthView {
 	return resolveRecordAuth(auth)
 }
 
+// Whether this device has signed an entry of logId since its chain ended at head. An unreadable chain shows none.
+func (self *recordWriter) wrotePast(logId Id, head RecordChainHead) bool {
+	self.sealLock.RLock()
+	defer self.sealLock.RUnlock()
+	current, err := self.chain.Head(logId)
+	return err == nil && current != head
+}
+
 // Resolves a captured binding's authorization outside the writer lock.
 func resolveRecordAuth(auth func() RecordAuthView) RecordAuthView {
 	if auth != nil {
