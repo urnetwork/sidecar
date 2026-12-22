@@ -317,6 +317,10 @@ func (self *Thread) Key() string {
 				return fmt.Sprintf("work|%s|stash|%s", repository, where.Oid)
 			}
 		case ThreadWhatPullRequest:
+			// a pull request and its branch are one thing, whichever a scan met first
+			if where.Branch != "" {
+				return fmt.Sprintf("work|%s|branch|%s", repository, where.Branch)
+			}
 			return fmt.Sprintf("work|%s|pull|%s", repository, where.PullRequest)
 		case ThreadWhatUnreadable:
 			return fmt.Sprintf("work|%s|unreadable", repository)
@@ -390,6 +394,16 @@ type ThreadSettings struct {
 	ListMaxCount int
 	// The newest open pulls to include from the repository connection (§36.14).
 	ContextPullCount int
+	// The longest a scan waits for a repository's host before it goes by the last fetch: 20 seconds.
+	HostReadTimeout time.Duration
+	// A page of a host's lists: 50, the most Forgejo gives.
+	HostPageCount int
+	// The most pages of branch heads a scan reads: 20. Past them the remote-tracking refs stand for the rest.
+	HostHeadPageCount int
+	// The most pages of pull requests a scan reads, the last changed first: 2.
+	HostPullPageCount int
+	// The most open pull requests whose reviews and checks a scan asks about: 20.
+	HostOpenPullCount int
 	// The longest an agent's start waits for the open threads it gets as context (§36.14): 5 seconds. Past it the agent
 	// starts without them.
 	OpeningWait time.Duration
@@ -450,6 +464,11 @@ func DefaultThreadSettings() *ThreadSettings {
 		ProblemMaxCount:     5,
 		ListMaxCount:        200,
 		ContextPullCount:    20,
+		HostReadTimeout:     20 * time.Second,
+		HostPageCount:       50,
+		HostHeadPageCount:   20,
+		HostPullPageCount:   2,
+		HostOpenPullCount:   20,
 		OpeningWait:         5 * time.Second,
 		ContextPullParallel: 5,
 		SeenRefresh:         24 * time.Hour,
