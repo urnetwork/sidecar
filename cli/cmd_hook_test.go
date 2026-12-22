@@ -452,6 +452,21 @@ func TestHookRequiredExitsTwoWhenTheDaemonCannotTakeIt(t *testing.T) {
 	}
 }
 
+// A required hook stops its harness when it gives up, so it waits for a busy daemon under HookPathTimeout:
+// HookExitTimeout has passed by the time this one starts, and its event is still taken and answered.
+func TestHookRequiredWaitsForABusyDaemon(t *testing.T) {
+	directory := shortTestDirectory(t)
+	hookDaemon := startTestHookDaemon(t, directory)
+	cli, _, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
+	cli.ingest.HookExitTimeout = 0
+	finished := runTestHook(t.Context(), cli, `{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}`, "claude", "--required")
+	call := hookDaemon.next(t, finished)
+	close(call.release)
+	if code := awaitTestHook(t, finished); code != urExitOk || stderr.Len() != 0 {
+		t.Fatalf("a required hook of a busy daemon: exit %d; stderr %q", code, stderr.String())
+	}
+}
+
 // Gemini CLI's BeforeTool answers ask for ur's outward tools from the binary's own catalog with no daemon, the
 // fail-closed form exiting 2 besides, and prints nothing for any other event.
 func TestHookGeminiAsksWithoutDaemon(t *testing.T) {
