@@ -18,7 +18,7 @@ import (
 
 // The scopes the definition's two features ask for, fine-grained ones the host's tokens take (identifiers).
 var (
-	fakeGitServiceReads  = []string{"contents:read", "pull_requests:read", "checks:read", "actions:read"}
+	fakeGitServiceReads  = []string{"contents:read", "pull_requests:read", "checks:read", "statuses:read", "actions:read"}
 	fakeGitServiceWrites = []string{"contents:write", "pull_requests:write"}
 )
 

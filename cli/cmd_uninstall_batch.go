@@ -84,7 +84,7 @@ func urUninstallSelect(ctx context.Context, cli *urCli, options docopt.Opts, hom
 			}
 		}
 		label := name + "   " + strings.Join(files, ", ") + " · skills"
-		if len(cli.installPrograms(home, dirs, name)) == 0 {
+		if paths, _ := cli.installPrograms(home, dirs, name); len(paths) == 0 {
 			label += " · program gone; its files still hold ur's entries"
 		}
 		if seal.Gateway != nil {

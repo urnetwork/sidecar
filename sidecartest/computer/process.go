@@ -33,19 +33,23 @@ type Process struct {
 	stopped bool
 }
 
-// Starts a program in the computer as its person. What it writes to its output is kept in files, so a program it leaves
+// Starts a program in the computer as its person, or as the one the command names. What it writes to its output is kept in files, so a program it leaves
 // running holds nothing open.
 func (self *Computer) Start(command *Command) (*Process, error) {
 	if command == nil || len(command.Argv) == 0 || command.Argv[0] == "" {
 		return nil, fmt.Errorf("%w: a command needs a program", ErrArgs)
 	}
+	account := self.account(command.Person)
+	if account == nil {
+		return nil, fmt.Errorf("%w: no account %s", ErrArgs, command.Person)
+	}
 	env := command.Env
 	if env == nil {
-		env = self.Environ()
+		env = self.EnvironOf(account.name)
 	}
 	dir := command.Dir
 	if dir == "" {
-		dir = self.Home()
+		dir = account.home
 	}
 	folder, err := self.view.resolve("/", dir, true, nil)
 	if err != nil || folder.info == nil {
@@ -109,7 +113,7 @@ func (self *Computer) Start(command *Command) (*Process, error) {
 	self.running[process] = true
 	self.stateLock.Unlock()
 	go func() {
-		self.supervise(process, &launch{program: program, argv: command.Argv, env: env, dir: folder.host, files: files, terminal: command.Terminal != nil}, started)
+		self.supervise(process, &launch{account: account, program: program, argv: command.Argv, env: env, dir: folder.host, files: files, terminal: command.Terminal != nil}, started)
 		self.stateLock.Lock()
 		delete(self.running, process)
 		self.stateLock.Unlock()
@@ -123,6 +127,7 @@ func (self *Computer) Start(command *Command) (*Process, error) {
 
 // What a supervisor starts.
 type launch struct {
+	account  *account
 	program  string
 	argv     []string
 	env      []string

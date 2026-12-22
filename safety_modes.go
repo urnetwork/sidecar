@@ -143,10 +143,11 @@ func (self *Sidecar) safetyApprovalSettingsFrom(ctx context.Context, takeScope f
 	stopOwner := context.AfterFunc(self.ctx, cancel)
 	defer stopOwner()
 	bindingMatches := func() bool {
-		if !self.enrollLock.TryLock() {
+		unlock, ok := self.lockEnrollCheck()
+		if !ok {
 			return false
 		}
-		defer self.enrollLock.Unlock()
+		defer unlock()
 		return self.safetyApprovalBindingMatches(scope.identity)
 	}()
 	if !bindingMatches {
@@ -177,10 +178,11 @@ func (self *Sidecar) safetyApprovalSettingsFrom(ctx context.Context, takeScope f
 		return nil, ErrHarnessConfigUnavailable
 	}
 	// Exclude binding changes from this final check through the local policy judgment and return.
-	if !self.enrollLock.TryLock() {
+	unlock, ok := self.lockEnrollCheck()
+	if !ok {
 		return nil, ErrHarnessConfigUnavailable
 	}
-	defer self.enrollLock.Unlock()
+	defer unlock()
 	if !self.safetyApprovalBindingMatches(scope.identity) {
 		return nil, ErrHarnessConfigUnavailable
 	}
@@ -361,10 +363,11 @@ func safetyApprovalModeChange(mode string) MemberHarnessConfigChange {
 // Checks the same binding across local signing. Vault reads and network sends take place outside enrollLock.
 func (self *Sidecar) withSafetyApprovalWriteBinding(ctx context.Context, scope safetyApprovalScope,
 	checkScope func(safetyApprovalScope) error, withReview func(func() error) error, sign func() error) error {
-	if !self.enrollLock.TryLock() {
+	unlock, ok := self.lockEnrollCheck()
+	if !ok {
 		return ErrHarnessConfigUnavailable
 	}
-	defer self.enrollLock.Unlock()
+	defer unlock()
 	check := func() error {
 		if !self.safetyApprovalBindingMatches(scope.identity) {
 			return ErrHarnessConfigUnavailable
