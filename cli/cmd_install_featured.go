@@ -45,7 +45,7 @@ func (self *urInstallSkills) addRows(ctx context.Context, cli *urCli, list *urIn
 			return sidecar.ErrProgramImportChanged
 		}
 		id := "featured:" + skill.Name
-		label := fmt.Sprintf("%s · %s · %s/hour · %s", skill.Category, skill.Name, sidecar.EnclavePriceText(card.PricePerHour), skill.Summary)
+		label := fmt.Sprintf("%s · %s · %s/hour · %s", skill.Category, skill.Name, urProgramBudgetUsd(card.PricePerHour), skill.Summary)
 		row := urHarnessChoice{binary: id, label: sidecar.HarnessSanitizeLine(label)}
 		if i == 0 {
 			row.section = "Featured skills, each in its own enclave"
