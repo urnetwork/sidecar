@@ -996,8 +996,8 @@ func (self *recordWriter) routesOf(draft *recordSpoolDraft) (*recordRoutes, erro
 			if recordDisclosureValidate(&body) != nil || draft.LogId == nil || draft.TeamOnly {
 				return nil, ErrRecordDraftInvalid
 			}
-			vault, err := recordVaultRoute(auth, self.sidecarId)
-			if err != nil || vault.deposit || vault.logId != *draft.LogId || !auth.Reads(vault.logId, self.sidecarId) {
+			vault, ok := recordDisclosureVault(auth, self.sidecarId)
+			if !ok || vault.logId != *draft.LogId {
 				return nil, ErrRecordRouteNoLog
 			}
 			return &recordRoutes{vault: vault, vaultEntry: true}, nil

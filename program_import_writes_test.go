@@ -17,6 +17,8 @@ type importWriteFixture struct {
 	seen    []ProgramImportWrite
 	expires time.Time
 	refuse  string
+	// nothing can leave the import's enclave now
+	contained bool
 }
 
 func (self *importWriteFixture) CurrentImportRun(ctx context.Context) (*ProgramImportExecution, error) {
@@ -26,6 +28,10 @@ func (self *importWriteFixture) CurrentImportRun(ctx context.Context) (*ProgramI
 
 func (self *importWriteFixture) ImportBranchProtected(ctx context.Context, repo Id, name string) (bool, error) {
 	return name == "main" || name == "protected", nil
+}
+
+func (self *importWriteFixture) ImportReachesOut(ctx context.Context) bool {
+	return !self.contained
 }
 
 func (self *importWriteFixture) ConsumeImportWrite(ctx context.Context, request ProgramImportWrite, digest ProgramSha256) (*ProgramImportWriteUse, error) {
@@ -90,24 +96,22 @@ func TestProgramImportWritePark(t *testing.T) {
 	}
 }
 
-// A private read waits for the person where the import's enclave reaches out, and for nobody where it doesn't (§43.8).
+// A private read waits for the person where the import's enclave reaches out as the read is made, and for nobody where it
+// doesn't (§43.8): one binding follows its enclave's reach as it changes (QD-2062).
 func TestProgramImportPrivateRead(t *testing.T) {
-	for _, test := range []struct {
-		egress string
-		asks   bool
-	}{{egress: "", asks: true}, {egress: string(EnclaveEgressAuto), asks: true}, {egress: string(EnclaveEgressNone)}} {
-		gate, host := testImportWrites()
-		gate.egress = test.egress
-		run := host.active
+	gate, host := testImportWrites()
+	run := host.active
+	for _, contained := range []bool{false, true, false} {
+		host.contained = contained
 		for _, private := range []bool{false, true} {
 			host.seen, host.refuse = nil, "declined"
 			_, err := gate.AdmitCall(t.Context(), run.NetworkId, run.RunId, &run.AgentId, "mail_read", []byte(`{"id":"202612/1"}`), false, private)
-			if asked := private && test.asks; asked != (err != nil) || asked != (len(host.seen) == 1) || asked && !host.seen[0].Private {
-				t.Fatalf("egress %q, private %t: %v, asked %+v", test.egress, private, err, host.seen)
+			if asked := private && !contained; asked != (err != nil) || asked != (len(host.seen) == 1) || asked && !host.seen[0].Private {
+				t.Fatalf("contained %t, private %t: %v, asked %+v", contained, private, err, host.seen)
 			}
 		}
 		if _, err := gate.AdmitCall(t.Context(), run.NetworkId, run.RunId, &run.AgentId, "mail_send", []byte(`{}`), true, false); err == nil || len(host.seen) == 0 || host.seen[len(host.seen)-1].Private {
-			t.Fatalf("a send with egress %q: %v, asked %+v", test.egress, err, host.seen)
+			t.Fatalf("a send, contained %t: %v, asked %+v", contained, err, host.seen)
 		}
 	}
 }
