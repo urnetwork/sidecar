@@ -224,6 +224,35 @@ func TestRunnerKeepsWorkingPastTheHour(t *testing.T) {
 	}
 }
 
+// A computer sleeps through its token's hour: the renewal's timer slept with it, so the first call after it finds the
+// token expired and has the next minted at once, not answered 503 until the timer runs out.
+func TestRunnerRenewsAtOnceAfterASleep(t *testing.T) {
+	world := newTestGatewayRunWorld(t)
+	headers := map[string]string{"Authorization": "Bearer " + world.key()}
+	if status, body, _ := world.call("", headers); status != http.StatusOK {
+		t.Fatalf("the first call: %d %q", status, body)
+	}
+	world.clock.awaitArmed(t, time.Hour-world.settings.RunnerTokenRenewBefore)
+	const slept = 2 * time.Hour
+	func() {
+		world.clock.stateLock.Lock()
+		defer world.clock.stateLock.Unlock()
+		// the wall clock moves on and the timers do not
+		world.clock.now = world.clock.now.Add(slept)
+		for _, wait := range world.clock.waits {
+			wait.at = wait.at.Add(slept)
+		}
+	}()
+	for range 2 {
+		if status, body, _ := world.call("", headers); status != http.StatusOK || !strings.Contains(body, "[DONE]") {
+			t.Fatalf("a call after the sleep: %d %q", status, body)
+		}
+	}
+	if minted := world.gateway.minted(); len(minted) != 2 {
+		t.Errorf("%d tokens minted for one lapsed hour", len(minted))
+	}
+}
+
 // The session key is the harness's alone: a call without it, or with another, is refused 401; and a call carrying it
 // from any process but the harness and its children, or from one the OS does not name, is refused 403, nothing
 // relayed.

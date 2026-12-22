@@ -686,3 +686,42 @@ func TestProgramPickerVersionAndRole(t *testing.T) {
 		t.Fatal("unchanged choice wrote another version")
 	}
 }
+
+// A pick answers once the version it wrote is published, since a run started right after reads published versions
+// alone. A version that has not landed is told as such, and an unchanged pick has nothing to wait for.
+func TestProgramPickLandsBeforeItAnswers(t *testing.T) {
+	world := newTestProgramListWorld()
+	program := world.program("Reports", "writer")
+	list := world.list(t)
+	list.sources.ValidatePick = func(ctx context.Context, change *InferModelsChange) error { return nil }
+	var written *RecordEntryRef
+	put := list.sources.Put
+	list.sources.Put = func(ctx context.Context, args *ProgramPutArgs) (*RecordEntryRef, error) {
+		ref, err := put(ctx, args)
+		written = ref
+		return ref, err
+	}
+	landed := []*RecordEntryRef{}
+	var landErr error
+	list.sources.Land = func(ctx context.Context, refs []*RecordEntryRef) error {
+		landed = append(landed, refs...)
+		return landErr
+	}
+	pick := &ProgramPick{Task: "files", Id: "worker", Version: world.versions[0].EntryId}
+	if err := list.SetPick(t.Context(), program.Id, pick, false, true); err != nil {
+		t.Fatal(err)
+	}
+	if written == nil || !slices.Equal(landed, []*RecordEntryRef{written}) {
+		t.Fatalf("the pick answered with %v landed, want %v", landed, written)
+	}
+	landErr = ErrRecordNotLanded
+	pick.Id = "other"
+	if err := list.SetPick(t.Context(), program.Id, pick, false, true); !errors.Is(err, ErrRecordNotLanded) {
+		t.Fatalf("a version that did not land: %v", err)
+	}
+	world.versions[0] = &ProgramVersion{Program: world.puts[0].Program, EntryId: written.EntryId}
+	pick.Id, pick.Version = "worker", written.EntryId
+	if err := list.SetPick(t.Context(), program.Id, pick, false, true); err != nil || len(landed) != 2 || len(world.puts) != 2 {
+		t.Fatalf("an unchanged pick wrote %d versions and waited for %d: %v", len(world.puts), len(landed), err)
+	}
+}

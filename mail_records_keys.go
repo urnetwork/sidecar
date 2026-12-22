@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -81,6 +82,30 @@ func (self *SmtpDkimKeys) postWithPublishLock(ctx context.Context, args *SmtpDki
 	return nil
 }
 
+// The selectors this device retired and still holds, newest first, for the post that puts lost back. A server restored
+// from an older dump publishes them again, and only their device knows that they ended. A server that has them retired
+// takes the repeat as done.
+func (self *SmtpDkimKeys) retiredWithPublishLock(lost string) ([]*SmtpDkimKeyRetire, error) {
+	records, err := self.loadWithPublishLock()
+	if err != nil {
+		return nil, err
+	}
+	var retired []*smtpDkimRecord
+	for _, record := range records {
+		if record.Selector != lost && record.State == smtpDkimStateRetired {
+			retired = append(retired, record)
+		}
+	}
+	slices.SortFunc(retired, func(a, b *smtpDkimRecord) int {
+		return cmp.Or(cmp.Compare(b.RetireTimeMs, a.RetireTimeMs), strings.Compare(a.Selector, b.Selector))
+	})
+	var retire []*SmtpDkimKeyRetire
+	for _, record := range retired[:min(len(retired), max(0, self.settings.DkimRepostRetireMaxCount))] {
+		retire = append(retire, &SmtpDkimKeyRetire{Selector: record.Selector, Domain: record.Domain})
+	}
+	return retire, nil
+}
+
 // Reads one selector under publishLock. A different key must be explicitly
 // approved on this device, even when the operator requests a restore.
 func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtpDkimRecord, repair *mailRecordRepair) (string, *MailRecord, error) {
@@ -146,9 +171,13 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 			row.State, row.Reason = "propagating", "waiting_for_dns"
 			return "", row, ErrSmtpDkimSelectorUnserved
 		}
+		retire, err := self.retiredWithPublishLock(record.Selector)
+		if err != nil {
+			return "", row, err
+		}
 		err = self.postWithPublishLock(ctx, &SmtpDkimKeysArgs{Publish: []*SmtpDkimKeyPublish{{
 			Selector: record.Selector, Domain: record.Domain, PublicKey: slices.Clone(record.PublicKey),
-		}}})
+		}}, Retire: retire})
 		if err != nil {
 			return "", row, err
 		}

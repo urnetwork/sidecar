@@ -302,6 +302,21 @@ jobs:
 	return text
 }
 
+// The line that makes a template's notes hold a pull request, in the settings
+// it installed. An update keeps the file as the person has it (§41.13).
+const templateHoldLine = "UR_HOLD=1"
+
+// Where a template's settings are in the repository.
+func (preview *ProgramTemplatePreview) settingsPath() string {
+	return ".ur/" + preview.Template + "/env"
+}
+
+// Whether the person can make a check hold whose findings are notes. PIT's
+// stay notes: it mutates what Kotlin's compiler wrote (§41.16).
+func (self ProgramTemplateCheck) canHold() bool {
+	return !self.Holds && self.Tool != "PIT"
+}
+
 // One job of every check, with telemetry off and nothing fetched but what the
 // repository locked.
 func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
@@ -337,8 +352,13 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
 		pull, full := templateCiCommands(check)
 		if !check.Holds {
 			// what it finds is a note until the person makes it hold; a tool that is missing or was killed still fails
-			note := fmt.Sprintf(` || { code=$?; if [ "$code" -ge 126 ]; then exit "$code"; fi; echo "::notice title=%s::It found something. It holds nothing until you set it to."; }`, check.Tool)
-			pull, full = pull+note, full+note
+			held := ""
+			if check.canHold() {
+				held = ` || grep -qsx '` + templateHoldLine + `' ` + preview.settingsPath()
+			}
+			note := ` || { code=$?; if [ "$code" -ge 126 ]%s; then exit "$code"; fi; echo "::notice title=` + check.Tool + `::It found something. It holds nothing until you set it to."; }`
+			// a push has no change to hold: what the whole repository has stays a note
+			pull, full = pull+fmt.Sprintf(note, held), full+fmt.Sprintf(note, "")
 		}
 		if pull == full {
 			result.WriteString("          " + full + "\n")
@@ -349,6 +369,28 @@ func templateChecksJob(preview *ProgramTemplatePreview, name string) string {
 	return result.String()
 }
 
+// One note a line, however many of its mutants no test sees (§41.16).
+const templateMutantLines = ` | awk '!match($0, /^::(notice|warning) file=[^,]*,line=[0-9]+/) || !seen[substr($0, RSTART, RLENGTH)]++'`
+
+// The lines a change adds to its scripts, as StrykerJS's --mutate takes them,
+// "src/cart.ts:5-9,src/list.ts:1-1". Tests and declarations are no code to
+// mutate, and a name with a bracket is a pattern, which takes no lines.
+const templateMutateLines = `git -c core.quotePath=false diff --unified=0 --no-color --no-ext-diff --no-renames --no-prefix "origin/$GITHUB_BASE_REF..." | awk '` +
+	`/^diff --git /{head=1} ` +
+	`head&&/^[+][+][+] /{head=0;file=substr($0,5);sub(/\t$/,"",file);code=file~/[.]([cm]?[jt]s|[jt]sx|vue|svelte)$/&&file!~/[.](test|spec|d)[.]|(^|\/)(__tests__|tests?)\/|,/;name=file;whole=gsub(/[][]/,"[&]",name)} ` +
+	`/^@@ /&&code{split($3,at,",");first=substr(at[1],2);count=at[2]==""?1:at[2];if(count>0&&!(whole&&seen[file]++))printf "%s%s%s",(any++?",":""),name,(whole?"":":" first "-" first+count-1)}'`
+
+// StrykerJS prints no note of its own, and its break counts a line no test
+// reaches as a survivor. Its report says which survived: each is a note, one a
+// line, and only these fail it. A repository that has it has Node.js.
+func templateStrykerCommand(command string) string {
+	const report = "reports/mutation/mutation.json"
+	return `{ code=0; ` + command + ` || code=$?; if [ "$code" -ne 1 ] || [ ! -f ` + report + ` ]; then exit "$code"; fi; } | { cat; node -e 'const fs = require("fs"), report = "` + report + `", seen = {}; ` +
+		`if (fs.existsSync(report)) for (const [file, { mutants }] of Object.entries(JSON.parse(fs.readFileSync(report, "utf8")).files)) for (const at of mutants) { ` +
+		`const place = "file=" + file + ",line=" + at.location.start.line; ` +
+		`if (at.status === "Survived" && !seen[place]) { seen[place] = true; process.exitCode = 1; console.log("::notice " + place + ",title=StrykerJS::No test sees this change: " + at.mutatorName); } }'; }`
+}
+
 // What a check runs on a pull request, where a tool can hold itself to the
 // change's lines, and on the whole repository.
 func templateCiCommands(check ProgramTemplateCheck) (string, string) {
@@ -356,11 +398,14 @@ func templateCiCommands(check ProgramTemplateCheck) (string, string) {
 	switch check.Tool {
 	case "Gremlins":
 		// its log's survivors as notes on their lines
-		notes := ` | sed -E 's|^ *LIVED (.+) at ([^:]+):([0-9]+):[0-9]+ *$|::notice file=\2,line=\3,title=Gremlins::No test sees this change: \1|'`
+		notes := ` | sed -E 's|^ *LIVED (.+) at ([^:]+):([0-9]+):[0-9]+ *$|::notice file=\2,line=\3,title=Gremlins::No test sees this change: \1|'` + templateMutantLines
 		return command + ` --diff="origin/$GITHUB_BASE_REF"` + notes, command + notes
+	case "StrykerJS":
+		// a change to no code has nothing to mutate
+		return `lines="$(` + templateMutateLines + `)"; if [ -n "$lines" ]; then ` + templateStrykerCommand(command+` --mutate "$lines"`) + `; fi`, templateStrykerCommand(command)
 	case "cargo-mutants":
 		// it marks the lines itself in GitHub's CI
-		return `git diff "origin/$GITHUB_BASE_REF..." > "$HOME/ur.diff" && ` + command + ` --in-diff="$HOME/ur.diff"`, command
+		return `git diff "origin/$GITHUB_BASE_REF..." > "$HOME/ur.diff" && ` + command + ` --in-diff="$HOME/ur.diff"` + templateMutantLines, command + templateMutantLines
 	}
 	return command, command
 }

@@ -128,6 +128,8 @@ func (self *Sidecar) promptHarnessMemory(ctx context.Context) (*HarnessMemory, e
 	return self.readHarnessMemory(ctx, true)
 }
 
+// The member's memory as the store holds it now. optional takes a slow store's silence for an empty memory, as a prompt
+// does.
 func (self *Sidecar) readHarnessMemory(ctx context.Context, optional bool) (*HarnessMemory, error) {
 	storage, err := self.memoryStore()
 	if err != nil {

@@ -153,7 +153,12 @@ func TestUrImportShowRemovedAndPulled(t *testing.T) {
 				if input == "gone" {
 					reference.Removed, phase = true, "removed"
 				}
-				return []*sidecar.ProgramImportProgress{{Phase: phase, Reference: reference}}
+				progress := &sidecar.ProgramImportProgress{Phase: phase, Reference: reference}
+				if input == "refused" {
+					progress.Phase = "failed"
+					progress.Live = &sidecar.ProgramImportLive{SetupStep: "snapshot", Log: "The snapshot could not be verified."}
+				}
+				return []*sidecar.ProgramImportProgress{progress}
 			},
 			sidecar.DaemonMethodPackWarning: func(input string) any {
 				if input == "gone" {
@@ -185,9 +190,10 @@ func TestUrImportShowRemovedAndPulled(t *testing.T) {
 		has  []string
 		lack []string
 	}{
-		"gone":   {has: []string{"gone  removed  claude  model  " + commit + "\n"}, lack: []string{"this month", "pulled from"}},
-		"pulled": {has: []string{"pulled was pulled from Featured skills on 2026-12-03: a security problem in the version you have.  Remove it.\n", "this month"}, lack: []string{"later release"}},
-		"fixed":  {has: []string{"Remove it.  A later release features " + strings.Repeat("b", 40) + ", which ur import update fixed shows.\n"}},
+		"gone":    {has: []string{"gone  removed  claude  model  " + commit + "\n"}, lack: []string{"this month", "pulled from"}},
+		"pulled":  {has: []string{"pulled was pulled from Featured skills on 2026-12-03: a security problem in the version you have.  Remove it.\n", "this month"}, lack: []string{"later release"}},
+		"fixed":   {has: []string{"Remove it.  A later release features " + strings.Repeat("b", 40) + ", which ur import update fixed shows.\n"}},
+		"refused": {has: []string{"refused  failed  ", "this month\nsnapshot: The snapshot could not be verified.\n"}},
 	} {
 		stdout.Reset()
 		if code := cli.main(t.Context(), []string{"ur", "import", "show", name}); code != urExitOk {
