@@ -167,6 +167,32 @@ func ComputeDefaultBudgetLines(settings *ComputeLedgerSettings, caller *ComputeB
 	return lines, nil
 }
 
+// The budgets an operation may have counted to, where its row does not say whether its caller was tagged: a rebuild's
+// and a late settlement's, never a hold's. An untagged device's operation always names its member, so one that names
+// none was a tagged sidecar's. One that does name a member may also be an agents' enclave's, which counts to its
+// sponsor (§9.4), so it counts to both classes' budgets: a counter under a name its sidecar's holds never ask for binds
+// nothing, and leaving one out would hand its sidecar a fresh budget. Caps are not read here.
+func ComputeDefaultCountedLines(settings *ComputeLedgerSettings, caller *ComputeBudgetCaller, memberId *operator.Id) ([]*ComputeBudgetLine, error) {
+	counted := *caller
+	counted.Tagged = true
+	lines, err := ComputeDefaultBudgetLines(settings, &counted)
+	if err != nil || memberId == nil {
+		return lines, err
+	}
+	counted.Tagged = false
+	untagged, err := ComputeDefaultBudgetLines(settings, &counted)
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range untagged {
+		if line.Budget != ComputeBudgetAgent {
+			// the agent's own lines are the same for both classes, and are there already
+			lines = append(lines, line)
+		}
+	}
+	return lines, nil
+}
+
 // A budget's name's letters: lowercase letters, digits and _, so it sits in a counter's field between colons.
 var computeBudgetNamePattern = regexp.MustCompile(`^[a-z0-9_]+$`)
 
@@ -1011,4 +1037,67 @@ func ComputeProjectionRead(env operator.Env, ctx context.Context, networkId oper
 		projection.State = ComputeAccountState(state)
 	}
 	return projection, nil
+}
+
+// What several subjects' budgets of one name count in the UTC day and month at falls in, together: their charges and
+// their open calls' reservations.
+type ComputeBudgetCounted struct {
+	DayNanoUsd   int64
+	MonthNanoUsd int64
+}
+
+// Reads what subjectIds' budgets named budget count together at now, in one step with whether the projection stands:
+// found is false where it is absent or marked, whose counters say nothing until a rebuild. What an agents' enclave's own
+// budget counts beside the incarnation that calls (§9.4).
+func ComputeProjectionBudgetCounted(env operator.Env, ctx context.Context, settings *ComputeLedgerSettings, networkId operator.Id, subjectIds []operator.Id, budget string, now time.Time) (counted *ComputeBudgetCounted, found bool, err error) {
+	if !computeBudgetNameValid(settings, budget) {
+		return nil, false, fmt.Errorf("%w: the budget name %q", ErrComputeProjectionArgs, budget)
+	}
+	day, err := ComputeBudgetPeriodField(ComputeBudgetPeriodDay, now)
+	if err != nil {
+		return nil, false, err
+	}
+	month, err := ComputeBudgetPeriodField(ComputeBudgetPeriodMonth, now)
+	if err != nil {
+		return nil, false, err
+	}
+	redis, err := computeProjectionRedis(env)
+	if err != nil {
+		return nil, false, err
+	}
+	projectionKey := ComputeProjectionKey(networkId)
+	keys := []string{projectionKey}
+	for _, subjectId := range computeSubjectsOnce(subjectIds) {
+		keys = append(keys, computeBudgetKeyOf(projectionKey, subjectId))
+	}
+	reply, err := redis.RunScript(ctx, computeProjectionBudgetReadScript, keys, []string{budget, day, month})
+	if err != nil {
+		return nil, false, err
+	}
+	values, err := computeReplyStrings(reply)
+	if err != nil {
+		return nil, false, err
+	}
+	if len(values) != 2+4*(len(keys)-1) {
+		return nil, false, fmt.Errorf("%w: a budget read answers 4 values a subject", ErrComputeProjectionReply)
+	}
+	if values[0] == "" || values[1] != "" {
+		return nil, false, nil
+	}
+	counted = &ComputeBudgetCounted{}
+	for i, value := range values[2:] {
+		if value == "" {
+			continue
+		}
+		amount, err := strconv.ParseInt(value, 10, 64)
+		if err != nil {
+			return nil, false, fmt.Errorf("%w: %q", ErrComputeProjectionReply, value)
+		}
+		if i%4 < 2 {
+			counted.DayNanoUsd += amount
+		} else {
+			counted.MonthNanoUsd += amount
+		}
+	}
+	return counted, true, nil
 }

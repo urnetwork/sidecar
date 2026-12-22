@@ -27,8 +27,8 @@ type CloudRegionOffer struct {
 }
 
 // Only a release's regional EC2 service for an offered enclave may
-// receive a connection. The GCP adapter has neither a regional endpoint
-// nor its exact live catalog SKU binding yet. A global API is ineligible.
+// receive a connection. The GCP adapter has no regional endpoint yet, so
+// its catalog price alone makes no row. A global API is ineligible.
 func cloudRegionHost(settings *CloudSettings, plan CloudPlan) string {
 	if settings == nil || plan.Cloud != CloudAws || !cloudAwsKindIsEnclave(plan.Kind) ||
 		plan.Region != "us-east-2" && plan.Region != "eu-west-1" {

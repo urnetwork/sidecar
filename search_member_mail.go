@@ -9,14 +9,33 @@ import (
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The active member mailbox must be bound to the same enrolled EVS client. Resolving the join opens no remote view.
-func (self *memberSearchSource) mailJoin() *MailSearchJoin {
+// The active member's mail client, where it is bound to the same enrolled EVS client; nil for none.
+func (self *memberSearchSource) mailClient() *MailClient {
 	mail, _ := self.host.running.mail.Load().(*MailClient)
 	if mail == nil {
 		return nil
 	}
 	binding, _, err := mail.bound()
 	if err != nil || binding.Evs != self.evs {
+		return nil
+	}
+	return mail
+}
+
+// What this device holds of a mail hit beyond its row: the i/ entry its message list has already read, whose start is
+// the hit's snippet (§16.10's doc tables). Nil on a device with no mail of its own; no hit makes it read the store.
+func (self *memberSearchSource) display(Id, Id) SearchDisplaySource {
+	mail := self.mailClient()
+	if mail == nil {
+		return nil
+	}
+	return mail.SearchDisplay()
+}
+
+// The active member mailbox must be bound to the same enrolled EVS client. Resolving the join opens no remote view.
+func (self *memberSearchSource) mailJoin() *MailSearchJoin {
+	mail := self.mailClient()
+	if mail == nil {
 		return nil
 	}
 	join, err := mail.searchJoin()

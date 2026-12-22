@@ -72,9 +72,8 @@ const (
 // broker enforces, and agent_repos, listeners and enclaves, whose entries its verified state takes through the root's
 // log reader, which registers each. enclaves is here since the root registers it (QD-1890) and a network's first head
 // turns on every feature its creating release implements (QD-1672), so leaving it out would hold every new network's
-// compute: an agents' enclave's own calls stay refused by name (the guard's bit-3 step) until ENC's routes and BAL's
-// reading of an incarnation's spend land, and the enclave routes answer not_built (computeRouteUnbuilt). server's
-// compute gate states the same set (CACL-M11-03's per-gate bits).
+// compute. An agents' enclave's own calls are its sponsor's spend, on the routes that say so (ComputeRoute.EnclaveCalls).
+// server's compute gate states the same set (CACL-M11-03's per-gate bits).
 const ComputeFeaturesImplemented = ComputeAuthFeatureAgentRepos | ComputeAuthFeatureComputePolicy | ComputeAuthFeatureListeners |
 	ComputeAuthFeatureEnclaves
 
@@ -98,9 +97,16 @@ type ComputeCaller struct {
 	Ephemeral bool
 	// Admitted under a Delegation (the row's delegation_id).
 	DelegationAdmitted bool
-	// Capability bit 3: an agents' enclave's incarnation (§11.4), which the guard refuses until the broker reads its
-	// spend as its sponsor's (ComputeFeaturesImplemented).
+	// Capability bit 3: an agents' enclave's incarnation (§11.4), which the guard lets call the routes marked
+	// ComputeRoute.EnclaveCalls alone.
 	EnclaveIncarnation bool
+	// An agents' enclave's sponsor, whom its calls count to (§9.4), from the verified row; the zero id for every other
+	// caller. It says who pays and whose model and search rules hold, and makes the caller no member: MemberId stays
+	// zero, so nothing takes an enclave for one of its sponsor's devices.
+	SponsorId sidecar.Id
+	// The enclave's own tag, tag:enclave-<id>, by which its other incarnations are found, whose spend its budget counts
+	// too; the zero id for every other caller.
+	EnclaveTagId sidecar.Id
 	// The verified state the caller was read from, for the areas' own reads of the projection; nil from a state that
 	// keeps none, which an area reading it answers as unknown.
 	Snapshot *sidecar.AclGateSnapshot
@@ -114,6 +120,19 @@ type ComputeCaller struct {
 // Whether the caller is a tagged sidecar.
 func (self *ComputeCaller) Tagged() bool {
 	return 0 < len(self.TagIds)
+}
+
+// The member the caller's charges count to (§9.4): an untagged sidecar's own, on Community the network's owner, or an
+// agents' enclave's sponsor; nil for any other tagged sidecar.
+func (self *ComputeCaller) ChargedMemberId() *sidecar.Id {
+	memberId := self.MemberId
+	if self.EnclaveIncarnation {
+		memberId = self.SponsorId
+	}
+	if memberId == (sidecar.Id{}) {
+		return nil
+	}
+	return &memberId
 }
 
 // The newest verified authorization state the broker holds, per network. Safe for concurrent use. Where Community
