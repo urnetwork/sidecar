@@ -44,6 +44,9 @@ type EnrolledDirectInferTestArgs struct {
 	// lifetime or a renewal is bought, as the release's router reads it; false
 	// buys neither.
 	CacheLonger bool
+	// The production TEE path over private evidence hosts, in TeePath's place
+	// (infer_tee_path_testhooks.go).
+	Tee *EnrolledTeeInferTestArgs
 }
 
 // The device-facing surfaces over a fixture's policy and transport.
@@ -132,6 +135,13 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 	paths := map[InferCatalogKind]InferRemotePath{InferCatalogKindDirect: path}
 	if args.TeePath != nil {
 		paths[InferCatalogKindTee] = args.TeePath
+	}
+	if args.Tee != nil {
+		tee, err := newEnrolledTeePathForTest(args, client, catalog)
+		if err != nil {
+			return nil, err
+		}
+		paths[InferCatalogKindTee] = tee
 	}
 	routerArgs := &inferRouterArgs{
 		Settings: settings, Log: device.log, Clock: clock, RemoteCatalog: catalog,
