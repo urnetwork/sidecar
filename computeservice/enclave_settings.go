@@ -22,10 +22,18 @@ type EnclaveOrchestratorSettings struct {
 	SweepMaxCount    int
 	// Poll the private primary for due stop intents, also following a broker restart.
 	BalanceStopInterval time.Duration
+	// How often every room is reviewed that no request will finish: 1 minute, a tenth of the shortest state timeout. A
+	// room its provider lost is charged at most this long past the loss.
+	ReviewInterval time.Duration
+	// How long a room that ran is kept after its stop while its admission stands, so its incarnation reads the stop and
+	// signs its own revocation (§11.11, QD-1808): the minute between two of its reads and the 30 seconds it may take to
+	// sign. Zero destroys it at once.
+	StopGrace time.Duration
 }
 
 // Defaults for the broker, with the device settings' state and quota bounds.
 func DefaultEnclaveOrchestratorSettings() *EnclaveOrchestratorSettings {
+	guest := sidecar.DefaultEnclaveDaemonSettings()
 	return &EnclaveOrchestratorSettings{
 		Enclave:             sidecar.DefaultEnclaveSettings(),
 		LeaseRenewInterval:  10 * time.Second,
@@ -34,5 +42,7 @@ func DefaultEnclaveOrchestratorSettings() *EnclaveOrchestratorSettings {
 		RemovedRetention:    90 * 24 * time.Hour,
 		SweepMaxCount:       128,
 		BalanceStopInterval: time.Second,
+		ReviewInterval:      time.Minute,
+		StopGrace:           guest.LivenessInterval + guest.StopTimeout,
 	}
 }

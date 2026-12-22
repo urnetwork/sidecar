@@ -60,12 +60,48 @@
 //     from the senders it trusts (FakeBtauthSigner, the broker's K_P) and refusing what it cannot check, serving the
 //     model the script names, streaming, signing engy-like receipts over the request's hash under its own key,
 //     answering usage lookups by nonce or body hash in three states, and refusing a call its account cannot cover.
+//   - provider_tee.go, provider_tee_invoke.go and provider_records.go, FakeInferenceProvider's TEE half (ServeTee,
+//     CTEST-M15-01): Chutes, or a second TEE provider under a slug of its own, serving models from attested instances
+//     over the documented API: evidence for the device's nonce, an instance list with one-use nonces that expire on the
+//     clock, and an invoke that opens the sealed request and seals its scripted answer, by an envelope written apart
+//     from INFER's; faults per instance (FakeInstanceFault, FakeTeeFault, FakeGpuFault) and per answer (FakeTeeTamper),
+//     each counted where it acted; and the provider's usage records (FakeUsageRecords). Buffered calls alone.
+//   - fake_net.go, FakeEvidenceNet: the hosts of several of these fakes as one network, which is the broker's tunnel
+//     dialer, a device's own TLS and an HTTP client, every dial recorded and any host cut off on demand.
+//   - provider_tee_gate.go, FakeTeeAuthority: what a deployment supplies at a TEE provider's gate, as
+//     computeservice.ComputeTeeAuthority: the account's and the technical check, each passed or not on demand; its quote;
+//     and its bill of an operation, read from the TEE half's usage records by the nonce the broker bound before the send.
+//   - provider_account.go, FakeProviderAccount: URnetwork's prepaid US-dollar account at a provider paid directly
+//     (§9.7, TEEP-6): a balance less every usage record's charge, transfers that land two days later, late or never, and
+//     the usage source the daily reconciliation reads, with a record dropped or one URnetwork never charged.
+//   - seller_prices.go, FakeSellerPrices: a TEE seller's own prices by tier, window and hour of the day, as the list its
+//     host serves over TLS and as documents signed under the key the policy pins (TEE-7 to TEE-9).
+//   - broker_tee_faults.go, FakeBrokerFaults: the real broker's handler behind a layer that lies on its two TEE routes,
+//     keys swapped, forged or withheld, the route rewritten to one outside the TEE, answers changed, cut, dropped or
+//     replayed and charges raised, each fault counted where it acted; and a TLS front of its own a device tunnels through.
+//   - gamma_chain.go, gamma_venue.go and gamma_service.go, FakeGammaChain: Subtensor as the treasury reads and writes it
+//     (§10.2, §10.4; PAY-5, PAY-7, TEEP-11), a computeservice.GammaChain in process whose blocks the test adds, keeping
+//     runtime 493's rules for mints, daily caps, spends, nonces and the TAO/USD feed; FakeGammaVenue, Coinbase Prime as
+//     the operator uses it, and FakeGammaPriceRecording, a synthetic week of prices both play; FakeGammaSitting, the
+//     operator's host whose Prepare computeservice.GammaOperatorTopup asks for each step; WalletCounts for the hourly
+//     wallet watch, with transactions no job sent; FakeGammaService, a provider's account of what was spent there, its
+//     charges and its bill a UTC day; faults (FakeGammaFault) counted where they acted, and every call kept.
 //   - seller_bill.go, FakeSellerBill: a TEE seller's monthly bill (entry 25 §50.11, D-CACHE-25; CACHE-20), the export
 //     computeservice's cached-price check reads, each model's cached tokens billed for a month at the price a million a
 //     test chooses; a month not yet closed, a failing export and a seller that sends no such bill; every read recorded,
 //     so a test holds that the check read the closed month's bill and asked the seller nothing else.
+//   - program_world.go, HostileProgramArchives, ReadProgramArchive and ReadPiSession: the .agentx archives an importer
+//     must refuse (§29.8), each one real export with one rule broken, and a reader of the Pi sessions an export carries
+//     (§29.7), written apart from the product's (CTEST-M13-08).
 //   - enclave.go, FakeScriptedEnclaveProvider: the reference adapter's VM side with independent scripts for each
 //     incarnation, opaque evidence documents, a fixture clock, and a call trace.
+//   - git_host*.go, FakeGitHost: a git host over HTTPS a real git client clones from and pushes to (§36, §41, §42),
+//     bare repositories that the machine's own git serves, answering as Forgejo at git.example and as GitHub at
+//     github.example, or as GitLab or Bitbucket: pull requests and reviews, branch protection, workflow runs whose jobs
+//     a test's functions decide, archives and comparisons, tokens with scopes. Every request and every ref pushed is
+//     logged with whose token made it, faults count where they acted, and a call it doesn't serve is a named error.
+//     git_host_reach.go lists how a client reaches it: the product's egress, a real git client's environment, a
+//     listener in another network.
 //   - web.go and web_resolver.go, FakeWeb: the web a fetch reaches (§22.4), named sites over HTTP and HTTPS under a test
 //     authority on two loopback listeners, a resolver map with an answer sequence per name (DNS rebinding among them)
 //     and a name for each class of §22.4's address corpus, redirects into private space, robots.txt variants,
@@ -93,6 +129,9 @@
 //     vTPM (FakeVtpm) with its report, quote and credential activation; and §18's negative vectors as options of one
 //     quote or report (FakeTeeFault). Verifier is ATTEST's front door over it. On every leg but js, where ATTEST links no
 //     CPU verifier; FakeEnclaveProvider with it.
+//   - tee_gpu.go, FakeTeeEvidence's NVIDIA half: a machine's GPU evidence (GpuEvidence) and an NRAS that verifies it and
+//     answers signed tokens under a test root (ApplyGpuPolicy), with faults of the GPU (FakeGpuFault) and of NRAS's own
+//     answer (FakeNrasFault).
 //   - enclave_provider.go, enclave_provider_guest.go and enclave_provider_setup.go, FakeEnclaveProvider: an enclave
 //     provider and its VMs (§11.3, §11.6, §11.7): the reference provider's API as PROV's reference adapter speaks it
 //     (computeservice.ComputeEnclaveSide), over VMs that boot in process on the test's clock, TDX or SEV-SNP, in each of
@@ -110,6 +149,24 @@
 //     name no network, that a NoLog route leaves no line and that independent runs use distinct cache salts; and
 //     ComputePrivacyScenario, which an area's test runs its flow under (a call, a search, an enclave) as its handlers
 //     land.
+//   - release_packages.go, NewFakeReleasePackage: a release's deb, rpm and pacman packages as the real tools read them,
+//     made on any machine but for the rpm, which rpmbuild makes; with a stub ur that answers --version and leaves a
+//     marker for everything else.
+//   - release_ur.go, FakeReleaseUr: the real ur in a release's shape. sidecartest/cmd/releaseur builds it once on the
+//     host with six declarations read from a region of the file, and a test stamps a version, test release keys and a
+//     featured list into a copy, so no test builds ur per version and no production key or shipped list is touched.
+//   - pack.go and pack_fixtures.go, FakePack: the packs people import, one for each form §43.6 names and each refusal
+//     IMP tests, as files, a git tree, a tar or a zip. Nothing in one may run: each program in it leaves a marker
+//     (FakePackMarkers) if anything runs it.
+//   - registry.go, FakeRegistry: npm, PyPI and crates.io behind a FakeFileSite, with their own index and archive forms,
+//     a package whose bytes were swapped behind its index, and lockfiles npm takes.
+//   - featured.go, FakeFeaturedRelease: a signed release's featured.json (§43) with its reviews, valid by the product's
+//     own reader, and its installation in the tagged build.
+//   - scanners.go, FakeSkillScanners: the scanners a featured skill's review runs, scripted by commit, and the
+//     observation bundle sidecarctl's review-skills reads.
+//   - skills_site.go, PutSkills: a site that publishes skills at the well-known index.
+//   - home.go, FakeHome: a person's home as macOS, Linux and Windows lay it out, with the harnesses INST-1 lists
+//     installed in each way they come, every one a stand-in that leaves a marker if it runs.
 //
 // Its rules, as sidecartest's:
 //

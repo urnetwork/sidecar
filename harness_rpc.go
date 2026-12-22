@@ -89,6 +89,7 @@ const (
 	HarnessRpcLaunchAgent     = "ur_launch_agent"
 	HarnessRpcManageSubscribe = "ur_subscribe"
 	HarnessRpcContinue        = "ur_continue"
+	HarnessRpcAnswerQuestion  = "ur_answer_question"
 )
 
 // A response line's type, and the command Pi's response names for a line that did not parse.
@@ -108,7 +109,8 @@ var (
 		HarnessRpcPrompt, HarnessRpcSteer, HarnessRpcFollowUp, HarnessRpcAbort, HarnessRpcGetState, HarnessRpcGetMessages,
 	}
 	harnessRpcManageCommands = append(slices.Clone(harnessRpcManageAgentCommands),
-		HarnessRpcListAgents, HarnessRpcHosts, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue)
+		HarnessRpcListAgents, HarnessRpcHosts, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue,
+		HarnessRpcAnswerQuestion)
 )
 
 var (
@@ -812,7 +814,8 @@ func harnessRpcCommandFault(mode HarnessRpcMode, command *HarnessRpcCommand) str
 			}
 			return "Unknown command: " + command.Type
 		}
-		if (slices.Contains(harnessRpcManageAgentCommands, command.Type) || command.Type == HarnessRpcUiResponse) &&
+		if (slices.Contains(harnessRpcManageAgentCommands, command.Type) || command.Type == HarnessRpcUiResponse ||
+			command.Type == HarnessRpcAnswerQuestion) &&
 			command.Agent() == "" {
 			return command.Type + " names its agent in the management mode"
 		}

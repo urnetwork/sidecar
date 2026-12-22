@@ -370,7 +370,9 @@ type agentWorkItemList struct {
 
 // The current definition and live details for one reported step.
 type agentWorkStepState struct {
-	cut        *HarnessPlanCut
+	cut *HarnessPlanCut
+	// The person moved the step back into the first pass, where no later cut takes it.
+	restored   bool
 	launch     string
 	step       AgentWorkStep
 	finishedAt time.Time
@@ -547,7 +549,7 @@ func (self *agentWorkRun) replacePlanWithLock(plan *AgentWorkPlan, intent *agent
 			return fmt.Errorf("%w: step %d already has items and cannot report a batch count", ErrAgentToolArguments, i+1)
 		}
 		priorFinish, retired := current.retiredIdFinishes[step.Id]
-		steps[i] = agentWorkStepState{step: step, items: old.items, cut: harnessStepCut(old, step, now)}
+		steps[i] = agentWorkStepState{step: step, items: old.items, cut: harnessStepCut(old, step, now), restored: old.restored}
 		// A report can retain a running child, but cannot revive a
 		// retired child or transfer its answer to a replacement.
 		if old.launch != "" && step.Agent != nil && (step.State == AgentWorkDoing || step.State == AgentWorkTodo) &&
