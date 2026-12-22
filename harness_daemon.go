@@ -138,6 +138,9 @@ type HarnessPromptReply struct {
 	Disposition string `json:"disposition"`
 	// The text came from an origin that is not trusted, so it tainted the run and reaches the model fenced.
 	Untrusted bool `json:"untrusted,omitempty"`
+	// Where the prompt started: the seq of the agent's last event before the prompt's own. An agent_settled past it is
+	// this prompt's, one at or before it an earlier prompt's.
+	After uint64 `json:"after,omitempty"`
 }
 
 // harness.events' params.
@@ -605,7 +608,13 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 				reply := &HarnessPromptReply{Untrusted: !origin.Trusted()}
 				switch params.Mode {
 				case "", HarnessPromptModePrompt:
-					if err := agent.PromptAs(ctx, origin, params.Text, nil); err != nil {
+					if native, ok := agent.(*harnessAgent); ok {
+						start, err := native.startPrompt(ctx, origin, params.Text, nil)
+						if err != nil {
+							return nil, err
+						}
+						reply.After = start.after
+					} else if err := agent.PromptAs(ctx, origin, params.Text, nil); err != nil {
 						return nil, err
 					}
 					reply.Disposition = HarnessPromptStarted

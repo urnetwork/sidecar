@@ -669,20 +669,26 @@ func (tree importTree) licence(folder string) string {
 	if !ok {
 		return "none"
 	}
-	line, _, _ := strings.Cut(text, "\n")
+	line, rest, _ := strings.Cut(text, "\n")
 	line = strings.TrimSpace(line)
+	// a repository keeps an SPDX line, or the licence's own text by its title
 	switch line {
 	case "MIT License", "SPDX-License-Identifier: MIT":
 		return "MIT"
 	case "SPDX-License-Identifier: Apache-2.0":
 		return "Apache-2.0"
-	case "SPDX-License-Identifier: CC-BY-4.0":
+	case "Apache License":
+		// the title names no version, and the line under it does
+		if version, _, _ := strings.Cut(strings.TrimSpace(rest), "\n"); strings.HasPrefix(version, "Version 2.0,") {
+			return "Apache-2.0"
+		}
+	case "Attribution 4.0 International", "SPDX-License-Identifier: CC-BY-4.0":
 		return "CC-BY-4.0"
-	case "SPDX-License-Identifier: CC-BY-SA-4.0":
+	case "Attribution-ShareAlike 4.0 International", "SPDX-License-Identifier: CC-BY-SA-4.0":
 		return "CC-BY-SA-4.0"
-	case "SPDX-License-Identifier: MPL-2.0":
+	case "Mozilla Public License Version 2.0", "Mozilla Public License, version 2.0", "SPDX-License-Identifier: MPL-2.0":
 		return "MPL-2.0"
-	case "SPDX-License-Identifier: BSD-3-Clause":
+	case "BSD 3-Clause License", "SPDX-License-Identifier: BSD-3-Clause":
 		return "BSD-3-Clause"
 	}
 	if line == "" || strings.IndexFunc(line, unicode.IsControl) >= 0 || !utf8.ValidString(line) {
@@ -705,6 +711,10 @@ func (tree importTree) licenceTerms(folder string, source string) string {
 	}
 	credit := source
 	text, _ := tree.licenceText(folder)
+	if !strings.HasPrefix(text, "SPDX-License-Identifier: ") {
+		// the licence's own text credits nobody, though some of its lines begin as a credit does
+		text = ""
+	}
 	for line := range strings.Lines(text) {
 		line = strings.TrimSpace(line)
 		lower := strings.ToLower(line)

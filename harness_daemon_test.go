@@ -896,6 +896,44 @@ func TestHarnessDaemonEarlierWorkIsRunBound(t *testing.T) {
 	}
 }
 
+// A prompt's answer says where the prompt started: the agent_settled of every earlier prompt is at or before that seq
+// and its own past it, so a view that replays the run knows which end is its prompt's.
+func TestUrHarnessPromptAnswersWhereItStarted(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	methods := newTestHarnessDaemonMethods(world, nil)
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	world.router.script(harnessTextCall("one"), harnessTextCall("two"))
+	agent, agentReply := testHarnessDaemonAgent(t, world, methods, person, &HarnessAgentParams{Model: harnessTestModel})
+	starts := []uint64{}
+	for _, text := range []string{"the first question", "the second question"} {
+		reply := &HarnessPromptReply{}
+		if err := person.call(methods[HarnessDaemonMethodPrompt], &HarnessPromptParams{Agent: agentReply.Agent, Text: text}, reply); err != nil {
+			t.Fatal(err)
+		}
+		starts = append(starts, reply.After)
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view := &HarnessEventsReply{}
+	if err := person.call(methods[HarnessDaemonMethodEvents], &HarnessEventsParams{Agent: agentReply.Agent}, view); err != nil {
+		t.Fatal(err)
+	}
+	settled := []uint64{}
+	for _, raw := range view.Events {
+		event := &HarnessEvent{}
+		if err := json.Unmarshal(raw, event); err != nil {
+			t.Fatal(err)
+		}
+		if event.Type == HarnessEventAgentSettled {
+			settled = append(settled, event.Seq)
+		}
+	}
+	if len(settled) != 2 || settled[0] <= starts[0] || starts[1] < settled[0] || settled[1] <= starts[1] {
+		t.Fatalf("the prompts started after %v and settled at %v", starts, settled)
+	}
+}
+
 // The person's input enters as the person's; input from a caller with a harness process among its ancestors, or read
 // anywhere but /dev/tty, is an unknown run's: its run is tainted before the text enters it, and the model reads the text
 // between untrusted-data markers. Such a caller cannot abort, close, answer a dialog or change the model.

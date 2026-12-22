@@ -207,7 +207,8 @@ func (self *memberSearchSource) Repos(ctx context.Context) ([]*SearchScopeRepo, 
 }
 
 // A remote serving cursor may carry the indexer's current authority for
-// one mailbox. Local queries and all sync rounds use Repos with no such grant.
+// one mailbox, and serves this member's own mail by servedMail. Local queries
+// and all sync rounds use Repos, whose nil mailboxes hold mail by heldMail.
 func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memberSearchMailboxSeat) ([]*SearchScopeRepo, error) {
 	state := self.state()
 	if state == nil {
@@ -265,7 +266,11 @@ func (self *memberSearchSource) repos(ctx context.Context, mailboxes map[Id]memb
 			return nil, err
 		}
 		if repo.GroupInbox || repo.Kind == protocol.RepoKind_REPO_KIND_MAILBOX {
-			self.holdMailbox(repo, state, mailboxes[id])
+			if mailboxes != nil && mailboxes[id] == nil {
+				holdMailboxRefs(repo, self.servedMail(id))
+			} else {
+				self.holdMailbox(repo, state, mailboxes[id])
+			}
 		}
 		if memberSearchCompanion(repo.Kind) && slices.ContainsFunc(repo.Refs, func(ref *SearchScopeRef) bool { return !ref.Unbuilt && !ref.IndexOff }) {
 			rows, valid := self.recordIndexRows(ctx, repo)
