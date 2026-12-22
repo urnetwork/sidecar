@@ -32,17 +32,18 @@ type templateTestHost struct {
 
 var _ templatePublishHost = (*templateTestHost)(nil)
 
-func (self *templateTestHost) State(ctx context.Context, repository, prefix string) (*templateHostState, error) {
+func (self *templateTestHost) State(ctx context.Context) (*templateHostState, error) {
 	if self.down {
 		return nil, errors.New("out of reach")
 	}
-	pulls := map[string]templateHostPull{}
-	for number, pull := range self.pulls {
-		if strings.HasPrefix(pull.Branch, prefix) {
-			pulls[number] = pull
-		}
+	return &templateHostState{Target: "main", TargetHead: self.target}, nil
+}
+
+func (self *templateTestHost) Pull(ctx context.Context, number string) (*templateHostPull, error) {
+	if pull, open := self.pulls[number]; open {
+		return &pull, nil
 	}
-	return &templateHostState{Target: "main", TargetHead: self.target, Pulls: pulls}, nil
+	return nil, nil
 }
 
 func (self *templateTestHost) Head(ctx context.Context, branch string) (string, error) {

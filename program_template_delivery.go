@@ -326,11 +326,9 @@ type templateHostState struct {
 	// The default branch and its head.
 	Target     string
 	TargetHead string
-	// The open pull requests from the program's own branches, by number.
-	Pulls map[string]templateHostPull
 }
 
-// One open pull request of a branch under the program's prefix.
+// One open pull request of the repository's own branch.
 type templateHostPull struct {
 	Branch string
 	Head   string
@@ -340,8 +338,10 @@ type templateHostPull struct {
 // A connected host as delivery uses it. Every effect runs outside the agents' container and only after the person's
 // tap; without a signed definition that lists git's receive endpoint as a send there is none (§25.8).
 type templatePublishHost interface {
-	// Reads the repository and the pull requests from branches under prefix.
-	State(ctx context.Context, repository, prefix string) (*templateHostState, error)
+	// Finds the repository through the person's connection and reads its default branch. The other methods are for it.
+	State(ctx context.Context) (*templateHostState, error)
+	// The open pull request of that number, nil for one that is merged or closed.
+	Pull(ctx context.Context, number string) (*templateHostPull, error)
 	// The head of a branch of the repository State read, "" where the host has none.
 	Head(ctx context.Context, branch string) (string, error)
 	// Asks the person once for the push, the draft and its ready mark together (QD-2096), waits until the pause limit,
@@ -360,6 +360,8 @@ type templateDeliverArgs struct {
 	// The line the tap shows.
 	line   string
 	branch ProgramTemplateBranch
+	// The branch's pack, for the push.
+	pack *EvsGitPackWriter
 }
 
 // What came of it.
@@ -404,7 +406,7 @@ func (self *templateDelivery) start(ctx context.Context, files map[string]string
 		self.last = self.prior.Branch
 	}
 	if self.host != nil {
-		state, err := self.host.State(ctx, self.repository, self.prefix)
+		state, err := self.host.State(ctx)
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
@@ -425,8 +427,13 @@ func (self *templateDelivery) start(ctx context.Context, files map[string]string
 			held.Reason = ProgramTemplateDeliveryUncertain
 			return nil, held, nil
 		}
-		pull, open := self.state.Pulls[prior.Pull]
-		if !open {
+		pull, err := self.host.Pull(ctx, prior.Pull)
+		if err != nil {
+			held := prior.clone()
+			held.Reason = ProgramTemplateDeliveryUncertain
+			return nil, held, ctx.Err()
+		}
+		if pull == nil {
 			// merged or closed: the program starts a new one
 			self.prior = nil
 			return nil, nil, nil
@@ -592,7 +599,7 @@ func (self *templateDelivery) propose(ctx context.Context, kept *ProgramTemplate
 	if err := self.current(ctx); err != nil {
 		return result, err
 	}
-	delivered, err := self.host.Deliver(ctx, &templateDeliverArgs{proposal: proposal, branch: built.branch,
+	delivered, err := self.host.Deliver(ctx, &templateDeliverArgs{proposal: proposal, branch: built.branch, pack: built.pack,
 		line: templateTapLine(self.words.name, self.repository, len(result.Findings), result.Pull != "")})
 	switch {
 	case errors.Is(err, errTemplateUnanswered):
