@@ -1561,6 +1561,50 @@ func TestHumanInputServiceCall(t *testing.T) {
 	}
 }
 
+// A host whose person taps Cancel on every dialog.
+type testServiceHumanDecliningHost struct {
+	prompts int
+}
+
+// Counts the dialogs the person was shown.
+func (self *testServiceHumanDecliningHost) Prompt(ctx context.Context, request *sidecar.HumanInputRequest) (*sidecar.HumanInputAnswer, error) {
+	self.prompts += 1
+	return nil, sidecar.ErrHumanInputDeclined
+}
+
+// Nothing is ever approved.
+func (self *testServiceHumanDecliningHost) Verify(ctx context.Context, device sidecar.Id, approved []byte, proof []byte) error {
+	return sidecar.ErrHumanInputDeclined
+}
+
+// A stand-in the person declined twice is refused for the rest of the run with no dialog, and the refusal says so:
+// it once read as any unapproved input did, which told the agent to try again.
+func TestHumanInputServiceDeclinedTwice(t *testing.T) {
+	host := &testServiceHumanDecliningHost{}
+	settings := sidecar.DefaultHumanInputSettings()
+	settings.DeviceId = sidecar.NewId()
+	settings.Host = host
+	input, err := sidecar.NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{HumanInput: input}})
+	defer input.EndRun(calls.world.RunId())
+	const arguments = `{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"⟦ask:password:Registry⟧"}}`
+	for ask := 1; ask <= 3; ask += 1 {
+		_, err := calls.call(arguments)
+		if sidecar.ServiceErrorCodeOf(err) != sidecar.ServiceCodeRefused {
+			t.Fatalf("ask %d: %v", ask, err)
+		}
+		if repeated := strings.Contains(err.Error(), "declined twice"); repeated != (ask == 3) {
+			t.Fatalf("ask %d told the agent %v", ask, err)
+		}
+	}
+	if host.prompts != 2 || len(calls.api.taken()) != 0 {
+		t.Fatalf("%d dialogs and %d requests, want two and none", host.prompts, len(calls.api.taken()))
+	}
+}
+
 // A late success must not turn an expired write into a completed one.
 // The request reached the fixture, so its result remains uncertain even
 // when a private body requires suppressing transport errors.

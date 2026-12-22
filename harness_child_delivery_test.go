@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -128,5 +129,76 @@ func TestHarnessChildDeliveryLateAnswers(t *testing.T) {
 	}
 	if strings.Join(answers, ",") != "approved action,completed job" {
 		t.Fatalf("got %v", answers)
+	}
+}
+
+// A busy parent reads a child's answer once: as agent_wait's result where it waited for that child, and as a message
+// where it did not. A plan step's message still ends the step.
+func TestHarnessChildAnswerArrivesOnce(t *testing.T) {
+	for _, c := range []struct {
+		args     string
+		step     bool
+		messages int
+	}{
+		{args: `{"agent":"helper"}`},
+		{args: `{"agents":["helper"],"mode":"any"}`},
+		{args: `{"agents":["helper"],"mode":"all"}`, step: true},
+		// the wait ends without the child's answer, which then comes as a message
+		{args: `{"agents":["helper"],"mode":"all","timeout_ms":0}`, messages: 1},
+	} {
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessLaunchTestWorld(t, router, nil)
+		parent := world.agent(t, &HarnessAgentSpec{Name: "lead"})
+		ctx, cancel := context.WithTimeout(t.Context(), testScaled(30*time.Second))
+		defer cancel()
+		held, leadHeld := make(chan struct{}), make(chan struct{})
+		router.script(&harnessScriptedCall{events: harnessTextCall("start").events, release: leadHeld})
+		if err := parent.Prompt(ctx, "begin", nil); err != nil {
+			t.Fatal(err)
+		}
+		harnessLaunchRequest(t, router)
+		parent.Steer("wait for the helper")
+		router.script(&harnessScriptedCall{events: harnessTextCall("the only answer").events, release: held})
+		var receipt *harnessStepReceipt
+		if c.step {
+			receipt = &harnessStepReceipt{Goal: 1, Step: "draft", Launch: "launch", State: AgentWorkDoing}
+		}
+		child, err := world.harness.launchStep(ctx, parent.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel, Instructions: "help"}, receipt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		harnessLaunchRequest(t, router)
+		router.script(harnessToolsCall([3]string{"wait", HarnessToolAgentWait, c.args}), harnessTextCall("read"), harnessTextCall("read again"))
+		close(leadHeld)
+		harnessLaunchRequest(t, router)
+		if c.messages != 0 {
+			harnessLaunchRequest(t, router)
+		}
+		close(held)
+		if err := child.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		harnessLaunchRequest(t, router)
+		if err := parent.WaitForIdle(ctx); err != nil {
+			t.Fatal(err)
+		}
+		requests := router.made()
+		last := requests[len(requests)-1]
+		answers, messages := 0, 0
+		for _, message := range last.Messages {
+			text := message.Text()
+			answers += strings.Count(text, "the only answer")
+			if message.Role == InferRoleUser && strings.Contains(text, "Child answer") {
+				messages++
+			}
+		}
+		if answers != 1 || messages != c.messages {
+			t.Errorf("%s: the parent read the answer %d times, %d of them messages", c.args, answers, messages)
+		}
+		if ended := slices.ContainsFunc(last.Messages, func(message *InferMessage) bool {
+			return message.Role == InferRoleUser && strings.Contains(message.Text(), "finished its plan step")
+		}); ended != c.step {
+			t.Errorf("%s: the parent was told a plan step ended: %t", c.args, ended)
+		}
 	}
 }

@@ -149,3 +149,58 @@ func TestHarnessProcessNames(t *testing.T) {
 		}
 	}
 }
+
+// Every Sidecar's router reads run marks (infer_check_marks_source.go): a run's from the network's run store, a
+// gateway call's from the gateway that bound it, as the union stands at the check. A run with no file, a binding no
+// gateway here made and a union that does not read are errors, which refuse the call.
+func TestSidecarRouterReadsRunAndBindingMarks(t *testing.T) {
+	device, _, _ := newIdentityTestSidecar(t)
+	sources := &InferCheckSources{}
+	if err := installInferCheckSources(device, sources, inferCheckSourcesRegistrations); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(sources.unwired(), "the run marks") {
+		t.Fatal("a Sidecar's router has no marks source, so it refuses every remote call")
+	}
+	if _, err := sources.Marks.RunMarks(t.Context(), NewId()); !errors.Is(err, ErrRunMarksUnread) {
+		t.Fatalf("a run with no file: %v", err)
+	}
+
+	world := newTestGatewayWorld(t, false)
+	table := &testGatewayProcessTable{pidProcesses: map[int]*ProcessInfo{}}
+	world.server.processes = table
+	grant := world.make(&GatewayGrantsParams{Harness: "codex"}).Grants[0].Grant
+	handle := &GatewayRunHandle{Process: ProcessIdentity{Pid: 501, StartMillis: 10}}
+	table.pidProcesses[501] = &ProcessInfo{Identity: handle.Process, Name: "codex"}
+	token, _, err := world.network.grants.Mint(t.Context(), grant.GrantId, handle)
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, record, err := world.network.grants.Authenticate(GatewayTokenSha256(token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	binder := &testGatewayBinder{runId: NewId(), union: &GatewayRunUnion{}}
+	world.server.SetRunBinder(binder)
+	bound, err := world.server.BindCall(t.Context(), &GatewayCaller{
+		NetworkId: testNetworkId, Network: world.network, Store: world.network.grants, Grant: grant, Token: record,
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := bound.InferBinding()
+	if marks, err := sources.Marks.BindingMarks(t.Context(), binding); err != nil || len(marks) != 0 {
+		t.Fatalf("an unmarked binding: %v %v", marks, err)
+	}
+	// marked after the call was bound, which the check still sees
+	binder.union = &GatewayRunUnion{Marks: []string{inferMarkLimitedUse}}
+	if marks, err := sources.Marks.BindingMarks(t.Context(), binding); err != nil || !slices.Equal(marks, []string{inferMarkLimitedUse}) {
+		t.Fatalf("a binding marked since: %v %v", marks, err)
+	}
+	binder.unionErr = ErrRunMarksUnread
+	for _, unread := range []*InferBinding{nil, {GrantId: grant.GrantId, Handle: handle.Key()}, binding} {
+		if _, err := sources.Marks.BindingMarks(t.Context(), unread); !errors.Is(err, ErrRunMarksUnread) {
+			t.Fatalf("marks of %+v: %v", unread, err)
+		}
+	}
+}

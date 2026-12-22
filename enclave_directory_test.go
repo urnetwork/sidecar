@@ -117,3 +117,26 @@ func TestEnclaveDirectoryRequiresOneHeadAndTheMemberDevice(t *testing.T) {
 		}
 	}
 }
+
+// A reader knows an enclave by its tags alone: they find the member's own file of it, whatever others stand beside it.
+func TestEnclaveDirectoryReadsTheTaggedEnclave(t *testing.T) {
+	ctx := context.Background()
+	world := newTestEnclaveStoreWorld()
+	store, directory := testEnclaveDirectoryStore(t, world, world.phone)
+	first, second := testConfigId("first tagged"), testConfigId("second tagged")
+	directory.save(t, world.laptop, first, "build1")
+	directory.save(t, world.laptop, second, "build2")
+	enclave := &AgentsEnclave{TagIds: []Id{EnclaveTagAtom(), EnclaveIdTagAtom(second)}, SponsorId: world.member}
+	if read, err := store.readTagged(ctx, enclave); err != nil || read.EnclaveId != second || read.File == nil || read.File.Name != "build2" {
+		t.Fatalf("the second enclave's file: %+v, %v", read, err)
+	}
+	for name, unknown := range map[string]*AgentsEnclave{
+		"none":            nil,
+		"another member":  {TagIds: enclave.TagIds, SponsorId: testConfigId("another member")},
+		"no file of ours": {TagIds: []Id{EnclaveTagAtom(), EnclaveIdTagAtom(testConfigId("a third"))}, SponsorId: world.member},
+	} {
+		if read, err := store.readTagged(ctx, unknown); !errors.Is(err, ErrEnclaveNameMissing) {
+			t.Errorf("%s: %+v, %v", name, read, err)
+		}
+	}
+}

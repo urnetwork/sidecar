@@ -48,12 +48,19 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 				switch {
 				case err == nil && mayBuy:
 					options = append(options, HarnessFailureAddCredit)
+					if plans, ok := self.harness.purchases.(HarnessPlans); ok {
+						if line, err := plans.PlanLine(ctx); err == nil && line != "" {
+							message += fmt.Sprintf(" %s.", line)
+						}
+					}
 				case err == nil && who != "":
 					message += fmt.Sprintf(" %s may add credit.", who)
 				}
 			}
 		case InferQuotaReasonBudget:
-			if self.harness.budgetRaiser != nil && self.spec.Budget != nil {
+			// a raise lifts the agent's budget alone, so it is no answer where the device's, a member's or the network's ran out
+			agents := failure.Budget == "" || failure.Budget == ComputeBudgetNameAgent || failure.Budget == ComputeBudgetNameRun
+			if self.harness.budgetRaiser != nil && self.spec.Budget != nil && agents {
 				options = append(options, HarnessFailureRaiseBudget)
 			}
 		}
