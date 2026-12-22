@@ -856,6 +856,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		return err
 	}
 	defer instance.Close()
+	// idle is the time since the last local request, whatever the daemon itself reads meanwhile
+	daemon.ServeKeychain(instance, urMethodUnlock)
 
 	// every Sidecar this daemon starts, closed at its end
 	var runningLock sync.Mutex

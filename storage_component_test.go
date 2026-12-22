@@ -425,3 +425,20 @@ func TestStorageComponentOpensNothingOnAFailedState(t *testing.T) {
 		t.Fatal("a store opened over a Failed storage.state")
 	}
 }
+
+// An island's holder is busy while another device has a stream open to it, and not for listening alone (§5.9).
+func TestStorageComponentIsActiveWhileAStreamIsOpen(t *testing.T) {
+	component := &storageComponent{}
+	if component.Active() {
+		t.Error("active with nothing served")
+	}
+	component.pairingListener = &StorageListener{streams: map[*storageListenConn]bool{}}
+	if component.Active() {
+		t.Error("active with no stream open")
+	}
+	component.pairingListener.streams[&storageListenConn{}] = true
+	var active SidecarActiveComponent = component
+	if !active.Active() {
+		t.Error("not active with a stream open")
+	}
+}

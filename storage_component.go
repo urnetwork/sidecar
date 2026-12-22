@@ -137,6 +137,14 @@ func (self *storageComponent) Name() string {
 	return storageComponentName
 }
 
+// Whether another device has a stream open to the island this one holds, which counts as a local request (§5.9). The
+// network's store needs no answer here, since its holder stands as an indexer.
+func (self *storageComponent) Active() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.pairingListener != nil && 0 < self.pairingListener.StreamCount()
+}
+
 // Asks api for the limits on the generation's api, then each refresh interval, opening or closing the store as the
 // mode moves.
 func (self *storageComponent) Attach(env *SidecarEnv) error {
