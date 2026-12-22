@@ -9,8 +9,7 @@
 //	the compute part    the tier's compute credits, 5, 15 or 70: the ledger's TierPlans (QD-702)
 //
 // So a grant follows the cheapest price: a pricier seller, a longer month or a bigger shape is paid from the allowance.
-// The renewal reserves the mail enclave's month from the grant first (§48.13, at M14, tier-month-reserve-shapes), and
-// without a mail enclave the whole grant is credit to spend (Q-TIER-2). A grant is a subscription lot, drawn as §9.4
+// The renewal reserves the mail enclave's month from the grant first (§48.13; compute_tier_reserve.go), and without a mail enclave the whole grant is credit to spend (Q-TIER-2). A grant is a subscription lot, drawn as §9.4
 // orders lots; it carries over and, like every credit since CO-140, lasts until the balance expires, a year after the
 // last credit added, each grant restarting that year (D-TIER-15 as amended 2026-12-16, D-TIER-39; the expiry is
 // tier-credit-expiry's).
