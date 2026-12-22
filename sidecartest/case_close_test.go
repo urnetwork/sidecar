@@ -568,6 +568,26 @@ func TestPrivacyCredentialPassesInItsOwnServersTrafficAlone(t *testing.T) {
 	}
 }
 
+func TestPrivacyCredentialPassesOnTheRoutesThatTakeItAlone(t *testing.T) {
+	const token = "a synthetic token of 32 bytes...."
+	for request, want := range map[string]int{
+		"POST /tls/cert-order\n":               0,
+		"GET /tls/cert-order/one?wait=1\n":     0,
+		"POST /tls/cert-orders\n":              1,
+		"GET /network/devices?of=/tls/certs\n": 1,
+	} {
+		capture := NewPrivacyCapture()
+		if err := capture.ExpectCredentialAt("service_token", PrivacyClassHandler, "api request head", regexp.MustCompile(`^(GET|POST) /tls/cert-order[/?\n]`)); err != nil {
+			t.Fatal(err)
+		}
+		capture.AddSecret("service_token", []byte(token))
+		capture.Add(PrivacyClassHandler, "api request head", []byte(request+"Authorization: Bearer "+token))
+		if findings := capture.Scan(); len(findings) != want {
+			t.Errorf("%q: %d findings, want %d", request, len(findings), want)
+		}
+	}
+}
+
 func TestCaseCloseMetadataFindsAFamilyWithNoRow(t *testing.T) {
 	const id = "01a29b4c-e726-ac15-3eca-d3e8115fed93"
 	enrollKeys := regexp.MustCompile(`network_enroll\..*`)
