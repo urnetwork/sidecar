@@ -142,6 +142,18 @@ func newHarnessHeadsWorld(t *testing.T, profile HarnessProfile, render *harnessH
 		openRuns: openRuns, harness: harness}
 }
 
+// The release's built-in tools. Only the enclave's own build gives the file tools and git to its profile
+// (harnessFileProfiles), so this gives them to it on every build: the heads named enclave are the ones that release sends.
+func harnessHeadsTools() map[string]*HarnessToolSpec {
+	tools := maps.Clone(harnessToolSpecs)
+	for _, name := range []string{"read", "write", "edit", "ls", "grep", "find", HarnessToolGit} {
+		spec := *tools[name]
+		spec.Profiles = []HarnessProfile{HarnessProfileLocal, HarnessProfileEnclave}
+		tools[name] = &spec
+	}
+	return tools
+}
+
 // The heads of one render, by name: each profile's agent on each fixture model, its head's blocks one a line, the
 // Harness taking skill and tools as newHarnessHeadsWorld does.
 func harnessHeadsOf(t *testing.T, render *harnessHeadsRender, skill HarnessSkill, tools map[string]*HarnessToolSpec) map[string][]byte {
@@ -196,16 +208,16 @@ func harnessHeadsChanged(t *testing.T, change string, render *harnessHeadsRender
 	t.Helper()
 	switch change {
 	case "":
-		return harnessHeadsSkill{}, nil
+		return harnessHeadsSkill{}, harnessHeadsTools()
 	case "date":
-		return harnessHeadsDatedSkill{now: newHarnessTestClock().Now().Add(render.shift)}, nil
+		return harnessHeadsDatedSkill{now: newHarnessTestClock().Now().Add(render.shift)}, harnessHeadsTools()
 	case "map":
-		tools := maps.Clone(harnessToolSpecs)
+		tools := harnessHeadsTools()
 		tools["mapped"] = harnessTestSpec(&harnessHeadsMapTool{harnessTestTool: &harnessTestTool{name: "mapped"}}, true,
 			HarnessProfileLocal, HarnessProfileEnclave)
 		return harnessHeadsSkill{}, tools
 	case "prompt":
-		return harnessHeadsEditedSkill{}, nil
+		return harnessHeadsEditedSkill{}, harnessHeadsTools()
 	}
 	t.Fatalf("no such change to the heads: %q", change)
 	return nil, nil

@@ -197,7 +197,7 @@ func (self *programScheduleComponent) watch(generation *programScheduleGeneratio
 		settings = DefaultProgramSettings()
 	}
 	interval := settings.ScheduleReadRetryInterval
-	clock := self.local.settings.ClockOrReal()
+	clock := self.local.settings.programScheduleClock()
 	for first := true; ; first = false {
 		began := clock.Now()
 		err = self.local.watchProgramSchedules(generation.ctx, run, report, current, func(delta int64) { generation.count.Add(delta) })
