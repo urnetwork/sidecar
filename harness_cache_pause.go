@@ -23,6 +23,8 @@ type harnessCacheHead struct {
 	request   InferRequest
 	cancel    context.CancelFunc
 	used      bool
+	// Set where the head outlives its run, which ended with a call parked: canceled by the run's next call or its close.
+	parked context.Context
 }
 
 // Capture the prefix before a provider can change its short-lived copy.
@@ -155,8 +157,8 @@ func (self *Harness) renewWhileWaiting(ctx context.Context, wait *HarnessWait) f
 	gaps := slices.Clone(agent.cacheWaits[wait.Cause])
 	agent.stateLock.Unlock()
 	var work sync.WaitGroup
-	router := self.turnRouter()
-	if router == nil || router.fanout == nil || router.fanout.settings.GapCount <= 0 || router.cacheLonger == nil {
+	router := self.renewalRouter()
+	if router == nil {
 		cancel()
 		return nil
 	}
@@ -168,18 +170,7 @@ func (self *Harness) renewWhileWaiting(ctx context.Context, wait *HarnessWait) f
 		defer agent.stateLock.Unlock()
 		return agent.running && !agent.closed && agent.warmHead == head && agent.model == head.selection.Name && agent.pendingModel == ""
 	}
-	renewal := &inferCacheRenewal{clock: self.clock, start: head.start, quote: head.quote, enabled: active,
-		chances: func(now time.Time, sent uint64) inferCacheFrequency { return head.chances(now, gaps) },
-		send: func(child context.Context, expires time.Time) bool {
-			if !active(child) || router.cacheLonger(child) != HarnessCacheLongerAuto || !self.clock.Now().Before(expires) {
-				return false
-			}
-			// The exact expiry travels only with this renewal. A late receipt
-			// cannot change the dispatch ceiling on an earlier request.
-			ping := *head
-			ping.expires = expires
-			return agent.renewCacheHead(child, &ping)
-		}}
+	renewal := self.cacheRenewal(router, agent, head, gaps, active)
 	if wait.Cause == HarnessWaitJob && !wait.Deadline.IsZero() && head.quote.pings(wait.Deadline.Sub(head.start)) == 0 {
 		cancel()
 	} else {
@@ -193,15 +184,94 @@ func (self *Harness) renewWhileWaiting(ctx context.Context, wait *HarnessWait) f
 		if !resumed || agent.warmHead != head || ctx.Err() != nil {
 			return
 		}
-		if agent.cacheWaits == nil {
-			agent.cacheWaits = make(map[HarnessWaitCause][]time.Duration)
-		}
-		observed := self.clock.Now().Sub(head.start)
-		if observed > 0 {
-			gaps = append(gaps, observed)
-			agent.cacheWaits[wait.Cause] = gaps[max(0, len(gaps)-router.fanout.settings.GapCount):]
-		}
+		agent.noteCacheWaitWithLock(wait.Cause, self.clock.Now().Sub(head.start), router.fanout.settings.GapCount)
 	}
+}
+
+// The router whose measured heads this Harness may renew, or nil.
+func (self *Harness) renewalRouter() *inferRouter {
+	router := self.turnRouter()
+	if router == nil || router.fanout == nil || router.fanout.settings.GapCount <= 0 || router.cacheLonger == nil {
+		return nil
+	}
+	return router
+}
+
+// One wait's series on head, by the waits this agent has seen, else the policy's prior.
+func (self *Harness) cacheRenewal(router *inferRouter, agent *harnessAgent, head *harnessCacheHead, gaps []time.Duration,
+	active func(context.Context) bool) *inferCacheRenewal {
+	return &inferCacheRenewal{clock: self.clock, start: head.start, quote: head.quote, enabled: active,
+		chances: func(now time.Time, sent uint64) inferCacheFrequency { return head.chances(now, gaps) },
+		send: func(child context.Context, expires time.Time) bool {
+			if !active(child) || router.cacheLonger(child) != HarnessCacheLongerAuto || !self.clock.Now().Before(expires) {
+				return false
+			}
+			// The exact expiry travels only with this renewal. A late receipt
+			// cannot change the dispatch ceiling on an earlier request.
+			ping := *head
+			ping.expires = expires
+			return agent.renewCacheHead(child, &ping)
+		}}
+}
+
+// Keeps how long a wait of cause held the agent, start to start, as later waits' odds.
+func (self *harnessAgent) noteCacheWaitWithLock(cause HarnessWaitCause, observed time.Duration, count int) {
+	if observed <= 0 {
+		return
+	}
+	if self.cacheWaits == nil {
+		self.cacheWaits = make(map[HarnessWaitCause][]time.Duration)
+	}
+	gaps := append(slices.Clone(self.cacheWaits[cause]), observed)
+	self.cacheWaits[cause] = gaps[max(0, len(gaps)-count):]
+}
+
+// A run can end with calls still parked for its person, whose decision resumes it (Q-PAR-8). The wait is the run's, as
+// an approval that holds the agent is, so its last head outlives the turn and is renewed while the odds pay. The next
+// call of the run, a close or the last parked approval's end stops it. Answers the head to renew, taken as the run
+// settles; every other head ends with its run.
+func (self *harnessAgent) keepParkedHeadWithLock(parked bool) *harnessCacheHead {
+	head := self.warmHead
+	if !parked || head == nil || head.used || self.closed || self.pendingModel != "" || self.lastStopReason != HarnessStopEnded {
+		self.clearCacheHeadWithLock()
+		return nil
+	}
+	head.used = true
+	head.parked, head.cancel = context.WithCancel(self.lifeCtx)
+	return head
+}
+
+// Renews head while a call of the settled run waits on an approval.
+func (self *Harness) renewWhileParked(agent *harnessAgent, head *harnessCacheHead) {
+	ctx := head.parked
+	defer head.cancel()
+	router := self.renewalRouter()
+	if router == nil {
+		return
+	}
+	gaps := func() []time.Duration {
+		agent.stateLock.Lock()
+		defer agent.stateLock.Unlock()
+		return slices.Clone(agent.cacheWaits[HarnessWaitApproval])
+	}()
+	active := func(child context.Context) bool {
+		if child.Err() != nil || !head.policy.Current(self.clock.Now()) || !self.parked.waitsForApproval(agent) ||
+			agent.lease != nil && !agent.sessionHeld(child) {
+			return false
+		}
+		agent.stateLock.Lock()
+		defer agent.stateLock.Unlock()
+		return !agent.closed && agent.warmHead == head && agent.model == head.selection.Name && agent.pendingModel == ""
+	}
+	self.cacheRenewal(router, agent, head, gaps, active).run(ctx)
+	// the run's next call ends the wait, however long after the last renewal
+	<-ctx.Done()
+	if agent.lifeCtx.Err() != nil || self.parked.waitsForApproval(agent) {
+		return
+	}
+	agent.stateLock.Lock()
+	defer agent.stateLock.Unlock()
+	agent.noteCacheWaitWithLock(HarnessWaitApproval, self.clock.Now().Sub(head.start), router.fanout.settings.GapCount)
 }
 
 // An ordinary checked dispatch, including K-6, live masking, a fresh

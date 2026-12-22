@@ -331,7 +331,7 @@ func TestShareApprovedWritesFrozenAgentx(t *testing.T) {
 		body.GetHost() != "programs-xzc4wjqf" || body.GetPiece() != sidecar.ProgramSharePieceWhole || body.GetHistory() ||
 		!bytes.Equal(body.GetAgentxSha256(), digest[:]) || body.GetAgentxSize() != uint64(len(archive)) ||
 		body.GetDescription() != world.program.Description || body.GetCreatedMillis() == 0 || body.GetRevokedMillis() != 0 ||
-		len(body.GetReplaces()) != 0 || !bytes.Equal(entries[0].Header.Header.GetActionId(), actionId[:]) {
+		body.GetAudience() != sidecar.ProgramShareAudienceAnyone || len(body.GetReplaces()) != 0 || !bytes.Equal(entries[0].Header.Header.GetActionId(), actionId[:]) {
 		t.Fatalf("the kind-60 version: %v", body)
 	}
 	if count := len(body.GetBlobEntryIds()); count != 3 {
@@ -634,7 +634,8 @@ func TestShareRevokeOneAndAll(t *testing.T) {
 	for i, body := range bodies {
 		if bytes.Equal(body.GetShareId(), shareId) && body.GetRevokedMillis() != 0 {
 			revocations++
-			if !bytes.Equal(body.GetReplaces(), first.EntryId[:]) || len(entries[i].Header.Header.GetActionId()) != 0 {
+			if !bytes.Equal(body.GetReplaces(), first.EntryId[:]) || len(entries[i].Header.Header.GetActionId()) != 0 ||
+				body.GetAudience() != sidecar.ProgramShareAudienceAnyone {
 				t.Errorf("the revocation: %v", body)
 			}
 		}

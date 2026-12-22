@@ -526,7 +526,8 @@ func (self *harnessQuestions) watchAnswer(agent *harnessAgent, wait *harnessQues
 	resume := harnessObserveWorkWait(ctx, wait.request.RunId, wait.request.AgentId,
 		"waiting for an answer", AgentWorkAttentionQuestion, wait.request.Id.String())
 	agent.parkedWorkers.Go(func() {
-		answer, err := self.awaitResolution(ctx, wait, HarnessWaitHoldsCall)
+		// the question outlives its run and the run's limit, still answerable (§35.9, §36.6)
+		answer, err := self.awaitResolution(context.WithValue(ctx, harnessParkedDeadlineKey{}, true), wait, HarnessWaitHoldsCall)
 		resume()
 		if err == nil {
 			self.deliverAnswer(ctx, agent, wait, answer)
@@ -558,12 +559,13 @@ func (self *harnessQuestions) deliverAnswer(ctx context.Context, agent *harnessA
 	if answer.Source == HarnessQuestionTimeout {
 		prefix = "[sidecar] Question timed out. Decided for you: "
 	}
-	if err := agent.deliverLater(ctx, prefix+strings.Join(lines, "\n")); err != nil && ctx.Err() == nil {
+	if err := agent.deliverLater(ctx, prefix+strings.Join(lines, "\n"), answer.Decisions...); err != nil && ctx.Err() == nil {
 		self.harness.log.Warningf("[harness]could not deliver the question's answer: %v", err)
 	}
 }
 
-// Keeps the original deadline until a durable winner is known. A failed timeout commit leaves the question open.
+// Keeps the original deadline until a durable winner is known. A failed timeout commit leaves the question open. Where
+// the wait holds the agent, the run's own limit ends it too: nobody answered, so the question stays as an open thread.
 func (self *harnessQuestions) awaitResolution(ctx context.Context, wait *harnessQuestionWait, holds HarnessWaitHolds) (*HarnessQuestionResolution, error) {
 	request := wait.request
 	defer func() {
@@ -573,10 +575,16 @@ func (self *harnessQuestions) awaitResolution(ctx context.Context, wait *harness
 	}()
 	w := &HarnessWait{Row: "K-95", Cause: HarnessWaitPerson, On: "your answer to " + request.Questions[0].Question, Holds: holds,
 		Deadline: request.Deadline, RunId: request.RunId, AgentId: request.AgentId, CallId: wait.callId}
+	source := HarnessQuestionTimeout
 	for {
-		err := self.harness.Wait(ctx, w, wait.done, func() error { return self.resolve(wait, HarnessQuestionTimeout, nil, "") })
+		err := self.harness.Wait(ctx, w, wait.done, func() error { return self.resolve(wait, source, nil, "") })
 		if ctx.Err() != nil {
 			return self.stopWaiting(ctx, wait)
+		}
+		if errors.Is(err, ErrHarnessWaitDeadline) {
+			// only the run's limit answers so; past it, a retry waits on its own timer alone
+			ctx, source = context.WithValue(ctx, harnessParkedDeadlineKey{}, true), HarnessQuestionCanceled
+			err = self.resolve(wait, source, nil, "")
 		}
 		if err != nil && !errors.Is(err, ErrHarnessQuestionNotPending) {
 			if errors.Is(err, ErrHarnessWaitInvalid) {
@@ -589,6 +597,10 @@ func (self *harnessQuestions) awaitResolution(ctx context.Context, wait *harness
 		answer := wait.answer
 		self.emit(request.AgentId, NewHarnessQuestionAnsweredEvent(answer))
 		if answer.Source == HarnessQuestionCanceled {
+			if source == HarnessQuestionCanceled {
+				self.harness.threads.questionStopped(&wait.request)
+				return nil, ErrHarnessWaitDeadline
+			}
 			return nil, context.Canceled
 		}
 		return answer, nil
@@ -755,11 +767,12 @@ func (self *HarnessQuestionResolution) toolResult() *HarnessToolResult {
 	return &HarnessToolResult{Text: string(text), Details: details, Trust: HarnessToolTrusted}
 }
 
-// Collects each automatic decision once from the run's question tool results.
+// Collects each automatic decision once, from a question's own result or from the later message that brought it.
 func harnessQuestionDecisions(messages []*HarnessPiMessage) []HarnessQuestionDecision {
 	var decisions []HarnessQuestionDecision
 	seen := map[Id]bool{}
 	for _, message := range messages {
+		decisions = append(decisions, message.decisions...)
 		if message.Role() != HarnessPiRoleToolResult || message.ToolName() != HarnessToolAskPerson {
 			continue
 		}

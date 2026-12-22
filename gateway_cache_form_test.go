@@ -133,3 +133,44 @@ func TestGatewayCacheFormCodexDeveloperHead(t *testing.T) {
 		t.Fatalf("the breakpoint changed the hashed bytes: %v", err)
 	}
 }
+
+// Claude Code marks the text inside its latest tool result, as its recorded
+// second turn does. That marker reaches a Messages upstream where it was, and
+// a Responses upstream on the result's one item. The gateway once dropped it,
+// so every later call read no more than the system text from the cache.
+func TestGatewayCacheFormToolResultMarkers(t *testing.T) {
+	const marker = `"cache_control":{"type":"ephemeral"}`
+	for _, test := range []struct {
+		name, result, messages string
+		messagesCount          int
+	}{
+		{name: "inside the result", result: `"content":[{"type":"text","text":"first"},{"type":"text","text":"notes",` + marker + `}]`, messagesCount: 1,
+			messages: `{"content":[{"text":"first","type":"text"},{` + marker + `,"text":"notes","type":"text"}],"tool_use_id":"load","type":"tool_result"}`},
+		{name: "on the result", result: `"content":[{"type":"text","text":"notes"}],` + marker, messagesCount: 1,
+			messages: `{` + marker + `,"content":[{"text":"notes","type":"text"}],"tool_use_id":"load","type":"tool_result"}`},
+		{name: "on both", result: `"content":[{"type":"text","text":"notes",` + marker + `}],` + marker, messagesCount: 2,
+			messages: `{` + marker + `,"content":[{` + marker + `,"text":"notes","type":"text"}],"tool_use_id":"load","type":"tool_result"}`},
+	} {
+		request, _, refusal := gatewayTranslateMessages([]byte(testGatewayMessagesBody(
+			`[{"role":"user","content":"ask"},{"role":"assistant","content":[{"type":"tool_use","name":"read","id":"load","input":{}}]},` +
+				`{"role":"user","content":[{"type":"tool_result","tool_use_id":"load",` + test.result + `}]}]`)))
+		if refusal != nil {
+			t.Fatalf("%s: %v", test.name, refusal)
+		}
+		args := testCacheFormArgs(request)
+		form := &InferCacheForm{Api: InferApiMessages, Settings: DefaultInferCacheFormSettings()}
+		if body := testCacheFormBody(t, form, args); strings.Count(body, marker) != test.messagesCount || !strings.Contains(body, test.messages) {
+			t.Fatalf("%s on Messages: %s", test.name, body)
+		}
+		form.Api = InferApiResponses
+		if body := testCacheFormBody(t, form, args); strings.Count(body, inferCacheBreakpointMember) != 1 || strings.Contains(body, "cache_control") ||
+			!strings.Contains(body, `"`+inferCacheBreakpointMember+`":{"ttl":"30m"},"type":"function_call_output"`) {
+			t.Fatalf("%s on Responses: %s", test.name, body)
+		}
+		form.Api = InferApiChatCompletions
+		args.Call.Entry.Remote.Cache.Mode = InferCacheModeAutomatic
+		if body := testCacheFormBody(t, form, args); strings.Contains(body, "cache_control") || strings.Contains(body, inferCacheBreakpointMember) {
+			t.Fatalf("%s on an automatic cache: %s", test.name, body)
+		}
+	}
+}
