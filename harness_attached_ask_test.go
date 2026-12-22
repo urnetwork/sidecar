@@ -153,10 +153,12 @@ func TestAttachedOfferedBefore(t *testing.T) {
 		admits        func(string) bool
 		want          []string
 	}{
-		{"Opus 5.5", "", all, []string{"Claude Code", "GitHub Copilot CLI"}},
+		{"claude-opus-5-5", "", all, []string{"Claude Code", "GitHub Copilot CLI"}},
+		// a closed session leaves its model's id alone, which only Claude Code's own prefix shortens
+		{"Opus 5.5", "", all, []string{"Claude Code"}},
 		{"harness/claude/claude-opus-5-5", "", all, []string{"Claude Code"}},
-		{"Opus 5.5", "copilot", all, []string{"GitHub Copilot CLI"}},
-		{"Opus 5.5", "", func(harness string) bool { return harness != "claude" }, []string{"GitHub Copilot CLI"}},
+		{"claude-opus-5-5", "copilot", all, []string{"GitHub Copilot CLI"}},
+		{"claude-opus-5-5", "", func(harness string) bool { return harness != "claude" }, []string{"GitHub Copilot CLI"}},
 		{"Opus 4", "", all, []string{}},
 	} {
 		if names := attachedOfferedBefore(agents, check.model, check.binary, check.admits); !slices.Equal(names, check.want) {
