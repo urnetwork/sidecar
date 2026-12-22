@@ -46,9 +46,9 @@ type HarnessHostSettings struct {
 	LowerTarget float64
 	// Charge fraction below which work moves away. Zero disables.
 	BatteryThreshold float64
-	// Equivalent cores reserved for writer copies, as a fraction.
+	// Writer copies on a host stay fewer than this fraction of its cores.
 	WriterFraction float64
-	// Absolute positive bound on private writer copies.
+	// Writer copies on a host stay fewer than this positive number.
 	WriterLimit int
 	// Time since desktop input before yielding is optional.
 	PersonIdle time.Duration
@@ -440,8 +440,13 @@ func (self *HarnessHostPool) measureWithLock(host *harnessHost, kind string, mem
 	history.windows = windows
 	if oom {
 		demand, _ := history.demand(now, settings)
-		history.raised = max(harnessHostIncrease(demand, settings.OomMargin), min(demand, math.MaxInt64-settings.OomExtraBytes)+settings.OomExtraBytes)
-		history.raisedAt = now
+		history.raise(demand, now, settings)
 	}
 	self.changedWithLock()
+}
+
+// A job killed for memory needs more than figure, which it had.
+func (self *harnessHostHistory) raise(figure int64, now time.Time, settings HarnessHostSettings) {
+	self.raised = max(harnessHostIncrease(figure, settings.OomMargin), min(figure, math.MaxInt64-settings.OomExtraBytes)+settings.OomExtraBytes)
+	self.raisedAt = now
 }
