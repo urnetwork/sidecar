@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"path"
-	"strings"
 	"sync"
 )
 
