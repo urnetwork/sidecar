@@ -7,11 +7,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // The daemon's harness methods over a test world's Harness, by name; the callers under a harness are those whose pid
@@ -26,6 +31,9 @@ func newTestHarnessDaemonMethods(world *harnessTestWorld, harnessPids map[int64]
 				return true
 			}
 			return harnessPids[call.Hello.PeerPid]
+		},
+		statements: func(call *DaemonCall) EvsFileStatementFunction {
+			return func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error { return nil }
 		},
 	})
 	byName := map[string]*DaemonMethod{}
@@ -1373,4 +1381,27 @@ func TestHarnessDaemonAgentTakesItsPersonsInstructions(t *testing.T) {
 		}
 	}
 	t.Fatal("the request has no user message")
+}
+
+// The repos an agent registers with are filed by the command its person confirmed, and by nothing else: a daemon's evs
+// client files no statement, so without this `ur` opened no session on a computer whose daemon is ur's own.
+func TestHarnessDaemonAgentFilesItsReposForItsPerson(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	methods := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})
+	for i, c := range []struct {
+		caller *testHarnessCaller
+		files  bool
+	}{
+		{caller: &testHarnessCaller{pid: 100, confirmed: true}, files: true},
+		{caller: &testHarnessCaller{pid: 100}},
+		{caller: &testHarnessCaller{pid: 200, confirmed: true}},
+	} {
+		agent, _ := testHarnessDaemonAgent(t, world, methods, c.caller, &HarnessAgentParams{Name: fmt.Sprintf("agent-%d", i), Model: harnessTestModel})
+		if registration := world.skill.registrations[i]; (registration.fileStatement != nil) != c.files {
+			t.Errorf("pid %d confirmed %t: its registration files statements: %t", c.caller.pid, c.caller.confirmed, !c.files)
+		}
+		if agent.(*harnessAgent).spec.fileStatement != nil {
+			t.Error("an open agent keeps its command's poster")
+		}
+	}
 }
