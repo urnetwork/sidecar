@@ -204,8 +204,12 @@ func (self *InferDirectSettlementKeeper) send(ctx context.Context, kept *inferDi
 			self.forgetWithLock(call.OpKey)
 		}
 	}()
-	if charge != nil && self.charges != nil {
-		self.charges.Check(ctx, call, charge)
+	if charge != nil {
+		// a charge that comes after the call ended is counted here alone
+		call.charge.record(charge.Usage.ChargeNanoUsd)
+		if self.charges != nil {
+			self.charges.Check(ctx, call, charge)
+		}
 	}
 	return charge
 }

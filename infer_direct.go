@@ -129,6 +129,8 @@ type InferDirectCall struct {
 	// When the call began on the device, and how long it took.
 	StartedAt time.Time
 	Duration  time.Duration
+	// counts the charge in the device's budgets once the broker answers it, nil where none here counts it
+	charge *inferBudgetCharge
 }
 
 // The call's model_call body (§6.8), route direct: InferModelCall's, with the catalog version and the device's request id.
@@ -611,6 +613,7 @@ func (self *InferDirectPath) keep(ctx context.Context, call *InferCall, plan *in
 		SettlementEpoch: result.settlementEpoch,
 		StartedAt:       startedAt,
 		Duration:        self.clock.Now().Sub(startedAt),
+		charge:          call.charge,
 	}
 	if result.end != nil {
 		directCall.Receipt = slices.Clone(result.end.Receipt)
@@ -757,7 +760,7 @@ func inferDirectBrokerError(call *InferCall, err error, now time.Time) *InferErr
 	case "insufficient_quota":
 		message := "the broker refused the hold: " + refusal.Reason
 		if refusal.Budget != "" {
-			message = fmt.Sprintf("the %s budget for the %s ran out", refusal.Budget, refusal.Period)
+			message = inferBudgetRanOut(refusal.Budget, refusal.Period)
 		}
 		return &InferError{Code: InferErrorInsufficientQuota, Model: call.Name, Reason: refusal.Reason, RetryAtMs: retryAtMs,
 			Budget: refusal.Budget, Period: refusal.Period, Message: message}

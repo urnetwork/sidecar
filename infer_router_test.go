@@ -855,3 +855,45 @@ func TestComputeNeededOnRemoteInference(t *testing.T) {
 		}
 	}
 }
+
+// Checks that pass every call and count what each was charged.
+type testInferCountingChecker struct {
+	testInferPassChecker
+	counted []uint64
+}
+
+// See inferChargeChecker.
+func (self *testInferCountingChecker) charging(ctx context.Context, call *InferCall) *inferBudgetCharge {
+	return &inferBudgetCharge{count: func(chargeNanoUsd uint64) { self.counted = append(self.counted, chargeNanoUsd) }}
+}
+
+// A remote call's charge reaches the device's budgets once, before the stream ends, a local model's never does, and a
+// charge that has not come counts nothing yet.
+func TestInferRouterCountsRemoteCharges(t *testing.T) {
+	checker := &testInferCountingChecker{}
+	charged := func(usages ...*InferUsage) testInferScript {
+		return func(ctx context.Context, call *InferCall, emit InferEmit) error {
+			emit(&InferEvent{Kind: InferEventStart})
+			for _, usage := range usages {
+				emit(&InferEvent{Kind: InferEventUsage, Usage: usage})
+			}
+			return nil
+		}
+	}
+	world := newTestInferRouterWorld(t, func(world *testInferRouterWorld) {
+		world.checker = checker
+		world.engine.script = charged(&InferUsage{ChargeNanoUsd: 7})
+		world.tee.script = charged(&InferUsage{ChargeNanoUsd: 5}, &InferUsage{ChargeNanoUsd: 5})
+		world.direct.script = charged(&InferUsage{InputTokens: 3, chargeUnknown: true})
+	})
+	for _, model := range []string{"chutes-qwen3.8-27b-tee-low", "engy-glm-5.2-off", "local-gemma-4-e4b-off"} {
+		events, err := world.router.Infer(t.Context(), &InferRequest{Model: model})
+		if err != nil {
+			t.Fatalf("%s: %v", model, err)
+		}
+		testInferDrain(t, events)
+	}
+	if !slices.Equal(checker.counted, []uint64{5}) {
+		t.Fatalf("the budgets counted %v, want the TEE call's charge once", checker.counted)
+	}
+}
