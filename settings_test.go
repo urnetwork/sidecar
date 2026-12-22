@@ -79,6 +79,9 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				// §11.10's renew row, for a phone's approval leases (MCP-M8-01)
 				ApprovalPhoneLeaseRenewAge: 24 * time.Hour,
 				ApprovalPhoneLeaseExpiry:   7 * 24 * time.Hour,
+				// record_approval_app.go's phone row, and a reading of how soon an app asks again
+				ApprovalPhoneResyncInterval: time.Hour,
+				ApprovalPhoneRetryWait:      5 * time.Second,
 				// MCP-M3-09's reading: §7.9 requires a presence key's not_after and states none
 				PresenceKeyLifetime: 365 * 24 * time.Hour,
 				// sig-presence's reading: §7.9 requires an sshsig key's not_after and states none
