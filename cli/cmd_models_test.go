@@ -282,6 +282,51 @@ func TestUrModelsPullResumesAtFirstMissingChunk(t *testing.T) {
 	}
 }
 
+// A watch that ends before its pull says what became of the pull and how to come back to it: an interrupt leaves it to
+// the daemon, and a daemon that stops keeps what passed.
+func TestUrModelsPullSaysWhyTheWatchEnded(t *testing.T) {
+	for name, want := range map[string]struct {
+		code int
+		says []string
+	}{
+		"interrupt": {code: urExitInterrupted, says: []string{"the daemon goes on with the pull", "ur models pull again shows it"}},
+		"stop":      {code: urExitFailed, says: []string{"the daemon stopped", "ur models pull again resumes at the first chunk missing"}},
+	} {
+		ctx, interrupt := context.WithCancel(context.Background())
+		returned := make(chan struct{})
+		daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: sidecar.DaemonMethodModelsPull,
+				Handler: func(_ context.Context, call *sidecar.DaemonCall) (any, error) {
+					if err := call.Notify(sidecar.DaemonNotifyModelsPullProgress, testUrModelsPullProgress(2, 5)); err != nil {
+						return nil, err
+					}
+					if name == "stop" {
+						daemon.Close()
+					} else {
+						interrupt()
+					}
+					// no answer: the command ends by what happened, not by what the call says of it
+					<-returned
+					return nil, nil
+				}}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		cli, _, stderr := newTestUrCli(daemon.socketPath)
+		code := cli.main(ctx, []string{"ur", "models", "pull", "local-gemma-4-e2b-off"})
+		close(returned)
+		interrupt()
+		if code != want.code {
+			t.Errorf("%s: ur models pull exited %d, not %d", name, code, want.code)
+		}
+		for _, text := range want.says {
+			if !strings.Contains(stderr.String(), text) {
+				t.Errorf("%s: ur models pull says %q, without %q", name, stderr.String(), text)
+			}
+		}
+	}
+}
+
 // A chunk that fails its check every time stops the pull with download_corrupt naming the chunk.
 func TestUrModelsPullReportsCorruptChunk(t *testing.T) {
 	chunk := 37
