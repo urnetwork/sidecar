@@ -1,0 +1,77 @@
+//go:build !js && !ios && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+
+// The committed enrollment as its short local checks hold it (lockEnrollCheck).
+
+package sidecar
+
+import (
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A run reads its standing instructions while the device checks its enrollment for something else, as two of a
+// person's agents starting at once do: the read waits for that check and is not refused for its sake (TIER-3, TIER-4).
+func TestEnrollChecksWaitForOneAnother(t *testing.T) {
+	const text = "Read while another check holds the enrollment."
+	world := newTestSafetyApprovalWorld(t, `{"version":1,"instructions":"`+text+`"}`)
+	core := world.core
+	scope, err := core.safetyApprovalScope()
+	if err != nil {
+		t.Fatal(err)
+	}
+	type answer struct {
+		read *HarnessInstructions
+		err  error
+	}
+	answered, checked := make(chan *answer, 1), make(chan error, 1)
+	early := false
+	var began atomic.Bool
+	world.vault.beforeRead = func(*protocol.EvsReadRequest) {
+		// the other check begins between the read's own two, and is still held when the second of them comes
+		if !began.CompareAndSwap(false, true) {
+			return
+		}
+		held := make(chan struct{})
+		go func() {
+			checked <- core.withSafetyApprovalWriteBinding(t.Context(), scope, core.checkSafetyApprovalScope, nil, func() error {
+				close(held)
+				select {
+				case read := <-answered:
+					early = true
+					answered <- read
+				case <-time.After(100 * time.Millisecond):
+				}
+				return nil
+			})
+		}()
+		<-held
+	}
+	go func() {
+		read, err := core.HarnessInstructions(t.Context())
+		answered <- &answer{read: read, err: err}
+	}()
+	if err := <-checked; err != nil {
+		t.Fatalf("the check that held the enrollment: %v", err)
+	}
+	if got := <-answered; early || got.err != nil || got.read.Text != text {
+		t.Fatalf("the read answered %+v, %v, before the other check ended: %t", got.read, got.err, early)
+	}
+}
+
+// An enrollment, a pairing or a logout may be waiting for the caller, so a check is refused at once.
+func TestEnrollCheckRefusedDuringAnEnrollment(t *testing.T) {
+	world := newTestSafetyApprovalWorld(t, `{"version":1}`)
+	world.core.enrollLock.Lock()
+	read, err := world.core.HarnessInstructions(t.Context())
+	world.core.enrollLock.Unlock()
+	if read != nil || !errors.Is(err, ErrHarnessConfigUnavailable) {
+		t.Fatalf("a read during an enrollment: %+v, %v", read, err)
+	}
+	if _, err := world.core.HarnessInstructions(t.Context()); err != nil {
+		t.Fatalf("a read after it: %v", err)
+	}
+}

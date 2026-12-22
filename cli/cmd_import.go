@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -101,7 +102,8 @@ func urImportText(review *sidecar.ProgramPackReview) string {
 		if item.Enabled {
 			state = "on"
 		}
-		fmt.Fprintf(&text, "%s  %s  %s  %s  %s\n", state, item.Kind, item.Name, item.Path, item.Reason)
+		words := slices.DeleteFunc([]string{state, item.Kind, item.Name, item.Path, item.Reason}, func(word string) bool { return word == "" })
+		fmt.Fprintln(&text, strings.Join(words, "  "))
 	}
 	for _, host := range fields.SetupHosts {
 		fmt.Fprintf(&text, "Setup host %s  %s\n", host, review.Hosts[host])
@@ -121,6 +123,18 @@ func urImportText(review *sidecar.ProgramPackReview) string {
 		safe.WriteString(sidecar.HarnessSanitizeLine(strings.TrimSuffix(line, "\n")) + "\n")
 	}
 	return safe.String()
+}
+
+// An installed import's items as its approval has them: each by its path, on or off.
+func urImportChoices(ref *sidecar.ProgramImportReference) []sidecar.ProgramImportItem {
+	var items []sidecar.ProgramImportItem
+	for _, path := range ref.Fields.On {
+		items = append(items, sidecar.ProgramImportItem{Path: path, Enabled: true})
+	}
+	for _, path := range ref.Fields.Off {
+		items = append(items, sidecar.ProgramImportItem{Path: path})
+	}
+	return items
 }
 
 // Shows installed states or requests a read-only preview, then takes the person's answer from the tty.
@@ -143,19 +157,27 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				return sidecar.ErrProgramImportTree
 			}
 			ref := row.Reference
-			if ref.Fields.Featured != nil {
+			if ref.Fields.Featured != nil && !ref.Removed {
 				var notice *sidecar.ProgramImportNotice
 				lookup := &sidecar.ProgramPackChange{Network: request.Network, Input: ref.Name}
 				if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackWarning, lookup, false, &notice); err != nil {
 					return err
 				}
 				if notice != nil {
-					cli.printf("%s\n", sidecar.HarnessSanitizeLine("Warning for "+ref.Name+"  "+notice.Withdrawal.Reason+"  "+notice.Withdrawal.Advice))
+					text := notice.Withdrawal.Line() + "  " + notice.Withdrawal.Advice
+					if notice.Update != "" {
+						text += "  A later release features " + notice.Update + ", which ur import update " + ref.Name + " shows."
+					}
+					cli.printf("%s\n", sidecar.HarnessSanitizeLine(text))
 				}
+			}
+			if ref.Removed {
+				cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  removed  %s  %s  %s", ref.Name, ref.Fields.Harness, ref.Fields.Model, ref.Fields.Commit)))
+				continue
 			}
 			cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  %s  %s  %s  %s this month", ref.Name, row.Phase, ref.Fields.Harness, ref.Fields.Model, ref.Fields.Commit, urProgramBudgetUsd(row.MonthSpentNanoUsd))))
 			if request.Input != "" {
-				cli.printf("%s", urImportText(&sidecar.ProgramPackReview{Reference: ref}))
+				cli.printf("%s", urImportText(&sidecar.ProgramPackReview{Reference: ref, Items: urImportChoices(ref)}))
 			}
 		}
 		return nil
@@ -205,7 +227,8 @@ func confirmUrImport(ctx context.Context, cli *urCli, network string, review *si
 	}
 	state := &sidecar.ProgramImportProgress{}
 	exact := &sidecar.ProgramPackRequest{Network: network, Reference: review.Reference, Offer: review.Offer}
-	if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackGet, exact, true, state); err != nil {
+	cli.importWaits(review.Reference.Name)
+	if err := cli.awaitDaemon(ctx, sidecar.DaemonMethodPackGet, exact, true, state); err != nil {
 		return err
 	}
 	if asJson {
@@ -213,6 +236,12 @@ func confirmUrImport(ctx context.Context, cli *urCli, network string, review *si
 	}
 	cli.printf("%s\n", sidecar.HarnessSanitizeLine(state.Phase))
 	return nil
+}
+
+// What follows the yes: the approval, which another device gives where this one can't, then the setup. On stderr, so
+// --json stays whole.
+func (self *urCli) importWaits(names ...string) {
+	fmt.Fprintf(self.stderr, "%s: waiting for your approval where a device asks for it, then setting up. Ctrl-C leaves it running.\n", sidecar.HarnessSanitizeLine(strings.Join(names, ", ")))
 }
 
 // Only a verified current policy can supply either first-use notice. The

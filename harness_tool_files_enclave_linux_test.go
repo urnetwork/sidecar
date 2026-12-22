@@ -1,4 +1,4 @@
-//go:build linux && ur_enclave && !ios_extension && !sidecar_http && !android && !sdk_mobile_bind
+//go:build linux && (ur_enclave || sidecar_testhooks) && !ios_extension && !sidecar_http && !android && !sdk_mobile_bind
 
 package sidecar
 

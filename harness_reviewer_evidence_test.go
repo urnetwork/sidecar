@@ -1,0 +1,261 @@
+//go:build !ios_extension && !sidecar_http && !js && !windows
+
+// What a delivery's reviewer reads of the changes: the diff, each changed
+// file whole, and the test the Harness ran, from the files themselves.
+package sidecar
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// A repository on disk for the enclave profile. Its commands run in the
+// test's own folder with bash, as the enclave runs them in its container.
+type testHarnessReviewContainer struct {
+	dir string
+}
+
+// Marks this container as a repository's (harness_environment.go).
+func (self *testHarnessReviewContainer) Plan() *EnclaveContainerPlan { return nil }
+
+// Runs one command to its end.
+func (self *testHarnessReviewContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
+	command := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...)
+	command.Dir = self.dir
+	command.Env = append(slices.Clone(spec.Env), "PATH="+os.Getenv("PATH"), "TMPDIR="+os.TempDir())
+	command.Stdin, command.Stdout, command.Stderr = spec.Stdin, spec.Stdout, spec.Stderr
+	process := &testHarnessBashProcess{exited: make(chan struct{})}
+	err := command.Run()
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		return nil, err
+	}
+	process.exit(command.ProcessState.ExitCode())
+	return process, nil
+}
+
+// A repository with one commit, and an uncommitted change that was there
+// before the run.
+func newTestHarnessReviewRepository(t *testing.T) (string, func(command string)) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git here")
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(command string) {
+		t.Helper()
+		shell := exec.Command("/bin/bash", "-ec", command)
+		shell.Dir = dir
+		shell.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_AUTHOR_NAME=Fixture", "GIT_AUTHOR_EMAIL=fixture@test.example",
+			"GIT_COMMITTER_NAME=Fixture", "GIT_COMMITTER_EMAIL=fixture@test.example")
+		if out, err := shell.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v\n%s", command, err, out)
+		}
+	}
+	run(`git init -q .
+printf 'one\ntwo\nthree\n' > total.txt
+printf 'obsolete\n' > "old name.txt"
+printf 'mine\n' > person.txt
+git add . && git commit -qm 'Start'
+printf 'mine, edited before the run\n' > person.txt`)
+	return dir, run
+}
+
+// An enclave agent over dir with a reviewer that has judged nothing yet.
+func newTestHarnessReviewAgent(t *testing.T, dir string) (*harnessAgent, *harnessDeliveryReviewer) {
+	t.Helper()
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash]},
+		&HarnessArgs{Container: &testHarnessReviewContainer{dir: dir}})
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.startAmplifier()
+	reviewer := &harnessDeliveryReviewer{agent: agent}
+	agent.reviewer = reviewer
+	agent.pinReviewCheckout(t.Context())
+	if reviewer.checkout == nil {
+		t.Fatal("the checkout was not pinned")
+	}
+	return agent, reviewer
+}
+
+// A command names no file it writes, so the changes come from the checkout:
+// committed or not, new files too, without what the person had changed
+// before the run. A later change needs its own check.
+func TestHarnessReviewEvidenceCheckout(t *testing.T) {
+	dir, run := newTestHarnessReviewRepository(t)
+	agent, reviewer := newTestHarnessReviewAgent(t, dir)
+	run(`printf 'one\n2\nthree\n' > total.txt
+git commit -qam 'Number the second line'
+rm "old name.txt"
+printf 'new\n' > "added file.txt"
+printf 'a\0b' > picture.bin
+head -c 300000 /dev/zero | tr '\0' x > long.txt`)
+	agent.amplifier.checks = harnessOutcome{status: "passed", detail: "tests pass", test: harnessReviewEvidence{Command: "make test", Output: "ok 3 lines\nexit code 0"}}
+	input, err := reviewer.input(t.Context(), "Done.", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{}
+	for _, file := range input.Result.Files {
+		files[file.Name] = file.Content
+	}
+	if len(files) != 3 || files["total.txt"] != "one\n2\nthree\n" || files["added file.txt"] != "new\n" || files["long.txt"] != strings.Repeat("x", 300_000) {
+		names := []string{}
+		for name, content := range files {
+			names = append(names, name+" "+content[:min(len(content), 40)])
+		}
+		t.Fatalf("files %q", names)
+	}
+	for _, part := range []string{"-two\n+2\n", "+++ b/added file.txt", "--- a/old name.txt", "-obsolete\n"} {
+		if !strings.Contains(input.Evidence.Diff, part) {
+			t.Errorf("diff without %q", part)
+		}
+	}
+	if strings.Contains(input.Evidence.Diff, "person.txt") {
+		t.Error("the person's own earlier change is in the diff")
+	}
+	if !strings.Contains(input.Evidence.Cut, "picture.bin, a binary file of 3 bytes") {
+		t.Errorf("cut %q", input.Evidence.Cut)
+	}
+	if checks := input.Evidence.Checks; len(checks) != 1 || checks[0].Command != "make test" || checks[0].Output != "ok 3 lines\nexit code 0" {
+		t.Errorf("checks %+v", checks)
+	}
+
+	reviewer.files, reviewer.tree = input.reviewedFiles(), input.tree
+	if !reviewer.sameFiles(t.Context()) {
+		t.Fatal("unchanged delivery")
+	}
+	run(`printf 'again\n' >> "added file.txt"`)
+	if reviewer.sameFiles(t.Context()) || agent.holdsReviewTree(t.Context(), input.tree) {
+		t.Fatal("a later change borrowed the earlier check")
+	}
+}
+
+// A run that changed nothing shows no diff, and one that may run no more
+// commands says its changes are not shown.
+func TestHarnessReviewEvidenceCheckoutUnread(t *testing.T) {
+	dir, run := newTestHarnessReviewRepository(t)
+	agent, reviewer := newTestHarnessReviewAgent(t, dir)
+	input, err := reviewer.input(t.Context(), "Nothing to change.", nil)
+	if err != nil || input.Evidence.Diff != "" || len(input.Result.Files) != 0 || input.Evidence.Cut != "" {
+		t.Fatalf("unchanged checkout %+v %v", input.Evidence, err)
+	}
+	run(`printf 'changed\n' > total.txt`)
+	agent.amplifier.commands[[32]byte{1}] = true
+	if err := agent.run.Mark(t.Context(), HarnessMarkPrivate); err != nil {
+		t.Fatal(err)
+	}
+	input, err = reviewer.input(t.Context(), "Done.", nil)
+	if err != nil || input.Evidence.Diff != "" || !strings.HasPrefix(input.Evidence.Cut, "Not shown: what the run's commands changed") {
+		t.Fatalf("private run %+v %v", input.Evidence, err)
+	}
+}
+
+// The local file tools keep each file from before the run's first write.
+func TestHarnessReviewEvidenceFiles(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.startAmplifier()
+	if _, err := agent.workspace.WriteFile("notes.txt", []byte("one\ntwo\nthree\n")); err != nil {
+		t.Fatal(err)
+	}
+	agent.reviewBase.Store(newHarnessReviewBase(64))
+	tools := harnessTestFileTools(t)
+	call := func(name string, args string) {
+		t.Helper()
+		call := NewHarnessCall(&HarnessCallArgs{Run: agent.run, Profile: HarnessProfileLocal, ToolCallId: "c", ToolName: name, Workspace: agent.workspace})
+		call.agent = agent
+		if _, err := tools[name].Execute(harnessCallContext(t.Context(), call), "c", []byte(args), func(*HarnessToolUpdate) {}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	call("edit", `{"path":"notes.txt","edits":[{"oldText":"two","newText":"second"}]}`)
+	call("write", `{"path":"notes.txt","content":"one\n2\nthree\n"}`)
+	call("write", `{"path":"added.txt","content":"new\n"}`)
+	agent.amplifier.files = map[string]bool{"notes.txt": true, "added.txt": true}
+	reviewer := &harnessDeliveryReviewer{agent: agent}
+	input, err := reviewer.input(t.Context(), "Done.", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"--- /dev/null\n+++ b/added.txt\n@@ -0,0 +1 @@\n+new\n", "--- a/notes.txt\n+++ b/notes.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+2\n three\n"} {
+		if !strings.Contains(input.Evidence.Diff, part) {
+			t.Errorf("diff %q without %q", input.Evidence.Diff, part)
+		}
+	}
+	if strings.Contains(input.Evidence.Diff, "second") || input.Evidence.Cut != "" {
+		t.Errorf("diff %q, cut %q", input.Evidence.Diff, input.Evidence.Cut)
+	}
+
+	// a file over the bound is named, not shown in part
+	if _, err := agent.workspace.WriteFile("long.txt", []byte(strings.Repeat("x", 65))); err != nil {
+		t.Fatal(err)
+	}
+	call("write", `{"path":"long.txt","content":"short\n"}`)
+	agent.amplifier.files["long.txt"] = true
+	if input, err = reviewer.input(t.Context(), "Done.", nil); err != nil || input.Evidence.Cut != "Not shown: the diff of long.txt" {
+		t.Fatalf("cut %q %v", input.Evidence.Cut, err)
+	}
+}
+
+// A second check counts on its card and on the person's meter, with the
+// attempt it judged. The line the worker reads never names a reviewer.
+func TestHarnessReviewMeter(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.startAmplifier()
+	reviewer := &harnessDeliveryReviewer{agent: agent, budget: &harnessReviewBudget{checks: 1, cost: 120_000_000}}
+	agent.reviewer = reviewer
+	verdict := HarnessReviewVerdict{Pass: true, Severity: "none", Criteria: []string{"Right version?"}, Reasons: []HarnessReviewReason{}}
+	review := &HarnessReview{Model: "sample-model-high", Cost: 120_000_000, Verdict: verdict}
+	first, err := renderHarnessReview(reviewer.card(review))
+	if err != nil || first[len(first)-1] != "reviewer 1 check, $0.12" || slices.ContainsFunc(first, func(line string) bool { return strings.HasPrefix(line, "attempt") }) {
+		t.Fatalf("first check %q %v", first, err)
+	}
+	reviewer.budget.checks, reviewer.budget.cost, agent.amplifier.attempts = 2, 240_000_000, 2
+	second, err := renderHarnessReview(reviewer.card(review))
+	if err != nil || !slices.Equal(second[len(second)-2:], []string{"attempt 2 of 3", "reviewer 2 checks, $0.24"}) {
+		t.Fatalf("second check %q %v", second, err)
+	}
+	meter := agent.settleMeter(t.Context(), &harnessResponseUsage{Billing: harnessMeterLocal, ContextWindow: 200_000}, 1)
+	if strings.Contains(meter.Text(), "reviewer") || !strings.HasSuffix(meter.PersonText(), "\nreviewer 2 checks, $0.24") {
+		t.Fatalf("the worker reads %q, the person %q", meter.Text(), meter.PersonText())
+	}
+}
+
+// The attempt after a failed review starts fresh, so its one message holds
+// the attempt's number, the reviewer's reasons and the evidence as data.
+func TestHarnessReviewRetryText(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.startAmplifier()
+	agent.amplifier.checks = harnessOutcome{status: "passed", detail: "tests pass", test: harnessReviewEvidence{Command: "make test", Output: "ok 4 tests\nexit code 0"}}
+	reviewer := &harnessDeliveryReviewer{agent: agent, changed: []string{"notes.txt"}}
+	failed := &HarnessReview{Model: "sample-model-high", Verdict: HarnessReviewVerdict{Severity: "major", Criteria: []string{"Right version?"},
+		Reasons: []HarnessReviewReason{{Criterion: "Right version?", Finding: "It says 1.4.", Evidence: "The task says 1.5."}}}}
+	messages := []*HarnessPiMessage{}
+	if retry, end := reviewer.retry(t.Context(), failed, &messages); !retry || end != nil || agent.amplifier.attempts != 2 {
+		t.Fatalf("retry %t %v, attempts %d", retry, end, agent.amplifier.attempts)
+	}
+	if len(messages) != 1 {
+		t.Fatalf("%d messages", len(messages))
+	}
+	text := messages[0].Text()
+	reasons := failed.retryText()
+	for _, part := range []string{"Attempt 2. ", reasons, HarnessUntrustedText("check evidence", "make test\nok 4 tests\nexit code 0"), HarnessUntrustedText("files touched", "notes.txt")} {
+		if !strings.Contains(text, part) {
+			t.Errorf("retry %q without %q", text, part)
+		}
+	}
+	if retry, end := reviewer.retry(t.Context(), failed, &messages); retry || end == nil || end.errorMessage != "Didn't pass review" {
+		t.Fatalf("a second retry %t %v", retry, end)
+	}
+}

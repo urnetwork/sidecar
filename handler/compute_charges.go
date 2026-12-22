@@ -120,6 +120,8 @@ type ComputeStatementAnswer struct {
 	Month string                     `json:"month"`
 	Rows  []*ComputeStatementRowBody `json:"rows"`
 	Lots  []*ComputeStatementLotBody `json:"lots"`
+	// The enclave months reserved, or ended, in the month.
+	Reserves []*ComputeReserveBody `json:"reserves"`
 }
 
 // The cursor of a page's last row.
@@ -264,12 +266,18 @@ func computeStatementMonthOf(text string) (time.Time, bool) {
 	return month, true
 }
 
-// The answer of a month's day rows and lots.
-func ComputeStatementAnswerOf(month time.Time, days []*model.ComputeChargeDay, lots []*model.ComputeLot) *ComputeStatementAnswer {
+// The answer of a month's day rows, lots and reserved enclave months.
+func ComputeStatementAnswerOf(month time.Time, days []*model.ComputeChargeDay, lots []*model.ComputeLot, reserves []*model.ComputeReserve) *ComputeStatementAnswer {
 	answer := &ComputeStatementAnswer{
-		Month: month.UTC().Format(computeStatementMonthLayout),
-		Rows:  []*ComputeStatementRowBody{},
-		Lots:  []*ComputeStatementLotBody{},
+		Month:    month.UTC().Format(computeStatementMonthLayout),
+		Rows:     []*ComputeStatementRowBody{},
+		Lots:     []*ComputeStatementLotBody{},
+		Reserves: []*ComputeReserveBody{},
+	}
+	for _, reserve := range reserves {
+		if body := ComputeReserveBodyOf(reserve); body != nil {
+			answer.Reserves = append(answer.Reserves, body)
+		}
 	}
 	for _, day := range days {
 		row := &ComputeStatementRowBody{
@@ -330,18 +338,23 @@ func NewComputeStatementHandler(settings *model.ComputeLedgerSettings) ComputeAp
 		memberId := computeApiViewMember(caller)
 		var days []*model.ComputeChargeDay
 		lots := []*model.ComputeLot{}
+		var reserves []*model.ComputeReserve
 		err = db.Tx(ctx, func(tx operator.DbTx) error {
 			var err error
-			lots = lots[:0]
+			lots, reserves = lots[:0], nil
 			days, err = model.ComputeStatementDaysInTx(env, ctx, tx, caller.NetworkId, memberId, month, settings.AnswerMaxRowCount)
 			if err != nil {
 				return err
 			}
 			if memberId != nil {
-				// a Member's statement holds what counts to them, and the lots are the network's credit
+				// a Member's statement holds what counts to them; the lots and reserved months are the network's credit
 				return nil
 			}
 			lots, err = model.ComputeStatementLotsInTx(env, ctx, tx, caller.NetworkId, month, settings.AnswerMaxRowCount-len(days))
+			if err != nil {
+				return err
+			}
+			reserves, err = model.ComputeStatementReservesInTx(ctx, tx, caller.NetworkId, month, settings.AnswerMaxRowCount-len(days)-len(lots))
 			return err
 		}, operator.DbIsolationRepeatableRead, operator.DbReadOnly)
 		if errors.Is(err, model.ErrComputeAnswerTooLarge) {
@@ -350,6 +363,6 @@ func NewComputeStatementHandler(settings *model.ComputeLedgerSettings) ComputeAp
 		if err != nil {
 			return nil, err
 		}
-		return ComputeStatementAnswerOf(month, days, lots), nil
+		return ComputeStatementAnswerOf(month, days, lots, reserves), nil
 	}
 }

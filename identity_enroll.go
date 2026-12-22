@@ -305,6 +305,22 @@ func (self *Sidecar) Paired() bool {
 	return ok && record.Child
 }
 
+// Holds the committed enrollment for a short local check: the function ends the hold, and false says an enrollment, a
+// pairing or a logout has it. Those may be waiting for the caller's own work to end, so a check never waits for them.
+// It does wait for another check, whose hold is as short as its own: a Harness reads its instructions, its memory and
+// its approvals at once, and none of them may be refused for another's sake. A check starts no other within its hold.
+func (self *Sidecar) lockEnrollCheck() (func(), bool) {
+	self.enrollCheckLock.Lock()
+	if !self.enrollLock.TryLock() {
+		self.enrollCheckLock.Unlock()
+		return nil, false
+	}
+	return func() {
+		self.enrollLock.Unlock()
+		self.enrollCheckLock.Unlock()
+	}, true
+}
+
 // Why this sidecar cannot enroll now, or nil. Runs under enrollLock.
 func (self *Sidecar) checkEnrollable(credential *SidecarEnrollCredential) error {
 	if self.isClosed() {

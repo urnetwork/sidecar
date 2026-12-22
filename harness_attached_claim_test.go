@@ -315,13 +315,14 @@ func testAttachedSessionClaimQueue(t *testing.T, duringRecord bool) {
 	}
 }
 
-// A denied model may close an existing signed request with an explanation.
-// It can neither take the task nor renew its session just to send that reply.
+// A denied model closes an existing signed request with an explanation and
+// takes nothing. The open session keeps its claim, so it takes a new task once
+// the model is allowed again.
 func TestAttachedSessionClaimFloor(t *testing.T) {
 	testAttachedSessionClaimFloor(t, false)
 }
 
-// Refreshing an advertisement must not renew a blocked session.
+// Refreshing an advertisement refuses what waits on a blocked session.
 func TestAttachedSessionClaimFloorAdvertisement(t *testing.T) {
 	testAttachedSessionClaimFloor(t, true)
 }
@@ -336,9 +337,13 @@ func testAttachedSessionClaimFloor(t *testing.T, refresh bool) {
 		key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{TeeOnly: blocked.Load()}}
 		return NewComputeModelGate(nil, key, nil).allowsAttached(relay.Binary)
 	}
+	records := 0
 	a.hook.RecordStart = func(context.Context, AttachedTaskOrigin) error {
-		t.Fatal("the disabled model received a start")
-		return errAttachedStale
+		if blocked.Load() {
+			t.Error("the disabled model received a start")
+		}
+		records++
+		return nil
 	}
 	if err := a.host.BindQueue(NewHarnessSessionQueue(nil)); err != nil {
 		t.Fatal(err)
@@ -358,8 +363,8 @@ func testAttachedSessionClaimFloor(t *testing.T, refresh bool) {
 		t.Fatal("did not queue the admitted request", err)
 	}
 	blocked.Store(true)
-	if !a.host.holdsRegistration(ctx, a.vault, row) || a.host.holdsSession(ctx, a.vault, row) || row.claim.lease.vault.attachedAdmit(ctx) {
-		t.Fatal("a refusal could start or renew the attachment")
+	if !a.host.holdsRegistration(ctx, a.vault, row) || a.host.holdsSession(ctx, a.vault, row) {
+		t.Fatal("a refusal ended the registration or admitted work")
 	}
 	if refresh {
 		a.host.stateLock.Lock()
@@ -376,8 +381,17 @@ func testAttachedSessionClaimFloor(t *testing.T, refresh bool) {
 		t.Fatal(err)
 	}
 	card, err := b.vault.card(ctx, thread, nil)
-	if err != nil || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: TEE only is on") || row.claim.lease.live() {
-		t.Fatal("missing final policy refusal or unreleased claim", err)
+	if err != nil || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: TEE only is on") ||
+		a.host.sessions["session"] != row || !row.claim.lease.live() || records != 0 {
+		t.Fatal("missing final policy refusal or lost session", err)
+	}
+	blocked.Store(false)
+	request.WhenBusy = "auto"
+	if _, err := b.vault.postPerson(ctx, "fix", nil, request); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := a.host.Next(ctx, a.relay, "session", "hook", true); err != nil || task == nil || task.Text != "read the project" || records != 1 {
+		t.Fatalf("the open session took no new task (%+v, %d recordings): %v", task, records, err)
 	}
 }
 

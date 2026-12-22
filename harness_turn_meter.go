@@ -37,6 +37,10 @@ type HarnessTurnMeter struct {
 	Attempt        int    `json:"attempt,omitempty"`
 	MentorConsults int    `json:"mentorConsults,omitempty"`
 	MentorNanoUsd  uint64 `json:"mentorNanoUsd,omitempty"`
+	// The delivery reviewer's checks and their cost, for the person's meter alone (§49.12): the worker never learns
+	// from its own meter that a reviewer is there.
+	ReviewerChecks  int    `json:"reviewerChecks,omitempty"`
+	ReviewerNanoUsd uint64 `json:"reviewerNanoUsd,omitempty"`
 	// Turn remains cumulative for accounting. PromptTurn is the counter that the cap bounds.
 	PromptTurn       int                 `json:"promptTurn,omitempty"`
 	TurnCap          int                 `json:"turnCap,omitempty"`
@@ -123,6 +127,15 @@ func harnessToolEventHasAccounting(event *HarnessEvent) bool {
 // this formatter. The record supplies only the counters and enum values.
 func (self *HarnessTurnMeter) Text() string {
 	return self.text(true)
+}
+
+// The meter as the person's terminal shows it: the line the model reads, and the reviewer's own line under it.
+func (self *HarnessTurnMeter) PersonText() string {
+	text := self.Text()
+	if 0 < self.ReviewerChecks {
+		text += "\n" + harnessReviewMeterLine(self.ReviewerChecks, self.ReviewerNanoUsd)
+	}
+	return text
 }
 
 // The line, with the run's cached share where share, as this release writes it, and without it as calls recorded
@@ -527,6 +540,10 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 	settled.TimingHint = policy.TimingHint && self.weakHarness()
 	settled.MentorConsults = mentor.consults
 	settled.MentorNanoUsd = mentor.chargeNanoUsd
+	if self.reviewer != nil && self.reviewer.budget != nil {
+		settled.ReviewerChecks = self.reviewer.budget.checks
+		settled.ReviewerNanoUsd = self.reviewer.budget.cost
+	}
 	if self.amplifier.attempts > 1 {
 		settled.Attempt = self.amplifier.attempts
 	}

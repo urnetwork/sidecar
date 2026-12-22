@@ -391,6 +391,10 @@ func (self *WebSearchTool) checkQuery(ctx context.Context, call *HarnessCall, ar
 		}
 	}
 	if run := call.Run(); run != nil && run.Tainted() {
+		if fetchRunUrls, ok := self.runUrls.(*FetchRunUrls); ok {
+			// a run that has fetched nothing has not yet read its person's own URLs into the list
+			fetchRunUrls.Sync(&fetchHarnessRunView{run: run})
+		}
 		if _, unlisted := check.unlisted(self.runUrls, run.Id()); unlisted {
 			return webSearchRefusal(WebSearchCodeUnlistedUrl, nil, "this run read untrusted content, and its search names a URL or host it may not fetch")
 		}

@@ -57,6 +57,8 @@ type HarnessSettings struct {
 	PersonSummaryByteCount int
 	// Characters kept per middle message beyond the limit. Non-positive leaves only its source id.
 	PersonExcerptCharCount int
+	// The most of a compaction summary's list of the files touched and commands run, the newest kept.
+	SummaryWorkByteCount int
 	// Most recent results that stay whole when clearing. Non-positive keeps none by age.
 	ClearingKeepCount int
 	// Keep errors shorter than this many bytes. Non-positive keeps none by size.
@@ -72,6 +74,8 @@ type HarnessSettings struct {
 	CheckAttemptCount int
 	// Bytes of check output included in one prompt or event. Non-positive omits evidence.
 	CheckEvidenceByteCount int
+	// Files a check of finished work parses at once. Below one parses one at a time.
+	CheckParseCount int
 	// Consults per run including the reserved delivery consult. Non-positive disables.
 	MentorConsultCount int
 	// Closed values in a reader's schema. Non-positive refuses readers.
@@ -92,6 +96,10 @@ type HarnessSettings struct {
 	// Reserved before the enclave's Sidecar starts. The profile never
 	// changes, even while its agents' container is unavailable.
 	container HarnessContainer
+	// This machine's counters, replaced only by a test's hook. Nil reads the platform.
+	hostMeter harnessHostMeter
+	// A test's clock for the Harness alone (SetClockForTest); nil for the device's.
+	clock Clock
 
 	// §7.4's loop. The most turns one prompt runs before the run ends with stop reason max_turns: 100 (Pi has no cap),
 	// settable per agent through its spec. A turn is one assistant response and the tool calls it made. Non-positive
@@ -190,6 +198,9 @@ type HarnessSettings struct {
 	JobForegroundLimit time.Duration
 	// Interval between progress checks for a running job. Non-positive uses the default.
 	JobProgressInterval time.Duration
+	// How often a read waiting for a store that can't be reached asks it again, where the store's client doesn't wait
+	// for its return itself (K-28). Non-positive uses the default.
+	StoreRetryInterval time.Duration
 	// Active job slots per agent. Extra invocations retain their call ids while queued.
 	JobConcurrentCount int
 	// The largest head and tail a job exposes in a summary message, in bytes.
@@ -399,7 +410,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 			MinimumWrap: time.Minute, MaximumWrap: 10 * time.Minute,
 			WrapPercent: 10, GracePercent: 25, HighPercent: 70, FinalizePercent: 30,
 			ReminderPercent: 20, DriftTurns: 3, SkeletonPercent: 20, ReviewPercent: 25, ReviewTimePercent: 10,
-			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, NotifyFirstPass: true, CheckReservePercent: 10,
+			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, HistoryByteCount: 1024 * 1024, NotifyFirstPass: true, NoticeTimeout: 30 * time.Second, CheckReservePercent: 10,
 		},
 		RotationCompactionCount:     2,
 		RubricEvidenceByteCount:     16384,
@@ -410,7 +421,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		MemoryPreferenceByteCount:   600,
 		MemoryPreferencesByteCount:  2048,
 		MemoryEvidenceByteCount:     1024,
-		LoopCycleCount:              5, PersonSummaryByteCount: 4 * 1024, PersonExcerptCharCount: 200,
+		LoopCycleCount:              5, PersonSummaryByteCount: 4 * 1024, PersonExcerptCharCount: 200, SummaryWorkByteCount: 2 * 1024,
 		ClearingKeepCount:            5,
 		ClearingErrorByteCount:       1024,
 		ClearingMinimumFraction:      0.25,
@@ -422,6 +433,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		AnswerContinuationCount:      2,
 		CheckAttemptCount:            3,
 		CheckEvidenceByteCount:       4096,
+		CheckParseCount:              8,
 		MentorConsultCount:           5,
 		ReaderValueCount:             32,
 		ReaderTargetCount:            1024,
@@ -470,6 +482,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		ToolCallSlowAfter:       10 * time.Second,
 		JobForegroundLimit:      30 * time.Second,
 		JobProgressInterval:     5 * time.Second,
+		StoreRetryInterval:      5 * time.Second,
 		JobConcurrentCount:      max(8, runtime.NumCPU()),
 		JobExcerptByteCount:     4096,
 		ToolRefusalByteCount:    1024,

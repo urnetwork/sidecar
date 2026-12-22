@@ -208,20 +208,23 @@ func (self *MailClient) sendMailbox() (*mailSmtpMailbox, func(sidecarId Id) []by
 		return nil, nil, err
 	}
 	memberDeviceKey := func(sidecarId Id) []byte {
-		if !state.ConsentedFor(sidecarId, memberId) {
-			return nil
-		}
-		sidecar := state.sidecarState(sidecarId)
-		if sidecar == nil || sidecar.facts == nil {
-			return nil
-		}
-		key := sidecar.facts.IdentityKey
-		if len(key) != bridge.SigningPublicKeyByteCount {
-			return nil
-		}
-		return bytes.Clone(key)
+		return mailMemberDeviceKey(state, sidecarId, memberId)
 	}
 	return newMailSmtpMailbox(parts.store(mailboxId), nil, nil, self.outboxSettings(), self.clock), memberDeviceKey, nil
+}
+
+// The identity key of a consented device of the member, which an o/ entry's signature and a p/ record's host are held
+// to; nil for any other sidecar. Asked of the state's view: a verified log's index keeps each row's facts without the
+// key (AclState.indexSidecars), which the row names by its hash alone.
+func mailMemberDeviceKey(state *AclState, sidecarId Id, memberId Id) []byte {
+	if !state.ConsentedFor(sidecarId, memberId) {
+		return nil
+	}
+	admission := state.view.Sidecar(sidecarId)
+	if admission == nil || len(admission.IdentityKey) != bridge.SigningPublicKeyByteCount {
+		return nil
+	}
+	return bytes.Clone(admission.IdentityKey)
 }
 
 // See MailClient.SendResult and the file header's result row.
