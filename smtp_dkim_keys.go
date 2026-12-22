@@ -229,6 +229,9 @@ type SmtpDkimKeys struct {
 	// When each selector that awaits its domain's answer was last looked up, under publishLock, so a
 	// lookup runs at most once each DkimAnswerRetryInterval. In memory: a restart looks up at once.
 	answerLookupTimes map[string]time.Time
+	// When each selector no check has found served since was last posted, under publishLock, so sends post it again at
+	// most once each DkimServeHoldTimeout. In memory: a restart posts at once.
+	unservedPostTimes map[string]time.Time
 
 	stateLock sync.Mutex
 	// How many sends hold each selector. A purge leaves a held one's key in place.
@@ -251,6 +254,7 @@ func NewSmtpDkimKeys(secrets SidecarSecrets, publisher SmtpDkimPublisher, settin
 		clock:                clockOrReal(clock),
 		log:                  log,
 		answerLookupTimes:    map[string]time.Time{},
+		unservedPostTimes:    map[string]time.Time{},
 		pinnedSelectorCounts: map[string]int{},
 	}
 }
@@ -538,8 +542,9 @@ func (self *SmtpDkimKeys) deleteWithPublishLock(records map[string]*smtpDkimReco
 
 // The records as they stand, tidied under publishLock: key records with no selector record deleted,
 // retired selectors past DkimRetiredKeepTimeout that no send holds purged, retires left unanswered
-// sent again, and the lookup times of selectors that no longer await forgotten. A failed resend is
-// left for the next call: those selectors never sign again, whatever the server answers.
+// sent again, and the lookup times of selectors that no longer await and the post times of selectors
+// that are gone forgotten. A failed resend is left for the next call: those selectors never sign
+// again, whatever the server answers.
 func (self *SmtpDkimKeys) prepareWithPublishLock(ctx context.Context) (map[string]*smtpDkimRecord, error) {
 	records, err := self.loadWithPublishLock()
 	if err != nil {
@@ -548,6 +553,11 @@ func (self *SmtpDkimKeys) prepareWithPublishLock(ctx context.Context) (map[strin
 	for selector := range self.answerLookupTimes {
 		if record, ok := records[selector]; !ok || record.State != smtpDkimStateAwaiting {
 			delete(self.answerLookupTimes, selector)
+		}
+	}
+	for selector := range self.unservedPostTimes {
+		if _, ok := records[selector]; !ok {
+			delete(self.unservedPostTimes, selector)
 		}
 	}
 	keyNames, err := self.secrets.List(smtpDkimKeyRecordPrefix)

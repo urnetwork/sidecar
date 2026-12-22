@@ -464,3 +464,105 @@ func TestPlanRedirectNotFollowed(t *testing.T) {
 		t.Fatal("followed a redirect or copied an error")
 	}
 }
+
+// A release that prices two of Grok's models, and none of ChatGPT's that the fixture's policy leaves out.
+func testPlanPickerTable(t *testing.T) *sidecar.PickerTable {
+	t.Helper()
+	price := sidecar.PickerPrice{NanoUsd: sidecar.PickerClasses{Fresh: 10, Output: 100}}
+	model := func(id, route, provider string) sidecar.PickerModel {
+		return sidecar.PickerModel{Id: id, Route: route, Provider: provider, Serving: "one", Price: price}
+	}
+	release := sidecar.PickerRelease{Version: "fixture", Analysis: "fixture", Baseline: "baseline", BaselineName: "Opus 5.5",
+		BaselineSetup: sidecar.PickerSetup{Provider: "test", Serving: "one", Quantization: "test", Effort: "high", Strength: "weak"},
+		PriceDate:     "2026-12-01", PriceSource: "fixture", Rates: sidecar.PickerReferenceRates(price.NanoUsd, 100_000_000),
+		Models: []sidecar.PickerModel{model("baseline", "direct", "test"), model("grok-plain-off", "plan", sidecar.PlanIdGrok),
+			model("grok-larger-high", "plan", sidecar.PlanIdGrok), model("chatgpt-plain-off", "plan", sidecar.PlanIdChatGpt)}}
+	for id, tokens := range map[string]int64{"baseline": 4000, "grok-plain-off": 1000} {
+		estimate := sidecar.PickerEstimate{SuccessPpm: 900_000, Counts: sidecar.PickerCounts{Passed: true, ElapsedMs: 1000,
+			Worker: sidecar.PickerUsage{Tokens: sidecar.PickerClasses{Fresh: tokens}, ActiveMs: 700},
+			Useful: sidecar.PickerUseful{Tokens: sidecar.PickerClasses{Fresh: 1000}, Calls: 1, ActiveMs: 700}}}
+		release.Projections = append(release.Projections, sidecar.PickerProjection{Task: sidecar.PickerFiles, Combination: id, Source: "fixture",
+			Low: estimate, Central: estimate, High: estimate})
+	}
+	table, err := sidecar.NewPickerTable(release, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return table
+}
+
+// Before a sign-in, Show all lists what the plan would bring with the sign-in as its one fix, and the plain list nothing.
+// A team that leaves the plan out says so in the fix's place. The company's own list then takes the offer's place, and a
+// model of it carries the release's tag where the release prices it by name.
+func TestPlanModelsInPicker(t *testing.T) {
+	fixture, table := newTestPlanFixture(t), testPlanPickerTable(t)
+	if _, err := computetest.NewFakePlanApi(&computetest.FakePlanApiArgs{Issuer: fixture.issuer,
+		Models: []computetest.FakePlanModel{{Id: "plain", Visible: true, ContextWindow: 8192}, {Id: "unpriced", Visible: true, ContextWindow: 8192}}}); err != nil {
+		t.Fatal(err)
+	}
+	device := fixture.device(nil)
+	router := device.RouterForTest(t, testPlanPolicyVersion, nil)
+	plans := func(view *sidecar.InferPicker) map[string]*sidecar.InferPickerRow {
+		rows := map[string]*sidecar.InferPickerRow{}
+		for _, row := range view.Rows {
+			if row.Worker != nil && row.Worker.Kind == sidecar.InferCatalogKindPlan {
+				rows[row.Id] = row
+			}
+		}
+		return rows
+	}
+	const offer = "Sign in to Grok to use it"
+	if rows := plans(router.Picker(t, table, false, "")); len(rows) != 0 {
+		t.Fatalf("a plan nobody signed in to is listed: %+v", rows)
+	}
+	rows := plans(router.Picker(t, table, true, ""))
+	if len(rows) != 2 {
+		t.Fatalf("Show all offers %d models of the plan", len(rows))
+	}
+	for id, row := range rows {
+		if row.Disabled != offer || row.Connect != sidecar.PlanIdGrok || row.Group != "Your plans" || row.Worker.RefusedBy != "" || row.Rank != 0 {
+			t.Errorf("%s is offered as %+v", id, row)
+		}
+	}
+	// the person's own pick stays in sight, greyed with the same reason
+	if rows := plans(router.Picker(t, table, false, "grok-plain-off")); len(rows) != 1 || rows["grok-plain-off"] == nil || rows["grok-plain-off"].Disabled != offer {
+		t.Errorf("a pick of the plan reads %+v", rows)
+	}
+	// the router knows no such model until then, and names the rule where one refuses it whatever the person signs in to
+	refused := func() string {
+		_, err := router.Infer(t.Context(), &sidecar.InferRequest{Model: "grok-plain-off"})
+		var refusal *sidecar.InferError
+		if !errors.As(err, &refusal) || refusal.Code != sidecar.InferErrorModelRefused || refusal.Model != "grok-plain-off" {
+			t.Fatalf("a call to a plan nobody signed in to: %v", err)
+		}
+		return refusal.Reason
+	}
+	if reason := refused(); reason != "" {
+		t.Errorf("an allowed plan's unlisted model is refused by the rule %q", reason)
+	}
+	allowed := router.Network.Providers
+	router.Network.Providers = []string{"chutes"}
+	if reason := refused(); reason != string(sidecar.ComputeModelRuleProvider) {
+		t.Errorf("the router refuses a plan the team leaves out by the rule %q", reason)
+	}
+	for id, row := range plans(router.Picker(t, table, true, "")) {
+		if row.Disabled != "Your team doesn't allow Grok" || row.Connect != "" || row.Worker.RefusedBy != sidecar.ComputeModelRuleProvider {
+			t.Errorf("%s is refused as %+v", id, row)
+		}
+	}
+	router.Network.Providers = allowed
+
+	fixture.signIn(device, testPlanHostIdA)
+	view := router.Picker(t, table, true, "")
+	rows = plans(view)
+	tagged, unpriced := rows["grok-plain-off"], rows["grok-unpriced-off"]
+	if len(rows) != 2 || tagged == nil || unpriced == nil {
+		t.Fatalf("the signed-in plan lists %+v", rows)
+	}
+	if tagged.Disabled != "" || tagged.Connect != "" || !tagged.Worker.Signed || tagged.Tag.Display != "4.0× · projected" || len(view.Recommendations) == 0 || view.Recommendations[0] != tagged.Id {
+		t.Errorf("the priced model reads %+v, recommended %v", tagged, view.Recommendations)
+	}
+	if unpriced.Disabled != "" || unpriced.Worker.Signed || unpriced.Tag.Display != "" || unpriced.Tag.Status != "No tag yet" {
+		t.Errorf("a model the release does not know reads %+v", unpriced)
+	}
+}

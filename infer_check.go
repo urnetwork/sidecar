@@ -619,7 +619,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		return entry.remote() && entry.Unavailable == ""
 	})
 	facts := self.read(ctx, remote)
-	refusals := map[string]string{}
+	refusals := map[string]*InferError{}
 	remoteReasons := []string{}
 	policyChanged := false
 	for _, entry := range entries {
@@ -646,7 +646,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		if refused == nil {
 			continue
 		}
-		refusals[inferCatalogEntryKey(entry)] = refused.Message
+		refusals[inferCatalogEntryKey(entry)] = refused
 		if entry.remote() && !slices.Contains(remoteReasons, refused.Message) {
 			remoteReasons = append(remoteReasons, refused.Message)
 		}
@@ -656,17 +656,26 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		remoteUnavailable = remoteReasons[0]
 	}
 	limited := catalog.Refuse(func(entry *InferCatalogEntry) string {
-		return refusals[inferCatalogEntryKey(entry)]
+		if refused := refusals[inferCatalogEntryKey(entry)]; refused != nil {
+			return refused.Message
+		}
+		return ""
 	}, remoteUnavailable)
-	if !policyChanged {
+	if len(refusals) == 0 && !policyChanged {
 		return limited
 	}
 	return limited.derive(func(entry *InferCatalogEntry) *InferCatalogEntry {
-		if !entry.policyChanged(facts.policy) {
+		refused, changed := refusals[inferCatalogEntryKey(entry)], entry.policyChanged(facts.policy)
+		if refused == nil && !changed {
 			return entry
 		}
 		current := entry.clone()
-		current.clearHarnessStrength()
+		if refused != nil {
+			current.refusedBy = ComputeModelRule(refused.Reason)
+		}
+		if changed {
+			current.clearHarnessStrength()
+		}
 		return current
 	})
 }

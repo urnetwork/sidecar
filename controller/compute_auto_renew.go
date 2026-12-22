@@ -893,6 +893,32 @@ func ComputeMonthlyEnded(env operator.Env, ctx context.Context, settings *model.
 	}, operator.DbIsolationReadCommitted)
 }
 
+// Records whether a Stripe subscription renews (the webhook's customer.subscription.updated) on its tier, where
+// compute_tier holds it: active, in its billing retry, or ending at its period's end, its grants kept (§9.12). The plan
+// stays the network's until ComputeMonthlyEnded, which alone ends the tier. A subscription no row names changes nothing.
+func ComputeMonthlyStateChanged(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, subscriptionId string, state model.ComputeTierState) error {
+	if subscriptionId == "" || !state.Valid() || state == model.ComputeTierStateEnded {
+		return fmt.Errorf("%w: no subscription, or no state of one that runs", ErrComputeAutoRenewArgs)
+	}
+	clock, err := env.Clock()
+	if err != nil {
+		return err
+	}
+	db, err := env.Db()
+	if err != nil {
+		return err
+	}
+	return db.Tx(ctx, func(tx operator.DbTx) error {
+		row, err := model.ComputeAutoRenewBySubscriptionInTx(env, ctx, tx, subscriptionId)
+		if err != nil || row == nil {
+			return err
+		}
+		return computeTierChangeInTx(env, ctx, tx, settings, &ComputeTierChange{
+			NetworkId: row.NetworkId, Market: model.ComputeMarketStripe, MarketRef: subscriptionId, State: state,
+		}, clock.Now())
+	}, operator.DbIsolationReadCommitted)
+}
+
 // Tells the billing contacts a plan's invoice was not paid (the webhook's invoice.payment_failed), once an invoice, and
 // puts its tier, where compute_tier holds it, in its retry; Stripe's billing retry follows, and the credits of a period
 // are granted only once it is paid.

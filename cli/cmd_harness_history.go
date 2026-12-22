@@ -244,6 +244,8 @@ func runUrHarnessContinue(ctx context.Context, cli *urCli, options docopt.Opts) 
 		where = fmt.Sprintf("in enclave %q", params.Enclave)
 	}
 	switch {
+	case plan.Live && plan.HeldBy != "":
+		return fmt.Errorf("run %s is live: %s holds it; fork it with --at, or continue once that device is done", plan.RunId, plan.HeldBy)
 	case plan.Live:
 		return fmt.Errorf("run %s is live: its agent is %s; fork it with --at, or continue once it is idle", plan.RunId, plan.LiveState)
 	case plan.LiveUnknown != "":

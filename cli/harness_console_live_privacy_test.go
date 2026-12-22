@@ -74,10 +74,10 @@ func TestUrHarnessConsoleLiveRedaction(t *testing.T) {
 		}
 	}
 	list := screen.input.frame.redactions
-	if draft, err := urHarnessConsoleCheckedText(list, "/redact "+value); err != nil || draft != "" {
+	if draft, err := sidecar.HarnessConsoleText(list, "/redact "+value); err != nil || draft != "" {
 		t.Fatal("private command was restorable")
 	}
-	if draft, err := urHarnessConsoleCheckedText(list, "earlier "+value); err != nil || strings.Contains(draft, value) || !strings.Contains(draft, "[REDACTED:") {
+	if draft, err := sidecar.HarnessConsoleText(list, "earlier "+value); err != nil || strings.Contains(draft, value) || !strings.Contains(draft, "[REDACTED:") {
 		t.Fatal("a resumed draft could restore the earlier value")
 	}
 }

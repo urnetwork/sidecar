@@ -4,11 +4,13 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Only records commands. The two workers see disjoint directories and
@@ -105,8 +107,8 @@ func TestHarnessAttemptsPickPassingCopy(t *testing.T) {
 }
 
 // A strong harness refuses every write before the first plan, and a shorter
-// tool list cannot waive that. So each worker is offered the plan and its
-// command reaches its own copy.
+// tool list cannot waive that. So each worker is offered the plan, also where
+// its parent holds none, and its command reaches its own copy.
 func TestHarnessAttemptsPlanBeforeWriting(t *testing.T) {
 	model := testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh)
 	model.HarnessStrength = HarnessStrengthStrong
@@ -119,8 +121,11 @@ func TestHarnessAttemptsPlanBeforeWriting(t *testing.T) {
 		tools[name] = harnessToolSpecs[name]
 	}
 	world := newHarnessTestWorld(t, router, tools, &HarnessArgs{Container: container})
-	agent := world.agent(t, &HarnessAgentSpec{Name: "planner", Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: harnessRunBudgetTestWorstCase * 12}})
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner", Tools: []string{harnessToolBash, HarnessToolAgentLaunch},
+		Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: harnessRunBudgetTestWorstCase * 12}})
 
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
 	// both workers ask before either is answered, so each takes one plan and one ending
 	both := make(chan struct{})
 	for range 2 {
@@ -135,18 +140,24 @@ func TestHarnessAttemptsPlanBeforeWriting(t *testing.T) {
 		for range 2 {
 			select {
 			case <-router.called:
-			case <-t.Context().Done():
+			case <-ctx.Done():
 			}
 		}
 	}()
-	harnessAmplifierPrompt(t, agent)
+	// Nothing listens to the agents here. A listener is owed each plan's last
+	// report, which waits for a clock that stands still in this test.
+	if err := errors.Join(agent.Prompt(ctx, "Write the result.", nil), agent.WaitForIdle(ctx)); err != nil {
+		t.Fatal(err)
+	}
 	slices.Sort(container.written)
 	if slices.Sort(container.clones); len(container.clones) != 2 || !slices.Equal(container.written, container.clones) {
 		t.Fatalf("the workers wrote in %v of their copies %v", container.written, container.clones)
 	}
 	for _, request := range router.made()[:2] {
-		if len(request.Tools) != 2 || !slices.ContainsFunc(request.Tools, func(tool *InferTool) bool { return tool.Name == AgentToolWorkPlan }) {
-			t.Fatalf("a worker was offered %d tools, want bash and the plan", len(request.Tools))
+		for _, name := range []string{harnessToolBash, AgentToolWorkPlan} {
+			if !slices.ContainsFunc(request.Tools, func(tool *InferTool) bool { return tool.Name == name }) {
+				t.Fatalf("a worker was not offered %s", name)
+			}
 		}
 	}
 }

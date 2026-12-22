@@ -2082,7 +2082,7 @@ func (self *AgentsHarnessSkill) Register(ctx context.Context, registration *Harn
 	}
 	got, err := client.Register(ctx, &AgentRegisterArgs{
 		Name: registration.Name, Harness: AgentCardFieldText(self.harness, client.settings), Model: model, Parent: parent,
-		ChildOfHarness: registration.Parent != nil, Program: program,
+		ChildOfHarness: registration.Parent != nil, Program: program, FileStatement: registration.fileStatement,
 	})
 	if err != nil {
 		return "", err

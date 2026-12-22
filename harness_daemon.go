@@ -248,6 +248,8 @@ type harnessDaemonSource struct {
 	presence     func(*Sidecar) SidecarPresenceCheck
 	harness      func(call *DaemonCall) (*Harness, error)
 	underHarness func(ctx context.Context, call *DaemonCall) bool
+	// What files the statements of an act the call's person confirmed (Sidecar.ConfirmedStatements).
+	statements func(call *DaemonCall) EvsFileStatementFunction
 }
 
 // The methods over each network's Sidecar: its Harness, and its run files' ancestry rule.
@@ -278,6 +280,13 @@ func harnessDaemonMethodsWithPresence(presence func(*Sidecar) SidecarPresenceChe
 		},
 		underHarness: func(ctx context.Context, call *DaemonCall) bool {
 			return harnessDaemonHostedAncestor(ctx, call, networks, (*Sidecar).HarnessAncestor)
+		},
+		statements: func(call *DaemonCall) EvsFileStatementFunction {
+			var check SidecarPresenceCheck
+			if presence != nil {
+				check = presence(call.Sidecar)
+			}
+			return call.Sidecar.ConfirmedStatements(check)
 		},
 	})
 }
@@ -337,16 +346,26 @@ func harnessDaemonAgent(harness *Harness, agentId string) (HarnessAgent, error) 
 	return agent, nil
 }
 
-// The open agent of the registered name, or nil.
+// The open agent of the registered name, or nil. A program's runs share its name: the one at work answers to it, else
+// the one that began last.
 func (self *Harness) agentNamed(name string) HarnessAgent {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	var named *harnessAgent
+	atWork := false
 	for _, agent := range self.agents {
-		if agent.name == name && !agent.isClosed() {
-			return agent
+		if agent.name != name || agent.isClosed() {
+			continue
+		}
+		running := agent.Running()
+		if named == nil || running && !atWork || running == atWork && named.Run().Id().Less(agent.Run().Id()) {
+			named, atWork = agent, running
 		}
 	}
-	return nil
+	if named == nil {
+		return nil
+	}
+	return named
 }
 
 // The reply naming agent.
@@ -576,8 +595,13 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 						return nil, ErrHarnessModelUnnamed
 					}
 				}
-				agent, err = harness.NewAgent(ctx, &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
-					Tools: params.Tools, Instructions: params.Instructions, SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback})
+				spec := &HarnessAgentSpec{Task: params.Task, Hedge: params.Hedge, Name: params.Name, Model: model, Profile: HarnessProfileLocal,
+					Tools: params.Tools, Instructions: params.Instructions, SingleAttempt: params.SingleAttempt, PlanFirst: params.PlanFirst, Budget: runBudget, Mentor: params.Mentor, MentorLabelAcknowledged: params.MentorLabelAcknowledged, Fallback: params.Fallback}
+				if source.statements != nil && person(ctx, call) {
+					// the agent's repos are made by the person's own command, or by nobody (§5.8, §16.6)
+					spec.fileStatement = source.statements(call)
+				}
+				agent, err = harness.NewAgent(ctx, spec)
 				if err != nil {
 					return nil, err
 				}
@@ -938,7 +962,7 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 			},
 		},
 	}
-	return append(methods, threadDaemonMethods(source)...)
+	return append(append(methods, harnessConsoleSessionMethod(source)), threadDaemonMethods(source)...)
 }
 
 // Preserves the log's envelopes and sequences while withholding private reports.

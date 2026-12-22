@@ -199,6 +199,21 @@ func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpe
 	return nil, errors.New("No such command in this run. Try ur help.")
 }
 
+// The keys a call touches, a ur call's by the command it runs. A command that only reads names what it reads, so ur
+// agents wait holds nothing its child needs in a workspace they share. Any other command writes every key, as a tool
+// that names none, which keeps an outward command behind the reads whose taint its gate checks.
+func (self *harnessAgent) commandKeys(ctx context.Context, tool HarnessTool, spec *HarnessToolSpec, args []byte) []HarnessToolKey {
+	if tool.Name() == harnessToolUr {
+		if command, err := self.urInvocation(ctx, spec, args); err == nil && command.tool.Name() != harnessToolUr {
+			keys := harnessCallKeys(command.tool, command.args)
+			if !slices.ContainsFunc(keys, func(key HarnessToolKey) bool { return key.Writes }) {
+				return keys
+			}
+		}
+	}
+	return harnessCallKeys(tool, args)
+}
+
 // Limit models show to a single allowed name without looking up hidden models in another catalog.
 func (self *harnessUrInvocation) selectModel(result *HarnessToolResult) error {
 	var answer inferModelsListAnswer
