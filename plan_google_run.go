@@ -29,12 +29,14 @@ type googlePlanTurn struct {
 	running    bool
 	folder     string
 
-	stateLock  sync.Mutex
-	process    *googleAcp
-	session    string
-	seen       map[uint64]bool
-	pending    bool
+	stateLock sync.Mutex
+	process   *googleAcp
+	session   string
+	seen      map[uint64]bool
+	pending   bool
+	// The message so far, and whether a tool call ended it. The next chunk after one begins another.
 	text       string
+	textEnded  bool
 	lastUpdate time.Time
 }
 
@@ -241,10 +243,35 @@ func (self *googlePlanTurn) record(event *GooglePlanEvent) error {
 	return nil
 }
 
+// One update of the session. False where a message chunk is no content block, which ends the process.
+func (self *googlePlanTurn) update(kind string, content json.RawMessage) bool {
+	switch kind {
+	case "agent_message_chunk":
+		var block struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(content, &block) != nil {
+			return false
+		}
+		if block.Type == "text" {
+			self.progress(block.Text)
+		}
+	case "tool_call":
+		self.stateLock.Lock()
+		self.textEnded = true
+		self.stateLock.Unlock()
+	}
+	return true
+}
+
 // The latest message is redacted as an aggregate to cover split values.
 func (self *googlePlanTurn) progress(chunk string) {
 	now := self.machine.clock.Now()
 	self.stateLock.Lock()
+	if self.textEnded {
+		self.text, self.textEnded = "", false
+	}
 	if len(self.text)+len(chunk) > self.machine.settings.FrameMaxByteCount {
 		self.stateLock.Unlock()
 		self.cancel()
@@ -279,7 +306,7 @@ func (self *googlePlanTurn) beginPermission(id uint64) bool {
 	return true
 }
 
-// Always relinquish the permission slot after a decision or cancellation.
+// Relinquish the permission slot once decided or cancelled, before the agent hears of it.
 func (self *googlePlanTurn) endPermission() {
 	self.stateLock.Lock()
 	self.pending = false
