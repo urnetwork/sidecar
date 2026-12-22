@@ -299,6 +299,23 @@ func (self *HarnessCall) Ask(ctx context.Context, request *HarnessUiRequest) (*H
 	return self.ask(ctx, request)
 }
 
+// Where err is a disclosure the person hasn't acknowledged and they are at the run, asks them for it, which parks the
+// call (Appendix K's K-1): nil once they acknowledged it, the answer's error otherwise. Any other err comes back as it is.
+func (self *HarnessCall) askDisclosure(ctx context.Context, err error) error {
+	var required *DisclosureRequiredError
+	if !errors.As(err, &required) || required.Scope != ComputeDisclosureScopePerson || required.cause != nil || !self.Attached() {
+		return err
+	}
+	answer, askErr := self.Ask(ctx, &HarnessUiRequest{Method: HarnessUiDisclosure, DisclosureId: required.Id, DisclosureVersion: required.Version})
+	if askErr != nil {
+		return askErr
+	}
+	if answer == nil || !answer.Acknowledged {
+		return err
+	}
+	return nil
+}
+
 // Whether a person's view watches the run.
 func (self *HarnessCall) Attached() bool {
 	return self.attached != nil && self.attached()

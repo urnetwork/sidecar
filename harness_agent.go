@@ -984,9 +984,11 @@ type harnessQueued struct {
 	calendar *calendarParkedDelivery
 	job      string
 	step     *harnessStepReceipt
-	wake     bool
-	text     string
-	origin   *HarnessOrigin
+	// what the Harness decided for the person in text, which the prompt that hears it lists at its end
+	decisions []HarnessQuestionDecision
+	wake      bool
+	text      string
+	origin    *HarnessOrigin
 }
 
 // The texts of queued, in order.
@@ -1416,6 +1418,7 @@ type harnessInput struct {
 	wake      bool
 	job       string
 	step      *harnessStepReceipt
+	decisions []HarnessQuestionDecision
 	text      string
 	images    [][]byte
 	origin    *HarnessOrigin
