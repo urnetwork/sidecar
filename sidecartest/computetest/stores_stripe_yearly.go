@@ -61,8 +61,14 @@ func (self *FakeStripe) restoreBalanceWithLock(invoice *fakeStripeInvoice) {
 }
 
 // Makes a yearly subscription for customer, as Pro's own checkout does after its trial, its first year paid by card and
-// that invoice's event queued. Answers the subscription's id and the invoice's.
-func (self *FakeStripe) AddYearlySubscription(customer string, product string, unitAmount int64, metadata map[string]string, card *FakeStripeCard) (string, string, error) {
+// that invoice's event queued. The year began at start, a time already past with its year still running, or begins now
+// where start is zero. Answers the subscription's id and the invoice's.
+func (self *FakeStripe) AddYearlySubscription(customer string, product string, unitAmount int64, metadata map[string]string, card *FakeStripeCard, start time.Time) (string, string, error) {
+	if now := self.clock.Now(); start.IsZero() {
+		start = now
+	} else if now.Before(start) || !now.Before(fakeStripePeriodEnd(fakeStripeIntervalYear, start)) {
+		return "", "", fmt.Errorf("%w: the year from %s does not cover now", ErrFakeStoreState, start.Format(time.RFC3339))
+	}
 	subscriptionId, err := self.AddSubscription(customer, product, unitAmount, metadata, card)
 	if err != nil {
 		return "", "", err
@@ -71,7 +77,8 @@ func (self *FakeStripe) AddYearlySubscription(customer string, product string, u
 	defer self.stateLock.Unlock()
 	subscription := self.subscriptionWithLock(subscriptionId)
 	subscription.interval = fakeStripeIntervalYear
-	subscription.periodEnd = fakeStripePeriodEnd(subscription.interval, subscription.periodStart)
+	subscription.created = start.Unix()
+	subscription.periodStart, subscription.periodEnd = start, fakeStripePeriodEnd(fakeStripeIntervalYear, start)
 	invoice := self.newInvoiceWithLock(subscription, unitAmount, fakeStripeBillingReasonCreate, subscription.periodStart, subscription.periodEnd)
 	if failure := self.payInvoiceWithLock(invoice, self.paymentMethodWithLock(subscription.paymentMethod)); failure != nil {
 		return "", "", fmt.Errorf("%w: %s", ErrFakeStoreState, failure["code"])
