@@ -41,6 +41,8 @@ type ThreadChoice struct {
 	Recommended bool                    `json:"recommended,omitempty"`
 	Answer      string                  `json:"answer,omitempty"`
 	Answers     []HarnessQuestionAnswer `json:"answers,omitempty"`
+	// Drops a question the end check found as one that never was, which the record keeps apart (§36.17).
+	NotOpen bool `json:"notOpen,omitempty"`
 }
 
 // A new preview is required whenever the choice, answer, thread version or work being shown changes.
@@ -57,8 +59,10 @@ type ThreadPreview struct {
 	Plan               *ThreadFinishPlan       `json:"plan,omitempty"`
 	Loss               *ThreadDropPreview      `json:"loss,omitempty"`
 	Need               string                  `json:"need,omitempty"`
-	Blocked            string                  `json:"blocked,omitempty"`
-	Untrusted          bool                    `json:"untrusted,omitempty"`
+	// the request whose own approval finishes a parked call, where Need is "approval"
+	Approval  string `json:"approval,omitempty"`
+	Blocked   string `json:"blocked,omitempty"`
+	Untrusted bool   `json:"untrusted,omitempty"`
 }
 
 // Private state never crosses a daemon boundary. The preview is its complete displayable projection.
@@ -72,6 +76,13 @@ type threadDecision struct {
 	message string
 	origin  *HarnessOrigin
 	work    *threadWorkDecision
+	// the device that holds the run, where that is another of the person's: it decides
+	owner *threadOwner
+	// continues a run that is closed, where its agent is no longer open
+	sessions threadSessions
+	// a waiting question the person drops, and the threads it was filed as
+	question *harnessQuestionWait
+	asked    []*ThreadVersion
 }
 
 // An open thread store belongs to the same member as the agent registry and the daemon call.
@@ -136,10 +147,18 @@ func (self *threadDecision) liveQuestion(request *HarnessQuestionRequest, choice
 // after selection. Only words the person typed on this call are a new trusted prompt.
 func (self *threadDecision) stoppedQuestion(h *Harness, choice *ThreadChoice) error {
 	t := self.version.Thread
-	if t.What != ThreadWhatAsked && len(choice.Answers) != 0 || choice.Practice != "" || choice.Always {
+	card := threadProseCard(self.version)
+	if t.What != ThreadWhatAsked && card == nil && len(choice.Answers) != 0 || choice.Practice != "" || choice.Always {
 		return ErrThreadInvalid
 	}
 	switch {
+	case card != nil && choice.Answer == "" && !choice.Recommended:
+		if err := self.proseCard(card, choice); err != nil {
+			return err
+		}
+		if self.preview.Need != "" {
+			return nil
+		}
 	case t.What == ThreadWhatAsked:
 		if err := self.stoppedCard(h, choice); err != nil {
 			return err
@@ -171,17 +190,7 @@ func (self *threadDecision) stoppedQuestion(h *Harness, choice *ThreadChoice) er
 		self.message = choice.Answer
 		self.origin = HarnessPersonOrigin()
 	}
-	self.preview.Lines = append(self.preview.Lines, "Continue the original run with", self.message)
-	if t.Source.AgentId == nil || t.Source.RunId == nil {
-		self.preview.Blocked = ErrThreadNoSession.Error()
-		return nil
-	}
-	agent, ok := h.Agent(*t.Source.AgentId)
-	if !ok || agent.Run() == nil || agent.Run().Id() != *t.Source.RunId || agent.Running() {
-		self.preview.Blocked = "Open the original run when it is idle"
-		return nil
-	}
-	self.agent = agent
+	self.continueRun(h)
 	return nil
 }
 
@@ -204,7 +213,7 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 	if choice.Verb != ThreadFinish && (hasAnswer || choice.Always || choice.Practice != "" || choice.All) {
 		return nil, ErrThreadInvalid
 	}
-	if choice.All && hasAnswer {
+	if choice.All && hasAnswer || choice.NotOpen && (choice.Verb != ThreadDrop || choice.Id == "" || choice.ClosePull) {
 		return nil, ErrThreadInvalid
 	}
 	store, err := self.threadDecisionStore()
@@ -226,23 +235,42 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 	if err != nil {
 		return nil, err
 	}
-	for _, request := range self.threadReviewQuestions() {
-		if request.Id == id {
-			return decision, decision.liveQuestion(request, choice)
-		}
-	}
 	for _, v := range versions {
 		if v.Thread.Id == id {
 			decision.version = v
 			break
 		}
 	}
+	// A waiting question is decided on its own card, by the request's id or by the thread it was filed as.
+	for _, request := range self.threadReviewQuestions() {
+		wait := func() *harnessQuestionWait {
+			self.questions.stateLock.Lock()
+			defer self.questions.stateLock.Unlock()
+			return self.questions.active[request.Id]
+		}()
+		named := request.Id == id || decision.version != nil && decision.version.Thread.State.Counted() &&
+			wait != nil && self.questions.waitingThread(decision.version.Thread) == wait
+		if !named {
+			continue
+		}
+		decision.version = nil
+		if choice.Verb == ThreadDrop {
+			if choice.NotOpen {
+				return nil, ErrThreadInvalid
+			}
+			if wait == nil {
+				return nil, ErrThreadReviewChanged
+			}
+			return decision, decision.dropQuestion(wait, versions)
+		}
+		return decision, decision.liveQuestion(request, choice)
+	}
 	v := decision.version
 	if v == nil {
 		return nil, ErrThreadNotFound
 	}
 	t := v.Thread
-	if v.Forked || t.State == ThreadStateFinishing {
+	if v.Forked || t.State == ThreadStateFinishing && (t.Kind == ThreadKindWork && !threadRunFinishes(t) || self.threads.continuing(t.Id)) {
 		return nil, ErrThreadReviewChanged
 	}
 	if t.What == ThreadWhatRedacted || t.What == ThreadWhatEditorDraft {
@@ -259,8 +287,27 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 	if choice.ClosePull && (t.Kind != ThreadKindWork || t.Where.PullRequest == "") {
 		return nil, ErrThreadInvalid
 	}
-	if t.Kind != ThreadKindQuestion && hasAnswer {
+	if t.Kind != ThreadKindQuestion && hasAnswer || choice.NotOpen && (t.Kind != ThreadKindQuestion || !t.Found) {
 		return nil, ErrThreadInvalid
+	}
+	if owner := self.threadOwner(v); owner != nil && choice.Verb != ThreadRestore && threadOwnerDecides(t) {
+		preview, err := owner.preview(ctx, choice)
+		if err != nil {
+			return nil, err
+		}
+		if preview != nil {
+			decision.owner, decision.preview = owner, *preview
+			return decision, nil
+		}
+		// A question can be dropped without its device, whose review then shows it dropped. A waiting action can't: its
+		// device would still hold it.
+		if choice.Verb == ThreadFinish || t.What == ThreadWhatParkedCall {
+			decision.preview.Blocked = ErrThreadNoSession.Error()
+			return decision, nil
+		}
+	}
+	if threadRunFinishes(t) && choice.Verb == ThreadFinish || t.What == ThreadWhatChildBranch && choice.Verb != ThreadFinish {
+		return decision, decision.leftover(self, choice)
 	}
 	if t.Kind == ThreadKindWork && t.What == ThreadWhatPullRequest {
 		if choice.Verb == ThreadFinish || t.Unverified || v.Pending || t.Where.PullRequest == "" {
@@ -293,6 +340,9 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 		}
 		decision.preview.Lines = append(decision.preview.Lines, fmt.Sprintf("Mark fixed for %d reporting runs", len(v.ProblemRunIds)))
 	case ThreadDrop:
+		if choice.NotOpen {
+			decision.preview.Lines = append(decision.preview.Lines, "Drop it as not a question.")
+		}
 		decision.preview.Lines = append(decision.preview.Lines, "Drop without continuing the run. Restore within 30 days.")
 		if t.DefaultChoice != "" {
 			decision.preview.Lines = append(decision.preview.Lines, "Default already in effect", t.DefaultChoice)
@@ -328,7 +378,7 @@ func (self *Harness) PreviewThread(ctx context.Context, choice *ThreadChoice) (*
 	if err != nil {
 		return nil, err
 	}
-	if decision.preview.Blocked == "" {
+	if decision.preview.Blocked == "" && decision.owner == nil {
 		decision.preview.Digest, err = decision.digest(choice)
 		if err != nil {
 			return nil, err
@@ -346,12 +396,21 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 	if err != nil {
 		return err
 	}
+	if decision.owner != nil {
+		if decision.preview.Blocked != "" || digest == "" || digest != decision.preview.Digest {
+			return ErrThreadReviewChanged
+		}
+		return decision.owner.apply(ctx, choice, digest)
+	}
 	expected, err := decision.digest(choice)
 	if err != nil {
 		return err
 	}
 	if decision.preview.Blocked != "" || digest != expected {
 		return ErrThreadReviewChanged
+	}
+	if decision.question != nil {
+		return decision.applyDropQuestion(ctx, self)
 	}
 	if q := decision.preview.Question; q != nil && decision.version == nil {
 		return self.AnswerQuestion(q.AgentId, q.RunId, &HarnessQuestionResponse{Id: q.Id, Answers: decision.preview.Answers})
@@ -362,26 +421,19 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 	if decision.work != nil {
 		return decision.applyWork(ctx, self, choice)
 	}
-	if decision.agent != nil {
-		// Claim this exact version before starting the continuation. No vault lock spans the prompt.
-		claimed, err := decision.mark(ctx, ThreadStateFinishing, 0, "")
-		if err != nil {
-			return err
-		}
-		decision.version = claimed
-		if err := decision.agent.PromptAs(ctx, decision.origin, decision.message, nil); err != nil {
-			_, resetErr := decision.mark(context.WithoutCancel(ctx), ThreadStateOpen, 0, "")
-			return errors.Join(err, resetErr)
-		}
-		_, err = decision.mark(context.WithoutCancel(ctx), ThreadStateFinished, ThreadEvidenceAnswer, "Answered")
-		return err
+	if decision.agent != nil || decision.sessions != nil {
+		return decision.applyContinue(ctx, self)
 	}
 	switch choice.Verb {
 	case ThreadRestore:
 		_, err = decision.mark(ctx, ThreadStateOpen, 0, "")
 	case ThreadDrop:
 		var dropped *ThreadVersion
-		dropped, err = decision.mark(ctx, ThreadStateDropped, ThreadEvidenceDropped, "Dropped")
+		evidence, text := ThreadEvidenceDropped, "Dropped"
+		if choice.NotOpen {
+			evidence, text = ThreadEvidenceNotOpen, "Dropped: not a question"
+		}
+		dropped, err = decision.mark(ctx, ThreadStateDropped, evidence, text)
 		if err == nil && decision.pull != nil {
 			return decision.pull.request(ctx, dropped.EntryId)
 		}
@@ -405,6 +457,10 @@ func (self *threadDecision) mark(ctx context.Context, state ThreadState, evidenc
 			return ErrThreadReviewChanged
 		}
 		t.State, t.Close = state, nil
+		// The version's writer is now this device. The run stays where it was.
+		if holder := threadHolder(v); t.Source.Kind == ThreadSourceRun && holder != (Id{}) {
+			t.Source.SidecarId = &holder
+		}
 		t.ActivityMillis = max(t.ActivityMillis, now.UnixMilli())
 		if t.What != ThreadWhatPullRequest {
 			t.WaitsOn = ThreadWaitsOnPerson
