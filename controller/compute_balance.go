@@ -102,6 +102,10 @@ func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 		return nil, err
 	}
 	now := clock.Now()
+	renewal, err := computeTierRenewalBy(env, ctx, settings, networkId, now.Add(settings.MonthReserveWarning))
+	if err != nil {
+		return nil, err
+	}
 	state := &ComputeBalanceState{}
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		*state = ComputeBalanceState{State: model.ComputeAccountStateActive}
@@ -134,7 +138,7 @@ func ComputeBalanceOf(env operator.Env, ctx context.Context, settings *model.Com
 			state.UpdateTime = account.UpdateTime
 			state.CreditExpireTime = settings.CreditExpireTimeOf(account.CreditExpireTime)
 		}
-		if state.MonthsDue, err = computeMonthsDueInTx(env, ctx, tx, settings, networkId, state.AvailableNanoUsd, now); err != nil {
+		if state.MonthsDue, err = computeMonthsDueInTx(env, ctx, tx, settings, networkId, state.AvailableNanoUsd, renewal, now); err != nil {
 			return err
 		}
 		if state.State == model.ComputeAccountStateSuspended {
