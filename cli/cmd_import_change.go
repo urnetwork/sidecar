@@ -140,11 +140,11 @@ func runUrPackDecision(ctx context.Context, cli *urCli, request *sidecar.Program
 		if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackRemoval, request, false, review); err != nil {
 			return err
 		}
-		if review.Name != request.Input || review.Enclave == "" || review.Commit == "" {
+		if review.Name != request.Input || review.Enclave == "" || review.Commit == "" || review.Line == "" {
 			return sidecar.ErrProgramImportChanged
 		}
 		request.Reviewed = review.Digest
-		text = sidecar.HarnessSanitizeLine(review.Name+"  "+review.Commit+"  "+review.Enclave) + "\nThis deletes the enclave and its snapshot. Your program history, branches and open pull requests stay.\n"
+		text = sidecar.HarnessSanitizeLine(review.Name+"  "+review.Commit+"  "+review.Enclave) + "\n" + sidecar.HarnessSanitizeLine(review.Line) + "\n"
 		question = "Remove " + review.Name + "?"
 	}
 	if request.Reviewed == (sidecar.ProgramSha256{}) {
