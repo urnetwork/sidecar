@@ -878,13 +878,15 @@ func harnessSystemSkillText(message *HarnessPiMessage) (string, bool) {
 func (self *harnessAgent) entryTokens(entry *HarnessPiEntry) int64 {
 	var meterBytes int
 	if message := entry.Message(); message != nil && (message.Field(harnessResponseUsageMember) != nil ||
-		message.Field(harnessTurnMeterMember) != nil) {
+		message.Field(harnessTurnMeterMember) != nil || message.Details() != nil) {
 		entry = entry.Clone()
 		if meter := message.TurnMeter(); meter != nil {
 			meterBytes = 1 + len(meter.Text())
 		}
 		message.object.remove(harnessResponseUsageMember)
 		message.object.remove(harnessTurnMeterMember)
+		// the record and the apps read a result's details, which for a command repeat its output; no request carries them
+		message.object.remove("details")
 		entry.object.set("message", message)
 	}
 	encoded, err := entry.Json()
