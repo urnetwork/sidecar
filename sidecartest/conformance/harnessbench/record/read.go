@@ -309,11 +309,12 @@ func readPrefix(ctx context.Context, reader *sidecar.RecordReader, cut WriterCut
 // Selects by signed scope before interpreting the latest coverage's source or body.
 func selectCoverage(ctx context.Context, reader *sidecar.RecordReader, cut WriterCut, prefix []prefixLeaf) (EntryRef, error) {
 	var coverage EntryRef
-	coverageIndex := -1
-	coverageTainted := false
-	stale := false
+	covered, coverageTainted := false, false
+	// the run's own entries after its coverage, and the kind of the first that makes the coverage stale
+	followedCount := 0
+	var stale sidecar.RecordKind
 	chain := prefixChain{}
-	for index, position := range prefix {
+	for _, position := range prefix {
 		if err := ctx.Err(); err != nil {
 			return EntryRef{}, err
 		}
@@ -332,21 +333,26 @@ func selectCoverage(ctx context.Context, reader *sidecar.RecordReader, cut Write
 		if inWriter && position.kind == sidecar.RecordKindCoverage {
 			coverage = position.ref(entry)
 			coverageTainted = header.GetTainted()
-			coverageIndex, stale = index, false
+			covered, followedCount, stale = true, 0, 0
 			continue
 		}
-		// The native recorder can emit a single adjacent annotation at idle. Newly signed taint changes the run state.
-		if coverageIndex >= 0 && (index != coverageIndex+1 || !inWriter ||
+		if !covered {
+			continue
+		}
+		// The native recorder signs the run's cost next after its coverage, and another run of the same writer can sign
+		// between the two. Newly signed taint changes the run state.
+		followedCount++
+		if stale == 0 && (followedCount != 1 || !inWriter ||
 			position.kind != sidecar.RecordKindCost || header.GetSource() != uint32(sidecar.RecordSourceObserved) ||
 			(header.GetTainted() && !coverageTainted)) {
-			stale = true
+			stale = position.kind
 		}
 	}
-	if coverageIndex < 0 {
+	if !covered {
 		return EntryRef{}, fmt.Errorf("%w: no same-run coverage in the writer cutoff", ErrCheckpointIncomplete)
 	}
-	if stale {
-		return EntryRef{}, fmt.Errorf("%w: same-run material follows the coverage inside the cutoff", ErrCheckpointInvalid)
+	if stale != 0 {
+		return EntryRef{}, fmt.Errorf("%w: same-run material follows the coverage inside the cutoff: %s", ErrCheckpointInvalid, stale)
 	}
 	return coverage, nil
 }
