@@ -14,7 +14,7 @@
 //	           BeforeModel, BeforeTool, AfterTool, AfterModel, AfterAgent and SessionEnd, each one group with no
 //	           matcher, so it covers every tool, holding one {"type": "command", "command": <ur> hook gemini} entry.
 //	           No timeout is written: no Gemini hook waits on a presence prompt, since its hooks never allow, and ur
-//	           hook exits within Ingest.HookExitTimeout. hooksConfig.enabled, which turns every hook in the file off,
+//	           hook exits within Ingest.HookExitTimeout, or Ingest.HookTaskTimeout at an AfterAgent a task waits for. hooksConfig.enabled, which turns every hook in the file off,
 //	           is the person's: the install writes nothing about it, and a run whose hooks stopped is tainted by the
 //	           missing coverage, as any stopped hook is
 //	fail-closed Gemini CLI documents no fail-closed setting, so under record_required --required's exit 2 is the

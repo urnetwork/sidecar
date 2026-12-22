@@ -48,6 +48,8 @@ var (
 	// No log takes this sidecar's entries now: no author, no vault, or no right there. The writer spools and the
 	// coverage names no_vault.
 	errRecordUnrouted = errors.New("record has no log to write")
+	// errRecordUnrouted's cause where the author is a member whose vault no device has made yet.
+	errRecordNoVault = errors.New("the author has no vault")
 )
 
 // Section 6.3's kinds whose Personal column is none.
@@ -81,7 +83,7 @@ func recordVaultRoute(auth RecordAuthView, sidecarId Id) (*recordRoute, error) {
 	}
 	vaultId, ok := auth.Vault(authorId)
 	if !ok {
-		return nil, fmt.Errorf("%w: the author has no vault", errRecordUnrouted)
+		return nil, fmt.Errorf("%w: %w", errRecordUnrouted, errRecordNoVault)
 	}
 	if recordVaultWriter(auth, vaultId, sidecarId) {
 		return &recordRoute{logId: vaultId}, nil
@@ -101,6 +103,16 @@ func recordVaultWriter(auth RecordAuthView, vaultId Id, sidecarId Id) bool {
 	}
 	_, sponsorVaultId, ok := recordProgramRunnerVault(auth, sidecarId)
 	return ok && sponsorVaultId == vaultId
+}
+
+// The author's vault on one of the author's own devices, which alone discloses from it (RECORD.md section 9, §8.5): a
+// consented one that reads it. The owner's agents' enclave writes its stream there and is no such device.
+func recordDisclosureVault(auth RecordAuthView, sidecarId Id) (*recordRoute, bool) {
+	vault, err := recordVaultRoute(auth, sidecarId)
+	if err != nil || vault.deposit || !auth.Consented(vault.logId, sidecarId) || !auth.Reads(vault.logId, sidecarId) {
+		return nil, false
+	}
+	return vault, true
 }
 
 // Section 5.2's path of a stream's nth entry, n from 1 (plan-RECORD-stream-names#4): e/<n div 4,194,304>/<(n div

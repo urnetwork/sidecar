@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -150,6 +151,137 @@ func TestSchedulerSimultaneousClaims(t *testing.T) {
 	}
 	if r.calls.Load() != 1 {
 		t.Fatal("starts", r.calls.Load())
+	}
+}
+
+// A clock whose next reading comes with an entry of the vault: a scheduler asks it the time between its read of the
+// vault and its write, as it claims a run and as it finishes one.
+type testScheduleMovingClock struct {
+	sidecar.Clock
+	move func()
+}
+
+func (self *testScheduleMovingClock) Now() time.Time {
+	if move := self.move; move != nil {
+		self.move = nil
+		move()
+	}
+	return self.Clock.Now()
+}
+
+// Another entry that gets in between a runner's read and its write costs neither the claim nor the outcome, whether
+// another device wrote it or this one did: the step is taken again on a fresh read, and the run starts once.
+func TestSchedulerWritesPastAnEntryBetween(t *testing.T) {
+	r := newTestProgramRunner(t, 30*time.Minute)
+	world := r.world
+	other := world.records.device(true).open()
+	moves := map[string]func(){
+		"another device's entry": func() {
+			ref := testRecordAppend(t, other, testRecordNote(nil, "from another device"))
+			if err := other.Land(t.Context(), []*sidecar.RecordEntryRef{ref}); err != nil {
+				t.Error(err)
+			}
+			if err := world.record.Reader().Sync(t.Context(), world.records.vaultId); err != nil {
+				t.Error(err)
+			}
+		},
+		"this device's own entry": func() { testRecordAppend(t, world.record, testRecordNote(nil, "from this device")) },
+	}
+	hour := 0
+	for name, move := range moves {
+		for _, step := range []string{"claim", "finish"} {
+			hour++
+			world.records.clock.AdvanceTo(r.activated.Add(time.Duration(hour) * time.Hour))
+			clock := &testScheduleMovingClock{Clock: world.records.clock}
+			r.scheduler.Clock = clock
+			start := r.scheduler.Run
+			if step == "claim" {
+				clock.move = move
+			}
+			r.scheduler.Run = func(ctx context.Context, plan *sidecar.ProgramScheduledStart) error {
+				if clock.move != nil {
+					t.Error(name, step, "the entry did not come before the claim")
+				}
+				if step == "finish" {
+					clock.move = move
+				}
+				return start(ctx, plan)
+			}
+			result, err := r.scheduler.RunDue(t.Context(), r.schedule)
+			r.scheduler.Run = start
+			if err != nil || result.Outcome != sidecar.ProgramScheduleCompleted || clock.move != nil || int(r.calls.Load()) != hour {
+				t.Fatal(name, step, result, err, r.calls.Load())
+			}
+			written := map[string]int{}
+			for _, body := range world.schedules(r.schedule) {
+				written[body.GetLastOutcome()]++
+			}
+			if written[sidecar.ProgramScheduleRunning] != hour || written[sidecar.ProgramScheduleCompleted] != hour {
+				t.Fatal(name, step, "the schedule holds", written)
+			}
+		}
+	}
+}
+
+// Streams whose every listing first tells between its number, from 1. What between does may list them again.
+type testScheduleListings struct {
+	sidecar.RecordStreams
+	between func(listing int)
+
+	stateLock sync.Mutex
+	count     int
+	within    bool
+}
+
+func (self *testScheduleListings) Streams(ctx context.Context, logId sidecar.Id) ([]*sidecar.RecordStreamHead, error) {
+	listing := func() int {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.within {
+			return 0
+		}
+		self.count++
+		self.within = true
+		return self.count
+	}()
+	if listing != 0 {
+		self.between(listing)
+		self.stateLock.Lock()
+		self.within = false
+		self.stateLock.Unlock()
+	}
+	return self.RecordStreams.Streams(ctx, logId)
+}
+
+// An entry this device signs and sends as one of an occurrence's reads is under way, after that read took the journal
+// and before it lists the vault, does not stop the run at any of them, and the run starts once.
+func TestSchedulerReadsPastAnEntrySentBetween(t *testing.T) {
+	r := newTestProgramRunner(t, 30*time.Minute)
+	world := r.world
+	at := 0
+	listings := &testScheduleListings{RecordStreams: world.device.tap.RecordStreams}
+	listings.between = func(listing int) {
+		if listing != at {
+			return
+		}
+		ref := testRecordAppend(t, world.record, testRecordNote(nil, "sent between"))
+		if err := world.record.Land(t.Context(), []*sidecar.RecordEntryRef{ref}); err != nil {
+			t.Error(err)
+		}
+	}
+	world.device.tap.RecordStreams = listings
+	r.at(time.Hour)
+	reads := listings.count
+	if reads < 4 {
+		t.Fatalf("an occurrence listed the vault %d times", reads)
+	}
+	for read := range reads {
+		listings.count, at = 0, read+1
+		world.records.clock.AdvanceTo(r.activated.Add(time.Duration(read+2) * time.Hour))
+		result, err := r.scheduler.RunDue(t.Context(), r.schedule)
+		if err != nil || result.Outcome != sidecar.ProgramScheduleCompleted || int(r.calls.Load()) != read+2 {
+			t.Errorf("with an entry in listing %d of %d: %+v, %v, after %d runs", at, reads, result, err, r.calls.Load())
+		}
 	}
 }
 

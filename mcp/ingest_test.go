@@ -720,12 +720,11 @@ func (self *ingestTestRunView) RunTainted(runId sidecar.Id) bool {
 	return self.network.runs.Tainted(runId)
 }
 
-// A scripted run through RECORD's own writer onto sidecartest.FakeRecordStreams: every draft Ingest makes passes
-// the writer's header and body rules, is sealed into the member's vault, and reads back by kind and source with the
-// run's id, the tool call under RECORD.md's action_id, and the coverage's range inside the writer's chain.
-func TestIngestOnRecordStreams(t *testing.T) {
-	env := newIngestTestEnv(t)
-	ctx := context.Background()
+// What RECORD's own writer runs on in a test, over sidecartest.FakeRecordStreams, and its member's vault. It has no
+// spool: a record opened ready for direct writes on an unlocked device spools nothing.
+func (self *ingestTestEnv) recordArgs(t *testing.T) (*sidecar.SidecarRecordArgs, sidecar.Id) {
+	t.Helper()
+	env, ctx := self, t.Context()
 	streams := sidecartest.NewFakeRecordStreams(env.clock, nil, nil)
 	vaultId, err := streams.NewRepo(ctx)
 	if err != nil {
@@ -759,7 +758,7 @@ func TestIngestOnRecordStreams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := sidecar.OpenSidecarRecord(t.Context(), &sidecar.SidecarRecordArgs{
+	return &sidecar.SidecarRecordArgs{
 		SidecarId:         sidecarId,
 		IdentityPublicKey: publicKey,
 		Store:             store,
@@ -771,13 +770,22 @@ func TestIngestOnRecordStreams(t *testing.T) {
 				Type:      uint32(signedType),
 			}, nil
 		},
-		// no spool: the device stays unlocked, so no draft spools
 		Runs:     &ingestTestRunView{network: env.network},
 		Streams:  streams.For(sidecarId),
 		Auth:     func() sidecar.RecordAuthView { return auth.Tip() },
 		Clock:    env.clock,
 		Settings: sidecar.DefaultSidecarSettings().Record,
-	})
+	}, vaultId
+}
+
+// A scripted run through RECORD's own writer onto sidecartest.FakeRecordStreams: every draft Ingest makes passes
+// the writer's header and body rules, is sealed into the member's vault, and reads back by kind and source with the
+// run's id, the tool call under RECORD.md's action_id, and the coverage's range inside the writer's chain.
+func TestIngestOnRecordStreams(t *testing.T) {
+	env := newIngestTestEnv(t)
+	ctx := context.Background()
+	recordArgs, vaultId := env.recordArgs(t)
+	record, err := sidecar.OpenSidecarRecord(ctx, recordArgs)
 	if err != nil {
 		t.Fatal(err)
 	}

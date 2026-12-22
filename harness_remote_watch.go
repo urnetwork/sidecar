@@ -16,6 +16,25 @@ type HarnessWatchOptions struct {
 	Level  string            `json:"level,omitempty"`
 }
 
+// What a management subscription's success says: the seq each agent's events
+// begin after. A link that ends before the first event resumes from there.
+type harnessWatchStart struct {
+	From map[string]uint64 `json:"from"`
+}
+
+// A start names only agents the options select, and never moves a cursor they gave.
+func (self *harnessWatchStart) valid(options *HarnessWatchOptions) bool {
+	for name, seq := range self.From {
+		if _, ok := harnessWatchId(name); !ok || len(options.Agents) != 0 && !slices.Contains(options.Agents, name) {
+			return false
+		}
+		if after, given := options.From[name]; given && after != seq {
+			return false
+		}
+	}
+	return true
+}
+
 // Accept the canonical id spelling and no extra origin or authority fields.
 func harnessWatchId(value string) (Id, bool) {
 	id, err := ParseId(value)
@@ -99,6 +118,19 @@ func harnessRelayedDialog(request *HarnessUiRequest) *HarnessUiRequest {
 		clean.DisclosureId = request.DisclosureId
 		clean.DisclosureVersion = request.DisclosureVersion
 	case HarnessUiSelect:
+		if request.Title == harnessFailureModelTitle {
+			// what a person who took another model picks from: names the catalog's grammar takes, and no other text
+			clean.Title = harnessFailureModelTitle
+			for _, choice := range request.Options {
+				if _, err := InferParseModelName(choice, DefaultInferSettings()); err == nil && !slices.Contains(clean.Options, choice) {
+					clean.Options = append(clean.Options, choice)
+				}
+			}
+			if len(clean.Options) == 0 {
+				return nil
+			}
+			break
+		}
 		clean.Title = "Remote model failure"
 		for _, choice := range request.Options {
 			switch choice {

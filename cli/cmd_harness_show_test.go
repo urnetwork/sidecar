@@ -140,7 +140,7 @@ func TestUrHarnessShowRecordedStrength(t *testing.T) {
 		invalid.Invalid = errors.New("invalid")
 		mixed := node(`{"harnessStrength":"weak","harnessMode":"guided"}`)
 		view := &sidecar.SessionRunView{RunId: sidecar.NewId(), Nodes: []*sidecar.SessionReadNode{node(row.item), foreign, invalid, mixed}}
-		reply := urHarnessShowReplyOf(view, &urHarnessShowParams{}, nil)
+		reply := sidecar.HarnessShowReplyOf(view, &urHarnessShowParams{}, nil)
 		if reply.Strength != row.want || reply.Nodes[0].Item != "" {
 			t.Errorf("record %s returned %+v", row.item, reply)
 		}
@@ -158,7 +158,7 @@ func TestUrHarnessShowRecordedSettings(t *testing.T) {
 	initial := node(`{"harnessStrength":"weak","harnessSettings":{"measured_on":"2026-12-15","parse_gates":false,"command_syntax":true,"no_progress_turns":34}}`)
 	changed := node(`{"harnessStrength":"weak"}`)
 	view := &sidecar.SessionRunView{RunId: sidecar.NewId(), Nodes: []*sidecar.SessionReadNode{foreign, initial, changed}}
-	reply := urHarnessShowReplyOf(view, &urHarnessShowParams{}, nil)
+	reply := sidecar.HarnessShowReplyOf(view, &urHarnessShowParams{}, nil)
 	if got := urHarnessSettingsLine(reply.Settings); got != "settings measured 2026-12-15: command_syntax=on, no_progress_turns=34, parse_gates=off" {
 		t.Fatalf("recorded settings %q", got)
 	}

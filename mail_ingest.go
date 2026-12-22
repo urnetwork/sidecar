@@ -292,8 +292,8 @@ type MailIngestSettings struct {
 	// How long Run waits for a change before it ingests anyway, which covers a hint that never came: an hour, as
 	// evs's own resync is. Non-positive ingests only on a change.
 	ResyncInterval time.Duration
-	// How long Run waits after a pass that failed, or that left a deposit whose pin this device does not hold yet,
-	// before it tries again. Non-positive takes MinPassInterval.
+	// How long Run waits after a pass that failed, that left a deposit whose pin this device does not hold yet, or that
+	// has no watch, before it tries again. Non-positive takes MinPassInterval.
 	RetryInterval time.Duration
 	// The least time between two of Run's passes, so a burst of hints is one pass. Non-positive takes none.
 	MinPassInterval time.Duration
@@ -306,6 +306,8 @@ type MailIngestSettings struct {
 	// The most waiting deposits one read shows while the repo is read-only (MailIngestor.Waiting): each is a row of at
 	// most 16 KiB held in memory, so 1,024 hold at most 16 MiB and a lapse's grace of more says only that more stand.
 	WaitingMaxCount int
+	// A test's reading of a depositing push's time (SetPushTimeForTest). Nil takes it as signed.
+	pushTime func(time.Time) time.Time
 }
 
 // The one default.
@@ -555,15 +557,29 @@ func (self *MailIngestor) Wake() {
 }
 
 // Ingests until ctx ends: a pass at the start, at each change of the repo's refs and every ResyncInterval, a failed
-// pass tried again after RetryInterval. Its owner calls it once and tears the ingestor down when it returns.
+// pass tried again after RetryInterval. A watch the repo refuses, as evs does for a device that holds no key of the repo
+// yet, is asked for again at the next pass, RetryInterval on, since no change can announce itself until one stands. Its
+// owner calls it once and tears the ingestor down when it returns.
 func (self *MailIngestor) Run(ctx context.Context) {
-	stop, err := self.repo.Watch(ctx, self.Wake)
-	if err != nil {
-		self.log.Warningf("[mail]ingest %s: no watch, ingesting on the timer alone: %v", self.repoId, err)
-	} else {
-		defer stop()
-	}
+	var stop func()
+	defer func() {
+		if stop != nil {
+			stop()
+		}
+	}()
+	refused := false
 	mailRunPasses(ctx, self.clock, self.settings.MinPassInterval, self.wake, func() time.Duration {
+		if stop == nil {
+			// before the pass, so a deposit after its listing wakes the next one
+			var err error
+			if stop, err = self.repo.Watch(ctx, self.Wake); err != nil {
+				stop = nil
+				if ctx.Err() == nil && !refused {
+					refused = true
+					self.log.Warningf("[mail]ingest %s: no watch yet, asking again at each pass: %v", self.repoId, err)
+				}
+			}
+		}
 		pass, err := self.Ingest(ctx)
 		if ctx.Err() != nil {
 			return 0
@@ -571,17 +587,17 @@ func (self *MailIngestor) Run(ctx context.Context) {
 		if err != nil && !errors.Is(err, ErrMailNotIngester) {
 			self.log.Warningf("[mail]ingest %s: %v", self.repoId, err)
 		}
-		if err != nil || 0 < pass.Pending || pass.Waiting {
-			// a failed pass, a deposit whose pin this device's state has yet to reach, or a read-only repo, none of
-			// which a hint announces the end of
+		if err != nil || 0 < pass.Pending || pass.Waiting || stop == nil {
+			// a failed pass, a deposit whose pin this device's state has yet to reach, a read-only repo or a refused
+			// watch, none of which a hint announces the end of
 			return self.settings.retryWait()
 		}
 		return self.settings.ResyncInterval
 	})
 }
 
-// How long a pass that failed, or that left a deposit whose pin this device does not hold yet, waits before the next:
-// RetryInterval, else MinPassInterval, and with neither positive only a change brings it.
+// How long a pass that failed, that left a deposit whose pin this device does not hold yet, or that has no watch waits
+// before the next: RetryInterval, else MinPassInterval, and with neither positive only a change brings it.
 func (self *MailIngestSettings) retryWait() time.Duration {
 	if 0 < self.RetryInterval {
 		return self.RetryInterval
@@ -916,7 +932,11 @@ func (self *MailIngestor) prepareDeposit(ctx context.Context, depositorId Id, de
 	}
 	messageSha256 := hash.Sum(nil)
 	effective := self.effectiveDeposit(depositorId, deposit, sealed, messageSha256, alarm)
-	pushTimeMillis := uint64(max(deposit.Time.UnixMilli(), 0))
+	pushTime := deposit.Time
+	if self.settings.pushTime != nil {
+		pushTime = self.settings.pushTime(pushTime)
+	}
+	pushTimeMillis := uint64(max(pushTime.UnixMilli(), 0))
 	receiveTimeMillis := MailDepositReceiveTime(effective, pushTimeMillis)
 	month := MailYearMonthOf(receiveTimeMillis)
 

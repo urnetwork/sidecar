@@ -973,8 +973,7 @@ func (self *deviceSealSidecarStore) secretRepos(memberId Id) ([]Id, error) {
 	repoIds := []Id{}
 	for _, repoId := range acl.RepoIds() {
 		repo := acl.Repo(repoId)
-		deletion := repo.GetDeletion()
-		if repo.GetKind() != protocol.RepoKind_REPO_KIND_SECRET || (deletion != nil && deletion.GetDeletedAt() != 0 && deletion.GetRestoredAt() == 0) {
+		if repo.GetKind() != protocol.RepoKind_REPO_KIND_SECRET || deviceSealRepoDeleted(repo) {
 			continue
 		}
 		if ownerId, err := IdFromBytes(repo.GetOwnerMemberId()); err == nil && ownerId == memberId {
@@ -985,13 +984,43 @@ func (self *deviceSealSidecarStore) secretRepos(memberId Id) ([]Id, error) {
 	return repoIds, nil
 }
 
-// See deviceSealStore: the newest version, verified, with the signer its push's statement names.
+// Whether the row's repo is deleted and not restored.
+func deviceSealRepoDeleted(repo *protocol.AclRepo) bool {
+	deletion := repo.GetDeletion()
+	return deletion != nil && deletion.GetDeletedAt() != 0 && deletion.GetRestoredAt() == 0
+}
+
+// Whether err, a read's, is evs refusing repoId because it was deleted, by the network's log followed once more. evs
+// refuses a deleted repo at once, before this device hears that another of the member's deleted it (§11.12), and one
+// repo gone must not cost the device its list of the others. A refusal the log does not explain stays an error.
+func (self *deviceSealSidecarStore) refusedAsDeleted(ctx context.Context, repoId Id, err error) bool {
+	if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE) {
+		return false
+	}
+	if err := self.sidecar.evsConfigFollow(ctx); err != nil {
+		return false
+	}
+	host := deviceSealSidecarHost{sidecar: self.sidecar}
+	state, err := host.state()
+	if err != nil {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && deviceSealRepoDeleted(acl.Repo(repoId))
+}
+
+// See deviceSealStore: the newest version, verified, with the signer its push's statement names; nil in a repo deleted
+// since this device last followed the network's log.
 func (self *deviceSealSidecarStore) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
 	client, err := self.evs()
 	if err != nil {
 		return nil, err
 	}
-	return readDeviceSealFile(ctx, client, repoId, path, maxByteCount)
+	file, err := readDeviceSealFile(ctx, client, repoId, path, maxByteCount)
+	if err != nil && self.refusedAsDeleted(ctx, repoId, err) {
+		return nil, nil
+	}
+	return file, err
 }
 
 // Reads the bounded seal at the repository head and returns nil when the path is absent.
@@ -1012,6 +1041,17 @@ func readDeviceSealFile(ctx context.Context, client *EvsClient, repoId Id, path 
 	}, nil
 }
 
+// Deletes a connection's or a calendar link's repo now, so no restore brings the sealed copies back, on whichever of
+// the member's devices the person disconnects or removes it, not only the one that made it (DESIGN-COMPUTE §25.7's
+// Disconnect row, QD-1659).
+func (self *deviceSealSidecarStore) deleteRepo(ctx context.Context, repoId Id) error {
+	client, err := self.evs()
+	if err != nil {
+		return err
+	}
+	return client.Repo(repoId).DeleteOwned(ctx, true)
+}
+
 // See deviceSealStore.
 func (self *deviceSealSidecarStore) listFiles(ctx context.Context, repoId Id, directory string) ([]string, error) {
 	client, err := self.evs()
@@ -1019,7 +1059,7 @@ func (self *deviceSealSidecarStore) listFiles(ctx context.Context, repoId Id, di
 		return nil, err
 	}
 	listing, err := client.Repo(repoId).List(ctx, &EvsReadArgs{Path: directory})
-	if errors.Is(err, ErrEvsPathAbsent) {
+	if errors.Is(err, ErrEvsPathAbsent) || (err != nil && self.refusedAsDeleted(ctx, repoId, err)) {
 		return []string{}, nil
 	}
 	if err != nil {

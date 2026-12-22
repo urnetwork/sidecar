@@ -141,11 +141,11 @@ const (
 	SupportOutcomeApprovalPending = "approval_pending"
 )
 
-// What changed in the member's conversation, as every notice carries it: enumerated values only, never a reply's text,
-// so taking one taints nothing (§28.9, D-SUP-6).
 // The notice type of an item's one fix check, "did the fix work?", sent when support first marks it fixed (§51.24).
 const SupportUpdateFixCheck = "fix_check"
 
+// What changed in the member's conversation, as every notice carries it: enumerated values only, never a reply's text,
+// so taking one taints nothing (§28.9, D-SUP-6).
 type SupportUpdate struct {
 	Product string `json:"product"`
 	Entry   string `json:"entry"`
@@ -731,6 +731,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 	// kind 27: the message waits in the outbox until a decision spends it; the effect lets it go
 	support := &protocol.SupportFields{
 		Product: SupportProductUrnetwork, Entry: args.Entry, Kind: kind, Text: text, Files: fileFields, ClientRef: clientRef,
+		Rating: uint32(args.Rating), Worked: supportWorkedNumber(args.Worked),
 	}
 	if readers.readers != 0 {
 		support.Readers = readers.readers

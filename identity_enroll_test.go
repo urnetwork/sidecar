@@ -108,6 +108,11 @@ type testEnrollApi struct {
 	clients  []Id
 	removed  []Id
 	removers []string
+	// the signed removals of the caller's own client: nothing takes that client's token after one
+	signedRemovals [][]byte
+	// a signed removal is refused in its 200, as one api's rows do not admit
+	signedRemovalRefused bool
+	goneBearers          map[string]bool
 	// the bearers of GET /sidecar/limits, which every generation's storage component asks on its own (QD-1887): no
 	// act's request, so kept apart from paths, and answered 404
 	limitsBearers []string
@@ -152,6 +157,9 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 	self.paths = append(self.paths, request.URL.Path)
 	self.bodies = append(self.bodies, body)
 	self.bearers = append(self.bearers, bearer)
+	if self.goneBearers[bearer] {
+		return testApiAnswer(http.StatusUnauthorized, map[string]string{"error": "Not authorized."})
+	}
 	switch request.URL.Path {
 	case "/network/enroll":
 		if self.enrollRefusal != nil {
@@ -221,9 +229,21 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 			return testApiAnswer(self.removeRefusal.status, map[string]string{"error": "synthetic refusal", "code": self.removeRefusal.code})
 		}
 		wire := &struct {
-			ClientId Id `json:"client_id"`
+			ClientId Id     `json:"client_id"`
+			Signed   []byte `json:"signed"`
 		}{}
 		json.Unmarshal(body, wire)
+		if len(wire.Signed) != 0 {
+			self.signedRemovals = append(self.signedRemovals, wire.Signed)
+			if self.signedRemovalRefused {
+				return testApiAnswer(http.StatusOK, map[string]any{"error": map[string]string{"message": "Invalid client."}})
+			}
+			if self.goneBearers == nil {
+				self.goneBearers = map[string]bool{}
+			}
+			self.goneBearers[bearer] = true
+			return testApiAnswer(http.StatusOK, map[string]any{})
+		}
 		self.removed = append(self.removed, wire.ClientId)
 		self.removers = append(self.removers, bearer)
 		return testApiAnswer(http.StatusOK, map[string]any{})
@@ -892,6 +912,29 @@ func TestLogoutKeepsEverythingWhenRemovalFails(t *testing.T) {
 	}
 	if world.sidecar.currentIdentity() == nil || world.instance.Networks()[0].SidecarId != identity.SidecarId {
 		t.Error("a failed logout dropped the identity")
+	}
+}
+
+// A device its person signed out shows no reason, whatever ended its client on the way: api refuses the token of the
+// client the logout itself removes, and that refusal can reach the lifecycle before the logout is done.
+func TestLogoutLeavesNoReason(t *testing.T) {
+	for _, reason := range []SidecarStateReason{SidecarReasonParentLost, SidecarReasonRefused, SidecarReasonSessionEnded, SidecarReasonExpired} {
+		world := newTestEnrollWorld(t)
+		if err := world.enroll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		world.platform.connected.Set(true)
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOnline, 1))
+		world.sidecar.runningGeneration().tokenManager.Load().end(reason)
+		awaitSidecarStatus(t, world.sidecar, func(status SidecarStatus) bool {
+			return status.State == SidecarStateUnenrolled && status.Reason == reason
+		})
+		if err := world.sidecar.Logout(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if status := world.sidecar.Status(); status.State != SidecarStateUnenrolled || status.Reason != "" {
+			t.Errorf("%s: a signed out device is %s, %q", reason, status.State, status.Reason)
+		}
 	}
 }
 

@@ -293,9 +293,11 @@ func (self *CalendarCaldavClient) List(ctx context.Context, args *CalendarListAr
 	for _, object := range objects {
 		for _, event := range object.events {
 			event.Ref, event.Revision = object.ref, object.revision
-			// a server's expansion answers every instance in UTC (RFC 4791 §9.6.5): shown in the calendar's own zone
+			// a server's expansion answers every instance in UTC (RFC 4791 §9.6.5): shown in the calendar's own zone, the
+			// start its occurrence is named by too
 			if event.Zone == time.UTC.String() && !event.AllDay && self.zone != time.UTC {
 				event.Start, event.End, event.Zone = event.Start.In(self.zone), event.End.In(self.zone), self.zone.String()
+				event.RecurrenceId = event.RecurrenceId.In(self.zone)
 			}
 			instances, err := calendarListInstances(event, args, self.settings)
 			if err != nil {

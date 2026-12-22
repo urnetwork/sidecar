@@ -13,10 +13,10 @@
 // HarnessSettings.ToolRefusalByteCount bytes naming the valid choices. Each call admitted runs through
 // harnessRunToolCall (harness_tool.go): its profile, its tier and an O call's before-hook, and an untrusted result's
 // taint before it returns. A built-in tool's keep: false details are held in memory only: the event carries them, the
-// journal never does (§24.9). A call past HarnessSettings.ToolCallSlowAfter calls the turn hooks' ToolCallSlow. The
-// native status hook also tracks when each call waits on an approval, so a slow timer does not turn Waiting back into
-// Working. On a phone no call starts while the app is in the background: the batch pauses at the call boundary, and
-// Resume runs what is left.
+// journal never does (§24.9). An ordinary read's details past what a session entry holds go the same way. A call past
+// HarnessSettings.ToolCallSlowAfter calls the turn hooks' ToolCallSlow. The native status hook also tracks when each
+// call waits on an approval, so a slow timer does not turn Waiting back into Working. On a phone no call starts while
+// the app is in the background: the batch pauses at the call boundary, and Resume runs what is left.
 
 package sidecar
 
@@ -71,6 +71,13 @@ func (self *harnessCallResult) message(timestampMs int64, withDetails bool) *Har
 	}
 	return NewHarnessPiToolResultMessage(self.toolCall.Id, self.toolCall.Name,
 		[]*HarnessPiBlock{NewHarnessPiTextBlock(self.text)}, details, self.isError, timestampMs)
+}
+
+// Whether err refused the entry of an ordinary read for its size, which its details are part of. The model reads the
+// text alone, so the entry can go without them. Any other result's details may be a receipt the run reads back.
+func (self *harnessCallResult) detailsPastCap(err error) bool {
+	var past *sessionItemCapError
+	return self.readResult && self.keep && 0 < len(self.details) && errors.As(err, &past)
 }
 
 // The payload a tool_execution_end carries.
@@ -332,19 +339,19 @@ func (self *harnessAgent) batchTurnWide(toolCalls []*HarnessPiToolCall, refusals
 }
 
 // The keys of each call the batch admitted, nil for a refused call, which touches nothing.
-func (self *harnessAgent) batchKeys(toolCalls []*HarnessPiToolCall, refusals []*harnessCallResult) [][]HarnessToolKey {
+func (self *harnessAgent) batchKeys(ctx context.Context, toolCalls []*HarnessPiToolCall, refusals []*harnessCallResult) [][]HarnessToolKey {
 	keys := make([][]HarnessToolKey, len(toolCalls))
 	for index, toolCall := range toolCalls {
 		if refusals[index] != nil {
 			continue
 		}
-		tool, _, ok := self.toolSet.tool(toolCall.Name)
+		tool, spec, ok := self.toolSet.tool(toolCall.Name)
 		if !ok {
 			continue
 		}
 		args, _, err := harnessJobArguments(toolCall)
 		if err == nil {
-			keys[index] = harnessCallKeys(tool, args)
+			keys[index] = self.commandKeys(ctx, tool, spec, args)
 		} else {
 			refusals[index] = &harnessCallResult{toolCall: toolCall, text: errHarnessAgentArguments.Error(), isError: true, keep: true}
 		}
@@ -429,7 +436,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 			result.durationMs), result.toolCall, result.commandTool))
 	}
 	early := message.earlyReads
-	keys := self.batchKeys(toolCalls, results)
+	keys := self.batchKeys(ctx, toolCalls, results)
 	// Only a parallel batch can have several starts outstanding.
 	if len(announced) <= 1 && (questionBatch || self.batchTurnWide(toolCalls, results) || harnessAllExclusive(keys)) {
 		pauseAt := func(i int, started []*harnessCallResult) error {
@@ -545,7 +552,9 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 					release()
 					return
 				}
-				results[i] = self.runClaimedCall(ctx, self.run, toolCall, release)
+				settle := self.workspaceRef.keyQueue.releaseShown(claim)
+				defer settle()
+				results[i] = self.runClaimedCall(ctx, self.run, toolCall, settle)
 			} else {
 				release()
 			}
@@ -593,20 +602,27 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 		meter = settleMeter()
 	}
 	timestampMs := self.harness.clock.Now().UnixMilli()
-	journaled := result.message(timestampMs, true)
-	journaled.readResult = result.readResult
-	if meter != nil {
-		journaled.object.set(harnessTurnMeterMember, meter)
-	}
 	// a result past the model's cap keeps its whole text, and the member names the view the turn sends
 	// (harness_tool_result.go)
-	if cut := self.resultCapOf(ctx, result); cut != nil {
-		journaled.object.set(harnessResultCapMember, cut)
+	cut := self.resultCapOf(ctx, result)
+	messageOf := func(withDetails bool) *HarnessPiMessage {
+		message := result.message(timestampMs, withDetails)
+		message.readResult = result.readResult
+		if meter != nil {
+			message.object.set(harnessTurnMeterMember, meter)
+		}
+		if cut != nil {
+			message.object.set(harnessResultCapMember, cut)
+		}
+		if result.commandTool != "" {
+			message.object.set("commandTool", result.commandTool)
+		}
+		return message
 	}
+	shown := messageOf(true)
 	tool := &HarnessJournalTool{files: result.files, Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub}
 	if result.commandTool != "" {
 		tool.Name = result.commandTool
-		journaled.object.set("commandTool", result.commandTool)
 	}
 	if tool.BuiltIn && tool.Name == WebSearchToolName {
 		tool.billingAgentId = self.run.billingAgentId
@@ -614,7 +630,10 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	// The synchronous writer consumes this result once. Discard the
 	// reference even if the journal refused the node.
 	result.files = nil
-	entry, err := self.journalMessageOf(ctx, journaled, result.untrusted, "tool "+result.toolCall.Name, tool)
+	entry, err := self.journalMessageOf(ctx, shown, result.untrusted, "tool "+result.toolCall.Name, tool)
+	if result.detailsPastCap(err) {
+		entry, err = self.journalMessageOf(ctx, messageOf(false), result.untrusted, "tool "+result.toolCall.Name, tool)
+	}
 	tool.files.discard()
 	if err != nil {
 		return nil, err
@@ -622,7 +641,6 @@ func (self *harnessAgent) journalToolResult(ctx context.Context, result *harness
 	self.recordOutcome(result)
 	self.observeItemArrivals(tool.Name, result, time.UnixMilli(timestampMs))
 	self.noteContextEditAuthority(entry.Id(), result.authority)
-	shown := journaled
 	if !result.keep {
 		shown = NewHarnessPiToolResultMessage(result.toolCall.Id, result.toolCall.Name,
 			[]*HarnessPiBlock{NewHarnessPiTextBlock(result.text)}, result.details, result.isError, timestampMs)

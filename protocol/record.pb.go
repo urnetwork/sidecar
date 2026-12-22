@@ -2448,13 +2448,15 @@ type SupportFields struct {
 	Product string                 `protobuf:"bytes,1,opt,name=product,proto3" json:"product,omitempty"` // urnetwork
 	Entry   string                 `protobuf:"bytes,2,opt,name=entry,proto3" json:"entry,omitempty"`     // the item it continues; empty opens one
 	Kind    uint32                 `protobuf:"varint,3,opt,name=kind,proto3" json:"kind,omitempty"`      // FB section 4's hint: 1 bug, 2 feature, 3 question, 4 praise, 5 security,
-	// 6 other; 0 none
+	// 6 other, 7 review, 8 fix_check; 0 none
 	Text          string          `protobuf:"bytes,4,opt,name=text,proto3" json:"text,omitempty"`                                  // whole, at most 16 KiB of UTF-8
 	Bundle        *BundleManifest `protobuf:"bytes,5,opt,name=bundle,proto3" json:"bundle,omitempty"`                              // the support log's bundle's, where the message carries one
 	Files         []*FileFields   `protobuf:"bytes,6,rep,name=files,proto3" json:"files,omitempty"`                                // at most 3, each shown whole on the card
 	ClientRef     []byte          `protobuf:"bytes,7,opt,name=client_ref,json=clientRef,proto3" json:"client_ref,omitempty"`       // 16 bytes (§28.6)
 	Readers       uint32          `protobuf:"varint,8,opt,name=readers,proto3" json:"readers,omitempty"`                           // floor only: 1 a person, 2 a person and authorized AI triage
 	ReaderScope   []byte          `protobuf:"bytes,9,opt,name=reader_scope,json=readerScope,proto3" json:"reader_scope,omitempty"` // floor only: 32 bytes binding readers, route and disclosure (QD-2129)
+	Rating        uint32          `protobuf:"varint,10,opt,name=rating,proto3" json:"rating,omitempty"`                            // kind 7 alone, always: 1 to 5 (DESIGN-MCP §51.24)
+	Worked        uint32          `protobuf:"varint,11,opt,name=worked,proto3" json:"worked,omitempty"`                            // kind 8 alone, always: 1 yes, 2 no (DESIGN-MCP §51.24)
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2550,6 +2552,20 @@ func (x *SupportFields) GetReaderScope() []byte {
 		return x.ReaderScope
 	}
 	return nil
+}
+
+func (x *SupportFields) GetRating() uint32 {
+	if x != nil {
+		return x.Rating
+	}
+	return 0
+}
+
+func (x *SupportFields) GetWorked() uint32 {
+	if x != nil {
+		return x.Worked
+	}
+	return 0
 }
 
 // A support log bundle's manifest (§28.7): what an agent and a card learn of it, never an event's fields.
@@ -10216,7 +10232,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\n" +
 	"AutoFields\x12\x14\n" +
 	"\x05basis\x18\x01 \x01(\rR\x05basis\x12\x14\n" +
-	"\x05rules\x18\x02 \x03(\rR\x05rules\"\xb3\x02\n" +
+	"\x05rules\x18\x02 \x03(\rR\x05rules\"\xe3\x02\n" +
 	"\rSupportFields\x12\x18\n" +
 	"\aproduct\x18\x01 \x01(\tR\aproduct\x12\x14\n" +
 	"\x05entry\x18\x02 \x01(\tR\x05entry\x12\x12\n" +
@@ -10227,7 +10243,10 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\n" +
 	"client_ref\x18\a \x01(\fR\tclientRef\x12\x18\n" +
 	"\areaders\x18\b \x01(\rR\areaders\x12!\n" +
-	"\freader_scope\x18\t \x01(\fR\vreaderScope\"\xba\x01\n" +
+	"\freader_scope\x18\t \x01(\fR\vreaderScope\x12\x16\n" +
+	"\x06rating\x18\n" +
+	" \x01(\rR\x06rating\x12\x16\n" +
+	"\x06worked\x18\v \x01(\rR\x06worked\"\xba\x01\n" +
 	"\x0eBundleManifest\x12\x16\n" +
 	"\x06events\x18\x01 \x01(\rR\x06events\x12\x14\n" +
 	"\x05first\x18\x02 \x01(\x03R\x05first\x12\x12\n" +

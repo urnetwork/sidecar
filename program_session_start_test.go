@@ -13,7 +13,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -205,8 +207,17 @@ const testProgramPersonPid = 4242
 
 func newTestProgramHost(t *testing.T) *testProgramHost {
 	t.Helper()
+	return newTestProgramHostOn(t, nil)
+}
+
+// newTestProgramHost, its device changed by configure before its record opens.
+func newTestProgramHostOn(t *testing.T, configure func(*testRecordDevice)) *testProgramHost {
+	t.Helper()
 	world := newTestRecordWorld(t)
 	device := world.device(true)
+	if configure != nil {
+		configure(device)
+	}
 	files := sidecartest.NewFakeStore()
 	runs, err := sidecar.NewRunStore(files.Root(), sidecar.DefaultSidecarSettings().Mcp, world.clock)
 	if err != nil {
@@ -282,6 +293,7 @@ func testProgramRecordOver(device *testRecordDevice, runs *sidecar.RunStore) *si
 		Auth:              func() sidecar.RecordAuthView { return device.world.auth.Tip() },
 		Clock:             device.world.clock,
 		Settings:          device.settings,
+		SignProvenance:    device.signProvenance,
 	})
 	if err != nil {
 		device.t.Fatal(err)
@@ -474,6 +486,44 @@ func TestNewSessionStartsPromptProgram(t *testing.T) {
 	}
 	if versions := host.versionsOf(*program); len(versions) != 1 {
 		t.Fatalf("the vault holds %d versions of the program", len(versions))
+	}
+}
+
+// DUE-17. An agent for another of the person's devices takes its parent's program only once both devices have read, on
+// the record, the parent's first entry signed by the parent agent itself. A record whose agents sign nothing, which
+// AgentSubkeys.SignRecordEntries leaves it, proves no parent.
+func TestPromptProgramProvesRemoteParent(t *testing.T) {
+	for _, signed := range []bool{true, false} {
+		host := newTestProgramHostOn(t, func(device *testRecordDevice) {
+			if signed {
+				newTestAgentSubkeys(t, device)
+			}
+		})
+		host.router.answers = []string{"I read the notes.", "I read them again."}
+		agent, opened := host.newSession("survey")
+		program := *sidecar.HarnessAgentProgramForTest(agent)
+		for _, text := range []string{"Survey the notes.", "Read them again."} {
+			host.prompt(agent, testProgramPersonPid, true, sidecar.HarnessPromptModePrompt, text)
+			if text == "Survey the notes." {
+				// Nothing went out yet, which is why a launch sends the record before it gives up.
+				if err := host.store.CheckChildPromptForTest(t.Context(), program, opened.Name, agent.Run().Id(), agent.Id()); !errors.Is(err, sidecar.ErrProgramNotFound) {
+					t.Fatalf("a first prompt no device can read yet answered %v", err)
+				}
+			}
+			if err := host.record.Flush(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			err := host.store.CheckChildPromptForTest(t.Context(), program, opened.Name, agent.Run().Id(), agent.Id())
+			if signed && err != nil {
+				t.Fatalf("after %q the parent's signed first prompt was refused: %v", text, err)
+			}
+			if !signed && (!errors.Is(err, sidecar.ErrProgramRunUnavailable) || !strings.Contains(err.Error(), "not signed by its agent")) {
+				t.Fatalf("after %q an unsigned first prompt answered %v", text, err)
+			}
+		}
+		if err := host.store.CheckChildPromptForTest(t.Context(), program, opened.Name, agent.Run().Id(), sidecar.NewId()); err == nil {
+			t.Fatal("another agent's id proved the parent")
+		}
 	}
 }
 

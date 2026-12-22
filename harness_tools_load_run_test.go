@@ -562,8 +562,8 @@ func TestHarnessToolsLoadCompactionBeforeThePatch(t *testing.T) {
 	onFetch = func() { foreground.in.Store(false) }
 	script.push([][3]string{{"c1", harnessToolToolsLoad, `{"names":["report"]}`}, {"c2", "web_fetch", `{}`}})
 	world.prompt(t, agent, "Load report.")
-	foreground.in.Store(true)
-	// the next admission's patch, after the newest context node
+	// The next admission's patch, after the newest context node. The app stays away until the compaction is done, since
+	// its return takes the paused run up again.
 	selection, err := world.harness.modelEntry(t.Context(), agent.currentModel())
 	if err != nil {
 		t.Fatal(err)
@@ -584,7 +584,13 @@ func TestHarnessToolsLoadCompactionBeforeThePatch(t *testing.T) {
 		t.Fatalf("the summary's call carried %d tools, report not among them", len(summary.Tools))
 	}
 	script.push("Reported.")
-	world.prompt(t, agent, "Go on.")
+	log := harnessCollect(t, agent)
+	foreground.in.Store(true)
+	world.harness.HostForegroundChanged(t.Context())
+	events := log.until(t, HarnessEventAgentSettled)
+	if reason := harnessStopReason(events[len(events)-1]); reason != HarnessStopEnded {
+		t.Fatalf("the run taken up after the compaction settled as %s", reason)
+	}
 	sent = world.check.direct.called()
 	next := sent[len(sent)-1].Request
 	if harnessToolsLoadDeclared(next, "report") == nil || !slices.EqualFunc(summary.Tools, next.Tools, func(a *InferTool, b *InferTool) bool {

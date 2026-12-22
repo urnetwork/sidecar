@@ -7,6 +7,7 @@ package sidecar
 // cached tokens served.
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -258,6 +259,58 @@ func TestCacheMissLabelsEachCause(t *testing.T) {
 	}
 }
 
+// A marker that moves to the new tail moves nothing of the prefix, wherever it stands in its block: the next request
+// holds the last one whole, and its call is no miss (D-CACHE-23, D-CACHE-27).
+func TestCachePrefixLeavesAMovedMarkerOut(t *testing.T) {
+	text := strings.Repeat("a turn's words. ", 400)
+	bodies := map[string]func(marked int, count int, marker func(member string, rest string) string) string{
+		"messages": func(marked int, count int, marker func(member string, rest string) string) string {
+			messages := []string{}
+			for i := range count {
+				block := fmt.Sprintf(`"text":%q,"type":"text"`, text)
+				if i == marked {
+					block = marker(`"cache_control":{"type":"ephemeral"}`, block)
+				}
+				messages = append(messages, fmt.Sprintf(`{"content":[{%s}],"role":"user"}`, block))
+			}
+			return fmt.Sprintf(`{"system":[{"text":"[ur:00ff] the head","type":"text"}],"messages":[%s]}`, strings.Join(messages, ","))
+		},
+		"responses": func(marked int, count int, marker func(member string, rest string) string) string {
+			items := []string{}
+			for i := range count {
+				item := fmt.Sprintf(`"content":%q,"role":"user"`, text)
+				if i == marked {
+					item = marker(`"prompt_cache_breakpoint":{"ttl":"30m"}`, item)
+				}
+				items = append(items, "{"+item+"}")
+			}
+			return fmt.Sprintf(`{"input":[{"content":"[ur:00ff] the head","role":"developer"},%s]}`, strings.Join(items, ","))
+		},
+	}
+	places := map[string]func(member string, rest string) string{
+		"first":  func(member string, rest string) string { return member + "," + rest },
+		"spaced": func(member string, rest string) string { return " " + member + " , " + rest },
+		"last":   func(member string, rest string) string { return rest + "," + member },
+		"middle": func(member string, rest string) string {
+			before, after, _ := strings.Cut(rest, `","`)
+			return before + `",` + member + `,"` + after
+		},
+	}
+	for api, body := range bodies {
+		for place, marker := range places {
+			last, next := testCachePrefix(t, []byte(body(0, 1, marker))), testCachePrefix(t, []byte(body(2, 3, marker)))
+			if shared := next.SharedByteCount(last); shared != last.ByteCount() {
+				t.Errorf("%s with the marker %s: %d of %d bytes kept", api, place, shared, last.ByteCount())
+			}
+			labeler := NewInferCacheMissLabeler(nil)
+			labeler.Observe(last, nil, &InferUsage{InputTokens: 2000})
+			if miss := labeler.Observe(next, nil, &InferUsage{InputTokens: 6000, CachedTokens: 2000}); miss != nil {
+				t.Errorf("%s with the marker %s: %s in %s", api, place, miss.Text(), miss.Part)
+			}
+		}
+	}
+}
+
 // An unplanned change names the first part of the prefix that moved, on each API's own order: the same two tools in
 // another order move the tools and nothing before them (CACHE-6).
 func TestCacheMissNamesTheMovedPart(t *testing.T) {
@@ -278,17 +331,17 @@ func TestCacheMissNamesTheMovedPart(t *testing.T) {
 		last, next []byte
 		part       InferCachePart
 	}{
-		{chat(head, "", []string{"read", "write"}, "go"), chat(head, "", []string{"write", "read"}, "go"), InferCachePartTools},
-		{chat(head, "", []string{"read"}, "go"), chat(head+"!", "", []string{"read"}, "go"), InferCachePartSystem},
-		{chat(head, "", []string{"read"}, "go"), chat(head, "required", []string{"read"}, "go"), InferCachePartSettings},
-		{chat(head, "", []string{"read"}, "go"), chat(head, "", []string{"read"}, "stop"), InferCachePartMessages},
+		{last: chat(head, "", []string{"read", "write"}, "go"), next: chat(head, "", []string{"write", "read"}, "go"), part: InferCachePartTools},
+		{last: chat(head, "", []string{"read"}, "go"), next: chat(head+"!", "", []string{"read"}, "go"), part: InferCachePartSystem},
+		{last: chat(head, "", []string{"read"}, "go"), next: chat(head, "required", []string{"read"}, "go"), part: InferCachePartSettings},
+		{last: chat(head, "", []string{"read"}, "go"), next: chat(head, "", []string{"read"}, "stop"), part: InferCachePartMessages},
 		// a last turn dropped: the part it was of
-		{chat(head, "", []string{"read"}, "go", "done"), chat(head, "", []string{"read"}, "go"), InferCachePartMessages},
-		{responses(head, read+","+write, "go"), responses(head, write+","+read, "go"), InferCachePartTools},
-		{responses(head, read, "go"), responses(head+"!", read, "go"), InferCachePartSystem},
-		{responses(head, read, "go"), responses(head, read, "stop"), InferCachePartMessages},
-		{messages(head, read+","+write, "go"), messages(head, write+","+read, "go"), InferCachePartTools},
-		{messages(head, read, "go"), messages(head+"!", read, "go"), InferCachePartSystem},
+		{last: chat(head, "", []string{"read"}, "go", "done"), next: chat(head, "", []string{"read"}, "go"), part: InferCachePartMessages},
+		{last: responses(head, read+","+write, "go"), next: responses(head, write+","+read, "go"), part: InferCachePartTools},
+		{last: responses(head, read, "go"), next: responses(head+"!", read, "go"), part: InferCachePartSystem},
+		{last: responses(head, read, "go"), next: responses(head, read, "stop"), part: InferCachePartMessages},
+		{last: messages(head, read+","+write, "go"), next: messages(head, write+","+read, "go"), part: InferCachePartTools},
+		{last: messages(head, read, "go"), next: messages(head+"!", read, "go"), part: InferCachePartSystem},
 	} {
 		labeler := NewInferCacheMissLabeler(nil)
 		labeler.Observe(testCachePrefix(t, moved.last), nil, &InferUsage{InputTokens: 4000})

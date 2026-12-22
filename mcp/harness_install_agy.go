@@ -13,8 +13,9 @@
 //	           PreInvocation, PreToolUse, PostToolUse, PostInvocation and Stop, each one group with no matcher, so it
 //	           covers every tool, holding one {"type": "command", "command": <ur> hook agy} entry: command hooks only.
 //	           No timeout is written, so Antigravity's 30 s default holds, which ur hook keeps well under: it exits
-//	           within Ingest.HookExitTimeout, or Ingest.HookPathTimeout for a PreToolUse naming paths, which no
-//	           Antigravity call does, and no Antigravity hook waits on a presence prompt
+//	           within Ingest.HookExitTimeout, Ingest.HookTaskTimeout at a Stop a task waits for, or Ingest.HookPathTimeout
+//	           for a PreToolUse naming paths, which no Antigravity call does, and no Antigravity hook waits on a
+//	           presence prompt
 //	fail-closed Antigravity documents no fail-closed setting, so under record_required --required's exit 2 is the
 //	           form, blocking a PreToolUse only while the hook runs, as Codex's (§16.7); `ur status` says so
 //	skills     the plain skill files under ~/.agents/skills, which Antigravity's CLI and App read, and the same files

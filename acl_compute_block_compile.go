@@ -100,11 +100,7 @@ func (self *aclCompiler) compileComputeBlock(rows *protocol.AclRows) error {
 	rows.ComputeRows = computeRows
 	self.local.Compute = block
 	if head := self.input.head; head != nil {
-		path := ConfigHeadComputePath
-		if self.hasDocument {
-			path = ConfigHeadPolicyPath
-		}
-		self.local.computeSignerId, _ = head.fileSigner(path)
+		self.local.anonymousEuSignerId = head.anonymousEuSignerId
 	}
 	return nil
 }

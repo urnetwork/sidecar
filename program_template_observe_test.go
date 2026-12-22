@@ -15,6 +15,25 @@ import (
 // A run saves its findings although nothing else sends this device's journal: its own claim reaches the vault first,
 // and its findings are there for the review that follows.
 func TestProgramTemplateObservationLands(t *testing.T) {
+	testProgramTemplateObservation(t, 0, 0)
+}
+
+// Another entry this device signs as a run's findings are being proved, such as one of another schedule due at the
+// same minute, does not lose them: they are proved again, however often that happens.
+func TestProgramTemplateObservationPastOtherEntries(t *testing.T) {
+	testProgramTemplateObservation(t, 6, 0)
+}
+
+// Nor does one it signs and sends while a read of the vault is under way, whichever of the run's reads that is.
+func TestProgramTemplateObservationPastEntriesSentBetween(t *testing.T) {
+	testProgramTemplateObservation(t, 0, 24)
+}
+
+// Runs a template's one due occurrence, whose checks find something, while the device signs another entry at each of
+// the first others times the scheduler asks whether it may run: after a view of the vault, before what follows from it.
+// It signs and sends one more inside each of the first sent reads of the vault, after each read took the journal.
+func testProgramTemplateObservation(t *testing.T, others int, sent int) {
+	t.Helper()
 	ctx := t.Context()
 	records := newTestRecordWorld(t)
 	device, phone := records.device(true), records.device(true)
@@ -42,12 +61,35 @@ func TestProgramTemplateObservationLands(t *testing.T) {
 	}
 
 	records.clock.Advance(time.Hour)
+	listings := &testScheduleListings{RecordStreams: device.tap.RecordStreams}
+	listings.between = func(listing int) {
+		if sent < listing {
+			return
+		}
+		ref := testRecordAppend(t, world.record, testRecordNote(nil, "sent between"))
+		if err := world.record.Land(ctx, []*sidecar.RecordEntryRef{ref}); err != nil {
+			t.Error(err)
+		}
+	}
+	device.tap.RecordStreams = listings
+	asked := 0
 	scheduler := &sidecar.ProgramScheduler{Standing: standing, Clock: records.clock, RunnerId: device.sidecarId,
-		Eligible: func(ctx context.Context, id sidecar.Id) error { return ctx.Err() },
+		Eligible: func(ctx context.Context, id sidecar.Id) error {
+			if asked++; asked <= others {
+				testRecordAppend(t, world.record, testRecordNote(nil, "another entry"))
+			}
+			return ctx.Err()
+		},
 		Decision: func(ctx context.Context, id sidecar.Id) ([]byte, error) { return world.gate.decided[id], ctx.Err() }}
 	result, observed, err := sidecar.ObserveProgramTemplateForTest(ctx, scheduler, installed.Schedule)
 	if err != nil || result.Outcome != sidecar.ProgramScheduleCompleted {
 		t.Fatalf("the run ended %+v: %v", result, err)
+	}
+	if asked <= others {
+		t.Fatalf("the run ended after the scheduler asked %d times", asked)
+	}
+	if listings.count <= sent {
+		t.Fatalf("the run ended after %d reads", listings.count)
 	}
 	if err := world.record.Reader().Sync(ctx, records.vaultId); err != nil {
 		t.Fatal(err)

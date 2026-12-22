@@ -54,7 +54,19 @@ func (self *AttachedHarnessHost) BindQueue(queue *HarnessSessionQueue) error {
 // Device-local queue identity. Equal aliases in different networks never
 // share a queue position or a receipt.
 func (self *attachedHostSession) key() string {
-	return self.relay.NetworkId.String() + "/" + self.relay.Binary + "/" + self.session.Session
+	return self.relay.queueKey(self.session.Session)
+}
+
+// The queue identity of one of the relay's sessions.
+func (self *AttachedHarnessRelay) queueKey(session string) string {
+	return self.NetworkId.String() + "/" + self.Binary + "/" + session
+}
+
+// Whether queue has a task for one of the relay's sessions, waiting or
+// running. The host's lock, held across the network, is not taken, so a hook
+// can be answered at once.
+func (self *AttachedHarnessRelay) HasTask(queue *HarnessSessionQueue, session string) bool {
+	return queue != nil && queue.Holds(self.queueKey(session))
 }
 
 // Release before forgetting a relay. No replacement or automatic replay
@@ -110,7 +122,7 @@ func (self *attachedVault) reply(ctx context.Context, card *attachedCard, respon
 	msg := opening.Message
 	to := msg.From.Name
 	if msg.From.Person {
-		to, _ = self.agents.personRepo(ctx, self.place)
+		to, _ = self.person(ctx)
 	}
 	args := &AgentSendArgs{From: msg.To.Name, To: to, Thread: msg.Thread, ThreadRepoId: opening.RepoId, Tainted: opening.attachedTaint}
 	prepared, err := self.agents.prepareSend(ctx, args, false, AgentMessageKindRun)
@@ -371,11 +383,25 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 		return nil, self.refuse(ctx, vault, session, card, err)
 	}
 	if _, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "started", Path: session.session.Path}, AgentMessageId{}); err != nil {
-		self.release(session, id)
+		self.endUndelivered(ctx, vault, session, held)
 		return nil, err
 	}
-	if !self.holdsSession(ctx, vault, session) {
-		self.release(session, id)
+	if !self.holdsRegistration(ctx, vault, session) {
+		self.endUndelivered(ctx, vault, session, held)
+		return nil, errAttachedStale
+	}
+	// Writing the start receipt can outlive that policy read as well. No task
+	// text has left yet, but the card reads started, so the run ends in words.
+	err = self.eligible(ctx, vault, session.relay)
+	if ctx.Err() != nil {
+		self.endUndelivered(ctx, vault, session, held)
+		return nil, errAttachedStale
+	}
+	if err != nil {
+		ended := self.endRefused(ctx, vault, session, held, err)
+		if attachedPolicyRefusal(session.session.Harness, err) {
+			return nil, ended
+		}
 		return nil, errAttachedStale
 	}
 	held.last = self.clock.Now()
@@ -385,6 +411,22 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 		text = HarnessUntrustedText(string(origin.Agent), text)
 	}
 	return &AttachedDelivery{Thread: id, Op: "request", Model: task.Model, Effort: task.Effort, Text: attachedDeliveryText(session.session, task, text), ReadOnly: task.ReadOnly, NewSession: decision.NewSession}, nil
+}
+
+// The adapter left while its task's start was being written, so the task
+// reaches no harness. The asking device may already read that it started, and
+// nothing later can answer for it, so the run ends here as failed. A session
+// that is no longer this device's answers nothing.
+func (self *AttachedHarnessHost) endUndelivered(ctx context.Context, vault *attachedVault, session *attachedHostSession, held *attachedReservation) {
+	defer self.release(session, held.opening.Message.Thread)
+	if ctx.Err() == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), vault.agents.settings.Attached.WatchTimeout)
+	defer cancel()
+	if self.holdsRegistration(ctx, vault, session) {
+		held.end(ctx, vault, "failed")
+	}
 }
 
 // The only pick-up point for an idle adapter. The identity of the relay

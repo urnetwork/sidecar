@@ -460,6 +460,7 @@ func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn h
 		return nil, err
 	}
 	request := &record.Request
+	noteHarnessQuestionTargets(self.safetyInputs(), request)
 	if wait == nil {
 		self.emit(request.AgentId, NewHarnessQuestionEvent(request))
 		self.emit(request.AgentId, NewHarnessQuestionAnsweredEvent(record.Resolution))

@@ -1,9 +1,10 @@
 //go:build !ios_extension
 
 // Sidecar.Logout, `ur logout` (§5.6, CORE-M2-07): the sidecar signs SidecarRevoke{removed} for its own sidecar_id and
-// posts it (identity_revoke_self.go), removes its client (POST /network/remove-client), and wipes this network's state,
-// its keychain and directory and its sidecar.json record, in that order, so the instance holds nothing of the network
-// and a later enrollment is a first one.
+// posts it (identity_revoke_self.go), removes its client (POST /network/remove-client, which on Community the signed
+// sign-out has done already, identity_remove_api.go), and wipes this network's state, its keychain and directory and its
+// sidecar.json record, in that order, so the instance holds nothing of the network and a later enrollment is a first
+// one.
 //
 // Each step waits for the one before. A sign-out api does not answer stays pending in keychain.ur and nothing is
 // removed or wiped, since a wipe first would strand the statement there: the person runs ur logout again, which posts
@@ -64,11 +65,16 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 		if err := self.signOut(ctx, record.identity); err != nil {
 			return err
 		}
+		// the removal of a sign-out an earlier logout signed, whose statement landed just now
+		if _, err := self.postPendingRemoves(ctx); err != nil {
+			self.log.Infof("[identity]a signed removal did not reach api: %s", err)
+		}
 		byJwt, err := loadSidecarByJwt(secrets)
 		if err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
 			return err
 		}
-		if byJwt != "" {
+		// on Community api removed the client on the sign-out itself, and answers its token with a 401 from then on
+		if byJwt != "" && !self.ownClientRemoved(record.identity.ClientId) {
 			testHookBarrier("identity.logout.remove.before", record.identity.SidecarId.String())
 			err := self.sidecarApi.withByJwt(byJwt).RemoveClient(ctx, record.identity.ClientId)
 			testHookBarrier("identity.logout.remove.after", record.identity.SidecarId.String())
@@ -104,6 +110,15 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 	if err := self.instance.forgetNetwork(*networkId); err != nil {
 		return err
 	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		// api refuses the token of a client that is gone, this logout's own included, and that refusal can end the
+		// generation first. The person signed out, so the device keeps no reason; the event below says so.
+		if self.lifecycle.state == SidecarStateUnenrolled {
+			self.lifecycle.reason = ""
+		}
+	}()
 	event := sidecarQueuedEvent{
 		SidecarEvent: SidecarEvent{Kind: SidecarEventState, State: SidecarStateUnenrolled},
 		networkId:    networkId,

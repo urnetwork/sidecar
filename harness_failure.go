@@ -31,7 +31,9 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		return self.planLimitChoice(ctx, failure)
 	}
 	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
-	if !self.harness.ui.Attached(self.run.Id()) {
+	// an isolated attempt is one of several, so its failure is its result: the run that started it goes on with the rest,
+	// and asks the person itself where none is left (§31.11)
+	if self.spec.attemptDir != "" || !self.harness.ui.Attached(self.run.Id()) {
 		return false, stop
 	}
 	options := []string{HarnessFailureRetry, HarnessFailureAnotherModel, HarnessFailureLocal}
@@ -117,6 +119,9 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 	}
 }
 
+// The title of the question that follows HarnessFailureAnotherModel, whose options are the catalog's model names.
+const harnessFailureModelTitle = "Another model"
+
 // Asks which other model, among those the catalog lists available, and takes it at the next call: true where one
 // was picked.
 func (self *harnessAgent) pickModel(ctx context.Context, failure *InferError) (bool, *harnessRunEnd) {
@@ -139,7 +144,7 @@ func (self *harnessAgent) pickModel(ctx context.Context, failure *InferError) (b
 		return false, nil
 	}
 	response, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{waitRow: "K-17", Method: HarnessUiSelect,
-		Title: "Another model", Options: names})
+		Title: harnessFailureModelTitle, Options: names})
 	if err != nil || response.Cancelled || response.Value == nil {
 		if ctx.Err() != nil {
 			return false, self.aborted()

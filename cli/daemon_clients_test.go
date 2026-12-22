@@ -307,6 +307,20 @@ func TestDaemonEvsClientWaitsForTheFollowerToStand(t *testing.T) {
 	if !strings.Contains(answer, "ERR ur: the repo cannot be read from evs now") {
 		t.Fatalf("the standing network's session: %q", answer)
 	}
+	// a daemon git itself started still reads its log again when git asks: the session waits for it
+	build, asked := urDaemonEvsClient, 0
+	t.Cleanup(func() { urDaemonEvsClient = build })
+	urDaemonEvsClient = func(running *sidecar.Sidecar) (*sidecar.EvsClient, error) {
+		asked += 1
+		if asked == 1 {
+			return nil, fmt.Errorf("%w (catching_up)", errUrEvsNotFollowing)
+		}
+		return build(running)
+	}
+	if answer := session(goodSidecar); asked != 2 || !strings.Contains(answer, "ERR ur: the repo cannot be read from evs now") {
+		t.Fatalf("the session of a daemon that catches up, asked %d times: %q", asked, answer)
+	}
+	urDaemonEvsClient = build
 	client, err := urDaemonEvsClient(goodSidecar)
 	if err != nil {
 		t.Fatal(err)

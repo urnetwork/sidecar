@@ -32,6 +32,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -630,12 +631,15 @@ func (self *attachedRecordTarget) start(ctx context.Context, origin sidecar.Atta
 		}
 	}
 	run := self.run
+	if err := settleRunRecord(ctx, run); err != nil {
+		return fmt.Errorf("%w: %w", errAttachedRecord, err)
+	}
 	run.runLock.Lock()
 	defer run.runLock.Unlock()
 	state := run.state
 	if state == nil || !state.Started || state.Covered || state.Bypass || state.Harness != self.harness ||
 		state.SessionId != self.session || run.attached[origin.ThreadId] {
-		return errAttachedRecord
+		return fmt.Errorf("%w: the session's run takes no entry now", errAttachedRecord)
 	}
 	body := &protocol.ContextBody{Stage: 2, Harness: state.Harness, Run: &protocol.AttachedRun{
 		ThreadId: slices.Clone(origin.ThreadId[:]), SidecarId: origin.SidecarId.Bytes(), MemberId: origin.MemberId.Bytes(),
@@ -653,7 +657,23 @@ func (self *attachedRecordTarget) start(ctx context.Context, origin sidecar.Atta
 		kind: sidecar.RecordKindContext, source: sidecar.RecordSourceHook, body: body, coverageSource: sidecar.RecordCoverageSourceHooks,
 	})
 	if !ok || ref == nil {
-		return errAttachedRecord
+		return fmt.Errorf("%w: the entry is not sealed yet", errAttachedRecord)
 	}
 	return nil
+}
+
+// A device's first entries wait in the spool until its record has read its own
+// stream's head, and a later one waits behind them. A task starts only on a
+// sealed entry, so the record gets ready first, and what waits seals ahead of
+// it. No run lock is held here: the record reads the network.
+func settleRunRecord(ctx context.Context, run *ingestRun) error {
+	network, ok := run.network.(McpRecordNetwork)
+	if !ok {
+		return nil
+	}
+	record, err := network.Record()
+	if err != nil {
+		return err
+	}
+	return record.DrainSpool(ctx)
 }

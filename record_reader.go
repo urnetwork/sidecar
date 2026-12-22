@@ -445,13 +445,25 @@ type recordNoteFacts struct {
 	seqs   []uint64
 }
 
+// What a replay of a log's program check histories stands on: the log as read, the state that judged it and the size
+// limit it was read under. The zero value is none.
+type programHealthProof struct {
+	searchRevision uint64
+	authVersion    uint64
+	authChain      string
+	byteLimit      int
+}
+
 // One log as read.
 type recordReadLog struct {
 	// Rises with each change to what a search view of the log reads (searchChangedWithLock), under the reader's state
 	// lock and with the change: an entry or a copy read, a state, body or erasure change, a stream's ref or pushes, a
 	// stream found wound back. A sync that changes none of them leaves it.
 	searchRevision uint64
-	logId          Id
+	// where the check histories of every program in the log were last replayed and held, under the reader's state lock
+	// (program_template_health_vault.go)
+	programHealth programHealthProof
+	logId         Id
 	// Set only on a fresh private reader before publication. An ordinary
 	// log cannot be switched to staged payloads after an alias escapes.
 	payloadReserved bool
@@ -664,7 +676,9 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 		payloads.pinSession != self.pinSession || self.pinSession != nil && (payloads.preparePin == nil || payloads.publish == nil)) {
 		return errRecordPayloadMode
 	}
-	log.syncLock.Lock()
+	if err := log.lockSync(ctx); err != nil {
+		return err
+	}
 	defer log.syncLock.Unlock()
 	if payloads != nil {
 		log.payloads = payloads
@@ -896,6 +910,15 @@ func (self *RecordReader) viewSynced(ctx context.Context, logId Id, bound func(c
 	defer self.stateLock.Unlock()
 	view(log)
 	return nil
+}
+
+// Takes the log's sync lock once the sync or body fetch now holding it ends, or answers ctx's error where ctx ends
+// first: that read can take minutes in a vault far behind, and a caller's own bound holds for the wait too.
+func (self *recordReadLog) lockSync(ctx context.Context) error {
+	if self.syncLock.TryLock() {
+		return nil
+	}
+	return recordLockContext(ctx, &self.syncLock)
 }
 
 // Takes lock once its holder lets it go, or answers ctx's error where ctx ends first; the lock, taken after that, goes
@@ -2093,6 +2116,8 @@ func sessionEntryOfRun(entry *RecordReadEntry, runId Id) bool {
 type recordBodySelection struct {
 	sessionRunId *Id
 	selects      func(entry *RecordReadEntry) bool
+	// Takes each body as it opens, the newest entry's first. The reader keeps none: its entry stays deferred.
+	visit func(entry *RecordReadEntry) error
 }
 
 // Fetches the bodies of logId's deferred entries that match selects, nil for every one (DESIGN-COMPUTE §24.5, §24.7):
@@ -2102,6 +2127,14 @@ type recordBodySelection struct {
 // keeping what it completed. One sync or fetch of a log at a time.
 func (self *RecordReader) FetchBodies(ctx context.Context, logId Id, selects func(entry *RecordReadEntry) bool) (int, error) {
 	return self.fetchBodies(ctx, logId, recordBodySelection{selects: selects})
+}
+
+// Shows visit each deferred entry of logId with its body, held to its header as FetchBodies holds it, and keeps none, so
+// a scan of a whole log has one body in memory at a time. The newest come first: a scan that runs out of time has read
+// what the person saw last. visit must not keep the entry, nor sync or fetch this log.
+func (self *RecordReader) visitDeferredBodies(ctx context.Context, logId Id, visit func(entry *RecordReadEntry) error) error {
+	_, err := self.fetchBodies(ctx, logId, recordBodySelection{visit: visit})
+	return err
 }
 
 // Only the enrolled native reader has a host session. Check again after
@@ -2160,7 +2193,9 @@ func (self *RecordReader) fetchBodies(ctx context.Context, logId Id, selection r
 	if log.payloadReserved {
 		return 0, errRecordPayloadMode
 	}
-	log.syncLock.Lock()
+	if err := log.lockSync(ctx); err != nil {
+		return 0, err
+	}
 	defer log.syncLock.Unlock()
 	if err := self.checkFetch(ctx); err != nil {
 		return 0, err
@@ -2210,6 +2245,12 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 		}
 		return pendings
 	}()
+	if selection.visit != nil {
+		slices.Reverse(pendings)
+	}
+	if binding, ok := streams.(recordBodyReadStreams); ok && 0 < len(pendings) {
+		streams = binding.bodyReads()
+	}
 	fetched := 0
 	slotRows := map[Id]map[uint32][]byte{}
 	for _, p := range pendings {
@@ -2309,6 +2350,12 @@ func (self *RecordReader) fetchBodiesWithLock(ctx context.Context, streams Recor
 			}()
 			if err != nil {
 				return err
+			}
+			if selection.visit != nil {
+				if err := self.checkFetch(ctx); err != nil {
+					return err
+				}
+				return selection.visit(opened)
 			}
 			return self.publishFetch(ctx, func() {
 				if p.entry.State != RecordEntryDeferred {

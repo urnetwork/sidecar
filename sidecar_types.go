@@ -151,6 +151,8 @@ type Sidecar struct {
 	coreSecrets SidecarSecrets
 	// Ids, generation and public keys, never a private key. Nil until the keychain holds an identity.
 	identity *SidecarIdentity
+	// this device's own client once api removed it on its signed sign-out (identity_remove_api.go)
+	removedClientId *Id
 	// The network this sidecar is enrolled in: the host store's, or the one Enroll recorded. Nil before.
 	networkId *Id
 	// The client generation running, which only the run loop starts and ends. Nil when none runs.
@@ -167,6 +169,16 @@ type Sidecar struct {
 	// by an already admitted run to release its session claim.
 	closing bool
 	closed  bool
+}
+
+// A first child enrollment api may have recorded: what the next try posts again.
+type sidecarUnansweredChild struct {
+	parentClientId Id
+	keys           *sidecarIdentityKeys
+	readerKeySeed  []byte
+	sidecarId      Id
+	result         *SidecarAuthClientResult
+	signedBinding  []byte
 }
 
 // What an outward action does (I-8), as CanonicalAction.kind carries it (§16.8). Zero is no action,

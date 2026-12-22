@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -301,9 +302,13 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 		if refused != nil && ctx.Err() == nil && self.log != nil {
 			self.log.Warningf("[harness]an agent for another device did not start: %s: %v", step, refused)
 		}
+		if errors.Is(refused, ErrHarnessRpcRefused) {
+			// the reason stays in the log
+			refused = ErrHarnessRpcRefused
+		}
 	}()
 	network, ok := self.network.(*harnessSidecarNetwork)
-	if !ok || network == nil || network.sidecar == nil || target.scope == nil || !target.currentScope() ||
+	if !ok || network == nil || network.sidecar == nil || target.scope == nil || !target.standing() ||
 		target.writer == (Id{}) || target.CallerId == (Id{}) || target.writer == target.CallerId || target.Name == "" ||
 		spec == nil || spec.Where != "" && spec.Where != target.Name {
 		return nil, ErrHarnessRpcRefused
@@ -332,8 +337,16 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 		return nil, err
 	}
 	step = "its parent's program"
-	if !self.childGroupCurrent(ctx, offer, origin, target.CallerId, parent.spec.Program) {
-		return nil, ErrHarnessRpcRefused
+	if err := self.childGroupRefusal(ctx, offer, origin, target.CallerId, parent.spec.Program); err != nil {
+		// Both devices read the parent's first prompt in the vault's record, which leaves this one in batches. An agent
+		// that starts another in its first turns is ahead of that, so send the record now and check once more.
+		record, sent := network.sidecar.Record()
+		if sent == nil {
+			sent = record.Flush(ctx)
+		}
+		if err := self.childGroupRefusal(ctx, offer, origin, target.CallerId, parent.spec.Program); err != nil {
+			return nil, errors.Join(err, sent)
+		}
 	}
 	step = "its reach"
 	grant := &harnessChildGrant{owner: network.sidecar, target: target, parent: parent, offer: offer}
@@ -381,7 +394,7 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 			if !grant.current(ctx) {
 				return false
 			}
-			return component.current() == host && target.currentScope() && link.grant.verify() == nil
+			return component.current() == host && target.standing() && link.grant.verify() == nil
 		}}
 	step = "the parent and the host as they are now"
 	cmd, err := offer.command()

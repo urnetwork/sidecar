@@ -47,7 +47,7 @@ func TestPolicyCommunityBuildIsSignedAndFollowsThePin(t *testing.T) {
 	for _, tc := range []struct {
 		provider, id string
 		want         bool
-	}{{"teetest", model.ProviderModelId, true}, {"teetest", model.Model, false}, {"directtest", "test/test-model-35b", false}} {
+	}{{provider: "teetest", id: model.ProviderModelId, want: true}, {provider: "teetest", id: model.Model, want: false}, {provider: "directtest", id: "test/test-model-35b", want: false}} {
 		if verified.CommunityBuild(tc.provider, tc.id) != tc.want {
 			t.Errorf("%s of %s: a community build %t", tc.id, tc.provider, !tc.want)
 		}

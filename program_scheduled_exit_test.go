@@ -318,13 +318,14 @@ func TestScheduledBudgetReachedStops(t *testing.T) {
 	}
 }
 
-// A child whose own model's disclosure changed stops alone, naming it, and
-// the entry finishes the occurrence. The entry's own refusal still ends it.
+// A child whose own model's disclosure changed stops alone, naming it to the
+// entry's agent_wait, and the entry finishes the occurrence. The entry's own
+// refusal still ends it.
 func TestScheduledChildDisclosureStopLeavesTheRunGoing(t *testing.T) {
 	refused := &harnessScriptedCall{refuse: &InferError{Code: InferErrorDisclosureRequired, Reason: InferDisclosureReasonUnacknowledged,
 		Model: harnessTestModel, DisclosureId: "inference:none", DisclosureVersion: 2, Message: "acknowledge first"}}
-	world := newHarnessTestWorld(t, nil, nil, nil)
-	run, entry := testScheduledExitAgent(t, world, 10*harnessRunBudgetTestWorstCase)
+	world := newHarnessLaunchTestWorld(t, newHarnessScriptedRouter(t), nil)
+	run, entry := testScheduledExitAgent(t, world, 10*harnessRunBudgetTestWorstCase, HarnessToolAgentWait)
 	// the approval names the entry's model and disclosure for the child as well: a run whose terms are not its
 	// approval's is refused whole
 	start, err := run.refresh(t.Context())
@@ -353,25 +354,29 @@ func TestScheduledChildDisclosureStopLeavesTheRunGoing(t *testing.T) {
 			}
 		}
 	})
-	// the idle entry hears the child's end and answers from it
-	world.router.script(refused, harnessTextCall("The helper stopped. Its half is left undone."), refused)
+	world.router.script(refused, harnessToolsCall([3]string{"wait", HarnessToolAgentWait, `{"agent":"helper"}`}),
+		harnessTextCall("The helper stopped. Its half is left undone."), refused)
 	child, err := world.harness.Launch(run.bind(t.Context()), entry.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel,
 		Instructions: "read the other half"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitHarnessTurnStop(t, entry, log, HarnessStopEnded)
+	// a child that stopped has no answer to push, so the entry asks for it
 	if err := child.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	if err := entry.PromptAs(run.bind(t.Context()), &HarnessOrigin{Kind: HarnessOriginSchedule, schedule: run}, "report", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitHarnessTurnStop(t, entry, log, HarnessStopEnded)
 	if err := run.wait(t.Context()); err != nil {
 		t.Fatal("a child's disclosure ended the occurrence", err)
 	}
 	requests := world.router.made()
-	if len(requests) != 2 {
+	if len(requests) != 3 {
 		t.Fatalf("got %d requests", len(requests))
 	}
-	told := requests[1].Messages[len(requests[1].Messages)-1].Text()
+	told := requests[2].Messages[len(requests[2].Messages)-1].Text()
 	if !strings.Contains(told, HarnessStopDisclosureRequired) || !strings.Contains(told, "disclosure inference:none version 2") {
 		t.Fatalf("the entry was told %q", told)
 	}

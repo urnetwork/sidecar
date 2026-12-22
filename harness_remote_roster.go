@@ -240,6 +240,9 @@ func (self *Sidecar) remoteHarnessListFor(ctx context.Context, selected string, 
 				Id: target.Name, Name: enclave.Name, Kind: "enclave", State: enclave.State, Reach: RemoteHarnessReachUnknown,
 			}})
 		}
+		if len(enclaves) != 0 {
+			nameImportHarnesses(list, targets, self.importEnclaveNames(ctx))
+		}
 	}
 	if _, joining := ctx.Value(sshJoinTarget{}).(Id); joining {
 		selected, err = sshJoinHarnessName(selected, targets)
@@ -404,5 +407,21 @@ func (self RemoteHarnessTarget) currentScope() bool {
 	}
 	ctx, cancel := context.WithTimeout(self.scope.host.ctx, settings.ScopeBusyTimeout)
 	defer cancel()
-	return self.scope.SettledCurrent(ctx)
+	return remoteHarnessScopeStands(ctx, self.scope)
+}
+
+// Whether a link to this target may be opened or used now. A list belongs to
+// one configuration, and a link outlives it. So where another one arrived, a
+// device is asked for again under that: the same enrollment here, and still
+// one of the member's devices with a live key. The link's transport checks
+// its own grant under it as well.
+func (self RemoteHarnessTarget) standing() bool {
+	if self.currentScope() {
+		return true
+	}
+	if self.DeviceId == (Id{}) || self.EnclaveId != (Id{}) {
+		return false
+	}
+	state := self.scope.standing()
+	return state != nil && remoteHarnessDeviceIds(state, self.CallerId, self.MemberId, clockOrReal(self.scope.host.clock).Now().UnixMilli())[self.DeviceId]
 }

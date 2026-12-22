@@ -5,6 +5,8 @@
 package sidecar
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"testing"
 )
@@ -26,4 +28,47 @@ func UseInferReleaseManifestForTest(t testing.TB, manifest *InferManifest) {
 	t.Setenv("URNETWORK_TEST_INFER_MANIFEST", "1")
 	previous := inferReleaseManifestForTest.Swap(&data)
 	t.Cleanup(func() { inferReleaseManifestForTest.Store(previous) })
+}
+
+// Installs release as the projections the build ships, for a nonparallel test, and pins them in the manifest in force, as
+// the release pipeline does. The picker checks the pin and the document as it would a release's.
+func UseInferReleaseProjectionsForTest(t testing.TB, release *PickerRelease) {
+	t.Helper()
+	if !testing.Testing() {
+		panic("UseInferReleaseProjectionsForTest runs only in a test binary")
+	}
+	document, pin := testReleaseProjections(t, release)
+	manifest, err := InferReleaseManifest(DefaultInferSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.ProjectionsSha256 = pin
+	previous := inferReleaseProjectionsForTest.Swap(&document)
+	t.Cleanup(func() { inferReleaseProjectionsForTest.Store(previous) })
+	UseInferReleaseManifestForTest(t, manifest)
+}
+
+// Installs release as the projections this device's build ships, whatever the process's other devices run: a device that
+// has not updated keeps its own release's prices beside one that has. The store checks the pin as it would a release's.
+func (self *ComputePolicyStore) UseReleaseProjectionsForTest(t testing.TB, release *PickerRelease) {
+	t.Helper()
+	if !testing.Testing() {
+		panic("UseReleaseProjectionsForTest runs only in a test binary")
+	}
+	document, pin := testReleaseProjections(t, release)
+	self.buildForTest.Store(&inferReleaseBuild{projections: document, projectionsSha256: pin})
+}
+
+// A release's projections as its pipeline writes them, and the digest its manifest pins.
+func testReleaseProjections(t testing.TB, release *PickerRelease) ([]byte, string) {
+	t.Helper()
+	document, err := json.Marshal(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseProjections(document, DefaultAttestSettings()); err != nil {
+		t.Fatalf("the projections do not read: %v", err)
+	}
+	digest := sha256.Sum256(document)
+	return document, hex.EncodeToString(digest[:])
 }

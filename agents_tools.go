@@ -256,6 +256,9 @@ type AgentsToolsArgs struct {
 	// (agents_enclave.go's reach row, SKILL-M14-01); nil, or an error, reads the enclave as reaching out, its field 42
 	// unknown.
 	EnclaveReach func(ctx context.Context, enclave *AgentsEnclave) (*AgentsEnclaveReach, error)
+	// The daemon's credentials, which a kind-24 send's secret rule reads (DESIGN-COMPUTE §27.7), built at each such send;
+	// nil, or an error, holds the rule, so the person decides.
+	Secrets func() (SafetySecretMatcher, error)
 }
 
 // The tools over one network's agents client: see the file header.
@@ -274,7 +277,16 @@ func NewAgentsTools(args *AgentsToolsArgs) (*AgentsTools, error) {
 // The tools on this Sidecar: its agents client, and its search index for agent_find.
 func (self *Sidecar) AgentsTools() (*AgentsTools, error) {
 	return NewAgentsTools(&AgentsToolsArgs{attached: self, Client: self.AgentsClient, Index: agentsSidecarIndex(self), SearchTeam: self.agentsSearchTeam,
-		EnclaveReach: self.agentsEnclaveReach})
+		EnclaveReach: self.agentsEnclaveReach, Secrets: self.safetySecrets})
+}
+
+// This Sidecar's credentials as §27.7's secret rule reads them. An error comes with no matcher, never with a typed nil.
+func (self *Sidecar) safetySecrets() (SafetySecretMatcher, error) {
+	matcher, err := self.SecretMatcher()
+	if err != nil {
+		return nil, err
+	}
+	return matcher, nil
 }
 
 // AgentsToolsArgs.EnclaveReach on this Sidecar: its member's settings of the enclave, with the admission and the ACL its
@@ -926,6 +938,8 @@ type agentsToolSend struct {
 	// the enclave the recipient runs in, where it is one of the member's own
 	enclave *AgentsEnclaveReach
 	tool    string
+	// AgentsToolsArgs.Secrets
+	secrets func() (SafetySecretMatcher, error)
 }
 
 // Takes reach as the send's: its target's outward rule from a tainted run, its receiver where none is known yet, and its
@@ -966,7 +980,7 @@ func (self *AgentsTools) resolveSend(ctx context.Context, caller *AgentsToolCall
 	send := &AgentSendArgs{From: from, Subject: args.Subject, Body: args.Body, Refs: refs, RunId: caller.RunId,
 		ToolCallId: caller.ToolCallId, Tainted: tainted}
 	checkDestination := tainted || caller.scheduled
-	resolved := &agentsToolSend{client: client, send: send, tool: caller.tool(AgentToolSend)}
+	resolved := &agentsToolSend{client: client, send: send, tool: caller.tool(AgentToolSend), secrets: self.args.Secrets}
 	toAll := args.To == agentMessageToAll
 	inTeamInbox := false
 	if args.Thread != "" {
@@ -1080,6 +1094,11 @@ func (self *AgentsTools) deliverSend(ctx context.Context, caller *AgentsToolCall
 // The kind-24 use of a resolved send.
 func (self *agentsToolSend) taintedArgs(caller *AgentsToolCaller) *AgentTaintedSendArgs {
 	args := &AgentTaintedSendArgs{Send: self.send, All: self.all, Tool: self.tool, ReceiverSidecarId: self.receiver}
+	if self.secrets != nil {
+		if secrets, err := self.secrets(); err == nil {
+			args.Secrets = secrets
+		}
+	}
 	if enclave := self.enclave; enclave != nil && enclave.Fields != nil && len(enclave.Fields.GetEnclaveId()) == recordIdByteCount {
 		// into one of the member's enclaves: its fields and mode, as ENC's settings give them (field 42, field 39)
 		args.Enclave, args.EgressMode = enclave.Fields, enclave.EgressMode
@@ -1161,7 +1180,7 @@ func (self *AgentsTools) resolveBroadcast(ctx context.Context, caller *AgentsToo
 	}
 	send := &AgentSendArgs{From: from, Subject: args.Subject, Body: args.Body, RunId: caller.RunId, ToolCallId: caller.ToolCallId,
 		Tainted: tainted, teamInboxId: teamInboxId}
-	return &agentsToolSend{client: client, send: send, all: true, outward: outward, tool: caller.tool(AgentToolBroadcast)}, nil
+	return &agentsToolSend{client: client, send: send, all: true, outward: outward, tool: caller.tool(AgentToolBroadcast), secrets: self.args.Secrets}, nil
 }
 
 // agent_broadcast opens an all-agents thread in the member's or the Team's inbox; on a Community island the answer
@@ -2063,7 +2082,7 @@ func (self *AgentsHarnessSkill) Register(ctx context.Context, registration *Harn
 	}
 	got, err := client.Register(ctx, &AgentRegisterArgs{
 		Name: registration.Name, Harness: AgentCardFieldText(self.harness, client.settings), Model: model, Parent: parent,
-		ChildOfHarness: registration.Parent != nil, Program: program,
+		ChildOfHarness: registration.Parent != nil, Program: program, FileStatement: registration.fileStatement,
 	})
 	if err != nil {
 		return "", err

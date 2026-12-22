@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -270,6 +271,76 @@ func TestPlanGatewayRecordedWhole(t *testing.T) {
 		prepared.restorePlanCarry(history)
 		if (assistant.planReasoning != nil) != (provider == PlanIdGrok) || assistant.Reasoning != "" {
 			t.Fatalf("replay for %s", provider)
+		}
+	}
+}
+
+// A session of several responses, some without a private item and some another company's. Each item goes back with its
+// own response's message, in both fronts' histories, and a history the messages do not match gives none.
+func TestPlanGatewayReplayKeepsItsOwnTurn(t *testing.T) {
+	world := testPlanDesktop(t)
+	testPlanSwitch(t, world.caller, true)
+	prepared := func(provider string, messages ...*InferMessage) *gatewayPreparedCall {
+		return &gatewayPreparedCall{key: world.front.key, caller: world.caller, request: &InferRequest{Model: provider + "-plain-high", Messages: messages, gatewayPlan: world.caller.allowsPlan}}
+	}
+	blob := func(provider, name string) string {
+		t.Helper()
+		run := &gatewayCallRun{prepared: prepared(provider), fronts: world.fronts}
+		sealed, err := run.sealPlanCarry(NewId(), &planReasoning{Provider: provider, Items: [][]byte{[]byte(`{"type":"reasoning","encrypted_content":"` + name + `"}`)}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sealed
+	}
+	first, foreign, last := blob(PlanIdGrok, "first"), blob(PlanIdChatGpt, "foreign"), blob(PlanIdGrok, "last")
+	responses := `{"model":"grok-plain-high","input":[{"role":"user","content":"one"},{"type":"message","role":"assistant","content":"answer one"},` +
+		`{"type":"reasoning","summary":[],"encrypted_content":"` + first + `"},{"role":"user","content":"two"},` +
+		`{"type":"function_call","call_id":"c","name":"read","arguments":"{}"},{"type":"function_call_output","call_id":"c","output":"file"},` +
+		`{"type":"message","role":"assistant","content":"answer two"},{"type":"reasoning","summary":[],"encrypted_content":"` + foreign + `"},{"role":"user","content":"three"},` +
+		`{"type":"reasoning","summary":[],"encrypted_content":"` + last + `"},{"type":"message","role":"assistant","content":"answer three"},{"role":"user","content":"four"}]}`
+	messages := `{"model":"grok-plain-high","max_tokens":64,"messages":[{"role":"user","content":"one"},{"role":"assistant","content":[{"type":"text","text":"answer one"},` +
+		`{"type":"thinking","thinking":"","signature":"` + first + `"}]},{"role":"user","content":"two"},` +
+		`{"role":"assistant","content":[{"type":"tool_use","id":"c","name":"read","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"c","content":"file"}]},` +
+		`{"role":"assistant","content":[{"type":"text","text":"answer two"},{"type":"thinking","thinking":"","signature":"` + foreign + `"}]},{"role":"user","content":"three"},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"` + last + `"},{"type":"text","text":"answer three"}]},{"role":"user","content":"four"}]}`
+	for _, front := range []struct {
+		name, body string
+		translate  func(body []byte) (*InferRequest, *gatewayRequestOptions, *gatewayError)
+	}{{name: "responses", body: responses, translate: gatewayTranslateResponses}, {name: "messages", body: messages, translate: gatewayTranslateMessages}} {
+		for provider, want := range map[string][]string{PlanIdGrok: {"first", "", "", "last"}, PlanIdChatGpt: {"", "", "foreign", ""}} {
+			translated, _, refusal := front.translate([]byte(front.body))
+			if refusal != nil {
+				t.Fatal(refusal)
+			}
+			call := prepared(provider, translated.Messages...)
+			call.restorePlanCarry([]byte(front.body))
+			got := []string{}
+			for _, message := range call.request.Messages {
+				if message.Role != InferRoleAssistant {
+					continue
+				}
+				name := ""
+				if message.planReasoning != nil {
+					for _, item := range message.planReasoning.Items {
+						var object struct {
+							Content string `json:"encrypted_content"`
+						}
+						if err := json.Unmarshal(item, &object); err != nil {
+							t.Fatal(err)
+						}
+						name += object.Content
+					}
+				}
+				got = append(got, name)
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s under %s replayed %q, want %q", front.name, provider, got, want)
+			}
+		}
+		short := prepared(PlanIdGrok, &InferMessage{Role: InferRoleAssistant})
+		short.restorePlanCarry([]byte(front.body))
+		if short.request.Messages[0].planReasoning != nil {
+			t.Errorf("%s gave a private item to a message it does not belong to", front.name)
 		}
 	}
 }

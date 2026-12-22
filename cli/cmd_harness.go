@@ -229,6 +229,8 @@ type urHarnessView struct {
 	work *urHarnessWorkView
 	// Person answers and event snapshots share the terminal question view.
 	questions urHarnessQuestionView
+	// The run's approvals that wait. The goroutine that reads the events owns them.
+	approvals []urHarnessWaitingApproval
 	// takes one token at each agent_settled the view reads
 	settled chan struct{}
 
@@ -490,6 +492,8 @@ func (self *urHarnessView) show(ctx context.Context, raw json.RawMessage) {
 	case sidecar.HarnessEventQuestion, sidecar.HarnessEventQuestionAnswered:
 		self.showQuestion(ctx, event)
 		return
+	case sidecar.HarnessEventApprovalPending, sidecar.HarnessEventApprovalResolved:
+		self.trackApproval(event)
 	case sidecar.HarnessEventAgentEnd:
 		self.showQuestionDecisions(event)
 	case sidecar.HarnessEventAgentStart:

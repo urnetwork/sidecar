@@ -54,6 +54,36 @@ func TestContainerGatewayInstallAndTokenCommands(t *testing.T) {
 	}
 }
 
+// Claude Code's settings take the gateway only under the agent its install was asked for, and an import's setup asks for
+// none (program_import_setup.go), so the grant's own label never stands for it.
+func TestContainerGatewayInstallPlansClaude(t *testing.T) {
+	const model = "engy-glm-5.2-high"
+	call := func(ctx context.Context, method string, params any, confirmed bool, result any, spawnArgs ...string) error {
+		*result.(*sidecar.EnclaveContainerGrant) = sidecar.EnclaveContainerGrant{
+			NetworkId: sidecar.NewId(), Port: 31990, Harness: "claude", Agent: "claude", Container: true,
+			Tiers:  map[string]string{"opus": model, "sonnet": model, "haiku": model},
+			Models: []*sidecar.EnclaveContainerModel{{Name: model, ContextWindow: 26000, Tools: true, Effort: "high"}},
+		}
+		return nil
+	}
+	for _, agent := range []string{"", "claude"} {
+		args := &mcp.HarnessInstallArgs{
+			Harness: "claude", Agent: agent, Instance: "default", Home: t.TempDir(), StateDirectory: t.TempDir(),
+			UrPath: "/usr/local/bin/ur", Ingest: sidecar.DefaultSidecarSettings().Ingest,
+		}
+		gateway, _, err := urContainerGatewayInstall(t.Context(), call, args, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		args.Gateway = gateway
+		plan, err := mcp.PlanHarnessInstall(args)
+		if err != nil {
+			t.Fatalf("an install for agent %q: %v", agent, err)
+		}
+		plan.Close()
+	}
+}
+
 // A failed connection to the image's fixed socket cannot spawn a
 // desktop daemon, consult a different instance or fall back to a key.
 func TestContainerGatewayMissingSocket(t *testing.T) {

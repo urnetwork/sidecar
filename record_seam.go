@@ -151,7 +151,8 @@ type RecordStreamPush struct {
 	// The stream's writer, which must be the caller itself: evs refuses another's (§11.8's refs table).
 	WriterSidecarId Id
 	// The push's one slot object, drawn as PushId is: a retry keeps it, and a rebuilt push draws another and re-signs
-	// no entry, since key_slot_id and key_index lie outside the signed header (§16.8).
+	// no entry, since key_slot_id and key_index lie outside the signed header (§16.8). Zero, with no rows, for a push
+	// of held bodies alone, which brings no entry to key (DESIGN-COMPUTE §24.10).
 	SlotId Id
 	// At most 64, in ascending key_index (§11.8's slot bound).
 	SlotRows []*RecordSlotRow
@@ -202,6 +203,12 @@ type RecordStreamVersion struct {
 	// C_v, the ref's chain value at this version (§11.8), which a checkpoint's frontier carries beside the version.
 	// Empty from a binding that does not state it.
 	Chain []byte
+}
+
+// A binding that rebuilds the body files of one fetch from one verified read of their stream: the view it answers is
+// that fetch's alone, since it does not see a push made after its read (record_evs_bodies.go).
+type recordBodyReadStreams interface {
+	bodyReads() RecordStreams
 }
 
 // A slot object as it stands: its live rows in ascending key_index, an erased row gone and no index shifted (§11.6).

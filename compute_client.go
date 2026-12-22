@@ -60,9 +60,12 @@ var (
 	// Kind 21's effect, which sends an approved raise to the broker, is not in this build (BAL-M12-16): nothing is
 	// filed.
 	ErrComputeBudgetRaiseUnavailable = errors.New("budget raises are not in this build")
-	// A raise the client cannot file: no subject, both an agent and a grant, an unknown period, or an amount not
-	// above the current one.
+	// A raise the client cannot file: no subject, both an agent and a grant, an unknown period, an amount not above
+	// the current one, or an approval that is not this raise's.
 	ErrComputeBudgetRaiseInvalid = errors.New("budget raise refused")
+	// An approved raise the broker refused, whose answer never came, or whose day or month has ended: the budget is as
+	// it was as far as is known.
+	ErrComputeBudgetRaiseNotDone = errors.New("the approved budget raise did not complete")
 	// The running identity or bearer of an app spend read is no longer current.
 	errComputeSpendScope = errors.New("compute spend scope changed")
 	// A personal balance and its open reserves must belong to one enrollment.
@@ -90,17 +93,17 @@ type computeClientHost interface {
 
 // A host whose approval gate says which raises it filed.
 type computeBudgetRaiseFiler interface {
-	// The budget raises this run and agent filed for approval, newest first.
-	filedBudgetRaises(runId *Id, agentId *Id) []*StoredCanonicalAction
+	// The raises filed for args' run and agent that can still answer args, newest first (budget_raises.go).
+	filedBudgetRaises(args *ComputeBudgetRaiseArgs) []*StoredCanonicalAction
 }
 
 // See computeBudgetRaiseFiler: none with no approval gate installed.
-func (self *Sidecar) filedBudgetRaises(runId *Id, agentId *Id) []*StoredCanonicalAction {
+func (self *Sidecar) filedBudgetRaises(args *ComputeBudgetRaiseArgs) []*StoredCanonicalAction {
 	gate, err := self.ApprovalGate()
 	if err != nil {
 		return nil
 	}
-	return gate.Inbox().filedActions(SidecarActionComputeBudgetRaise, runId, agentId)
+	return gate.filedBudgetRaises(args)
 }
 
 // The Sidecar's api client.
@@ -207,9 +210,9 @@ func NewComputeClient(args *ComputeClientArgs) (*ComputeClient, error) {
 	if sources == nil {
 		sources = &ComputeLabelSources{}
 	}
-	clock := args.Clock
+	clock := settings.clock
 	if clock == nil {
-		clock = RealClock{}
+		clock = clockOrReal(args.Clock)
 	}
 	log := loggerOrDefault(args.Log)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -887,6 +890,9 @@ type ComputeBudgetRaiseArgs struct {
 	// The asking run and agent, which the decision binds; nil for a person's own ask.
 	RunId      *Id `json:"run_id,omitempty"`
 	RunAgentId *Id `json:"run_agent_id,omitempty"`
+	// The approval an earlier answer to this raise named, which a caller still waiting asks about: it hears that one's
+	// decision, a denial too. Nil asks for the raise, which a denied, ended or failed one before it does not answer.
+	ApprovalId *Id `json:"approval_id,omitempty"`
 }
 
 // What a filed raise came to: done once the approved raise reached the broker, or pending on the approval a person
@@ -919,18 +925,40 @@ func registerComputeBudgetRaiseEffect(effect func(client *ComputeClient, action 
 // Files kind 21 (§16.3) for args through §5.4's gate: a version-5 compute_budget_raise action, its BudgetFields in
 // field 43 and its sealed detail naming a gateway grant where args does, which a person approves on an
 // approval-capable device, never an agent's own (§27.4: the classifier never decides kind 21). Answers
-// approval_pending with the approval's id while the person decides, and done once the approved raise reached the
-// broker; a retry after the decision spends it. Refused before anything is filed while BAL-M12-16's effect is not in
-// this build (ErrComputeBudgetRaiseUnavailable).
+// approval_pending with the approval's id while the person decides, and done once the broker stored the approved
+// raise; a retry after the decision spends it, and one while the raise holds is done again. Once the raise ended, was
+// denied, came to nothing or ran out of time, the same args ask the person anew (budget_raises.go), unless they name the
+// approval. An approved raise the broker refused or never answered, or whose period ended before its answer came, is
+// ErrComputeBudgetRaiseNotDone. Refused before anything is filed while BAL-M12-16's effect is not in this build
+// (ErrComputeBudgetRaiseUnavailable).
 func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetRaiseArgs) (*ComputeBudgetRaiseResult, error) {
 	filed := []*StoredCanonicalAction{}
 	if filer, ok := self.host.(computeBudgetRaiseFiler); ok && args != nil {
-		filed = filer.filedBudgetRaises(args.RunId, args.RunAgentId)
+		filed = filer.filedBudgetRaises(args)
 	}
 	stored, effect, err := self.budgetRaiseActionAgain(ctx, args, filed...)
 	if err != nil {
 		return nil, err
 	}
+	again := slices.Contains(filed, stored)
+	if args.ApprovalId != nil && !again {
+		return nil, fmt.Errorf("%w: approval %s is not this raise's", ErrComputeBudgetRaiseInvalid, args.ApprovalId)
+	}
+	result, err := self.authorizeBudgetRaise(ctx, args, stored, effect)
+	if !again || args.ApprovalId != nil || !errors.Is(err, ErrApprovalExpired) {
+		return result, err
+	}
+	// the filed approval can no longer be spent, and the broker names no raise it was spent on: one whose answer never
+	// came would otherwise stand in the way of every later ask
+	stored, effect, err = self.BudgetRaiseAction(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	return self.authorizeBudgetRaise(ctx, args, stored, effect)
+}
+
+// Takes args' raise, stored, through the gate: what RaiseBudget answers for it.
+func (self *ComputeClient) authorizeBudgetRaise(ctx context.Context, args *ComputeBudgetRaiseArgs, stored *StoredCanonicalAction, effect SidecarEffect) (*ComputeBudgetRaiseResult, error) {
 	action, err := NewSidecarAction(stored, SidecarRiskNormal, SidecarRiskNormal, args.RunId, args.RunAgentId)
 	if err != nil {
 		return nil, err
@@ -945,6 +973,19 @@ func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetR
 	}
 	if err != nil {
 		return nil, err
+	}
+	// the gate's nil says the approval was spent; what the raise came to is its outcome
+	if outcome := action.Outcome; outcome != nil {
+		now := self.clock.Now()
+		switch {
+		case outcome.State != ApprovalOutcomeDone && outcome.Err != nil:
+			return nil, fmt.Errorf("%w: %w", ErrComputeBudgetRaiseNotDone, outcome.Err)
+		case outcome.State != ApprovalOutcomeDone:
+			return nil, fmt.Errorf("%w: its use is %s", ErrComputeBudgetRaiseNotDone, outcome.State)
+		case budgetRaiseAnswerEnded(stored, outcome.EffectRef, now, now):
+			// the broker had taken it, and its answer came after the day or month it raised
+			return nil, fmt.Errorf("%w: the %s it raised has ended; ask again to raise this one", ErrComputeBudgetRaiseNotDone, args.Period)
+		}
 	}
 	return &ComputeBudgetRaiseResult{Outcome: ComputeBudgetRaiseDone}, nil
 }

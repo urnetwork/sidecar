@@ -32,6 +32,9 @@ type testSessionCapWorld struct {
 	stateLock sync.Mutex
 	limit     int64
 	members   int
+	// the network's count as api reports it, 0 for none, and why it does not read
+	stored    int64
+	storedErr error
 	caps      *sidecar.SessionCaps
 	storage   *sidecar.SessionStorage
 }
@@ -65,6 +68,11 @@ func (self *testSessionCapWorld) install() {
 				defer self.stateLock.Unlock()
 				return self.limit, nil
 			},
+			NetworkStored: func(ctx context.Context) (int64, bool, error) {
+				self.stateLock.Lock()
+				defer self.stateLock.Unlock()
+				return self.stored, 0 < self.stored, self.storedErr
+			},
 			MemberCount: func() (int, error) {
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()
@@ -86,6 +94,13 @@ func (self *testSessionCapWorld) set(limit int64, members int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.limit, self.members = limit, members
+}
+
+// From now on api answers with stored bytes, or with err.
+func (self *testSessionCapWorld) report(stored int64, err error) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.stored, self.storedErr = stored, err
 }
 
 // Checks the caps, which must read.
@@ -213,7 +228,7 @@ func testSessionHistoryStopsLeavingAtCap(t *testing.T, member bool) {
 	if state := world.check(); state.Capped() {
 		t.Fatalf("still capped after the tap: %+v", state)
 	}
-	testRecordAppend(t, world.record, testRecordNote(nil, "a later push the held bodies ride"))
+	// the check found room, so the held bodies leave with no later entry to carry them
 	if err := world.record.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -428,6 +443,57 @@ func TestCommunitySessionCapProposedParts(t *testing.T) {
 		if len(written.Parts) != 2 || written.Parts[0].GetOmitted() != (room == 32<<10) ||
 			written.Parts[1].GetOmitted() != (room == 48<<10) {
 			t.Fatalf("room %d: %+v", room, written.Parts)
+		}
+	}
+}
+
+// BOT-4, QD-1240: a hosted network's cap counts what api reports, never less than the vault, and a report that fails
+// leaves the last one standing. Erased bytes stay in that count (owner decision 247), so an expiry stops once the vault
+// itself is under 70%: the person's switch, on at a cap it cannot lift, takes no blob more.
+func TestSessionCapReportedNetworkBytes(t *testing.T) {
+	world := newTestSessionCapWorld(t, nil)
+	runs := []*testSessionRecorder{}
+	for range 4 {
+		recorder, _ := testSessionCapRun(t, world.testSessionJournalWorld, 1024*1024)
+		runs = append(runs, recorder)
+		world.world.clock.Advance(time.Hour)
+	}
+	vault := world.check().NetworkUsed
+	limit := int64(float64(vault) / 0.75)
+	world.set(limit, 1)
+	if state := world.check(); state.NetworkUsed != vault || !state.NetworkUsedEstimated || state.Warning != "" {
+		t.Fatalf("with no report the vault stands for the network: %+v", state)
+	}
+	// a count from before this device's last pushes
+	world.report(vault/2, nil)
+	if state := world.check(); state.NetworkUsed != vault || state.NetworkUsedEstimated {
+		t.Fatalf("the network counts less than its vault: %+v", state)
+	}
+	reported := limit - limit/20
+	world.report(reported, nil)
+	full := world.check()
+	if full.NetworkUsed != reported || full.NetworkUsedEstimated || !full.AtNetworkCap || full.AtMemberCap ||
+		full.Warning != sidecar.SessionCapNetwork || full.ExpiryNeed != vault-int64(0.7*float64(limit)) {
+		t.Fatalf("the reported bytes did not cap history: %+v", full)
+	}
+	world.report(0, errors.New("api unreachable"))
+	if state := world.check(); state.NetworkUsed != reported || state.NetworkUsedEstimated || !state.AtNetworkCap {
+		t.Fatalf("a failed report lost the last one: %+v", state)
+	}
+	world.report(reported, nil)
+
+	if err := world.storage.SetAutoExpire(true, true, false); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if state, err := world.storage.Tick(t.Context()); err != nil || !state.AtNetworkCap || state.NetworkUsed != reported || state.ExpiryNeed != 0 {
+			t.Fatalf("the switch at the network's cap: %+v, %v", state, err)
+		}
+	}
+	for i, recorder := range runs {
+		states := testSessionCapStates(testSessionCapRead(t, world.testSessionJournalWorld, recorder.run.RunId), sidecar.RecordKindSessionBlob)
+		if gone := slices.ContainsFunc(states, func(state sidecar.RecordEntryState) bool { return state.KeyGone() }); gone != (i == 0) {
+			t.Fatalf("the switch took the blobs of run %d: %t, not the oldest run's alone: %v", i, gone, states)
 		}
 	}
 }

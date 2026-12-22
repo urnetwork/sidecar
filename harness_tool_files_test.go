@@ -220,3 +220,57 @@ func TestHarnessReadTruncatesAsPi(t *testing.T) {
 		t.Fatalf("a long first line: %q, %v", text, err)
 	}
 }
+
+// A path that is not there is refused with the existing one nearest to it, never one under .git and never a far guess.
+func TestHarnessFileToolsNameNearestPath(t *testing.T) {
+	tools := harnessTestFileTools(t)
+	workspace := newHarnessTestWorkspace(t, 1024*1024)
+	for _, name := range []string{"internal/parser/parser.go", "internal/parser/lexer.go", "docs/notes.md", "README.md"} {
+		if _, err := workspace.WriteFile(name, []byte("text\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	long := strings.Repeat("d", 200) + "/" + strings.Repeat("e", 200) + "/" + strings.Repeat("f", 200) + "/" + strings.Repeat("g", 200) + "/" + strings.Repeat("h", 200) + "/deep.txt"
+	if _, err := workspace.WriteFile(long, []byte("text\n")); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		tool string
+		args string
+		want string
+	}{
+		{tool: "read", args: `{"path":"internal/parser/parsr.go"}`, want: `file does not exist: not found (the nearest existing path is "internal/parser/parser.go")`},
+		{tool: "read", args: `{"path":"parser.go"}`, want: `file does not exist: not found (the nearest existing path is "internal/parser/parser.go")`},
+		{tool: "read", args: `{"path":"src/unrelated.txt"}`, want: "file does not exist: not found"},
+		{tool: "read", args: `{"path":"deep.txt"}`, want: "file does not exist: not found"},
+		{tool: "edit", args: `{"path":"docs/note.md","edits":[{"oldText":"text","newText":"words"}]}`,
+			want: `Could not edit file: docs/note.md. file does not exist: not found (the nearest existing path is "docs/notes.md").`},
+		{tool: "ls", args: `{"path":"internal/parsr"}`, want: `Path not found: internal/parsr (the nearest existing path is "internal/parser")`},
+		{tool: "ls", args: `{"path":"../outside"}`, want: "Path not found: ../outside"},
+		{tool: "grep", args: `{"pattern":"text","path":"READM.md"}`, want: `Path not found: READM.md (the nearest existing path is "README.md")`},
+	} {
+		if _, err := harnessRunFileTool(t, tools[test.tool], workspace, test.args); err == nil || err.Error() != test.want {
+			t.Errorf("%s %s: %v, want %s", test.tool, test.args, err, test.want)
+		}
+	}
+	// what git keeps is never named, and a look past its bound names what it saw
+	if err := os.MkdirAll(filepath.Join(workspace.HostPath(), ".git"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace.HostPath(), ".git", "packed-refs"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name  string
+		count int
+		want  string
+	}{
+		{name: "packed-refs", count: 100},
+		{name: "lexer.go", count: 100, want: "internal/parser/lexer.go"},
+		{name: "lexer.go", count: 1},
+	} {
+		if got := harnessNearest(t.Context(), workspace.walkFS(), test.name, true, test.count); got != test.want {
+			t.Errorf("the nearest path to %s in %d entries is %q, want %q", test.name, test.count, got, test.want)
+		}
+	}
+}

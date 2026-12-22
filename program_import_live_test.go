@@ -17,6 +17,8 @@ type importLiveFixture struct {
 	bill    ProgramImportCharges
 	applied int
 	reject  bool
+	// How many reads of a stopped import find its machine still stopping, before it has stopped.
+	stopping int
 }
 
 type importLiveClock struct{ RealClock }
@@ -28,6 +30,13 @@ func (self *importLiveFixture) ImportCharges(ctx context.Context, id Id, d Progr
 }
 func (self *importLiveFixture) importState(ctx context.Context, entry Id) (*programImportState, error) {
 	state := self.active
+	if self.applied != 0 && 0 < self.stopping {
+		state.binding.Phase = "stopping"
+		if self.stopping--; self.stopping == 0 {
+			// the phase is part of what a revision covers
+			self.active.binding.Revision = NewId()
+		}
+	}
 	return &state, ctx.Err()
 }
 func (self *importLiveFixture) consume(b programImportBinding, phase string) error {
@@ -129,6 +138,19 @@ func TestProgramPackControlCurrent(t *testing.T) {
 	}
 	if _, err := s.ControlPack(ctx, r, true); err == nil || f.applied != 1 {
 		t.Fatal("stop replay")
+	}
+}
+
+// A machine that stops while the page is read again after the person's Stop is the stop at work, not a change to refuse.
+func TestProgramPackStopSettles(t *testing.T) {
+	for stopping, want := range []string{"stopped", "stopped", "stopping"} {
+		s, f := testImportLive(t, nil)
+		r := testImportAction(t, s, "stop")
+		f.stopping = stopping
+		result, err := s.ControlPack(t.Context(), r, true)
+		if err != nil || result.Phase != want || result.Live.Talk || len(result.Live.Actions) != 0 || f.applied != 1 {
+			t.Fatalf("a stop whose first %d reads find it stopping, applied %d times, want %s: %+v, %v", stopping, f.applied, want, result, err)
+		}
 	}
 }
 

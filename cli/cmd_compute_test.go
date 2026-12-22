@@ -576,6 +576,16 @@ func TestUrComputeBudgetRaiseFilesKind21AndWaits(t *testing.T) {
 	if sent.AgentId == nil || *sent.AgentId != agentId || sent.Period != "day" || sent.AmountNanoUsd != 12_500_000_000 || sent.CurrentNanoUsd != 5*urComputeNanoUsdPerUsd {
 		t.Errorf("filed %+v", sent)
 	}
+	// the polls ask about the approval the first answer named, whose denial then ends the command
+	if sent.ApprovalId != nil {
+		t.Errorf("the first ask names approval %s", sent.ApprovalId)
+	}
+	for _, body := range params[2:] {
+		poll := &sidecar.DaemonComputeBudgetRaiseParams{}
+		if err := json.Unmarshal(body, poll); err != nil || poll.ApprovalId == nil || *poll.ApprovalId != approvalId {
+			t.Errorf("polled %s: %v", body, err)
+		}
+	}
 	text := output.stdout.String()
 	if strings.Count(text, "approval pending: run ur approve "+approvalId.String()) != 1 || !strings.Contains(text, "raised     the agent's day budget from $5.00 to $12.50") {
 		t.Errorf("printed:\n%s", text)

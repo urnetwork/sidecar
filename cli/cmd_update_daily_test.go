@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -424,6 +425,10 @@ func TestUpdateStatusNamesADaemonOfAnotherRelease(t *testing.T) {
 	if want := "daemon:     the daemon runs " + testUpdateOld + "; ur is " + testUpdateNew + ": it restarts when idle\n"; !strings.Contains(stdout.String(), want) {
 		t.Fatalf("status:\n%s", stdout.String())
 	}
+	// and it points at doctor, which can restart it now
+	if !strings.HasSuffix(stdout.String(), "\nur doctor checks this computer's setup and fixes what it can\n") {
+		t.Fatalf("status names no doctor:\n%s", stdout.String())
+	}
 	// elsewhere no daemon restarts by itself, so the refusal stays an error
 	world.host.goos = "darwin"
 	cli, _, _ = newTestUrCli(socketPath)
@@ -501,5 +506,39 @@ func TestUpdateDailyHonorsHttpsProxy(t *testing.T) {
 	requests := world.urio.recorded()
 	if !step.checked || step.err == nil || len(requests) != 1 || requests[0].Method != http.MethodConnect || requests[0].Host != "releases.example:443" {
 		t.Fatalf("proxy requests %v, check %+v", testUpdateRequestLines(requests), step)
+	}
+}
+
+// NO_PROXY leaves a host to the computer's own route here as it does for the daemon's dials (https_proxy.go), and a
+// value ur cannot read as a proxy ends the check without repeating the value, which may hold a password.
+func TestUpdateDailyHonorsNoProxy(t *testing.T) {
+	for _, c := range []struct {
+		noProxy map[string]string
+		proxy   bool
+	}{
+		{map[string]string{"NO_PROXY": "other.example,releases.example"}, false},
+		{map[string]string{"no_proxy": ".example"}, false},
+		{map[string]string{"NO_PROXY": "other.example"}, true},
+	} {
+		world := newTestUpdateWorld(t, testUpdateOld)
+		world.environment["HTTPS_PROXY"] = "http://dana:word@proxy.example:3128"
+		for name, value := range c.noProxy {
+			world.environment[name] = value
+		}
+		request, err := http.NewRequest(http.MethodGet, "https://releases.example/app/ur/latest.json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy, err := world.updater().httpClient().Transport.(*http.Transport).Proxy(request)
+		if err != nil || (proxy != nil) != c.proxy {
+			t.Errorf("with %v the proxy is %v: %v", c.noProxy, proxy, err)
+		}
+	}
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.settings.StatementBaseUrl = "https://releases.example/app/ur"
+	world.environment["HTTPS_PROXY"] = "http://dana:word%zz@proxy.example:3128"
+	world.host.random = func(int64) int64 { return 0 }
+	if step := world.updater().dailyStep(context.Background()); !step.checked || !errors.Is(step.err, errUrHttpsProxy) || strings.Contains(step.err.Error(), "word") || 0 < len(world.urio.recorded()) {
+		t.Errorf("a proxy that does not parse: %+v", step)
 	}
 }

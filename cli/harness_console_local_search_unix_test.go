@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -72,6 +73,8 @@ func testUrHarnessConsoleMemberDaemon(t *testing.T) (*urCli, string, sidecar.Id)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// the mark the Harness puts on what the person typed
+	encoded = bytes.Replace(encoded, []byte(`"role":"user"`), []byte(`"role":"user","personMessage":true`), 1)
 	if _, err := journal.Journal(world.ctx, run, &sidecar.SessionNode{Key: item.Id(), Type: sidecar.SessionNodeMessage, Item: encoded}); err != nil {
 		t.Fatal(err)
 	}

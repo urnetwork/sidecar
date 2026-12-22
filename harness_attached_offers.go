@@ -65,6 +65,16 @@ func (self *attachedOffer) name() string {
 	return agentCardIdText(self.hostId) + "/" + self.session.Session
 }
 
+// The session as the person agrees to it. A device rewrites its offers at
+// each turn's start and end (D-HARN-21), and a task to a session that became
+// busy waits or goes by its when_busy (D-HARN-24), so a turn changes nothing
+// that was agreed to.
+func (self *attachedSession) reviewed() *attachedSession {
+	reviewed := *self
+	reviewed.Idle, reviewed.Queued = false, 0
+	return &reviewed
+}
+
 // Check the complete session shape before publishing or using a model.
 func (self *attachedSession) valid(settings *SkillSettings) bool {
 	word := func(text string) bool {
@@ -103,6 +113,18 @@ type attachedVault struct {
 	agents  *AgentsClient
 	repo    AgentsRepoAccess
 	paths   *attachedPathManifest
+	// where the member's me reads answers, once person found it
+	personName   AgentName
+	personRepoId Id
+}
+
+// The name and repo at which the member's me reads answers, none where its card names no repo. Finding them reads
+// every card the member has, and a list of runs asks for each run, so a vault finds them once.
+func (self *attachedVault) person(ctx context.Context) (AgentName, Id) {
+	if self.personRepoId == (Id{}) {
+		self.personName, self.personRepoId = self.agents.personRepo(ctx, self.place)
+	}
+	return self.personName, self.personRepoId
 }
 
 // Only a person's untagged consented devices and their agents' enclave ask

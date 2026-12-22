@@ -1,8 +1,8 @@
 //go:build !sidecar_http && !js && !ios && !android && !sdk_mobile_bind
 
 // The desktop sync engine (DESIGN-DETAILS 8.2.7, 8.2.9, 8.5; EVS1-M2-35): a mount follows every git-mode ref of its
-// repo it learns of (main; a ref a local push creates; a ref a hint names, whose name its creating push's sealed copy
-// gives; a ref a push names as a base or a source, replayed for its objects even before its name is known) and
+// repo it learns of (main; a ref a local push creates; a ref a hint or the store's listing names, whose name its
+// creating push's sealed copy gives; a ref a push names as a base or a source, replayed for its objects even before its name is known) and
 // replays each into the mount's bare repository, one replay at a time:
 //
 //	replay(r, upTo)   on a hint, the hourly resync, a push's answer and a start
@@ -106,6 +106,8 @@ type EvsGitSyncEngine struct {
 	queueWake func(refId Id)
 	// when git gc last ran
 	lastGc time.Time
+	// the repo's push sequence at the last listing whose refs were all replayed, 0 before one (evs_local_serve.go)
+	listedSequence uint64
 }
 
 // The engine of mount, on client's evs.

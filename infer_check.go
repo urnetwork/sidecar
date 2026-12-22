@@ -10,8 +10,9 @@
 // every budget, in every state of the balance, whatever a run's marks say, and asks no disclosure, since nothing leaves
 // the device. A remote model passes, in this order:
 //
-//  1. the newest verified policy covers it, its label read from the policy and never from the unsigned catalog, and the
-//     policy's remote-work gate lets its path run (§5.4): else model_refused, rule policy;
+//  1. the newest verified policy covers it, its label read from the policy and never from the unsigned catalog, no TEE
+//     seller's region claim names a place sidecar never pays for (§4.3.1, D-TEE-6), and the policy's remote-work gate
+//     lets its path run (§5.4): else model_refused, rule policy;
 //  2. its label meets the network's assurance_floor and the person's tee_only, its provider is among the network's
 //     providers, and its name matches the person's allow (CACL's ComputeModelGate, D-CACL-4): else model_refused naming
 //     the rule;
@@ -481,8 +482,8 @@ func (self *inferSourceChecker) confirmModelAccess(ctx context.Context, call *In
 	return nil
 }
 
-// The static half of a remote model's checks, which turns on no call: the sources, the policy's cover, the floor, the
-// providers, tee_only and allow. Answers the label the policy gives and the gate that passed it, or the refusal, and
+// The static half of a remote model's checks, which turns on no call: the sources, the policy's cover, the place its
+// seller claims, the floor, the providers, tee_only and allow. Answers the label the policy gives and the gate that passed it, or the refusal, and
 // the operation the remote-work gate judges.
 func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheckFacts, selectionBound bool) (ComputeLabel, ComputeRemoteOperation, *ComputeModelGate, *InferError) {
 	if self.sourcesErr != nil {
@@ -497,6 +498,11 @@ func (self *inferSourceChecker) remoteRefusal(call *InferCall, facts *inferCheck
 	label, operation, uncovered := inferPolicyCovers(facts.policy, call.Entry)
 	if uncovered != "" {
 		return "", "", nil, inferRefused(call, InferRefusedRulePolicy, "%s, so the model is unusable", uncovered)
+	}
+	if call.Entry.Kind == InferCatalogKindTee && call.Entry.Remote != nil {
+		if reason := inferTeePlaceRefusal(call.Entry.Remote.RegionClaim); reason != "" {
+			return "", "", nil, inferRefused(call, InferRefusedRulePolicy, "%s", reason)
+		}
 	}
 	if errors.Is(facts.networkErr, ErrModelEgressUnwired) {
 		return "", "", nil, inferRefused(call, inferRefusedRuleModelEgress, "%s", facts.networkErr)
@@ -545,11 +551,6 @@ func (self *inferSourceChecker) checkRemote(ctx context.Context, call *InferCall
 		// RemoteWork can install a new policy while refreshing tickets. Refuse that turnover before budgets.
 		if refused := self.confirmBoundPolicy(ctx, call, facts); refused != nil {
 			return refused
-		}
-	}
-	if call.Entry.Kind == InferCatalogKindTee && call.Entry.Remote != nil {
-		if reason := inferTeePlaceRefusal(call.Entry.Remote.RegionClaim); reason != "" {
-			return inferRefused(call, InferRefusedRulePolicy, "%s", reason)
 		}
 	}
 	if err := self.sources.Budgets.Admit(ctx, call); err != nil {
@@ -618,7 +619,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		return entry.remote() && entry.Unavailable == ""
 	})
 	facts := self.read(ctx, remote)
-	refusals := map[string]string{}
+	refusals := map[string]*InferError{}
 	remoteReasons := []string{}
 	policyChanged := false
 	for _, entry := range entries {
@@ -645,7 +646,7 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		if refused == nil {
 			continue
 		}
-		refusals[inferCatalogEntryKey(entry)] = refused.Message
+		refusals[inferCatalogEntryKey(entry)] = refused
 		if entry.remote() && !slices.Contains(remoteReasons, refused.Message) {
 			remoteReasons = append(remoteReasons, refused.Message)
 		}
@@ -655,17 +656,26 @@ func (self *inferSourceChecker) limit(ctx context.Context, catalog *InferCatalog
 		remoteUnavailable = remoteReasons[0]
 	}
 	limited := catalog.Refuse(func(entry *InferCatalogEntry) string {
-		return refusals[inferCatalogEntryKey(entry)]
+		if refused := refusals[inferCatalogEntryKey(entry)]; refused != nil {
+			return refused.Message
+		}
+		return ""
 	}, remoteUnavailable)
-	if !policyChanged {
+	if len(refusals) == 0 && !policyChanged {
 		return limited
 	}
 	return limited.derive(func(entry *InferCatalogEntry) *InferCatalogEntry {
-		if !entry.policyChanged(facts.policy) {
+		refused, changed := refusals[inferCatalogEntryKey(entry)], entry.policyChanged(facts.policy)
+		if refused == nil && !changed {
 			return entry
 		}
 		current := entry.clone()
-		current.clearHarnessStrength()
+		if refused != nil {
+			current.refusedBy = ComputeModelRule(refused.Reason)
+		}
+		if changed {
+			current.clearHarnessStrength()
+		}
 		return current
 	})
 }
