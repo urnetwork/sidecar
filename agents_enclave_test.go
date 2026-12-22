@@ -85,6 +85,21 @@ func (self *testAgentsEnclaveEnv) status(t *testing.T, state AgentState) []byte 
 	return data
 }
 
+// A person's first enclave can start before any device of theirs has made the agents repo: there is no card to take over,
+// so its join goes on, and a sidecar that is no incarnation of the member's enclave is still refused.
+func TestEnclaveTakeoverBeforeTheAgentsRepo(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	incarnation := testConfigId("agents first enclave")
+	world.addIncarnation(incarnation, &AgentsEnclave{TagIds: []Id{testConfigId("agents tag enclave")}, SponsorId: world.member})
+	names, err := world.client(incarnation).TakeOverEnclaveCards(world.ctx)
+	if err != nil || len(names) != 0 || len(world.created) != 0 {
+		t.Fatalf("the first enclave's takeover: %v, %v, created %v", names, err, world.created)
+	}
+	if _, err := world.client(world.cloud).TakeOverEnclaveCards(world.ctx); !errors.Is(err, ErrAgentsNotWriter) {
+		t.Fatalf("a tagged sidecar's takeover: %v", err)
+	}
+}
+
 func TestEnclaveAgentPathsHeldToIncarnation(t *testing.T) {
 	env := newTestAgentsEnclaveEnv(t)
 	world := env.world

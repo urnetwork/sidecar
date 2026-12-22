@@ -155,13 +155,17 @@ type enclaveCardTransfer struct {
 // Only the measured daemon needs the receipts. Never emit one for a
 // skipped writer, an ambiguous history or a concurrent takeover.
 func (self *AgentsClient) takeOverEnclaveCards(ctx context.Context, transfers map[AgentName]enclaveCardTransfer) ([]AgentName, error) {
-	place, err := self.placeWithRepo()
+	place, err := self.place()
 	if err != nil {
 		return nil, err
 	}
 	own, found := place.authority.EnclaveOf(place.sidecarId)
 	if !found || own.SponsorId != place.memberId {
 		return nil, fmt.Errorf("%w: this sidecar is no incarnation of the member's enclave", ErrAgentsNotWriter)
+	}
+	// a person's first enclave can start before a device of theirs has made the repo (§20.4): no incarnation has a card
+	if place.agentsRepo == nil {
+		return []AgentName{}, nil
 	}
 	views, err := self.Cards(ctx, false)
 	if err != nil {
