@@ -1525,6 +1525,8 @@ func (self *harnessAgent) releaseQueuedInbox() {
 // Reports whether this caller took ownership of teardown. An isolated
 // checkout already closed elsewhere is never eligible for selection.
 func (self *harnessAgent) closeAgent() bool {
+	// read before the work is waited for, so a run its person closed is closed whatever stops meanwhile
+	hostStops := self.harness.closesWithHost()
 	done := func() chan struct{} {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1580,8 +1582,8 @@ func (self *harnessAgent) closeAgent() bool {
 	// a launched child's parent hears it exited (harness_launch.go)
 	self.harness.childClosed(self)
 	self.closePushedChildren()
-	// a closed run is not reopened (harness_reopen.go)
-	if self.lease.live() {
+	// a closed run is not reopened, and one its host leaves as it stops is (harness_reopen.go)
+	if !hostStops && self.lease.live() {
 		self.harness.openRunClosed(self)
 	}
 	self.lease.release()

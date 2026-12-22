@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -34,7 +35,14 @@ func (self *urHarnessLiveScreen) open(ctx context.Context, pill urHarnessConsole
 		row.disabled = true
 		rows = []urHarnessConsoleChoice{row}
 	}
-	input.takeover = urHarnessConsoleTakeover{pill: pill, rows: rows, initial: rows[0].id}
+	initial := rows[0].id
+	if strings.HasPrefix(pill.subject, urHarnessApprovalSubject) {
+		// the action's own lines stand above its answers
+		if index := slices.IndexFunc(rows, func(row urHarnessConsoleChoice) bool { return !row.disabled }); 0 <= index {
+			initial = rows[index].id
+		}
+	}
+	input.takeover = urHarnessConsoleTakeover{pill: pill, rows: rows, initial: initial}
 	input.selection = input.takeover.initial
 }
 
@@ -87,6 +95,10 @@ func (self *urHarnessLiveScreen) rows(ctx context.Context, pill urHarnessConsole
 			for i, option := range question.Options {
 				add(strconv.Itoa(i+1), option.Label+" · "+option.Description, true)
 			}
+			return rows, nil
+		}
+		if approval := view.approval(pill.subject); approval != nil {
+			self.approvalRows(ctx, approval, add)
 			return rows, nil
 		}
 		dialog := view.renderer.Dialog()
@@ -143,6 +155,9 @@ func (self *urHarnessLiveScreen) choose(ctx context.Context, target urHarnessCon
 			return view.call(ctx, sidecar.HarnessDaemonMethodPrompt, &sidecar.HarnessPromptParams{Network: view.network, Agent: view.agent.Agent, Mode: sidecar.HarnessPromptModeAbort}, &sidecar.HarnessPromptReply{})
 		}
 	case "Needs you":
+		if strings.HasPrefix(target.subject, urHarnessApprovalSubject) {
+			return self.decideApproval(ctx, target)
+		}
 		if self.pending != target.subject {
 			return nil
 		}

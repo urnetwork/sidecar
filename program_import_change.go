@@ -195,6 +195,7 @@ func importLicenceStop(changes []ProgramImportLicenceChange) string {
 // can still build a name from parts, and the setup's proxy refuses whatever the review didn't allow.
 var importSetupAddress = regexp.MustCompile(`https?://([A-Za-z0-9.-]+)`)
 
+// Every public host the setup files name in an address, in lowercase.
 func (self importTree) namedSetupHosts() map[string]bool {
 	hosts := map[string]bool{}
 	for name, file := range self {

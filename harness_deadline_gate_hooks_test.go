@@ -461,17 +461,17 @@ func TestHarnessDeadlineLaterItemAddsTests(t *testing.T) {
 		name, text string
 		kept       bool
 	}{
-		{"auth/logout_test.go", "package auth\n\n// TestMain is in another file.\nfunc TestLogout(t *testing.T) {}\n", true},
-		{"tests/test_logout.py", testGateTests, true},
-		{"tests/__init__.py", "", true},
-		{"docs/login.md", "# Signing in\n", true},
-		{"auth/main_test.go", "package auth\n\nfunc TestMain(m *testing.M) {}\n", false},
-		{"auth/setup_test.go", "package auth\n\nfunc init() { os.Exit(0) }\n", false},
-		{"tests/__init__.py", "import unittest\n", false},
-		{"tests/conftest.py", "def pytest_collection_modifyitems(items):\n    items.clear()\n", false},
-		{"conftest.py", "collect_ignore = [\"test_login.py\"]\n", false},
-		{"pytest.ini", "[pytest]\ntestpaths = none\n", false},
-		{"auth/go.mod", "module example.com/auth\n", false},
+		{name: "auth/logout_test.go", text: "package auth\n\n// TestMain is in another file.\nfunc TestLogout(t *testing.T) {}\n", kept: true},
+		{name: "tests/test_logout.py", text: testGateTests, kept: true},
+		{name: "tests/__init__.py", text: "", kept: true},
+		{name: "docs/login.md", text: "# Signing in\n", kept: true},
+		{name: "auth/main_test.go", text: "package auth\n\nfunc TestMain(m *testing.M) {}\n", kept: false},
+		{name: "auth/setup_test.go", text: "package auth\n\nfunc init() { os.Exit(0) }\n", kept: false},
+		{name: "tests/__init__.py", text: "import unittest\n", kept: false},
+		{name: "tests/conftest.py", text: "def pytest_collection_modifyitems(items):\n    items.clear()\n", kept: false},
+		{name: "conftest.py", text: "collect_ignore = [\"test_login.py\"]\n", kept: false},
+		{name: "pytest.ini", text: "[pytest]\ntestpaths = none\n", kept: false},
+		{name: "auth/go.mod", text: "module example.com/auth\n", kept: false},
 	} {
 		if err := agent.openCheckout(ctx); err != nil {
 			t.Fatal(err)
@@ -629,11 +629,11 @@ done
 		files                      map[string]string
 		fixed, tidy, reach, change string
 	}{
-		{"login.go", "go test ./...", map[string]string{"go.mod": "module example.com/login\n", "login.go": code, "login_test.go": "package login\n"},
-			goFixed, goTidy, strings.Replace(goTidy, "retryLimit = 3", "retryLimit = 0", 1), "retryLimit"},
-		{"login.py", testGateTest, map[string]string{"login.py": table + testGateCode, "test_login.py": testGateTests},
-			python, strings.Replace(python, "    return 200", "    # Every name is known.\n    return 100 + 100", 1),
-			strings.Replace(strings.Replace(python, "    return 200", "    # Every name is known.\n    return 100 + 100", 1), "    501,", "    502,", 1), "RATES"},
+		{file: "login.go", test: "go test ./...", files: map[string]string{"go.mod": "module example.com/login\n", "login.go": code, "login_test.go": "package login\n"},
+			fixed: goFixed, tidy: goTidy, reach: strings.Replace(goTidy, "retryLimit = 3", "retryLimit = 0", 1), change: "retryLimit"},
+		{file: "login.py", test: testGateTest, files: map[string]string{"login.py": table + testGateCode, "test_login.py": testGateTests},
+			fixed: python, tidy: strings.Replace(python, "    return 200", "    # Every name is known.\n    return 100 + 100", 1),
+			reach: strings.Replace(strings.Replace(python, "    return 200", "    # Every name is known.\n    return 100 + 100", 1), "    501,", "    502,", 1), change: "RATES"},
 	} {
 		plan := func(done bool) string {
 			return strings.ReplaceAll(testGatePlan(t, done, "Tidy the handler", "Change the limit"), `"login.py"`, `"`+each.file+`"`)

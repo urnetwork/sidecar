@@ -16,7 +16,7 @@ import (
 //go:embed file_open_park.go human_park.go infer_tee_schedule.go program_scheduled_execution.go program_scheduled_parks.go ssh_exec.go
 var testHookHarnessWaitSources embed.FS
 
-// TestHookHarnessWaitSources answers DESIGN-COMPUTE.md, DESIGN-SECOND-PASS.md, every file of the root package named
+// DESIGN-COMPUTE.md, DESIGN-SECOND-PASS.md, every file of the root package named
 // harness*.go and every other file of it that names a row of Appendix K, by name.
 func TestHookHarnessWaitSources() fs.FS {
 	return testHookHarnessWaitSources

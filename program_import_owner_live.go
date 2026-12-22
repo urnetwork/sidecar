@@ -83,11 +83,13 @@ type programImportMutation struct {
 	turn chan struct{}
 }
 
+// Holds one value while the turn is taken.
 func (self *programImportMutation) taken() chan struct{} {
 	self.once.Do(func() { self.turn = make(chan struct{}, 1) })
 	return self.turn
 }
 
+// Takes the turn if it is free, and answers whether it did.
 func (self *programImportMutation) TryLock() bool {
 	select {
 	case self.taken() <- struct{}{}:
@@ -97,6 +99,7 @@ func (self *programImportMutation) TryLock() bool {
 	}
 }
 
+// Waits for the turn until ctx ends, whose error it then answers.
 func (self *programImportMutation) Lock(ctx context.Context) error {
 	select {
 	case self.taken() <- struct{}{}:
@@ -106,6 +109,7 @@ func (self *programImportMutation) Lock(ctx context.Context) error {
 	}
 }
 
+// Gives the turn back. Only its holder may call it: with the turn free it waits for the next holder's.
 func (self *programImportMutation) Unlock() {
 	<-self.taken()
 }
@@ -116,8 +120,10 @@ type programImportTurn struct {
 	held     bool
 }
 
+// Names a new import's *programImportTurn in its context.
 type programImportTurnKey struct{}
 
+// Waits for the turn until ctx ends. Does nothing while this import holds it.
 func (self *programImportTurn) take(ctx context.Context) error {
 	if self.held {
 		return nil
@@ -129,6 +135,7 @@ func (self *programImportTurn) take(ctx context.Context) error {
 	return nil
 }
 
+// Gives the turn back. Does nothing while this import does not hold it.
 func (self *programImportTurn) release() {
 	if self.held {
 		self.held = false

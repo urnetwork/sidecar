@@ -21,15 +21,15 @@ func TestHarnessEnvironmentProbeNamesADefinedTest(t *testing.T) {
 		files  map[string]string
 		marker string
 	}{
-		"a Go module":                {map[string]string{"go.mod": "module api.example\n", "Makefile": "lint:\n\t@true\n"}, "go"},
-		"a test script":              {map[string]string{"package.json": `{"scripts": {"test": "vitest run"}}`}, "node"},
-		"no script":                  {map[string]string{"package.json": `{"scripts": {"lint": "eslint ."}}`}, "unknown"},
-		"npm's own placeholder":      {map[string]string{"package.json": `{"scripts": {"test": "echo \"Error: no test specified\" && exit 1"}}`}, "unknown"},
-		"lint alone":                 {map[string]string{"Makefile": ".PHONY: lint test\nlint:\n\t@python3 tools/lint.py\n"}, "unknown"},
-		"a variable named test":      {map[string]string{"Makefile": "test := ./...\nlint:\n\t@true\n"}, "unknown"},
-		"a test target":              {map[string]string{"Makefile": "lint:\n\t@true\ntest: lint\n\t@true\n"}, "make"},
-		"a test beside other names":  {map[string]string{"Makefile": "check test verify:\n\t@true\n"}, "make"},
-		"make behind a bare package": {map[string]string{"package.json": `{"private": true}`, "Makefile": "test:\n\t@true\n"}, "make"},
+		"a Go module":                {files: map[string]string{"go.mod": "module api.example\n", "Makefile": "lint:\n\t@true\n"}, marker: "go"},
+		"a test script":              {files: map[string]string{"package.json": `{"scripts": {"test": "vitest run"}}`}, marker: "node"},
+		"no script":                  {files: map[string]string{"package.json": `{"scripts": {"lint": "eslint ."}}`}, marker: "unknown"},
+		"npm's own placeholder":      {files: map[string]string{"package.json": `{"scripts": {"test": "echo \"Error: no test specified\" && exit 1"}}`}, marker: "unknown"},
+		"lint alone":                 {files: map[string]string{"Makefile": ".PHONY: lint test\nlint:\n\t@python3 tools/lint.py\n"}, marker: "unknown"},
+		"a variable named test":      {files: map[string]string{"Makefile": "test := ./...\nlint:\n\t@true\n"}, marker: "unknown"},
+		"a test target":              {files: map[string]string{"Makefile": "lint:\n\t@true\ntest: lint\n\t@true\n"}, marker: "make"},
+		"a test beside other names":  {files: map[string]string{"Makefile": "check test verify:\n\t@true\n"}, marker: "make"},
+		"make behind a bare package": {files: map[string]string{"package.json": `{"private": true}`, "Makefile": "test:\n\t@true\n"}, marker: "make"},
 	} {
 		folder := t.TempDir()
 		for file, text := range row.files {
