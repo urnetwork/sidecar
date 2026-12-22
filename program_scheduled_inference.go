@@ -36,7 +36,7 @@ func (self *programScheduledRun) currentInference(ctx context.Context) bool {
 		}
 	}
 	current := start.origin()
-	return maps.Equal(current.models, self.models) && maps.Equal(current.disclosures, self.disclosures) && maps.Equal(current.reviewers, self.reviewers)
+	return maps.Equal(current.models, self.models) && maps.Equal(current.fallbacks, self.fallbacks) && maps.Equal(current.disclosures, self.disclosures) && maps.Equal(current.reviewers, self.reviewers)
 }
 
 // A preflight may check a declared child before creating it. An actual
@@ -97,7 +97,7 @@ func (self *programScheduledRun) coversInference(ctx context.Context, call *Infe
 			if role.owner != nil {
 				return role.matches(self, agent) && (checkOnly || request.ToolChoice == "none")
 			}
-			return checkOnly || self.models[agent.spec.Name] == model
+			return checkOnly || self.covers(agent.spec.Name, model)
 		}
 	}
 	return false

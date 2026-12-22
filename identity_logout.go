@@ -65,6 +65,10 @@ func (self *Sidecar) Logout(ctx context.Context) error {
 		if err := self.signOut(ctx, record.identity); err != nil {
 			return err
 		}
+		// the removal of a sign-out an earlier logout signed, whose statement landed just now
+		if _, err := self.postPendingRemoves(ctx); err != nil {
+			self.log.Infof("[identity]a signed removal did not reach api: %s", err)
+		}
 		byJwt, err := loadSidecarByJwt(secrets)
 		if err != nil && !errors.Is(err, ErrSidecarStoreAbsent) {
 			return err

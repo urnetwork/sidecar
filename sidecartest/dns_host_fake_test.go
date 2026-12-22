@@ -329,6 +329,14 @@ func TestFakeDnsHostServerFaults(t *testing.T) {
 	if err := host.Thaw("ns2.examplehost.example"); err != nil {
 		t.Fatal(err)
 	}
+	// the log marks what came from an older zone
+	stale := []bool{}
+	for _, query := range host.Queries() {
+		stale = append(stale, query.Stale)
+	}
+	if !slices.Equal(stale, []bool{false, true, true}) {
+		t.Errorf("the lagging server's answers %v", stale)
+	}
 	servfail := host.AddFault(FakeDnsFault{Kind: FakeDnsFaultServfail, Server: "ns2.examplehost.example", Type: dns.TypeMX, Count: 1})
 	truncated := host.AddFault(FakeDnsFault{Kind: FakeDnsFaultTruncate, Server: "ns1.examplehost.example"})
 	if reply := ask("203.0.113.54:53"); reply.Rcode != dns.RcodeServerFailure {

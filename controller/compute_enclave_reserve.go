@@ -430,7 +430,7 @@ func computeEnclaveReserveRoomInTx(env operator.Env, ctx context.Context, tx ope
 }
 
 // What an interval of the enclave may hold beyond the balance, read once before its hold: its month's room and, for
-// the network's indexer enclave, its grace at suspension.
+// the network's indexer enclave, its grace once the balance is spent.
 type computeIntervalReserveRoom struct {
 	reserveNanoUsd int64
 	graceNanoUsd   int64
