@@ -82,7 +82,14 @@ func TestAttachedHookRecordAfterWaitingEntries(t *testing.T) {
 	env := newIngestTestEnv(t)
 	ctx := t.Context()
 	args, vaultId := env.recordArgs(t)
-	spool, err := sidecar.NewSpool(env.network.LocalStore(), sidecar.DefaultSidecarSettings().Ingest)
+	// a spool seals under an enrolled device's keys, which this network's store in memory has none of
+	net := sidecartest.NewNet(ctx, sidecartest.DefaultNetSettings())
+	defer net.Close()
+	device, err := net.AddSidecar("laptop", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spool, err := device.Sidecar().Spool()
 	if err != nil {
 		t.Fatal(err)
 	}
