@@ -153,15 +153,6 @@ func (self *Sidecar) Devices() ([]MemberDevice, error) {
 	return devices, nil
 }
 
-// SidecarClientNameAuthority over the head the newest state's base names.
-func (self *ConfigAuthority) ClientNames() map[Id]string {
-	state := self.client.State()
-	if state == nil {
-		return nil
-	}
-	return self.client.clientNames(state)
-}
-
 // SidecarRevokeAuthority over ConfigState: §16.6's approval-capable device, ACL's predicate.
 func (self *ConfigAuthority) ApprovalCapable(sidecarId Id) bool {
 	state := self.client.State()
