@@ -98,6 +98,11 @@ type rgWalkLiteralOperandDirectory interface {
 	admitsLiteralOperand(string) bool
 }
 
+// A source whose globs count from its own root, since its displayed names begin with an address: a ref's.
+type rgWalkGlobRootDirectory interface {
+	globsFromRoot() bool
+}
+
 // Formats a displayed child name while leaving its lookup spelling intact.
 type rgWalkDisplayDirectory interface {
 	displayComponent(string) string
@@ -737,10 +742,14 @@ type rgWalkDirectoryAncestor struct {
 }
 
 // Tests logical discovery visibility after obtaining the entry type.
-func (self *rgWalker) visible(scope rgWalkIgnore, display string, name string, mode fs.FileMode, fileType func(string) rgWalkIgnoreMatch) bool {
+func (self *rgWalker) visible(scope rgWalkIgnore, path string, display string, name string, mode fs.FileMode, fileType func(string) rgWalkIgnoreMatch) bool {
 	isDirectory := mode.Type() == fs.ModeDir
 	if overrides := self.options.GlobOverrides; overrides != nil {
-		match, err := overrides.match(self.ctx, rgWalkChildPath(display, name), isDirectory)
+		from := display
+		if source, ok := self.root.(rgWalkGlobRootDirectory); ok && source.globsFromRoot() {
+			from = path
+		}
+		match, err := overrides.match(self.ctx, rgWalkChildPath(from, name), isDirectory)
 		if err != nil {
 			self.terminal = err
 			return false
@@ -810,7 +819,7 @@ func (self *rgWalker) directoryEntry(directory rgWalkDirectory, scope rgWalkIgno
 	if entry.mode.Type() == fs.ModeSymlink {
 		// Both probe modes and the resolved target keep the link's discovery policy.
 		fileType = nil
-		if self.options.LinkMode != rgWalkLinksAll || !self.visible(scope, display, name, fs.ModeSymlink, fileType) && !self.visible(scope, display, name, fs.ModeDir, fileType) {
+		if self.options.LinkMode != rgWalkLinksAll || !self.visible(scope, path, display, name, fs.ModeSymlink, fileType) && !self.visible(scope, path, display, name, fs.ModeDir, fileType) {
 			return
 		}
 		var linksFollowed int
@@ -822,7 +831,7 @@ func (self *rgWalker) directoryEntry(directory rgWalkDirectory, scope rgWalkIgno
 			candidate := rgWalkCandidate{
 				Path: rgWalkChildPath(path, name), DisplayPath: self.displayChild(display, name), Name: name, UnresolvedLink: true,
 			}
-			if self.visible(scope, display, name, fs.ModeSymlink, fileType) && self.allows(candidate) {
+			if self.visible(scope, path, display, name, fs.ModeSymlink, fileType) && self.allows(candidate) {
 				self.linkIssue(candidate.DisplayPath, err)
 			}
 			return
@@ -834,7 +843,7 @@ func (self *rgWalker) directoryEntry(directory rgWalkDirectory, scope rgWalkIgno
 		}
 	}
 	isDirectory := entry.mode.Type() == fs.ModeDir
-	if !isDirectory && !entry.mode.IsRegular() || !self.visible(scope, display, name, entry.mode, fileType) {
+	if !isDirectory && !entry.mode.IsRegular() || !self.visible(scope, path, display, name, entry.mode, fileType) {
 		return
 	}
 	candidate := rgWalkCandidate{

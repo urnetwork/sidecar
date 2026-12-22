@@ -465,6 +465,11 @@ func (self *rgEvsDirectory) gitRoot() bool {
 	return self.dir == "." && self.ref.repo.Remote.RefMode == "git"
 }
 
+// Globs over a ref count from its root: its displayed names begin with its address, whose slashes no glob means.
+func (self *rgEvsDirectory) globsFromRoot() bool {
+	return true
+}
+
 // A listing borrows its ref state and holds no descriptor.
 func (self *rgEvsDirectory) close() {
 	if frame := self.ref.frame; self.dir == "." && frame != nil && frame.release != nil {
