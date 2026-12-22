@@ -198,6 +198,15 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 			review.Hosts[host] = "reviewed package source"
 		}
 	}
+	if entry == nil {
+		pulled, err := linkWithdrawal(policy, source.address, self.commit)
+		if err != nil {
+			return nil, err
+		}
+		if pulled != nil {
+			review.Notices = append(review.Notices, pulled.Line()+" "+pulled.Advice)
+		}
+	}
 	if options.SetupHosts != nil {
 		hosts := map[string]string{}
 		for _, host := range options.SetupHosts {
