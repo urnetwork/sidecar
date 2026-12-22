@@ -134,7 +134,7 @@ func TestFileFindSaysWhatItDidNotSearch(t *testing.T) {
 func TestFileFindOfflineLine(t *testing.T) {
 	now := time.Date(2026, 12, 14, 15, 30, 0, 0, time.UTC)
 	repos, asked := []*FileFindRepo{}, 0
-	for _, held := range []struct{ name, since string }{{"notes", "09:10"}, {"app", "14:02"}} {
+	for _, held := range []struct{ name, since string }{{name: "notes", since: "09:10"}, {name: "app", since: "14:02"}} {
 		names := func() (*FileNames, error) {
 			return &FileNames{Files: []*FileName{{Path: "report.md", Kind: "file"}}, Coverage: "offline, last pin 3 (1h28m0s old)", OfflineSince: held.since}, nil
 		}

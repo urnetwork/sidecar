@@ -8,6 +8,12 @@ import (
 	"strings"
 )
 
+// Lets an agent answer the one that launched it unreviewed, as a person who turned independent review off does: a test's
+// one model has no other to review it.
+func UnreviewedLaunchesForTest(harness *Harness) {
+	harness.reviewSettings = harnessTestSingleWorkerSettings
+}
+
 // The stored definition of id with the agents its runs launched, as a review reads it, and the agent each of the runs
 // its history export reads is of, by run.
 func (self *ProgramStore) LaunchedForTest(ctx context.Context, runs *RunStore, id Id) (*Program, map[Id]string, error) {

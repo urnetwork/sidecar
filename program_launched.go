@@ -9,8 +9,8 @@
 //	              each proved a run of the program by its signed root. A run marked private gives no agent, as it gives
 //	              no history (§29.7), nor does one the vault does not hold: pruned, erased or not pushed yet
 //	spec          the launch's model, profile and tools from the run file, and its instructions, the run's first prompt,
-//	              from the record, so an erased prompt is in no later export. No budget: a launched agent's comes out of
-//	              the agent that launched it (§7.9)
+//	              from the record, so an erased prompt is in no later export, and none where the launch gave none or the
+//	              run stopped before it. No budget: a launched agent's comes out of the agent that launched it (§7.9)
 //	name          the one it registered; of several runs under one name the newest
 //	edges         launches, from the agent whose run launched it
 //
@@ -101,7 +101,7 @@ func (self *ProgramStore) withLaunchedAgents(ctx context.Context, vaultId Id, ru
 	return whole, nil
 }
 
-// The agent of one launched run, nil where the run is private or the vault holds no proof or no first prompt of it.
+// The agent of one launched run, nil where the run is private or the vault holds no proof of it or not its entries whole.
 func (self *ProgramStore) launchedAgent(ctx context.Context, vaultId Id, runs *RunStore, programId Id, file *RunFile) (*programLaunchedAgent, error) {
 	run, err := programHistoryRunFile(runs, file.RunId)
 	if err != nil {
@@ -140,7 +140,8 @@ func (self *ProgramStore) launchedAgent(ctx context.Context, vaultId Id, runs *R
 }
 
 // The first prompt of a launched run as this device recorded it, which is the launch's instructions, without the
-// context the launch added after them. False where an entry up to it is not held whole.
+// context the launch added after them, or "" where the run holds no prompt: one launched with none, or stopped before it.
+// False where an entry up to it is not held whole.
 func (self *ProgramStore) launchedInstructions(view *SessionRunView) (string, bool) {
 	nodes := slices.Clone(view.Nodes)
 	slices.SortFunc(nodes, func(a, b *SessionReadNode) int { return cmp.Compare(a.Seq, b.Seq) })
@@ -174,5 +175,5 @@ func (self *ProgramStore) launchedInstructions(view *SessionRunView) (string, bo
 		}
 		return text, true
 	}
-	return "", false
+	return "", 0 < len(nodes)
 }

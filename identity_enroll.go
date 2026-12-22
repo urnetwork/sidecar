@@ -259,7 +259,11 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		return abandon(err)
 	}
 	if previous != nil {
-		return self.changeBinding(ctx, previous, keys, signedBinding, result.ByClientJwt, previousByJwt, source, credential.Replace, anchor)
+		err := self.changeBinding(ctx, previous, keys, signedBinding, result.ByClientJwt, previousByJwt, source, credential.Replace, anchor)
+		if err == nil && credential.Ephemeral {
+			self.keepEphemeralClose(result.Close)
+		}
+		return err
 	}
 	testHookBarrier("identity.bind.before", sidecarId.String())
 	boundGeneration, err := enrollApi.Bind(ctx, signedBinding)
@@ -291,6 +295,9 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		id := networkId
 		self.networkId = &id
 	}()
+	if credential.Ephemeral {
+		self.keepEphemeralClose(result.Close)
+	}
 	self.log.Infof("[identity]enrolled generation %d", generation)
 	self.wake()
 	return nil

@@ -324,7 +324,11 @@ func (self *urFileEditor) export(ctx context.Context) error {
 	report := &sidecar.FileEditorCall{SessionId: self.opened.SessionId, Ticket: answer.Export.Ticket}
 	err = urFileWriteExport(name, answer.Export.Content, expected)
 	if err == nil {
+		// the folder's name, as an app's picker reports it
 		report.Destination = &sidecar.FileDestination{Kind: "folder"}
+		if folder, err := filepath.Abs(filepath.Dir(name)); err == nil {
+			report.Destination.Target = filepath.Base(folder)
+		}
 	}
 	_, recordErr := self.call(context.WithoutCancel(ctx), "files.disclose", report)
 	if err != nil {
