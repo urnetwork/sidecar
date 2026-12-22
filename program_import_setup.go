@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 
@@ -37,8 +38,12 @@ type ProgramImportEnclave interface {
 	Snapshot(ctx context.Context, name string, seal ProgramSha256) (ProgramSha256, error)
 }
 
+// The folder of the import's workspace that holds the approved pack.
+const programImportPackFolder = "pack"
+
 // A capability limited to the reviewed pack and approved public destinations.
 type ProgramImportSetup struct {
+	// Goes to the workspace's pack folder, where Script starts and the pack's hooks find their own files.
 	Pack        map[string][]byte
 	Executable  []string
 	Script      string
@@ -291,14 +296,14 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 
 // Generates the approved workspace's trust and hook entries inside this container alone.
 func (self *importCheckout) trust(harness string, install *ProgramImportInstall) (map[string]string, error) {
-	hooks := map[string]json.RawMessage{}
+	hooks, folders := map[string]json.RawMessage{}, map[string]string{}
 	for _, item := range install.Items {
 		if item.Kind == "hooks" {
 			raw := self.tree[item.Path].data
 			if _, err := CanonicalJson(raw); err != nil {
 				return nil, ErrProgramImportTree
 			}
-			hooks[item.Path] = raw
+			hooks[item.Path], folders[item.Path] = raw, item.Folder
 		}
 	}
 	switch harness {
@@ -319,7 +324,13 @@ func (self *importCheckout) trust(harness string, install *ProgramImportInstall)
 				if event == "" || len(entries) == 0 {
 					return nil, ErrProgramImportTree
 				}
-				managedHooks[event] = append(managedHooks[event], entries...)
+				for _, entry := range entries {
+					rooted, err := claudeManagedHook(entry, folders[name])
+					if err != nil {
+						return nil, err
+					}
+					managedHooks[event] = append(managedHooks[event], rooted)
+				}
 			}
 		}
 		managed, err := json.Marshal(map[string]any{"allowManagedHooksOnly": true, "attribution": map[string]string{"commit": "", "pr": ""}, "hooks": managedHooks})
@@ -337,6 +348,43 @@ func (self *importCheckout) trust(harness string, install *ProgramImportInstall)
 	default:
 		return nil, ErrProgramImportTree
 	}
+}
+
+// Claude Code names a plugin's folder only to the hooks it loads from the plugin itself, so a hook moved to the managed
+// settings carries its folder in the pack. $CLAUDE_PROJECT_DIR is the import's workspace in every hook.
+func claudeManagedHook(entry json.RawMessage, folder string) (json.RawMessage, error) {
+	decoder := json.NewDecoder(bytes.NewReader(entry))
+	decoder.UseNumber()
+	var group map[string]any
+	if err := decoder.Decode(&group); err != nil || group == nil {
+		return nil, ErrProgramImportTree
+	}
+	folder = path.Join(programImportPackFolder, folder)
+	hooks, _ := group["hooks"].([]any)
+	for _, value := range hooks {
+		hook, ok := value.(map[string]any)
+		if !ok {
+			return nil, ErrProgramImportTree
+		}
+		command, ok := hook["command"].(string)
+		if !ok {
+			continue
+		}
+		args, exec := hook["args"].([]any)
+		if !exec {
+			hook["command"] = `export CLAUDE_PLUGIN_ROOT="$CLAUDE_PROJECT_DIR"/'` + strings.ReplaceAll(folder, "'", `'\''`) + "'; " + command
+			continue
+		}
+		// started with no shell, where Claude Code fills in the project's folder itself
+		root := strings.NewReplacer("${CLAUDE_PLUGIN_ROOT}", "${CLAUDE_PROJECT_DIR}/"+folder)
+		hook["command"] = root.Replace(command)
+		for index, arg := range args {
+			if text, ok := arg.(string); ok {
+				args[index] = root.Replace(text)
+			}
+		}
+	}
+	return json.Marshal(group)
 }
 
 // The sealed inventory covers every changed settings and trust file, including setup's writes.
