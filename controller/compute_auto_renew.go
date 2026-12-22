@@ -987,8 +987,10 @@ func ComputeMonthlyStoreReport(env operator.Env, ctx context.Context, settings *
 	}
 	now := clock.Now()
 	answer := &ComputeStoreSubscriptionAnswer{}
+	reserved := false
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		*answer = ComputeStoreSubscriptionAnswer{}
+		reserved = false
 		if err := model.ComputeFenceInTx(env, ctx, tx, report.NetworkId); err != nil {
 			return err
 		}
@@ -1012,11 +1014,17 @@ func ComputeMonthlyStoreReport(env operator.Env, ctx context.Context, settings *
 		if err := model.ComputeAutoRenewPutInTx(env, ctx, tx, row, now); err != nil {
 			return err
 		}
-		// the network's plan: its period and state are the network's tier
-		return computeTierChangeInTx(env, ctx, tx, settings, period, now)
+		// the network's plan: its period and state are the network's tier, and the store's grant, credited before this
+		// report, reserves the mail enclave's month (§48.13)
+		reserved, err = computeTierPeriodInTx(env, ctx, tx, settings, period, now)
+		return err
 	}, operator.DbIsolationReadCommitted)
 	if err != nil {
 		return nil, err
+	}
+	if reserved {
+		computeProjectionRefresh(env, ctx, settings, report.NetworkId, now, true)
+		computeStateReview(env, ctx, settings, report.NetworkId)
 	}
 	return answer, nil
 }

@@ -61,7 +61,8 @@ func (self *programTemplateGuest) Tool(ctx context.Context, tool, version string
 	key := tool + "@" + version
 	pin := self.pins[key]
 	limit := self.settings.TemplateToolMaxByteCount
-	if limit <= 0 || pin == empty || !slices.ContainsFunc(self.checks, func(c ProgramTemplateCheck) bool { return c.Tool == tool && c.Version == version }) {
+	index := slices.IndexFunc(self.checks, func(c ProgramTemplateCheck) bool { return c.Tool == tool && c.Version == version })
+	if limit <= 0 || pin == empty || index < 0 {
 		return nil, empty, ErrProgramTemplateUnavailable
 	}
 	if err := self.current(ctx, Id{}); err != nil {
@@ -76,8 +77,11 @@ func (self *programTemplateGuest) Tool(ctx context.Context, tool, version string
 	}
 	data, readErr := io.ReadAll(io.LimitReader(stream, limit+1))
 	closeErr := stream.Close()
-	if readErr != nil || closeErr != nil || len(data) == 0 || int64(len(data)) > limit || expected != pin || sha256.Sum256(data) != pin {
+	if readErr != nil || closeErr != nil {
 		return nil, empty, ErrProgramInvalid
+	}
+	if len(data) == 0 || int64(len(data)) > limit || expected != pin || sha256.Sum256(data) != pin {
+		return nil, empty, templateToolMismatch(self.checks[index])
 	}
 	if err := self.current(ctx, Id{}); err != nil {
 		return nil, empty, err

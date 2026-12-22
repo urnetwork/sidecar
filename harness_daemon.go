@@ -57,6 +57,7 @@ const (
 	HarnessDaemonMethodClose           = "harness.close"
 	HarnessDaemonMethodDeadline        = "harness.deadline"
 	HarnessDaemonMethodModelSwitch     = "harness.model_switch"
+	HarnessDaemonMethodCompact         = "harness.compact"
 )
 
 // harness.prompt's modes.
@@ -210,6 +211,14 @@ type HarnessRespondQuestionParams struct {
 type HarnessCloseParams struct {
 	Network string `json:"network,omitempty"`
 	Agent   string `json:"agent"`
+}
+
+// harness.compact's params.
+type HarnessCompactParams struct {
+	Network string `json:"network,omitempty"`
+	Agent   string `json:"agent"`
+	// What the summary is to keep in view; empty for the Harness's own choice.
+	Instructions string `json:"instructions,omitempty"`
 }
 
 // harness.model_switch's params.
@@ -872,6 +881,30 @@ func harnessDaemonMethods(source *harnessDaemonSource) []*DaemonMethod {
 					return nil, err
 				}
 				return &HarnessModelSwitchReply{Cost: cost, Switched: true}, nil
+			},
+		},
+		{
+			// the summary's model call is the person's to spend, and the context it replaces is theirs (Q-UI-37)
+			Name:    HarnessDaemonMethodCompact,
+			Network: true,
+			Confirm: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if !person(ctx, call) {
+					return nil, ErrHarnessPersonOnly
+				}
+				params := &HarnessCompactParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				harness, err := source.harness(call)
+				if err != nil {
+					return nil, err
+				}
+				agent, err := harnessDaemonAgent(harness, params.Agent)
+				if err != nil {
+					return nil, err
+				}
+				return nil, agent.Compact(ctx, params.Instructions)
 			},
 		},
 		{

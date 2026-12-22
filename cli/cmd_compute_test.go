@@ -36,7 +36,7 @@ var testUrComputeConfirmMethods = []string{sidecar.DaemonMethodComputeRedeem, si
 func (self *testUrComputeStand) methods() []*sidecar.DaemonMethod {
 	methods := []*sidecar.DaemonMethod{}
 	for _, name := range []string{
-		"compute.auto_renew.set", urEnclaveReserveResolve, sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeInvoice, sidecar.DaemonMethodComputeCheckout,
+		"compute.auto_renew.set", urEnclaveReserveResolve, urEnclaveSummaryMethod, sidecar.DaemonMethodComputeBalance, sidecar.DaemonMethodComputeTiers, sidecar.DaemonMethodComputeInvoice, sidecar.DaemonMethodComputeCheckout,
 		sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputePaygo, sidecar.DaemonMethodComputeReserve, sidecar.DaemonMethodComputeRequest, sidecar.DaemonMethodComputeNotNow, sidecar.DaemonMethodComputeNeeded,
 		sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeSpend,
 		sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun,
@@ -676,15 +676,16 @@ func TestUrComputeBuyRefusesAmountsNotSold(t *testing.T) {
 	}
 }
 
-// The budget view is CACL's, not built yet: ur compute budget refuses, naming why, and sends nothing.
-func TestUrComputeBudgetListWaitsForItsView(t *testing.T) {
+// A device that answers no list of budgets fails ur compute budget and prints none, never an empty list that reads as no
+// budget at all.
+func TestUrComputeBudgetListRefusesAnAnswerOutOfShape(t *testing.T) {
 	stand := newTestUrComputeStand()
 	cli, output := testUrComputeCli(t, stand)
 	if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "ls"}); code == urExitOk {
-		t.Fatal("listed budgets with no view")
+		t.Fatal("listed budgets the device never answered")
 	}
-	if !strings.Contains(output.stderr.String(), "not built yet") {
-		t.Errorf("stderr: %s", output.stderr.String())
+	if text := output.stderr.String(); !strings.Contains(text, sidecar.DaemonMethodComputeBudgets+" answered out of shape") || output.stdout.String() != "" {
+		t.Errorf("stderr: %s, stdout: %s", text, output.stdout.String())
 	}
 }
 

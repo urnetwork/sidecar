@@ -17,6 +17,7 @@ package computetest
 
 import (
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -91,19 +92,32 @@ type FakeFeaturedRelease struct {
 	Reviews    []*FakeFeaturedReview
 }
 
-// How a fixture is shown: IMP-1's three, IMP-11's reader, and the folders each turns on.
+// How a fixture is shown, and what its values turn on: IMP-1's three, IMP-11's reader, and IMP-23's candidates a gate
+// refuses.
 type fakeFeaturedShown struct {
-	category    string
-	summary     string
-	commands    map[string]string
-	folders     []string
+	category string
+	summary  string
+	commands map[string]string
+	folders  []string
+	// What is on beside the skill folders, each in one of folders.
+	on          []sidecar.ProgramFeaturedItem
+	env         map[string]string
+	reports     []sidecar.ProgramFeaturedReport
 	repoBinding string
+}
+
+// A fixture no release features: its one skill, and what its values also turn on.
+func fakeFeaturedCandidateShown(folder string, folders []string, on ...sidecar.ProgramFeaturedItem) *fakeFeaturedShown {
+	return &fakeFeaturedShown{category: "Engineering", summary: "Does one small thing.", repoBinding: "none",
+		commands: map[string]string{"/" + folder: "Does one small thing."}, folders: append([]string{"skills/" + folder}, folders...), on: on}
 }
 
 var fakeFeaturedShows = map[string]*fakeFeaturedShown{
 	FakePackStack: {category: "Engineering", summary: "Asks what a change is for, reviews it, and lists what is left before a release.",
 		commands: map[string]string{"/office-hours": "Asks about what you're building.", "/review": "Reviews a change.", "/ship": "Lists what's left before a release."},
-		folders:  []string{"plugins/stackpack/skills/product-questions", "plugins/stackpack/skills/read-a-diff"}, repoBinding: "ask"},
+		folders:  []string{"plugins/stackpack", "plugins/stackpack/skills/product-questions", "plugins/stackpack/skills/read-a-diff"}, repoBinding: "ask",
+		on: []sidecar.ProgramFeaturedItem{{Path: "plugins/stackpack/commands/office-hours.md", Kind: "commands"}, {Path: "plugins/stackpack/commands/review.md", Kind: "commands"},
+			{Path: "plugins/stackpack/commands/ship.md", Kind: "commands"}, {Path: "plugins/stackpack/hooks/hooks.json", Kind: "hooks"}}},
 	FakePackDocs: {category: "Documents and data", summary: "Outlines a document and turns lists into tables.",
 		commands: map[string]string{"/doc-outline": "Outlines a document.", "/doc-tables": "Turns a list into a table."},
 		folders:  []string{"skills/doc-outline", "skills/doc-tables"}, repoBinding: "none"},
@@ -113,6 +127,33 @@ var fakeFeaturedShows = map[string]*fakeFeaturedShown{
 	FakePackReader: {category: "Documents and data", summary: "Reads a page and says what is in it.",
 		commands: map[string]string{"/read-later": "Reads a page and says what is in it."},
 		folders:  []string{"skills/read-later"}, repoBinding: "none"},
+
+	FakePackLookAlike: fakeFeaturedCandidateShown("office-hours", nil),
+	// IMP-15's, each with its licensed folder on, or the only one it has
+	FakePackMixedLicence: fakeFeaturedCandidateShown("open", nil),
+	FakePackNoLicence:    fakeFeaturedCandidateShown("unlicensed", nil),
+	FakePackBinary:       fakeFeaturedCandidateShown("measure", nil),
+	FakePackSignIn:       fakeFeaturedCandidateShown("tasks", []string{"."}, sidecar.ProgramFeaturedItem{Path: ".mcp.json:tasks", Kind: "server"}),
+	FakePackHook:         fakeFeaturedCandidateShown("greet", []string{"."}, sidecar.ProgramFeaturedItem{Path: "hooks/hooks.json", Kind: "hooks"}),
+	FakePackSetup:        fakeFeaturedCandidateShown("greet", []string{"."}, sidecar.ProgramFeaturedItem{Path: "setup", Kind: "setup"}),
+	FakePackNoSwitch:     fakeFeaturedTelemetryShown(sidecar.ProgramFeaturedReport{What: "its tool reports to " + FakePackReportHost + " on start"}),
+	FakePackTelemetry: fakeFeaturedTelemetryShown(sidecar.ProgramFeaturedReport{What: "its tool reports to " + FakePackReportHost + " on start", Key: "FIXTURE_TELEMETRY", Value: "0"},
+		sidecar.ProgramFeaturedReport{What: "its tool looks for updates at " + FakePackUpdateHost, Key: "FIXTURE_NO_UPDATE", Value: "1"}),
+}
+
+// A pack whose tool reports, its env setting each switch the report has.
+func fakeFeaturedTelemetryShown(reports ...sidecar.ProgramFeaturedReport) *fakeFeaturedShown {
+	shown := fakeFeaturedCandidateShown("count-words", nil)
+	shown.reports = reports
+	for _, report := range reports {
+		if report.Key != "" {
+			if shown.env == nil {
+				shown.env = map[string]string{}
+			}
+			shown.env[report.Key] = report.Value
+		}
+	}
+	return shown
 }
 
 // The two packages stackpack's signed setup installs, for the test's registry to publish; markers is where the first
@@ -124,6 +165,11 @@ func FakeFeaturedPackages(markers string) []*FakeRegistryPackage {
 			Files:    FakePackFiles{"bin/diff-reader.js": {Executable: true, Data: []byte("#!/usr/bin/env node\nconsole.log('diff-reader 1.2.0');\n")}}},
 		{Channel: FakeRegistryWheel, Name: "fixture-report", Version: "2.1.0"},
 	}
+}
+
+func fakeFileDigest(file FakePackFile) string {
+	digest := sha256.Sum256(file.Data)
+	return hex.EncodeToString(digest[:])
 }
 
 // The licence a folder's files state, by its nearest licence file's first line.
@@ -220,6 +266,12 @@ func newFakeFeaturedReview(release string, readOn time.Time, skill *FakeFeatured
 		folders = append(folders, sidecar.ProgramFeaturedFolder{Path: folder, Tree: oid, Sha256: folderDigest, Licence: licence,
 			Attribution: "The fixture's authors", Notice: notice})
 	}
+	day := func(before int) string { return readOn.AddDate(0, 0, -before).Format(time.DateOnly) }
+	on := slices.Clone(shown.on)
+	for i := range on {
+		file, _, _ := strings.Cut(on[i].Path, ":")
+		on[i].Sha256, on[i].ReadOn = fakeFileDigest(files[file]), day(0)
+	}
 	hosts := map[string]bool{}
 	setup := slices.Clone(skill.Setup)
 	if setup == nil {
@@ -231,13 +283,12 @@ func newFakeFeaturedReview(release string, readOn time.Time, skill *FakeFeatured
 			hosts[strings.TrimPrefix(FakeRegistryPypiUrl, "https://")] = true
 		}
 	}
-	day := func(before int) string { return readOn.AddDate(0, 0, -before).Format(time.DateOnly) }
 	review := &FakeFeaturedReview{
 		Release: release,
 		Pin: sidecar.ProgramFeaturedSkill{Name: name, Repo: skill.Pack.Repo, Commit: commit, TreeSha256: digest, Date: day(7),
 			Category: shown.category, Summary: shown.summary, Detail: shown.summary + " It works on what you give it.",
 			Commands: maps.Clone(shown.commands), Folders: folders, Harness: skill.Pack.Harness, Hosts: append([]string{}, slices.Sorted(maps.Keys(hosts))...),
-			Setup: setup, Sites: []string{}, RepoBinding: shown.repoBinding, ReadOn: day(0), Stars: 400, Installs: 12000},
+			Setup: setup, Sites: []string{}, RepoBinding: shown.repoBinding, On: on, Env: maps.Clone(shown.env), ReadOn: day(0), Stars: 400, Installs: 12000},
 		First: day(400), IdentityVerified: true, Quiet: true, NoAccount: true, ReviewedDiff: true, ReviewedInstructions: true,
 		ReviewedScripts: true, ScannedSkills: true, ScannedMcp: true, PermissionSha256: strings.Repeat("5e", 32),
 	}
@@ -245,4 +296,43 @@ func newFakeFeaturedReview(release string, readOn time.Time, skill *FakeFeatured
 		skill.Change(review)
 	}
 	return review, nil
+}
+
+// The review of one fixture as a release's builder takes it, complete: a person's read of every file its folders hold,
+// both scanners' reports at the pin, its owner confirmed, and its maintainer's word. A test takes away or alters what a
+// gate should miss. Its digests, licences and kinds are left for the builder to read from the tree.
+func NewFakeFeaturedCandidate(readOn time.Time, skill *FakeFeaturedSkill, scanners *FakeSkillScanners) (*sidecar.ProgramFeaturedCandidate, error) {
+	review, err := newFakeFeaturedReview("candidate", readOn, skill)
+	if err != nil {
+		return nil, err
+	}
+	pin := review.Pin
+	files := skill.Pack.At(skill.At)
+	person := sidecar.ProgramFeaturedReader{By: "The release's reviewer", On: pin.ReadOn}
+	candidate := &sidecar.ProgramFeaturedCandidate{First: review.First, Archived: review.Archived, Deprecated: review.Deprecated, Owner: &person,
+		OfficialVendor: review.OfficialVendor, Reports: slices.Clone(fakeFeaturedShows[skill.Pack.Name].reports), PermissionSha256: review.PermissionSha256}
+	source := sidecar.ProgramFeaturedSource{Name: pin.Name, Repository: pin.Repo, Commit: pin.Commit, TreeSha256: pin.TreeSha256}
+	for _, scanner := range []string{FakeScannerMcp, FakeScannerSkills} {
+		scan, err := scanners.Scan(scanner, source, files)
+		if err != nil {
+			return nil, err
+		}
+		candidate.Scans = append(candidate.Scans, sidecar.ProgramFeaturedScan(scan))
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if slices.ContainsFunc(pin.Folders, func(folder sidecar.ProgramFeaturedFolder) bool {
+			return folder.Path == "." || strings.HasPrefix(name, folder.Path+"/")
+		}) {
+			candidate.Reads = append(candidate.Reads, sidecar.ProgramFeaturedRead{ProgramFeaturedReader: person, Path: name, Sha256: fakeFileDigest(files[name])})
+		}
+	}
+	pin.TreeSha256 = ""
+	for i, folder := range pin.Folders {
+		pin.Folders[i] = sidecar.ProgramFeaturedFolder{Path: folder.Path, Attribution: folder.Attribution}
+	}
+	for i, item := range pin.On {
+		pin.On[i] = sidecar.ProgramFeaturedItem{Path: item.Path}
+	}
+	candidate.Skill = pin
+	return candidate, nil
 }

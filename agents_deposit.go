@@ -48,6 +48,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 )
 
@@ -478,6 +479,8 @@ func (self *AgentMessageTrust) senderAddress() *AgentAddress {
 type AgentDepositWatchArgs struct {
 	// The ingest's repos, read at each pass.
 	Ingest *AgentIngestArgs
+	// The agents open now beside Ingest's, read at each pass: a Harness's. Nil for none.
+	AgentsNow func() []AgentName
 	// Called after each pass with its error: a test's. Nil for none.
 	Passed func(result *AgentIngestResult, err error)
 }
@@ -579,14 +582,18 @@ func (self *AgentDepositWatch) pass() (*AgentIngestResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	repoIds, err := self.client.ingestRepos(self.ctx, place, self.args.Ingest)
+	ingest := *self.args.Ingest
+	if self.args.AgentsNow != nil {
+		ingest.Agents = slices.Concat(ingest.Agents, self.args.AgentsNow())
+	}
+	repoIds, err := self.client.ingestRepos(self.ctx, place, &ingest)
 	if err != nil {
 		return nil, err
 	}
 	for _, repoId := range repoIds {
 		self.lease(repoId)
 	}
-	return self.client.IngestDeposits(self.ctx, self.args.Ingest)
+	return self.client.IngestDeposits(self.ctx, &ingest)
 }
 
 // Leases repoId whole, every ref, once: a deposit ref's change signals the watch.

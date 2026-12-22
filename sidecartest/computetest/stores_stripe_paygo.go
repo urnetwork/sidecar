@@ -81,6 +81,10 @@ type FakeStripePaygoArgs struct {
 	// product makes once the setup completes.
 	TeamNetworkId string
 	Seats         int64
+	// The subscription a Team's own Checkout made, and the end of its current period, from which it bills monthly.
+	// Empty takes a new subscription, whose period starts now.
+	TeamSubscriptionId string
+	TeamPeriodEnd      time.Time
 }
 
 // One block the meter took.
@@ -218,7 +222,13 @@ func (self *FakeStripe) openPaygoWithLock(args *FakeStripePaygoArgs, invoicing b
 	account.setCardWithLock(card)
 	if args.TeamNetworkId != "" {
 		account.team = true
-		account.sub = self.newIdWithLock("sub")
+		account.sub = args.TeamSubscriptionId
+		if account.sub == "" {
+			account.sub = self.newIdWithLock("sub")
+		}
+		if !args.TeamPeriodEnd.IsZero() {
+			account.anchor, account.periodStart = args.TeamPeriodEnd, args.TeamPeriodEnd.AddDate(0, -1, 0)
+		}
 		account.metadata = map[string]string{"team": "1", "network_id": args.TeamNetworkId}
 	}
 	self.paygos = append(self.paygos, account)
