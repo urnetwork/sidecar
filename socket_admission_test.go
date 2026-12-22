@@ -47,6 +47,9 @@ type testSocketPolicy struct {
 	inbounds []*AclInbound
 	// when set, listen on a name in the clear is allowed only on the names it holds, beside listen's subjects
 	listenNames map[string]bool
+	// by subject id, who may dial; and when set, when every listen grant ends
+	dial      map[Id]bool
+	listenEnd time.Time
 	// the names in the clear MayListen was asked of, in order, and how often MayPublish was asked
 	listenAsked  []string
 	publishAsked int
@@ -59,6 +62,7 @@ func newTestSocketPolicy(position uint64) *testSocketPolicy {
 		inbound:  map[Id]bool{},
 		listen:   map[Id]bool{},
 		publish:  map[Id]bool{},
+		dial:     map[Id]bool{},
 	}
 }
 
@@ -108,7 +112,19 @@ func (self *testSocketPolicy) MayListen(subject AclSubject, socket AclSocketName
 			allowed = allowed && self.listenNames[socket.PublicName]
 		}
 	}
-	return self.decision(allowed)
+	if self.listenEnd.IsZero() {
+		return self.decision(allowed)
+	}
+	decision := self.decision(allowed && now.Before(self.listenEnd))
+	decision.Rule = &protocol.AclRule{Expires: self.listenEnd.UnixMilli()}
+	return decision
+}
+
+// See SocketPolicy.
+func (self *testSocketPolicy) MayDial(subject AclSubject, nameToken []byte, now time.Time) AclDecision {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.decision(self.dial[subject.Id])
 }
 
 func (self *testSocketPolicy) MayPublish(subject AclSubject, host string, now time.Time) AclDecision {

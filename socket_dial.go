@@ -178,6 +178,9 @@ type socketDialer struct {
 	find             *socketFindClient
 	opener           socketStreamOpener
 	policy           SocketPolicy
+	// this device judges its own dial on an application name before any Find (socket_own_policy.go), as sidecarId
+	ownPolicy bool
+	sidecarId Id
 	// ur share get's: the sidecar whose listener alone this Dial opens to, nil for any (§9.9)
 	listenerSidecarId *Id
 	// DialPinned's, and a paired sharer's: no listen grant is asked of the pinned listener
@@ -611,6 +614,9 @@ func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, sett
 	if err != nil {
 		return nil, err
 	}
+	if self.ownPolicyDenies(target) {
+		return nil, &SocketCodeError{Err: ErrSocketDenied}
+	}
 	args := &SocketFindArgs{
 		NameToken:   target.nameToken,
 		NetworkId:   (*connect.Id)(&target.networkId),
@@ -758,6 +764,8 @@ func (self *SocketComponent) dialer() (*socketDialer, error) {
 		find:          newSocketFindClient(generation.sidecarApi.SocketFind),
 		opener:        &subprotocolSocketOpener{subprotocol: generation.subprotocol},
 		policy:        policy,
+		ownPolicy:     self.judgesOwnPolicy(),
+		sidecarId:     generation.identity.SidecarId,
 	}, nil
 }
 
