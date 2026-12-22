@@ -3975,6 +3975,9 @@
                                 },
                                 "searches": {
                                   "type": "integer"
+                                },
+                                "stored_bytes": {
+                                  "type": "integer"
                                 }
                               },
                               "required": [
@@ -4042,6 +4045,9 @@
                                     "type": "integer"
                                   },
                                   "searches": {
+                                    "type": "integer"
+                                  },
+                                  "stored_bytes": {
                                     "type": "integer"
                                   }
                                 },
@@ -4205,6 +4211,9 @@
                                           },
                                           "searches": {
                                             "type": "integer"
+                                          },
+                                          "stored_bytes": {
+                                            "type": "integer"
                                           }
                                         },
                                         "required": [
@@ -4272,6 +4281,9 @@
                                               "type": "integer"
                                             },
                                             "searches": {
+                                              "type": "integer"
+                                            },
+                                            "stored_bytes": {
                                               "type": "integer"
                                             }
                                           },
@@ -4368,6 +4380,9 @@
                           },
                           "searches": {
                             "type": "integer"
+                          },
+                          "stored_bytes": {
+                            "type": "integer"
                           }
                         },
                         "required": [
@@ -4435,6 +4450,9 @@
                               "type": "integer"
                             },
                             "searches": {
+                              "type": "integer"
+                            },
+                            "stored_bytes": {
                               "type": "integer"
                             }
                           },

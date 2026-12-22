@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -41,6 +42,9 @@ func (self *templateTestRunWork) CheckTree(ctx context.Context, tree map[string]
 		return nil, 2, errors.New("base rules, telemetry policy or pinned artifact changed")
 	}
 	if check.Whole {
+		if self.mode == "no uv" {
+			return nil, 0, &exec.Error{Name: "uv", Err: exec.ErrNotFound}
+		}
 		name := "parse"
 		if self.mode == "deleted" && tree["api/user.go"] == "fixed" {
 			name = "replacement"
@@ -211,6 +215,19 @@ func (self *templateTestRunWork) FinishEvidence(ctx context.Context, base, candi
 	return ProgramTemplateFinishEvidence{}, nil
 }
 
+// A runner without the tests' command ends the run before any fix, and the
+// person reads which command is missing and where.
+func TestProgramTemplateMissingCommand(t *testing.T) {
+	run, work := testTemplateRepair("no uv")
+	run.approval.Schedule.RunnerName = "build1"
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	result, err := run.run(ctx)
+	if result != nil || !errors.Is(err, exec.ErrNotFound) || err.Error() != "Tests can't run: uv isn't installed in build1" || len(work.requests) != 0 {
+		t.Fatalf("%+v %v after %d fixes", result, err, len(work.requests))
+	}
+}
+
 // The repository's own tests finish every run and are no rule of the
 // template's: a red one is no finding of the run's, and holds the work back
 // whether the work turned it red or not.
@@ -221,7 +238,7 @@ func TestProgramTemplateRepairSuite(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		result, err := run.run(ctx)
 		cancel()
-		if len(result.observations) != 1 || result.observations[0].Rule != templateCheckName(run.checks[0]) || strings.Contains(work.requests[0].Failure, "suite") {
+		if len(result.observations) != 1 || result.observations[0].Rule != templateCheckName(run.checks[0])+"/errcheck" || strings.Contains(work.requests[0].Failure, "suite") {
 			t.Errorf("%s: the suite is a rule of the template's: %+v", mode, result.observations)
 		}
 		if mode != "clean" {

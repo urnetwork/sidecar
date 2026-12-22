@@ -233,7 +233,7 @@ func (self *supervisor) became(at *follower) {
 		self.computer.stateLock.Unlock()
 		self.identify(next)
 	}
-	if self.computer.offset != 0 {
+	if self.computer.clocked {
 		if err := self.hideClock(next); err != nil && err != syscall.ESRCH {
 			self.computer.problem(fmt.Errorf("%w: the clock of %s: %w", ErrUnfollowed, next.program.path, err))
 		}
@@ -698,12 +698,15 @@ func (self *supervisor) time(at *follower, registers *syscall.PtraceRegs) {
 		self.pass(at, registers, nil)
 		return
 	}
+	self.computer.stateLock.Lock()
+	offset := self.computer.offset
+	self.computer.stateLock.Unlock()
 	self.pass(at, registers, func(result int64) int64 {
 		data := [16]byte{}
 		if result != 0 || address == 0 || self.read(at, address, data[:]) != nil {
 			return result
 		}
-		now := int64(binary.LittleEndian.Uint64(data[:8]))*1_000_000_000 + int64(binary.LittleEndian.Uint64(data[8:]))*unit + int64(self.computer.offset)
+		now := int64(binary.LittleEndian.Uint64(data[:8]))*1_000_000_000 + int64(binary.LittleEndian.Uint64(data[8:]))*unit + int64(offset)
 		binary.LittleEndian.PutUint64(data[:8], uint64(now/1_000_000_000))
 		binary.LittleEndian.PutUint64(data[8:], uint64(now%1_000_000_000/unit))
 		self.write(at, address, data[:])

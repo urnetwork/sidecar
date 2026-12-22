@@ -196,6 +196,33 @@ func TestFakeStripePaygoBillsATeamsSeatsWithItsBlocks(t *testing.T) {
 	connect.AssertEqual(t, len(account.Invoices()), 2)
 }
 
+// A Team that already pays keeps its subscription and its billing day: its first period ends where the Team's does.
+func TestFakeStripePaygoAdoptsATeamsSubscription(t *testing.T) {
+	stores, clock := newTestStores(t, "paygo adopted team")
+	stripe := stores.Stripe
+	customerId, end := testPaygoCustomer(t, stripe), clock.Now().Add(9*24*time.Hour)
+	account, err := stripe.OpenPaygoAccount(&FakeStripePaygoArgs{CustomerId: customerId, TeamNetworkId: "team-net", Seats: 3,
+		TeamSubscriptionId: "sub_team_own", TeamPeriodEnd: end})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect.AssertEqual(t, account.Subscription(), "sub_team_own")
+	testPaygoSetup(t, stripe, customerId)
+	connect.AssertEqual(t, testPaygoItem(t, stripe, account, customerId, 10), "sub_team_own")
+	connect.AssertEqual(t, testPaygoBlock(t, stripe, clock, customerId, "one"), http.StatusOK)
+	if _, err := account.Renew(); !errors.Is(err, ErrFakeStoreState) {
+		t.Fatalf("the Team's period ended early: %v", err)
+	}
+	clock.Advance(end.Sub(clock.Now()))
+	if _, err := account.Renew(); err != nil {
+		t.Fatal(err)
+	}
+	invoice := account.Invoices()[0]
+	connect.AssertEqual(t, invoice.UsageEnd, end)
+	connect.AssertEqual(t, []int64{invoice.Seats, invoice.Blocks, invoice.Amount}, []int64{3, 1, 1500})
+	connect.AssertEqual(t, account.PeriodEnd(), end.AddDate(0, 1, 0))
+}
+
 // A declining card leaves the threshold invoice open and the subscription past due; a retry on a new card pays it, a
 // last failure ends one uncollectible, a void ends another, and none of the three can be ended or paid again.
 func TestFakeStripePaygoFailsRetriesAndGivesUp(t *testing.T) {

@@ -330,6 +330,8 @@ type HookEventParams struct {
 	Payload   json.RawMessage `json:"payload,omitempty"`
 	ByteCount int64           `json:"byte_count"`
 	Oversize  bool            `json:"oversize,omitempty"`
+	// The command was that of Grok Build's TUI's own file (hook_grok_tui.go).
+	Tui bool `json:"tui,omitempty"`
 }
 
 // What captures a hook event once it is bound, tainted and held (MCP-M3-19's Ingest). It runs after the ack's
@@ -343,6 +345,8 @@ type mcpHooks struct {
 	capture   HookCapture
 	// the network's status writer, nil for hookStatusWriterOf
 	statusWriterOf func(network McpNetwork) (HookStatusWriter, bool)
+	// whether Grok Build's TUI has its own entries, nil for never
+	grokTuiInstalled func() bool
 }
 
 // Sets what holds a PreToolUse's paths (MCP-M3-20).
@@ -433,6 +437,9 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 		return hookPayloadError("harness")
 	}
 	caller := self.binder.callerProcessOf(hello)
+	if self.grokTuiRepeats(caller, params) {
+		return nil
+	}
 	if params.Oversize || self.settings.Ingest.PayloadByteCount < int64(len(params.Payload)) {
 		return self.binder.gapProcess(ctx, network, caller, "oversize")
 	}

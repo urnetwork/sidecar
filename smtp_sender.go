@@ -813,6 +813,11 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 					Reason:     "This device's signing key for the sender's domain was refused, so the message could not be signed.",
 				})
 			}
+			if errors.Is(connectionResult.Err, ErrSmtpDkimSelectorUnserved) {
+				// published, and not loaded by the name servers yet: the next pass finds it served
+				next, held := self.retry.Hold(message.CreateTime, self.clock.Now(), self.settings.DkimServeRetryTimeout)
+				return hold(next, held, "")
+			}
 			if errors.Is(connectionResult.Err, ErrSmtpDkimSelectorUnanswered) {
 				// a custom domain's first selector awaits the domain's answer (QD-1130): held, and named if it ends
 				return scheduled("The sender's domain does not publish this device's signing key yet: a network admin adds the DKIM CNAME the network's DNS settings list.")

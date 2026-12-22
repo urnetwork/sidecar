@@ -89,7 +89,7 @@ func (self *supervisor) start(start *launch) error {
 	defer door.Close()
 	defer knock.Close()
 	clock := "none"
-	if self.computer.offset != 0 {
+	if self.computer.clocked {
 		clock = "clock"
 	}
 	attributes := &syscall.ProcAttr{Dir: start.dir, Env: start.env, Sys: &syscall.SysProcAttr{Setsid: true, Setctty: start.terminal}}

@@ -3,6 +3,7 @@
 package mcp
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -273,7 +274,10 @@ func (self *HarnessInstallPlan) prepareOwnedInstall(state, home *os.Root, seal *
 		}
 		after, err := harnessApplyTemplate(planned.file, snapshot.content, self.template, ingest)
 		if err != nil {
-			return nil, err
+			return nil, harnessFileError(planned.Path, err)
+		}
+		if snapshot.state.Present != planned.Existed || !bytes.Equal(snapshot.content, planned.Before) {
+			self.noteReplanned(planned.Path)
 		}
 		file := &HarnessFilePlan{Path: planned.Path, file: planned.file, Existed: snapshot.state.Present, Before: snapshot.content, After: after}
 		if !builder.record(home, file, self.template, ingest) {
