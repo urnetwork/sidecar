@@ -19,28 +19,15 @@ type PlanModelFamily struct {
 // Use the same family grammar as the policy's provider models. Apply
 // normalization to the entire signed list to detect ambiguous spellings.
 func (self *PlanDefinition) validPlanReviewFamilies() bool {
-	if len(self.ModelFamilies) == 0 {
-		return true
-	}
 	maxId := DefaultAttestSettings().PolicyMaxIdByteCount
-	ids := make([]*InferProviderModel, 0, len(self.ModelFamilies))
+	ids := make([]string, 0, len(self.ModelFamilies))
 	for _, pair := range self.ModelFamilies {
-		if !planModelIdPattern.MatchString(pair.ModelId) || len(pair.ModelId) > maxId ||
-			inferModelPartFault(pair.Family) != "" || len(pair.Family) > maxId {
+		if inferModelPartFault(pair.Family) != "" || len(pair.Family) > maxId {
 			return false
 		}
-		ids = append(ids, &InferProviderModel{Id: pair.ModelId, Label: ComputeLabelNone})
+		ids = append(ids, pair.ModelId)
 	}
-	names, err := InferNormalizeModelId(self.Id, ids, DefaultInferSettings())
-	if err != nil {
-		return false
-	}
-	for _, name := range names {
-		if name.Refused != "" || name.Collides {
-			return false
-		}
-	}
-	return true
+	return planModelIdsDistinct(self.Id, ids)
 }
 
 // Bind only a row that the current personal login actually lists. A new
