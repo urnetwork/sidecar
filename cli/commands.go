@@ -58,6 +58,9 @@ type urCommand struct {
 	summary string
 	// Runs it with what docopt parsed. An error is printed to stderr, and ur exits 1.
 	run func(ctx context.Context, cli *urCli, options docopt.Opts) error
+	// Answers why the arguments past its name are refused, or empty: an option of another command, whose usage line
+	// alone would not say where it belongs. Printed to stderr, and ur exits as for a usage error. Nil refuses nothing.
+	refuses func(args []string) string
 	// Runs it with argv as given past its name, docopt's parse and ur's -h left out, answering the exit status: a
 	// command that passes another program's argv on, as ur git does. Set, run is not called.
 	raw func(ctx context.Context, cli *urCli, args []string) int
@@ -399,6 +402,12 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 	if slices.Contains(args[1:], "-h") || slices.Contains(args[1:], "--help") {
 		fmt.Fprintf(self.stdout, "Usage:\n%s\n", display)
 		return urExitOk
+	}
+	if command.refuses != nil {
+		if refusal := command.refuses(args[1:]); refusal != "" {
+			fmt.Fprintln(self.stderr, refusal)
+			return urExitUsage
+		}
 	}
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
 	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", args, "")
