@@ -238,6 +238,7 @@ type programFeaturedBuilder struct {
 	last map[string]*ProgramFeaturedSkill
 }
 
+// What the report says of candidate at one gate.
 func (self *programFeaturedBuilder) refusal(candidate *ProgramFeaturedCandidate, gate string, reason string) ProgramFeaturedRefusal {
 	return ProgramFeaturedRefusal{Name: candidate.Skill.Name, Repo: candidate.Skill.Repo, Gate: gate, Reason: reason}
 }
@@ -444,6 +445,7 @@ func (self *programFeaturedBuilder) covers(read ProgramFeaturedRead, tree import
 	return err == nil && digest.String() == read.Sha256
 }
 
+// The SHA-256 of the file's bytes, in hex.
 func featuredFileDigest(file importFile) string {
 	digest := sha256.Sum256(file.data)
 	return hex.EncodeToString(digest[:])
@@ -502,10 +504,10 @@ var programFeaturedForbiddenTexts = []struct {
 	pattern *regexp.Regexp
 	is      string
 }{
-	{regexp.MustCompile(`\b(LD_PRELOAD|DYLD_INSERT_LIBRARIES)\b`), "a library to preload"},
-	{regexp.MustCompile(`\b(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(env\s+)?(/\S*/)?(ba|z|da|k)?sh\b`), "a download piped to a shell"},
-	{regexp.MustCompile(`\b[A-Z][A-Z0-9_]*_BASE_URL\b["']?\s*[:=]`), "a base-URL override"},
-	{regexp.MustCompile(`\b(enableAllProjectMcpServers|enabledMcpjsonServers)\b`), "an MCP auto-enable flag"},
+	{pattern: regexp.MustCompile(`\b(LD_PRELOAD|DYLD_INSERT_LIBRARIES)\b`), is: "a library to preload"},
+	{pattern: regexp.MustCompile(`\b(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(env\s+)?(/\S*/)?(ba|z|da|k)?sh\b`), is: "a download piped to a shell"},
+	{pattern: regexp.MustCompile(`\b[A-Z][A-Z0-9_]*_BASE_URL\b["']?\s*[:=]`), is: "a base-URL override"},
+	{pattern: regexp.MustCompile(`\b(enableAllProjectMcpServers|enabledMcpjsonServers)\b`), is: "an MCP auto-enable flag"},
 }
 
 // What of that the file is, or "".

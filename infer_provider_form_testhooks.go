@@ -86,6 +86,7 @@ func (self *inferFormHalfForTest) ApiForm(providerModelId string) InferApiForm {
 	return InferApiChatCompletions
 }
 
+// The request in the model's own API, by this build's writers, and by the registered half on Chat Completions.
 func (self *inferFormHalfForTest) BuildRequest(args *InferProviderRequestArgs) (*InferProviderRequest, error) {
 	if args == nil || self.ApiForm(args.ProviderModelId) == InferApiChatCompletions {
 		return self.InferProviderHalf.BuildRequest(args)
@@ -145,6 +146,7 @@ type inferFormReadForTest struct {
 // line says which reader the answer takes.
 const inferFormEventLineForTest = "event: "
 
+// Reads Messages' and Responses' streams here, and any other answer by the registered half.
 func (self *inferFormHalfForTest) ReadStream(ctx context.Context, answer *InferProviderAnswer, emit InferEmit) (*InferProviderStreamEnd, error) {
 	if answer == nil || answer.Body == nil {
 		return nil, inferOpenAiStreamFailed("no answer to read")
@@ -196,6 +198,7 @@ func (self *inferFormReadForTest) call(call *InferToolCall) {
 	self.emit(&InferEvent{Kind: InferEventToolCallEnd, ToolCall: call})
 }
 
+// Takes one event into the call's end, emitting what it carries.
 func (self *inferFormReadForTest) event(event *inferFormEventForTest) error {
 	switch event.Type {
 	case "message_start":

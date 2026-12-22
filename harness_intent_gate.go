@@ -8,6 +8,10 @@ import (
 	"strings"
 )
 
+// The strong prompt's paragraph on the person's intent (§33.6) and on what a final message says (§33.10). The first-write
+// rule holds without it, but refuses only a plan that says nothing, never one that repeats the prompt.
+const harnessIntentGuidance = "Before you write, say in the plan what the person wants, beyond their words, and what they would expect done with it. Prefer their words, their instructions and the record to guesses, and ask only what blocks you. In your final message say in a line each what was done and checked, what was decided for the person, and what you offer next."
+
 // The model-facing refusal until it records what it understood.
 var errHarnessIntentPlanRequired = errors.New("write what you understood first: work_plan's goal and done")
 

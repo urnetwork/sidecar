@@ -169,13 +169,13 @@ func TestProgramTemplateVaultFollowing(t *testing.T) {
 		entries []*RecordReadEntry
 		ordered bool
 	}{
-		{"an update of a settled run's schedule", []*RecordReadEntry{version(updated, member, 1, outcome), settled}, true},
-		{"an update after a pause", []*RecordReadEntry{version(updated, member, 2, paused), version(paused, member, 1, outcome), settled}, true},
-		{"a pause during the run", []*RecordReadEntry{version(paused, member, 1, origin.ClaimId), settled}, false},
-		{"an update after a pause during the run", []*RecordReadEntry{version(paused, member, 1, origin.ClaimId), version(updated, member, 2, paused), settled}, false},
-		{"a replacement of no version here", []*RecordReadEntry{version(updated, member, 1, NewId()), settled}, false},
-		{"two that replace each other", []*RecordReadEntry{version(paused, member, 1, updated), version(updated, member, 2, paused), settled}, false},
-		{"a claim's id signed again later", []*RecordReadEntry{version(paused, member, 1, origin.ClaimId), version(origin.ClaimId, runner, 4, outcome), settled}, false},
+		{name: "an update of a settled run's schedule", entries: []*RecordReadEntry{version(updated, member, 1, outcome), settled}, ordered: true},
+		{name: "an update after a pause", entries: []*RecordReadEntry{version(updated, member, 2, paused), version(paused, member, 1, outcome), settled}, ordered: true},
+		{name: "a pause during the run", entries: []*RecordReadEntry{version(paused, member, 1, origin.ClaimId), settled}, ordered: false},
+		{name: "an update after a pause during the run", entries: []*RecordReadEntry{version(paused, member, 1, origin.ClaimId), version(updated, member, 2, paused), settled}, ordered: false},
+		{name: "a replacement of no version here", entries: []*RecordReadEntry{version(updated, member, 1, NewId()), settled}, ordered: false},
+		{name: "two that replace each other", entries: []*RecordReadEntry{version(paused, member, 1, updated), version(updated, member, 2, paused), settled}, ordered: false},
+		{name: "a claim's id signed again later", entries: []*RecordReadEntry{version(paused, member, 1, origin.ClaimId), version(origin.ClaimId, runner, 4, outcome), settled}, ordered: false},
 	} {
 		log := &recordReadLog{logId: vault, complete: true, pins: &recordPins{}, ordered: append([]*RecordReadEntry{claim}, row.entries...)}
 		prefix, err := origin.prefix(log, templateHealthPosition{writer: runner, sequence: 2})

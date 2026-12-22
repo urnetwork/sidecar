@@ -98,10 +98,13 @@ type sidecarGeneration struct {
 	binding []byte
 	ctx     context.Context
 	cancel  context.CancelFunc
-	// set once the refresher runs; connect's notifications before then are dropped, since the refresher's own
-	// schedule covers a token that close was about
+	// set once the refresher runs
 	tokenManager atomic.Pointer[sidecarTokenManager]
-	leg          sidecarLegGeneration
+	// connect reported a refused credential the refresher has not been asked about. The leg's client dials before the
+	// refresher runs, and connect then holds its dials for minutes and reports nothing more, so a report that came
+	// first waits here.
+	credentialRefused atomic.Bool
+	leg               sidecarLegGeneration
 	// closed once the start's post of pending statements has returned (identity_pending.go)
 	pendingDone chan struct{}
 	core        sidecarCoreSync
@@ -110,8 +113,18 @@ type sidecarGeneration struct {
 // connect's AuthorizationClosed for this generation's client: a close for unavailability is ignored, and anything
 // else asks the refresher for a refresh and nothing more (connect/transport.go:528).
 func (self *sidecarGeneration) authorizationClosed(unavailable bool) {
-	if manager := self.tokenManager.Load(); manager != nil {
-		manager.authorizationClosed(unavailable)
+	if unavailable {
+		return
+	}
+	self.credentialRefused.Store(true)
+	self.passCredentialRefusal()
+}
+
+// Asks the refresher about a refused credential, once. A report calls this after it is kept and the start after the
+// refresher is set, so whichever comes second asks.
+func (self *sidecarGeneration) passCredentialRefusal() {
+	if manager := self.tokenManager.Load(); manager != nil && self.credentialRefused.CompareAndSwap(true, false) {
+		manager.authorizationClosed(false)
 	}
 }
 
@@ -261,6 +274,7 @@ func (self *Sidecar) startGeneration(args *sidecarGenerationArgs) {
 		},
 	})
 	generation.tokenManager.Store(manager)
+	generation.passCredentialRefusal()
 	if hostRefreshes {
 		self.followTokenSource(generationCtx, source, generationNumber, args.identity, persist, install, manager.end)
 	}

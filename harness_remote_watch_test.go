@@ -397,12 +397,12 @@ func TestHarnessWatchStart(t *testing.T) {
 		options HarnessWatchOptions
 		valid   bool
 	}{
-		{map[string]uint64{agent: 3, other: 0}, HarnessWatchOptions{}, true},
-		{map[string]uint64{agent: 3}, HarnessWatchOptions{Agents: []string{agent}, From: map[string]uint64{agent: 3}}, true},
-		{nil, HarnessWatchOptions{Agents: []string{agent}}, true},
-		{map[string]uint64{other: 3}, HarnessWatchOptions{Agents: []string{agent}}, false},
-		{map[string]uint64{agent: 4}, HarnessWatchOptions{From: map[string]uint64{agent: 3}}, false},
-		{map[string]uint64{"agent": 1}, HarnessWatchOptions{}, false},
+		{from: map[string]uint64{agent: 3, other: 0}, options: HarnessWatchOptions{}, valid: true},
+		{from: map[string]uint64{agent: 3}, options: HarnessWatchOptions{Agents: []string{agent}, From: map[string]uint64{agent: 3}}, valid: true},
+		{from: nil, options: HarnessWatchOptions{Agents: []string{agent}}, valid: true},
+		{from: map[string]uint64{other: 3}, options: HarnessWatchOptions{Agents: []string{agent}}, valid: false},
+		{from: map[string]uint64{agent: 4}, options: HarnessWatchOptions{From: map[string]uint64{agent: 3}}, valid: false},
+		{from: map[string]uint64{"agent": 1}, options: HarnessWatchOptions{}, valid: false},
 	} {
 		if got := (&harnessWatchStart{From: c.from}).valid(&c.options); got != c.valid {
 			t.Errorf("a start at %v for %+v is valid: %t", c.from, c.options, got)

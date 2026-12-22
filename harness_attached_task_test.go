@@ -54,7 +54,7 @@ func TestAttachedTaskHasOneOwnerCheck(t *testing.T) {
 	for _, other := range []struct {
 		vault *attachedVault
 		from  AgentName
-	}{{laptop, "fix"}, {phone, "orchestrator"}, {phone, "fix"}} {
+	}{{vault: laptop, from: "fix"}, {vault: phone, from: "orchestrator"}, {vault: phone, from: "fix"}} {
 		_, waitErr := tools.taskProgress(ctx, other.vault, other.from, run, 0)
 		_, actErr := other.vault.agentTask(ctx, run, other.from)
 		for _, err := range []error{waitErr, actErr} {
@@ -119,20 +119,20 @@ func TestAttachedTaskProgressSaysASubagentsWords(t *testing.T) {
 		card *attachedCard
 		want AttachedTaskProgress
 	}{
-		{&attachedCard{State: "queued", Position: 2, Reason: "starts when that session next finishes a turn"},
-			AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: AttachedTaskQueued}, Position: 2, Reason: "starts when that session next finishes a turn"}},
-		{&attachedCard{State: "started", Position: 2, Reason: "hook", Tool: "shell", LastWords: "reading"},
-			AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: HarnessSubagentWorking, Tools: []string{"shell"}, Message: "reading"}}},
-		{&attachedCard{State: "waiting", Reason: "hook", relayed: true},
-			AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: HarnessSubagentWaiting, Prompt: &HarnessSubagentPrompt{At: HarnessSubagentPromptAtDevices}}}},
-		{&attachedCard{State: "waiting", Prompt: &attachedPrompt{Id: "secret-prompt", Text: "secret-text"}},
-			AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: HarnessSubagentWaiting, Prompt: &HarnessSubagentPrompt{At: AttachedTaskPromptAtHarness}}}},
-		{&attachedCard{State: "finished", Result: "done", Stopped: "end_turn", Reason: "plan limit"},
-			AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: HarnessSubagentDone, Result: "done", StopReason: "end_turn"}, Reason: "plan limit"}},
-		{&attachedCard{State: "stopped", Stopped: "withdrawn"},
-			AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: HarnessSubagentStopped, StopReason: "withdrawn"}}},
-		{&attachedCard{State: "failed", Reason: "refused: not now"},
-			AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: AttachedTaskFailed}, Reason: "refused: not now"}},
+		{card: &attachedCard{State: "queued", Position: 2, Reason: "starts when that session next finishes a turn"},
+			want: AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: AttachedTaskQueued}, Position: 2, Reason: "starts when that session next finishes a turn"}},
+		{card: &attachedCard{State: "started", Position: 2, Reason: "hook", Tool: "shell", LastWords: "reading"},
+			want: AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: HarnessSubagentWorking, Tools: []string{"shell"}, Message: "reading"}}},
+		{card: &attachedCard{State: "waiting", Reason: "hook", relayed: true},
+			want: AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: HarnessSubagentWaiting, Prompt: &HarnessSubagentPrompt{At: HarnessSubagentPromptAtDevices}}}},
+		{card: &attachedCard{State: "waiting", Prompt: &attachedPrompt{Id: "secret-prompt", Text: "secret-text"}},
+			want: AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: HarnessSubagentWaiting, Prompt: &HarnessSubagentPrompt{At: AttachedTaskPromptAtHarness}}}},
+		{card: &attachedCard{State: "finished", Result: "done", Stopped: "end_turn", Reason: "plan limit"},
+			want: AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: HarnessSubagentDone, Result: "done", StopReason: "end_turn"}, Reason: "plan limit"}},
+		{card: &attachedCard{State: "stopped", Stopped: "withdrawn"},
+			want: AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: HarnessSubagentStopped, StopReason: "withdrawn"}}},
+		{card: &attachedCard{State: "failed", Reason: "refused: not now"},
+			want: AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: AttachedTaskFailed}, Reason: "refused: not now"}},
 	} {
 		got, err := json.Marshal(state.card.progress())
 		if err != nil {

@@ -24,6 +24,7 @@ func (self *AgentStatusCheck) Told() bool {
 	return self != nil && self.Result != "none"
 }
 
+// Whether the result is one a check can have and the detail fits settings' bound.
 func (self *AgentStatusCheck) valid(settings *SkillSettings) bool {
 	switch self.Result {
 	case "passed", "failed", "none":

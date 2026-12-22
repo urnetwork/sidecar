@@ -100,6 +100,9 @@ type HarnessAgentSpec struct {
 	// The agent whose budget and charges the run's calls use, in place of the registration's: a subagent's asking
 	// session agent (DESIGN-MCP.md §51.11; §16.4). Nil keeps the registration's.
 	BillingAgentId *Id
+	// Files the RepoCreates of the repos the agent registers with (§20.5), for a person's confirmed command alone: a
+	// daemon's evs client files none by itself. Nil leaves them to the client.
+	fileStatement EvsFileStatementFunction
 }
 
 // An agent's budget (§16.4), in nano-USD a day, a month and a run; 0 for none on that period. Its id is what a call's
@@ -583,7 +586,8 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		start.cacheBurst = self.cacheBursts.begin(self.clock.Now(), *spec.Program, start.programVersion, runId, resolution)
 	}
 	registration := &HarnessAgentRegistration{AgentId: agentId, RunId: runId, Name: spec.Name,
-		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent}
+		Model: resolution.Name, Profile: profile, Parent: spec.Parent, Program: program, remoteParent: start.remoteParent,
+		fileStatement: spec.fileStatement}
 	var name string
 	if continuation != nil && continuation.reopen != nil {
 		name, err = continuation.reopen.register(ctx, self, registration)
@@ -625,6 +629,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	specCopy := *spec
 	specCopy.Tools = toolCeiling
 	specCopy.Program = program
+	specCopy.fileStatement = nil // the command's yes ends with the start
 	start.review.program = spec.Program != nil && spec.Parent == nil && (continuation == nil || !continuation.attended)
 	lifeCtx, lifeCancel := lease.lifetime()
 	lifeCtx = scheduled.modelContext(lifeCtx, spec.Model)
@@ -1517,6 +1522,8 @@ func (self *harnessAgent) releaseQueuedInbox() {
 // Reports whether this caller took ownership of teardown. An isolated
 // checkout already closed elsewhere is never eligible for selection.
 func (self *harnessAgent) closeAgent() bool {
+	// read before the work is waited for, so a run its person closed is closed whatever stops meanwhile
+	hostStops := self.harness.closesWithHost()
 	done := func() chan struct{} {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -1572,8 +1579,8 @@ func (self *harnessAgent) closeAgent() bool {
 	// a launched child's parent hears it exited (harness_launch.go)
 	self.harness.childClosed(self)
 	self.closePushedChildren()
-	// a closed run is not reopened (harness_reopen.go)
-	if self.lease.live() {
+	// a closed run is not reopened, and one its host leaves as it stops is (harness_reopen.go)
+	if !hostStops && self.lease.live() {
 		self.harness.openRunClosed(self)
 	}
 	self.lease.release()
