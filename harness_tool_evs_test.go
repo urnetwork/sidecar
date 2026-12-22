@@ -198,8 +198,10 @@ type harnessTestNetwork struct {
 	record     harnessRecord
 	search     harnessSearchTools
 	effects    []*harnessTestEvsEffect
-	// a credential the matcher finds, "" for none
+	// a token form the matcher finds, "" for none
 	secret string
+	// a credential of the daemon's own, "" for none
+	credential string
 	// EvsRepoRemotes' answer, nil for a network that can tell none
 	remotes func(kinds map[Id]protocol.RepoKind) map[Id]EvsRepoRemote
 }
@@ -320,9 +322,16 @@ func (self *harnessTestNetwork) SearchTools() (harnessSearchTools, error) {
 }
 
 func (self *harnessTestNetwork) SecretMatcher() (func(text []byte) bool, error) {
-	secret := self.secret
+	secret, credential := self.secret, self.credential
 	return func(text []byte) bool {
-		return secret != "" && bytes.Contains(text, []byte(secret))
+		return secret != "" && bytes.Contains(text, []byte(secret)) || credential != "" && bytes.Contains(text, []byte(credential))
+	}, nil
+}
+
+func (self *harnessTestNetwork) CredentialMatcher() (func(text []byte) bool, error) {
+	credential := self.credential
+	return func(text []byte) bool {
+		return credential != "" && bytes.Contains(text, []byte(credential))
 	}, nil
 }
 

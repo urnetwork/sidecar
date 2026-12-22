@@ -63,9 +63,10 @@ func (self *harnessRgTool) searchArgs(ctx context.Context, in *RgArgs) (*RgResul
 	return out, nil
 }
 
-// Reuse the read tool's target classification and current policy.
+// Reuse the read tool's target classification and current policy. A match that only reads as a token is shown by its
+// marker, as in a workspace, since each caller redacts what it prints; one of the daemon's own credentials refuses.
 func rgNetworkAccess(ctx context.Context, network harnessDesignNetwork, clock Clock) (*RgAccess, error) {
-	matcher, err := network.SecretMatcher()
+	matcher, err := network.CredentialMatcher()
 	if err != nil {
 		return nil, err
 	}
