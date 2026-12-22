@@ -164,7 +164,7 @@ func (self *Sidecar) browserAdmissionRequest(ctx context.Context, target Id, ter
 			return nil, "", ErrSidecarApprovalAuthority
 		}
 	}
-	anchor, err := self.Anchor()
+	anchor, err := self.LogAnchor()
 	if err != nil {
 		return nil, "", err
 	}

@@ -89,6 +89,15 @@ import (
 func init() {
 	sidecarStorageForeground = (*Sidecar).RefreshStoreJoin
 	readJoinedStoreAnchor = (*SidecarConfigFollower).joinedStoreStartupAnchor
+	joinedLogAnchor = func(sidecar *Sidecar) (*SidecarAnchor, error) {
+		// as last resolved, before any authority was installed over it: the log's own callbacks ask here, so nothing
+		// is resolved again or told of a move
+		tracker := sidecar.storeTracker()
+		tracker.stateLock.Lock()
+		inUse := tracker.inUse.clone()
+		tracker.stateLock.Unlock()
+		return sidecar.joinedStorageAnchor(inUse)
+	}
 	checkJoinedStoreFollower = checkStorageJoinFollower
 	keepJoinedStoreFloor = newStorageJoinFloorKeeper
 	noteJoinedStoreState = (*SidecarConfigFollower).noteJoinedStoreState

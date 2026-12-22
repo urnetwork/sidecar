@@ -354,6 +354,7 @@ func (self *SidecarRecord) tend(ctx context.Context) {
 	if err := self.PrepareDirectWrites(ctx); err != nil && self.writer.log.V(1).Enabled() {
 		self.writer.log.Infof("[record]a direct writer awaits its stream: %s", err)
 	}
+	self.writer.fileWantedVault(ctx)
 	self.accounting.mirrorQueued(ctx)
 	self.log.Tick(ctx)
 	self.export.Tick(ctx)
@@ -626,6 +627,10 @@ type recordWriter struct {
 	// no drain is tried before this, Unix milliseconds: a drain that failed waits PushCoalesce, so a run of Appends
 	// does not read the whole spool once each
 	drainRetryMillis int64
+	// whether an approval request waits in the spool for its author's first vault, and what makes that vault, nil
+	// for none (fileWantedVault)
+	vaultWanted bool
+	vaultFiler  func(ctx context.Context) error
 	// the newest spooled capture sealed, nil before any
 	captureMark *SpoolRecordId
 	spoolTaint  func(id SpoolRecordId, record *SpoolRecord) error
@@ -1201,6 +1206,7 @@ func (self *recordWriter) appendBoundDraft(draft *RecordDraft, expectedHead *Rec
 	spoolDraft.Rides = draft.Rides || draft.Kind.BodyApart()
 	routes, err := self.routesOf(spoolDraft)
 	if errors.Is(err, errRecordUnrouted) {
+		self.wantVault(spoolDraft, err)
 		return self.spoolDraft(spoolDraft, RecordCoverageGapNoVault)
 	}
 	if err != nil {
@@ -1367,6 +1373,54 @@ func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([
 	return []*RecordEntryRef{{Spooled: true}}, nil
 }
 
+// Installs what makes this device's member's vault (RecordVault.Ensure), which the push loop calls while an approval
+// request waits for one. Nil makes none.
+func (self *SidecarRecord) SetVaultFiler(file func(ctx context.Context) error) {
+	self.writer.stateLock.Lock()
+	defer self.writer.stateLock.Unlock()
+	self.writer.vaultFiler = file
+}
+
+// Notes a draft that found no route for want of its author's first vault. Only an approval request asks for the vault:
+// a person waits on it, and their devices list a request from its log alone. Any other draft keeps in the spool, as
+// it can, until the member has a vault.
+func (self *recordWriter) wantVault(draft *recordSpoolDraft, err error) {
+	if RecordKind(draft.Kind) != RecordKindApproval || !errors.Is(err, errRecordNoVault) {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.vaultWanted = true
+}
+
+// Makes the author's vault while an approval request waits for one: section 11.12's first device with an entry to
+// write. A filing that fails is tried again at the spool's next drain, going on from its journal.
+func (self *recordWriter) fileWantedVault(ctx context.Context) {
+	if !self.drainDue() {
+		return
+	}
+	file := func() func(ctx context.Context) error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.vaultWanted {
+			return nil
+		}
+		return self.vaultFiler
+	}()
+	if file == nil {
+		return
+	}
+	if err := file(ctx); err != nil {
+		if self.log.V(1).Enabled() {
+			self.log.Infof("[record]an approval request waits for its author's vault: %s", err)
+		}
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.vaultWanted = false
+}
+
 // Counts one gap against a run, when the entry has one.
 func (self *recordWriter) countGap(runId *Id, code string) {
 	self.support.recordGap(code)
@@ -1421,6 +1475,7 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 			routes, err = self.routesOf(draft)
 		}
 		if errors.Is(err, errRecordUnrouted) {
+			self.wantVault(draft, err)
 			return fmt.Errorf("%w: %v", errRecordSpoolUnhandled, err)
 		}
 		if err == nil {
@@ -1586,6 +1641,12 @@ func (self *recordWriter) load() error {
 			}
 		}
 	}
+	committedBodies := map[*recordPushPlan]bool{}
+	for _, plan := range plans {
+		if committedBodies[plan], err = self.bodiesCommitted(plan); err != nil {
+			return err
+		}
+	}
 	// Only the queue's durable answer can distinguish a partial acknowledgement from a missing journal
 	// file on restore. Check before adopting or discarding anything in memory.
 	for _, plan := range plans {
@@ -1599,7 +1660,7 @@ func (self *recordWriter) load() error {
 		for _, entry := range pendingLogEntries[plan.LogId] {
 			delete(missing, entry.Seq)
 		}
-		if len(missing) != 0 {
+		if len(missing) != 0 || committedBodies[plan] {
 			binding, ok := self.boundStreams().(recordQueueBinding)
 			if !ok {
 				return ErrRecordStreamsUnavailable
@@ -1639,8 +1700,8 @@ func (self *recordWriter) load() error {
 		}
 		for _, plan := range plans {
 			queue := self.queueWithLock(plan.LogId)
-			if !queue.adoptPlanWithLock(plan) {
-				// a plan naming a seq no longer journaled committed before the kill
+			if committedBodies[plan] || !queue.adoptPlanWithLock(plan) {
+				// a plan naming a seq no longer journaled, or a held body no longer held, committed before the kill
 				committedPlans = append(committedPlans, plan)
 			}
 		}

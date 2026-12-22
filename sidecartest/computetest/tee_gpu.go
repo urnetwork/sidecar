@@ -71,6 +71,14 @@ const (
 	FakeGpuFaultOcspRevoked FakeGpuFault = "ocsp_revoked"
 	// Secure boot off.
 	FakeGpuFaultSecureBoot FakeGpuFault = "secure_boot"
+	// The certificate that signed the VBIOS's reference values is on hold: OCSP answers so until evidence without the
+	// fault is made.
+	FakeGpuFaultRimHold FakeGpuFault = "rim_hold"
+	// DevTools mode in the legacy report, which signs no mode, beside an unsigned flag that says "on": the measurements
+	// alone tell.
+	FakeGpuFaultModeFlag FakeGpuFault = "mode_flag"
+	// Debug enabled on a GPU that measures as in production.
+	FakeGpuFaultDebug FakeGpuFault = "debug"
 )
 
 // Every GPU fault.
@@ -83,6 +91,9 @@ var FakeGpuFaults = []FakeGpuFault{
 	FakeGpuFaultRoot,
 	FakeGpuFaultOcspRevoked,
 	FakeGpuFaultSecureBoot,
+	FakeGpuFaultRimHold,
+	FakeGpuFaultModeFlag,
+	FakeGpuFaultDebug,
 }
 
 // One negative vector of NRAS's own answer, over whatever the evidence earned.
@@ -138,6 +149,7 @@ const (
 	fakeGpuOpaqueVbios
 	fakeGpuOpaqueMode
 	fakeGpuOpaqueSecureBoot
+	fakeGpuOpaqueDebug
 )
 
 // The modes a report names.
@@ -145,6 +157,7 @@ const (
 	fakeGpuModeProduction = "production"
 	fakeGpuModeDevTools   = "devtools"
 	fakeGpuModeOff        = "off"
+	fakeGpuModeUnsigned   = ""
 )
 
 // NRAS's paths and the arch words it takes.
@@ -184,7 +197,8 @@ type fakeNvidiaPki struct {
 	otherNrasRoot   *fakeTeeKeyed
 }
 
-// One GPU: its device key and certificates, its serial, and whether OCSP answers revoked for it.
+// One GPU: its device key and certificates, its serial, and whether OCSP answers revoked for it, or on hold for the
+// signer of its VBIOS's reference values.
 type fakeGpu struct {
 	name        string
 	serial      string
@@ -192,6 +206,7 @@ type fakeGpu struct {
 	certificate *x509.Certificate
 	other       *x509.Certificate
 	revoked     bool
+	rimHeld     bool
 }
 
 // A P-384 certificate of name under parent, nil for a root.
@@ -350,6 +365,7 @@ func (self *FakeTeeEvidence) gpuItem(gpu *fakeGpu, args *FakeGpuEvidenceArgs, fa
 		vbios:       args.VbiosVersion,
 		mode:        fakeGpuModeProduction,
 		secureBoot:  !has(FakeGpuFaultSecureBoot),
+		debug:       has(FakeGpuFaultDebug),
 		answerNonce: fakeBytes(self.seed, "gpu "+gpu.name+" answer nonce "+hex.EncodeToString(args.Nonce), fakeSpdmNonceSize),
 	}
 	if report.driver == "" {
@@ -364,6 +380,8 @@ func (self *FakeTeeEvidence) gpuItem(gpu *fakeGpu, args *FakeGpuEvidenceArgs, fa
 		report.mode = fakeGpuModeDevTools
 	case has(FakeGpuFaultCcOff):
 		report.mode = fakeGpuModeOff
+	case has(FakeGpuFaultModeFlag):
+		report.mode = fakeGpuModeUnsigned
 	}
 	if report.mode != fakeGpuModeProduction || has(FakeGpuFaultMeasurement) {
 		report.measurement[0] ^= 0xff
@@ -384,7 +402,7 @@ func (self *FakeTeeEvidence) gpuItem(gpu *fakeGpu, args *FakeGpuEvidenceArgs, fa
 		chain = fakeTeePem(gpu.other, self.nvidia.otherDeviceRoot.certificate)
 	}
 	self.stateLock.Lock()
-	gpu.revoked = has(FakeGpuFaultOcspRevoked)
+	gpu.revoked, gpu.rimHeld = has(FakeGpuFaultOcspRevoked), has(FakeGpuFaultRimHold)
 	self.stateLock.Unlock()
 	return &sidecar.AttestGpuEvidenceItem{
 		Evidence:    base64.StdEncoding.EncodeToString(append(message, signature...)),
@@ -425,6 +443,7 @@ type fakeGpuReport struct {
 	vbios       string
 	mode        string
 	secureBoot  bool
+	debug       bool
 	// the bytes signed and the signature, as parsed
 	message   []byte
 	signature []byte
@@ -445,9 +464,11 @@ func (self *fakeGpuReport) encode() []byte {
 	out = append(out, self.measurement...)
 	out = append(out, self.answerNonce...)
 
-	secureBoot := byte(0)
-	if self.secureBoot {
-		secureBoot = 1
+	flag := func(set bool) []byte {
+		if set {
+			return []byte{1}
+		}
+		return []byte{0}
 	}
 	opaque := []byte{}
 	for _, field := range []struct {
@@ -457,7 +478,8 @@ func (self *fakeGpuReport) encode() []byte {
 		{fakeGpuOpaqueDriver, []byte(self.driver)},
 		{fakeGpuOpaqueVbios, []byte(self.vbios)},
 		{fakeGpuOpaqueMode, []byte(self.mode)},
-		{fakeGpuOpaqueSecureBoot, []byte{secureBoot}},
+		{fakeGpuOpaqueSecureBoot, flag(self.secureBoot)},
+		{fakeGpuOpaqueDebug, flag(self.debug)},
 	} {
 		opaque = binary.LittleEndian.AppendUint16(opaque, field.id)
 		opaque = binary.LittleEndian.AppendUint16(opaque, uint16(len(field.value)))
@@ -511,6 +533,8 @@ func parseFakeGpuReport(evidence []byte) (*fakeGpuReport, error) {
 			report.mode = string(value)
 		case fakeGpuOpaqueSecureBoot:
 			report.secureBoot = bytes.Equal(value, []byte{1})
+		case fakeGpuOpaqueDebug:
+			report.debug = bytes.Equal(value, []byte{1})
 		}
 	}
 	return report, nil
@@ -524,8 +548,9 @@ type FakeNrasCall struct {
 	GpuCount     int
 	// Each item's serial, empty where its certificate did not read.
 	Serials []string
-	// Whether every GPU passed.
+	// Whether every GPU passed, and the claims that did not hold, by NRAS's names, sorted.
 	Passed bool
+	Failed []string
 	// The scripted fault it acted under, empty for none.
 	Fault FakeNrasFault
 	// Why the request was refused, nil where it was answered.
@@ -540,6 +565,7 @@ func (self *FakeTeeEvidence) NrasCalls() []*FakeNrasCall {
 	for _, call := range self.nrasCalls {
 		copied := *call
 		copied.Serials = slices.Clone(call.Serials)
+		copied.Failed = slices.Clone(call.Failed)
 		calls = append(calls, &copied)
 	}
 	return calls
@@ -711,6 +737,7 @@ func (self *FakeTeeEvidence) serveNrasAttest(writer http.ResponseWriter, request
 		claims, serial, passed := self.nrasClaims(item.Evidence, item.Certificate, nonce, now)
 		call.Serials = append(call.Serials, serial)
 		call.Passed = call.Passed && passed
+		call.Failed = append(call.Failed, fakeNrasFailed(claims)...)
 		token, err := fakeNrasToken(keyId, key.key, times(claims))
 		if err != nil {
 			http.Error(writer, err.Error(), http.StatusInternalServerError)
@@ -724,6 +751,8 @@ func (self *FakeTeeEvidence) serveNrasAttest(writer http.ResponseWriter, request
 		tokens[name] = token
 		submodules[name] = []any{"DIGEST", []string{"SHA256", hex.EncodeToString(digest[:])}}
 	}
+	slices.Sort(call.Failed)
+	call.Failed = slices.Compact(call.Failed)
 	platform, err := fakeNrasToken(keyId, key.key, times(map[string]any{
 		"x-nvidia-overall-att-result": call.Passed,
 		"x-nvidia-ver":                fakeNrasClaimsVersion,
@@ -786,7 +815,11 @@ func (self *FakeTeeEvidence) nrasClaims(evidence string, certificate string, non
 	claims["hwmodel"] = leaf.Subject.CommonName
 	self.stateLock.Lock()
 	revoked := slices.ContainsFunc(slices.Collect(maps.Values(self.gpus)), func(gpu *fakeGpu) bool { return gpu.serial == serial && gpu.revoked })
+	held := slices.ContainsFunc(slices.Collect(maps.Values(self.gpus)), func(gpu *fakeGpu) bool { return gpu.serial == serial && gpu.rimHeld })
 	self.stateLock.Unlock()
+	if held {
+		claims["x-nvidia-gpu-vbios-rim-cert-chain"] = chain("valid", "revoked")
+	}
 	switch {
 	case revoked:
 		claims["x-nvidia-gpu-attestation-report-cert-chain"] = chain("valid", "revoked")
@@ -823,11 +856,35 @@ func (self *FakeTeeEvidence) nrasClaims(evidence string, certificate string, non
 	}
 	if report.mode == fakeGpuModeDevTools {
 		claims["x-nvidia-attestation-warning"] = "the GPU runs in DevTools mode"
-	} else {
+	} else if !report.debug {
 		claims["dbgstat"] = "disabled"
 	}
-	passed := chained && !revoked && signed && production && measured && report.secureBoot && bytes.Equal(report.nonce, nonce)
+	passed := chained && !revoked && !held && signed && production && measured && report.secureBoot && !report.debug && bytes.Equal(report.nonce, nonce)
 	return claims, serial, passed
+}
+
+// The names of one item's claims that did not hold.
+func fakeNrasFailed(claims map[string]any) []string {
+	failed := []string{}
+	for name, value := range claims {
+		switch value := value.(type) {
+		case bool:
+			if !value {
+				failed = append(failed, name)
+			}
+		case map[string]any:
+			if value["x-nvidia-cert-status"] != "valid" || value["x-nvidia-cert-ocsp-status"] != "good" {
+				failed = append(failed, name)
+			}
+		}
+	}
+	if claims["measres"] != "success" {
+		failed = append(failed, "measres")
+	}
+	if claims["dbgstat"] != "disabled" {
+		failed = append(failed, "dbgstat")
+	}
+	return failed
 }
 
 // A device certificate chain as an item carries it: its leaf, the serial it names, and whether it verifies to the

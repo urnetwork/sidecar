@@ -16,7 +16,8 @@
 //	          hash and size, the run's gap oversize; a body waits in the device's spool budget,
 //	          SidecarIngestSettings.SpoolByteCount shared with §16.7's spool, and past it the oldest held bodies are
 //	          dropped, each named in bodies_dropped of a coverage entry the writer files for its run at the drop, gap
-//	          spool_drop; once there is room the hold lifts and each held body leaves in a later push
+//	          spool_drop; once a check finds room the hold lifts and each held body leaves, in a push of its own where
+//	          no entry waits to carry it
 //	warning   at WarningFraction of the network's storage or of the member's share: the largest runs named, and the bytes
 //	          the one tap must free to bring history under ExpiryTargetFraction of that cap (SessionStorage's expiry)
 //
@@ -676,6 +677,10 @@ func (self *SessionCaps) check(ctx context.Context, sync bool) (*SessionCapState
 			state.AutoExpire = self.autoExpire
 			self.stateLock.Unlock()
 		}
+	}
+	if 0 < state.HeldBodyCount && !state.Capped() {
+		// there is room again: what waited goes now, not beside the writer's next entry
+		self.record.writer.releaseBodies(vaultId)
 	}
 	if community != nil && community.keepErr != nil {
 		err = errors.Join(err, fmt.Errorf("session caps: the holder's status was not kept: %w", community.keepErr))

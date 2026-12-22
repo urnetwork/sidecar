@@ -1175,6 +1175,9 @@ var testFenceAdditions = []struct {
 	{message: "ProgramScheduleBody", field: testFenceField{name: "narrowed_scope_json", number: 16, typeName: "bytes"}, question: "prog-m13-12-narrowed-scope (QD-1790)"},
 	// who the person let see a share's graph and file, copied from its approval
 	{message: "ProgramShareBody", field: testFenceField{name: "audience", number: 13, typeName: "uint32"}, question: "prog-m13-16-kind60-share-audience (QD-1876)"},
+	// a review's rating and a fix check's answer, which the card shows the person (DESIGN-MCP.md §51.24)
+	{message: "SupportFields", field: testFenceField{name: "rating", number: 10, typeName: "uint32"}, question: "Q-AG-24 (CO-164)"},
+	{message: "SupportFields", field: testFenceField{name: "worked", number: 11, typeName: "uint32"}, question: "Q-AG-24 (CO-164)"},
 }
 
 // Numbers an owner's answer reserves in a message the design fences, ahead of design-records' fold, each with the

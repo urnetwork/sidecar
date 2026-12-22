@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -44,7 +45,8 @@ func (self *ConfigState) CathedralLaunchRule(device Id, shape string, start bool
 	}
 	decision := acl.ComputeAllows(AclSidecarSubject(device), AclComputeTarget{Resource: protocol.AclComputeResource_ACL_COMPUTE_RESOURCE_ENCLAVE}, protocol.AclAction_ACL_ACTION_CREATE, now)
 	if !decision.Allowed || decision.Rule == nil {
-		return Id{}, ErrSidecarGateDenied
+		// a policy its admins saved lets nobody create one until it has the rule (§16.5, QD-1441)
+		return Id{}, fmt.Errorf("%w: no rule of it lets this device create an enclave (compute:enclave)", ErrSidecarActionPolicy)
 	}
 	id, err := IdFromBytes(decision.Rule.GetRuleId())
 	if err != nil || id == (Id{}) {

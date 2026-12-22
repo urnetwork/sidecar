@@ -732,12 +732,15 @@ func (self *AclState) addAccessLogRights(accumulator *aclEvsAccumulator, sidecar
 	if repo.revoked[sidecar.id] {
 		return
 	}
+	// An agents' enclave reads and writes a repo granted to its sponsor as the sponsor's devices do, though its row takes
+	// no member's subject (DESIGN-COMPUTE §11.4, §16.6's evs_member, CO-43). It administers none.
+	sponsored := aclRepoKindGeneral(repo.kind) && sidecar.holdsSponsorVault(nowMs)
 	for i := range repo.grants {
 		grant := &repo.grants[i]
 		if (grant.expiresMs != 0 && grant.expiresMs <= nowMs) || repo.revoked[grant.subject] {
 			continue
 		}
-		if self.namesSidecar(sidecar, grant.subject, sidecar.ephemeral) {
+		if self.namesSidecar(sidecar, grant.subject, sidecar.ephemeral) || sponsored && grant.subject == sidecar.memberId {
 			accumulator.add(aclGrantRoleRights(grant.row.GetRole()), AclDecision{Reason: AclReasonRepoGrant, At: grant.row.GetAt()})
 		}
 	}

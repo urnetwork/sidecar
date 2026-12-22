@@ -58,6 +58,15 @@ type HumanInputRequest struct {
 	// What the run calls the asking agent, for the dialog's own words alone (§37.15); empty where no agent asks. The
 	// authorization binds AgentId and never this, so the signed fields stay QD-2000's.
 	AgentName string `json:"-"`
+	// The names among this call's stand-ins the person has already saved, which a typed value cannot be saved over
+	// (CanSave). For the dialog's choices alone and unsigned, as AgentName is; the broker refuses that Save itself.
+	SavedNames []string `json:"-"`
+}
+
+// Whether the dialog may offer "Save to my vault" for a field: never for a code or a saved reference, nor for a value
+// asked afresh because its name is saved for another destination, where the saved one stays as it is (§37.18).
+func (self *HumanInputRequest) CanSave(field HumanInputField) bool {
+	return !field.Saved && field.Kind != "code" && !slices.Contains(self.SavedNames, field.Label)
 }
 
 // The host transfers ownership of each buffer on return. Neither the
@@ -296,7 +305,8 @@ func (self *humanValues) close() {
 // Reads each saved name's binding before anything is asked. A name bound
 // elsewhere never opens here: the dialog asks for a new value instead, and
 // its warning, which the person's proof covers, names where the saved one
-// goes. Returns what the dialog asks in place of each such field.
+// goes. That warning is this dialog's alone, never part of what a value is
+// bound to. Returns what the dialog asks in place of each such field.
 func (self *HumanInput) askAfresh(ctx context.Context, request *HumanInputRequest, fields []HumanInputField) (map[HumanInputField]HumanInputField, error) {
 	vault, ok := self.settings.Vault.(HumanInputBinding)
 	if !ok {
@@ -316,6 +326,7 @@ func (self *HumanInput) askAfresh(ctx context.Context, request *HumanInputReques
 		if err != nil || saved == nil {
 			return nil, ErrHumanInputUnavailable
 		}
+		request.SavedNames = append(request.SavedNames, field.Label)
 		if saved.Destination == destination {
 			continue
 		}
@@ -337,7 +348,8 @@ func (self *HumanInput) askAfresh(ctx context.Context, request *HumanInputReques
 
 // The run lookup and decline check are atomic for the whole dialog.
 // Returns the stand-in behind each field left to ask, in dialog order.
-func (self *HumanInput) prepare(request *HumanInputRequest, fields []HumanInputField, afresh map[HumanInputField]HumanInputField, values *humanValues) (*humanInputRun, []HumanInputField, error) {
+// bound is the call's own destination, which held values are keyed by.
+func (self *HumanInput) prepare(request *HumanInputRequest, bound HumanDestination, fields []HumanInputField, afresh map[HumanInputField]HumanInputField, values *humanValues) (*humanInputRun, []HumanInputField, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	run, err := self.runWithLock(request.RunId)
@@ -357,7 +369,7 @@ func (self *HumanInput) prepare(request *HumanInputRequest, fields []HumanInputF
 		if run.declines[asked] >= self.settings.DeclineCount {
 			return nil, nil, ErrHumanInputRepeated
 		}
-		key := humanInputKey{field: field, destination: request.Destination}
+		key := humanInputKey{field: field, destination: bound}
 		if held := run.held[key]; held != nil && self.settings.Clock.Now().Before(held.until) && !request.Tainted {
 			opened, err := run.cryptWithLock(key, held.sealed, true)
 			if err != nil {
@@ -379,6 +391,7 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 		return nil, ErrHumanInputUnavailable
 	}
 	request.Fields = nil
+	request.SavedNames = nil
 	request.DeviceId = self.settings.DeviceId
 	request.RequestId = NewId()
 	now := self.settings.Clock.Now()
@@ -402,11 +415,13 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 			values.close()
 		}
 	}()
+	// what saved and held values are bound to, before the dialog's own warning joins the destination it shows
+	bound := request.Destination
 	afresh, err := self.askAfresh(ctx, &request, fields)
 	if err != nil {
 		return nil, err
 	}
-	run, standIns, err := self.prepare(&request, fields, afresh, values)
+	run, standIns, err := self.prepare(&request, bound, fields, afresh, values)
 	if err != nil {
 		return nil, err
 	}
@@ -467,7 +482,7 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	if err != nil || self.settings.Host.Verify(wait, request.DeviceId, approved, answer.Proof) != nil {
 		return nil, ErrHumanInputUnavailable
 	}
-	if err := self.recordAnswer(wait, run, &request, standIns, values, uses, answer.Values); err != nil {
+	if err := self.recordAnswer(wait, run, &request, bound, standIns, values, uses, answer.Values); err != nil {
 		return nil, err
 	}
 	ok = true
@@ -475,19 +490,20 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 }
 
 // Reject the whole set before saving or enabling reuse. standIns holds the
-// call's own field behind each asked one. A saved reference
+// call's own field behind each asked one, and bound the destination its
+// values are saved, opened and held for. A saved reference
 // always opens on the device after presence and never accepts agent bytes.
-func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, request *HumanInputRequest, standIns []HumanInputField, values *humanValues, uses []string, answers [][]byte) error {
+func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, request *HumanInputRequest, bound HumanDestination, standIns []HumanInputField, values *humanValues, uses []string, answers [][]byte) error {
 	for i, field := range request.Fields {
 		use := uses[i]
-		if (use != "" && use != HumanInputUseRun && use != HumanInputSave) || (field.Kind == "code" && use != "") || (field.Saved && (len(answers[i]) != 0 || use != "")) {
+		if (use != "" && use != HumanInputUseRun && use != HumanInputSave) || (field.Kind == "code" && use != "") || (field.Saved && (len(answers[i]) != 0 || use != "")) || (use == HumanInputSave && !request.CanSave(field)) {
 			return ErrHumanInputField
 		}
 		if (field.Saved || use == HumanInputSave) && self.settings.Vault == nil {
 			return ErrHumanInputUnavailable
 		}
 		if field.Saved {
-			opened, err := self.settings.Vault.Open(ctx, request.Destination, field.Label)
+			opened, err := self.settings.Vault.Open(ctx, bound, field.Label)
 			if err != nil {
 				clear(opened)
 				return ErrHumanInputUnavailable
@@ -509,7 +525,7 @@ func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, re
 		if _, err := run.echoes.Redact(value); err != nil {
 			return ErrHumanInputUnavailable
 		}
-		if uses[i] == HumanInputSave && self.settings.Vault.Save(ctx, request.Destination, field, value) != nil {
+		if uses[i] == HumanInputSave && self.settings.Vault.Save(ctx, bound, field, value) != nil {
 			return ErrHumanInputUnavailable
 		}
 	}
@@ -522,7 +538,7 @@ func (self *HumanInput) recordAnswer(ctx context.Context, run *humanInputRun, re
 		if uses[i] != HumanInputUseRun && !field.Saved {
 			continue
 		}
-		key := humanInputKey{field: standIns[i], destination: request.Destination}
+		key := humanInputKey{field: standIns[i], destination: bound}
 		if err := self.holdWithLock(run, key, values.byField[standIns[i]]); err != nil {
 			return ErrHumanInputUnavailable
 		}

@@ -5,7 +5,8 @@
 //
 //	members    from the config: the viewer's own member as you, every other as the policy's resolution names it
 //	sidecars   from the config: each client's name (§7.7)
-//	enclaves   by the name their incarnations were admitted with (§11.4), ENC's source
+//	enclaves   by the name their incarnations were admitted with (§11.4), ENC's source, an import's by the import's
+//	           own name (§43.7), IMP's source: its room is admitted under a name made of its id
 //	agents     by their cards (§20.5) where the viewer may read the member's agents repo, SKILL's source; else as an
 //	           agent of that member
 //	models     from the catalog (§6.3): a model's or a shape's catalog id, its canonical name
@@ -38,6 +39,7 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -131,6 +133,8 @@ type ComputeLabelSources struct {
 	Sidecars func(ctx context.Context) (map[Id]string, error)
 	// The network's enclaves, by enclave id, each by the name its incarnations were admitted with (§11.4; ENC).
 	Enclaves func(ctx context.Context) (map[Id]string, error)
+	// The person's imports, by enclave id, each by the name they know it by, which goes before Enclaves' (§43.7; IMP).
+	Imports func(ctx context.Context) (map[Id]string, error)
 	// The catalog's ids, each canonical name, alias and shape a model or shape answers to, and whether a signed source
 	// vouches for it: the signed policy for a TEE model, the release's manifest for a local one (§6.3; INFER).
 	Catalog func(ctx context.Context) (map[string]bool, error)
@@ -194,6 +198,13 @@ func newComputeLabelSources(sidecar *Sidecar, registrations []*computeLabelSourc
 				conflicts = append(conflicts, "enclaves")
 			} else {
 				sources.Enclaves = installed.Enclaves
+			}
+		}
+		if installed.Imports != nil {
+			if sources.Imports != nil {
+				conflicts = append(conflicts, "imports")
+			} else {
+				sources.Imports = installed.Imports
 			}
 		}
 		if installed.Catalog != nil {
@@ -364,6 +375,15 @@ func NewComputeLabeler(ctx context.Context, sources *ComputeLabelSources, settin
 			return err
 		})
 	}
+	if sources.Imports != nil {
+		read("imports", func() error {
+			imports, err := sources.Imports(ctx)
+			if err == nil {
+				maps.Copy(index.enclaves, imports)
+			}
+			return err
+		})
+	}
 	if sources.Catalog != nil {
 		read("catalog", func() error {
 			catalog, err := sources.Catalog(ctx)
@@ -425,7 +445,8 @@ func (self *ComputeLabeler) Sidecar(sidecarId Id) *ComputeDisplayName {
 	return self.signedName(text, ok)
 }
 
-// An enclave by the name its incarnations were admitted with; nil for a charge that names none.
+// An enclave by the name its incarnations were admitted with, an import's by the import's; nil for a charge that names
+// none.
 func (self *ComputeLabeler) Enclave(enclaveId *Id) *ComputeDisplayName {
 	if enclaveId == nil {
 		return computePlainName(computeNameNoneText)
