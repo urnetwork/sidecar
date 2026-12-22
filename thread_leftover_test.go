@@ -257,3 +257,28 @@ func TestThreadRefutedMarkNeedsANewAnswer(t *testing.T) {
 		t.Fatalf("the advice names %q", named)
 	}
 }
+
+// Work saved from a workspace is one thread, its branch's: those of the folder close with it, and no other thread does.
+func TestThreadSavedWorkspaceClosesItsFoldersThreads(t *testing.T) {
+	store, _ := newThreadTestStore(nil)
+	runId := NewId()
+	file := func(what ThreadWhat, repository, title string) *Thread {
+		t.Helper()
+		filed, err := store.File(t.Context(), &ThreadFileArgs{Thread: &Thread{Kind: ThreadKindWork, What: what, Title: title, Next: "commit them",
+			Source: ThreadSource{Kind: ThreadSourceRun, RunId: &runId}, Where: ThreadWhere{Repository: repository, Worktree: repository}, Found: true}, Source: RecordSourceObserved})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return filed.Version.Thread
+	}
+	saved, other := file(ThreadWhatUncommitted, "/work/app", "changes in app"), file(ThreadWhatUncommitted, "/work/site", "changes in site")
+	if err := threadsCloseSaved(t.Context(), store, []*Thread{saved}, "ur/run/open"); err != nil {
+		t.Fatal(err)
+	}
+	if now := threadLeftoverTestState(t, store, saved.Id); now.State != ThreadStateFinished || now.Close.By != ThreadCloserEvidence || now.Close.Text != "saved on ur/run/open" {
+		t.Fatalf("the saved folder's thread is %+v", now)
+	}
+	if now := threadLeftoverTestState(t, store, other.Id); now.State != ThreadStateOpen {
+		t.Fatalf("the other folder's thread is %+v", now)
+	}
+}
