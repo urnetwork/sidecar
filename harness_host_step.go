@@ -138,9 +138,15 @@ func (self *harnessAgent) placeStep(ctx context.Context, receipt *harnessStepRec
 		release()
 		return false, nil
 	}
-	if source.launch == nil || ctx.Err() != nil || !limit.available() || !source.Allowed(lease.ctx) || !self.portableStep(step) {
+	if source.launch == nil || ctx.Err() != nil || !limit.available() || !source.Allowed(lease.ctx) {
 		release()
 		return true, errors.New("child placement authorization expired")
+	}
+	if !self.portableStep(step) {
+		// Another child's answer reached the run while this step waited, so
+		// the step stays on this host with what the run has read.
+		release()
+		return false, nil
 	}
 	remote := *spec
 	remote.Deadline = self.deadlineSnapshot(self.harness.clock.Now()).WrapAt

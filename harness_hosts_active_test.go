@@ -138,3 +138,34 @@ func TestHarnessHostsReportRemoteChild(t *testing.T) {
 		t.Fatal("a child's link offers its host for other work")
 	}
 }
+
+// D-DUE-15. A host the plan's steps may go to is read all through the run,
+// with or without work there, so that each fit counts its cores.
+func TestHarnessHostsPollPlannedHost(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	local, remote := testHarnessHostSample(world.clock, Id{1}), testHarnessHostSample(world.clock, Id{2})
+	pool := testHarnessHostPool(t, world.clock, &local).hosts
+	world.harness.hosts = pool
+	reporter := harnessHostReporter{agent: value.(*harnessAgent), pool: pool}
+	detach, err := pool.attach(HarnessHostSource{
+		SidecarId: remote.SidecarId,
+		Allowed:   func(ctx context.Context) bool { return ctx.Err() == nil },
+		Sample:    func(context.Context) (*HarnessHostSample, error) { return &remote, nil },
+		launch: func(context.Context, *harnessAgent, *HarnessLaunchSpec) (harnessPlacedChild, error) {
+			return nil, ErrHarnessRpcRefused
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer := pool.sourceSnapshot()[remote.SidecarId]
+	for range 3 {
+		if !reporter.needsHost(peer) {
+			t.Fatal("a host the plan may use went unread")
+		}
+	}
+	detach()
+	if reporter.needsHost(peer) {
+		t.Fatal("a closed session's host is still read")
+	}
+}
