@@ -18,6 +18,7 @@ import (
 var Exceptions = map[string]string{
 	"harness_attached_daemon.go:DaemonRunsMethods:<-call.SessionDone":              "Revoke the app control when its daemon session disconnects.",
 	"harness_attached_daemon.go:DaemonRunsMethods:<-ctx.Done()":                    "A completed control call releases its disconnect watcher.",
+	"harness_plan_first.go:reviewPlan:<-self.planCard.answered":                    "Join the plan card's own K-18 wait, which its answer, Stop or the run's deadline ends.",
 	"harness_session_lease.go:maintain:<-self.ctx.Done()":                          "Stop the lease service on cancellation even while the session is idle.",
 	"harness_session_lease.go:maintain:<-self.vault.swapped":                       "An enrollment change terminates the former lease writer.",
 	"harness_session_lease.go:maintain:<-ClockAfterAt(self.claims.clock, renewAt)": "Wake the independent lease writer before its expiry.",
