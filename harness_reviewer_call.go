@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"strings"
 )
@@ -42,9 +43,7 @@ func (self harnessReviewedFiles) matches(workspace *harnessWorkspace) bool {
 // Snapshot a successful check. The input's contents need not be kept.
 func (self *harnessReviewInput) reviewedFiles() harnessReviewedFiles {
 	files := harnessReviewedFiles{}
-	for _, file := range self.Result.Files {
-		files[file.Name] = sha256.Sum256([]byte(file.Content))
-	}
+	maps.Copy(files, self.held)
 	return files
 }
 
@@ -73,6 +72,11 @@ type harnessReviewInput struct {
 		Checks   []harnessReviewEvidence `json:"checks,omitempty"`
 		Cut      string                  `json:"cut,omitempty"`
 	} `json:"evidence"`
+
+	// What the verdict binds to, which the reviewer never sees: the workspace files' digests as they were read, and
+	// the enclave checkout's tree.
+	held harnessReviewedFiles
+	tree string
 }
 
 // The response grammar is fixed. Never include evidence in these instructions.
@@ -97,6 +101,8 @@ func (self harnessReviewInput) request(model *InferCatalogResolution, settings *
 	}
 	limit := available*int64(settings.TokenEstimateByteCount) - int64(len(harnessReviewInstruction))
 	count := len(self.Evidence.Checks)
+	// what the Harness already left out, a binary file for one, stays named beside what the context has no room for
+	already := self.Evidence.Cut
 	omitted := []string{}
 	for {
 		raw, err := json.Marshal(self)
@@ -126,7 +132,7 @@ func (self harnessReviewInput) request(model *InferCatalogResolution, settings *
 		if n := count - len(self.Evidence.Checks); n > 0 {
 			cut = strings.TrimSuffix(fmt.Sprintf("%d check or source entries, %s", n, cut), ", ")
 		}
-		self.Evidence.Cut = "Omitted for context length: " + cut
+		self.Evidence.Cut = strings.TrimSpace(already + "\nOmitted for context length: " + cut)
 	}
 }
 
@@ -197,6 +203,11 @@ type harnessDeliveryReviewer struct {
 	last        *HarnessReview
 	retried     bool
 	blocked     bool
+	// The enclave checkout before the worker's first turn, and the tree the last verdict judged.
+	checkout *harnessReviewCheckout
+	tree     string
+	// The files the last judged delivery changed, by name, for the attempt after a fail.
+	changed []string
 }
 
 // A check runs at the delivery boundary after the Harness's own checks.
@@ -255,6 +266,7 @@ func (self *harnessDeliveryReviewer) check(ctx context.Context, input harnessRev
 			self.last = &HarnessReview{Model: self.model.Name, Verdict: *verdict, Cost: charge.cost}
 			self.fingerprint = fingerprint
 			self.files = input.reviewedFiles()
+			self.tree = input.tree
 			self.blocked = false
 			return self.last, nil
 		}
