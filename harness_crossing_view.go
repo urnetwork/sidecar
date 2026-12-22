@@ -91,3 +91,48 @@ func (self *Sidecar) crossingView(ctx context.Context, file *EnclaveSettingsFile
 		dials: acl.enclaveDials(source, now), enclave: &protocol.EnclaveFields{EnclaveId: file.EnclaveId.Bytes(), Name: file.Name, Provider: file.Provider,
 			Incarnation: last.Incarnation, Shape: file.Shape, Label: file.Label}}, nil
 }
+
+// The sponsor's own view, from its device: the settings of its agents' enclave as read and the admission and ACL of
+// state. Its newest incarnation serves; settings with a version passed over or written above them show nothing.
+func sponsorCrossingView(owner *Sidecar, read *EnclaveSettingsRead, sponsor Id, state *ConfigState, now time.Time) (*harnessCrossingView, error) {
+	if read == nil || read.File == nil || read.Version == 0 || len(read.PassedOver) != 0 || read.base != read.Version {
+		return nil, ErrEnclaveSettingsUnavailable
+	}
+	file := read.File
+	if file.Role != "agents" || file.EnclaveId != read.EnclaveId || len(file.Incarnations) == 0 {
+		return nil, ErrEnclaveSettingsUnavailable
+	}
+	last := file.Incarnations[len(file.Incarnations)-1]
+	if last == nil || last.SidecarId == nil || last.Step != EnclaveStepRunning || state == nil || !state.AuthFeatureOn(AuthFeatureEnclaves) {
+		return nil, ErrEnclaveSettingsUnavailable
+	}
+	acl, err := state.Acl()
+	if err != nil || acl == nil {
+		return nil, ErrEnclaveSettingsUnavailable
+	}
+	guest := *last.SidecarId
+	now = time.UnixMilli(max(state.TimeMs(), now.UnixMilli()))
+	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(guest))
+	if !ok || !admission.Agents || admission.MemberId != sponsor || admission.EnclaveTagId != EnclaveIdTagAtom(file.EnclaveId) || !acl.EvsMember(guest, sponsor, now) {
+		return nil, ErrEnclaveSettingsUnavailable
+	}
+	view := &harnessCrossingView{read: read, owner: owner, guest: guest, sponsor: sponsor, pin: acl.Pin(), mode: EnclaveEgressMode(file.Egress),
+		dials:   acl.enclaveDials(AclSidecarSubject(guest), now),
+		enclave: &protocol.EnclaveFields{EnclaveId: file.EnclaveId.Bytes(), Name: file.Name, Provider: file.Provider, Incarnation: last.Incarnation, Shape: file.Shape, Label: file.Label}}
+	if !view.valid() {
+		return nil, ErrEnclaveSettingsUnavailable
+	}
+	return view, nil
+}
+
+// The view as an agent's send names it: the action's field 42 and field 39, and the rule's egress and dial answer.
+func (self *harnessCrossingView) agentsReach() (*AgentsEnclaveReach, error) {
+	mode, ok := enclaveEgressBridgeMode(self.mode)
+	egress := uint32(mode)
+	if self.mode == EnclaveEgressDirect {
+		egress = approvalComputeEgressModeDirect
+	} else if !ok {
+		return nil, ErrEnclaveSettingsUnavailable
+	}
+	return &AgentsEnclaveReach{Fields: self.enclave, EgressMode: egress, Egress: string(self.mode), DialsServices: self.dials}, nil
+}
