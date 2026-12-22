@@ -106,16 +106,20 @@ type Settings struct {
 	// call at once. Positive.
 	SlotByteCount int
 	SlotCount     int
+	// The room each of a program's two outputs has before it starts, so a program that fills this machine's own disk
+	// is still heard. Positive.
+	OutputByteCount int64
 }
 
 // The defaults, the only place one is set.
 func DefaultSettings() *Settings {
 	return &Settings{
-		StopTimeout:   20 * time.Second,
-		ScriptDepth:   5,
-		LinkCount:     40,
-		SlotByteCount: 64 * 1024,
-		SlotCount:     64,
+		StopTimeout:     20 * time.Second,
+		ScriptDepth:     5,
+		LinkCount:       40,
+		SlotByteCount:   64 * 1024,
+		SlotCount:       64,
+		OutputByteCount: 64 * 1024,
 	}
 }
 
@@ -301,7 +305,8 @@ func newComputer(args *Args) (*Computer, error) {
 	if settings == nil {
 		settings = DefaultSettings()
 	}
-	if settings.StopTimeout <= 0 || settings.ScriptDepth <= 0 || settings.LinkCount <= 0 || settings.SlotByteCount < 16*1024 || settings.SlotCount <= 0 {
+	if settings.StopTimeout <= 0 || settings.ScriptDepth <= 0 || settings.LinkCount <= 0 || settings.SlotByteCount < 16*1024 || settings.SlotCount <= 0 ||
+		settings.OutputByteCount <= 0 {
 		return nil, fmt.Errorf("%w: a setting that is not positive", ErrArgs)
 	}
 	directory, err := filepath.EvalSymlinks(args.Directory)
