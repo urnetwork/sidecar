@@ -268,6 +268,8 @@ type ProgramListRow struct {
 	Parent   *Id    `json:"parent,omitempty"`
 	Favorite bool   `json:"favorite"`
 	Trusted  bool   `json:"trusted"`
+	// An import the person removed: its record and runs stay, and nothing of it can run.
+	Removed bool `json:"removed,omitempty"`
 	// Agents running now, and its agents in all: the manifest's, or the standing agents its runs launched if more.
 	AgentsRunning int                `json:"agents_running"`
 	AgentsTotal   int                `json:"agents_total"`
@@ -621,6 +623,7 @@ func (self *ProgramList) row(read *programListRead, version *ProgramVersion, age
 		TemplateOrigin: program.templateListProvenance(version.EntryId),
 		Id:             program.Id, Name: program.Name, Kind: program.Kind, Source: program.Source, Parent: program.Parent,
 		Favorite: program.Favorite, Trusted: program.Trusted, Places: []ProgramListPlace{},
+		Removed:  program.Import != nil && program.Import.Removed,
 		Schedule: read.schedules[program.Id], ProblemCount: read.problemCounts[program.Id.String()],
 	}
 	standing := 0

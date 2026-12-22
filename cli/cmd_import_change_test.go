@@ -102,3 +102,69 @@ func TestUrImportChanges(t *testing.T) {
 		t.Fatal(applied, tty.written.String())
 	}
 }
+
+// Show says a removed import was removed, with no price, controls or warning of an installation that is gone. A pulled one
+// says its policy's line, and the fix only where a later release has one.
+func TestUrImportShowRemovedAndPulled(t *testing.T) {
+	commit := strings.Repeat("a", 40)
+	started := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
+		for name, handler := range map[string]func(input string) any{
+			sidecar.DaemonMethodPackList: func(input string) any {
+				reference := &sidecar.ProgramImportReference{Name: input, Fields: &protocol.ImportFields{Commit: commit, Harness: "claude", Model: "model",
+					Featured: &protocol.FeaturedRef{Name: input}}}
+				phase := "ready"
+				if input == "gone" {
+					reference.Removed, phase = true, "removed"
+				}
+				return []*sidecar.ProgramImportProgress{{Phase: phase, Reference: reference}}
+			},
+			sidecar.DaemonMethodPackWarning: func(input string) any {
+				if input == "gone" {
+					t.Error("asked for a removed import's warning")
+				}
+				notice := &sidecar.ProgramImportNotice{Withdrawal: sidecar.ProgramFeaturedDelisting{Name: input, Date: "2026-12-03",
+					Reason: "a security problem in the version you have", Advice: "Remove it."}, Commit: commit}
+				if input == "fixed" {
+					notice.Update = strings.Repeat("b", 40)
+				}
+				return notice
+			},
+		} {
+			if err := daemon.RegisterMethod(&sidecar.DaemonMethod{Name: name, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				var request struct {
+					Input string `json:"input"`
+				}
+				if err := json.Unmarshal(call.Params, &request); err != nil {
+					return nil, err
+				}
+				return handler(request.Input), nil
+			}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	cli, stdout, stderr := newTestUrCli(started.socketPath)
+	for name, want := range map[string]struct {
+		has  []string
+		lack []string
+	}{
+		"gone":   {has: []string{"gone  removed  claude  model  " + commit + "\n"}, lack: []string{"this month", "pulled from"}},
+		"pulled": {has: []string{"pulled was pulled from Featured skills on 2026-12-03: a security problem in the version you have.  Remove it.\n", "this month"}, lack: []string{"later release"}},
+		"fixed":  {has: []string{"Remove it.  A later release features " + strings.Repeat("b", 40) + ", which ur import update fixed shows.\n"}},
+	} {
+		stdout.Reset()
+		if code := cli.main(t.Context(), []string{"ur", "import", "show", name}); code != urExitOk {
+			t.Fatal(name, code, stderr.String())
+		}
+		for _, text := range want.has {
+			if !strings.Contains(stdout.String(), text) {
+				t.Errorf("%s lacks %q:\n%s", name, text, stdout.String())
+			}
+		}
+		for _, text := range want.lack {
+			if strings.Contains(stdout.String(), text) {
+				t.Errorf("%s shows %q:\n%s", name, text, stdout.String())
+			}
+		}
+	}
+}

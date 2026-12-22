@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"errors"
@@ -222,6 +223,41 @@ func (self *programImportOwner) SaveImport(ctx context.Context, state *ProgramIm
 		return ErrProgramImportChanged
 	}
 	return self.current(ctx)
+}
+
+// The newest record of that name whose person removed it, nil where none was. It names no enclave and no snapshot.
+func (self *programImportOwner) removedImport(ctx context.Context, name string) (*ProgramImportReference, error) {
+	view, err := self.DefinitionSnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	newest, err := removedImportVersion(view.Versions, name)
+	if err != nil || newest == nil {
+		return nil, err
+	}
+	return newest.Program.Import.clone(), nil
+}
+
+// A name can be got and removed more than once. The later removal is the one the person means.
+func removedImportVersion(versions []*ProgramVersion, name string) (*ProgramVersion, error) {
+	var newest *ProgramVersion
+	for _, version := range versions {
+		if version == nil || version.Program == nil {
+			return nil, ErrProgramImportChanged
+		}
+		ref := version.Program.Import
+		if version.Program.Kind != ProgramKindImport || ref == nil || !ref.Removed || ref.Name != name {
+			continue
+		}
+		if version.Source != RecordSourceApprover || !ref.installed() || version.EntryId == (Id{}) {
+			return nil, ErrProgramImportChanged
+		}
+		if newest == nil || cmp.Or(cmp.Compare(newest.PushTimeMillis, version.PushTimeMillis),
+			bytes.Compare(newest.EntryId.Bytes(), version.EntryId.Bytes())) < 0 {
+			newest = version
+		}
+	}
+	return newest, nil
 }
 
 // Preserve signed references and local withdrawal notices on another

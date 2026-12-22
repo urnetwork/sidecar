@@ -258,6 +258,9 @@ func urProgramRowText(row *sidecar.ProgramListRow) string {
 	if row.Favorite {
 		parts = append(parts, "favorite")
 	}
+	if row.Removed {
+		parts = append(parts, "removed")
+	}
 	if !row.Trusted {
 		parts = append(parts, "untrusted")
 	}

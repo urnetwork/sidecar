@@ -143,15 +143,23 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				return sidecar.ErrProgramImportTree
 			}
 			ref := row.Reference
-			if ref.Fields.Featured != nil {
+			if ref.Fields.Featured != nil && !ref.Removed {
 				var notice *sidecar.ProgramImportNotice
 				lookup := &sidecar.ProgramPackChange{Network: request.Network, Input: ref.Name}
 				if err := cli.callDaemon(ctx, sidecar.DaemonMethodPackWarning, lookup, false, &notice); err != nil {
 					return err
 				}
 				if notice != nil {
-					cli.printf("%s\n", sidecar.HarnessSanitizeLine("Warning for "+ref.Name+"  "+notice.Withdrawal.Reason+"  "+notice.Withdrawal.Advice))
+					text := notice.Withdrawal.Line() + "  " + notice.Withdrawal.Advice
+					if notice.Update != "" {
+						text += "  A later release features " + notice.Update + ", which ur import update " + ref.Name + " shows."
+					}
+					cli.printf("%s\n", sidecar.HarnessSanitizeLine(text))
 				}
+			}
+			if ref.Removed {
+				cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  removed  %s  %s  %s", ref.Name, ref.Fields.Harness, ref.Fields.Model, ref.Fields.Commit)))
+				continue
 			}
 			cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  %s  %s  %s  %s this month", ref.Name, row.Phase, ref.Fields.Harness, ref.Fields.Model, ref.Fields.Commit, urProgramBudgetUsd(row.MonthSpentNanoUsd))))
 			if request.Input != "" {
