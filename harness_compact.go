@@ -238,7 +238,7 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 		self.emit(NewHarnessCompactionEndEvent(reason, nil, ctx.Err() != nil, false, err.Error()))
 		return err
 	}
-	summary += self.boundedIntentSections(threshold)
+	summary += self.recordedWorkSection(nodes[lead.pinned:cut]) + self.boundedIntentSections(threshold)
 	return self.installSummary(ctx, reason, nodes, lead, cut, summary, leaf, system, branchable, tokensBefore)
 }
 

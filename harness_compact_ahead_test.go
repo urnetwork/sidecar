@@ -137,3 +137,28 @@ func TestHarnessCompactionAheadSaysItWasDropped(t *testing.T) {
 		t.Fatalf("the dropped summary's end %+v", events[len(events)-1])
 	}
 }
+
+// A summary lists what the replaced turns' calls touched and ran, each once, the newest within the limit.
+func TestHarnessSummaryListsRecordedWork(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	nodes := []*harnessContextNode{}
+	for _, call := range [][3]string{{"1", "read", `{"path":"notes.md"}`}, {"2", "write", `{"path":"out.md","content":"x"}`},
+		{"3", "bash", `{"command":"go test\n./..."}`}, {"4", "read", `{"path":"notes.md"}`}, {"5", "agent_wait", `{}`}} {
+		message := &HarnessPiMessage{}
+		if err := json.Unmarshal(fmt.Appendf(nil, `{"role":"assistant","content":[{"type":"toolCall","id":%q,"name":%q,"arguments":%s}]}`, call[0], call[1], call[2]), message); err != nil {
+			t.Fatal(err)
+		}
+		nodes = append(nodes, &harnessContextNode{entry: NewHarnessPiMessageEntry(call[0], "", world.clock.Now(), message)})
+	}
+	if section := agent.recordedWorkSection(nodes); !strings.Contains(section, "write out.md\nbash go test ./...\nread notes.md") {
+		t.Fatalf("the section %q", section)
+	}
+	world.harness.settings.SummaryWorkByteCount = 20
+	if section := agent.recordedWorkSection(nodes); !strings.Contains(section, "read notes.md") || strings.Contains(section, "go test") {
+		t.Fatalf("the bounded section %q", section)
+	}
+	if section := agent.recordedWorkSection(nil); section != "" {
+		t.Fatalf("no calls listed %q", section)
+	}
+}
