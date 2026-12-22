@@ -73,6 +73,8 @@ type ThreadFiling struct {
 	Opened bool
 	// a dropped thread standing as it was, which is not filed again (§36.9's again): Version is the dropped one
 	KeptDropped bool
+	// a thread open before the agent's work began, which its filing met and left as it was: Version is that thread
+	KeptOpen bool
 }
 
 // How a version is written.
@@ -90,6 +92,9 @@ type ThreadFileArgs struct {
 	Source RecordSource
 	// the agent filed it with thread_file: its title, why, next step and default win over a finding's
 	Agent bool
+	// when the agent's run or session began, Unix milliseconds: another's thread that was open before then stands as it
+	// is (§36.14); 0 where that is not known
+	StartedMillis int64
 }
 
 // Where a store's versions are kept: the member's vault (threadRecordLog), or a test's.
@@ -591,6 +596,9 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 		}
 	}
 	if counted != nil {
+		if args.Agent && threadStandsBefore(counted.Thread, filing, args.StartedMillis) {
+			return &ThreadFiling{Version: counted, KeptOpen: true}, nil
+		}
 		merged, changed := threadMergeFiling(counted.Thread, filing, args.Agent, now, self.settings)
 		if filing.Kind == ThreadKindProblem && filing.Source.RunId != nil && (reportRun != nil || merged.Source.RunId == nil || *merged.Source.RunId != *filing.Source.RunId) {
 			merged.Source = filing.Source
@@ -638,6 +646,19 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 		return nil, err
 	}
 	return &ThreadFiling{Version: version, Opened: true}, nil
+}
+
+// Whether held was open before the work began whose agent files filing, and is not that agent's or its session's own. No
+// agent acts on such a thread unasked (§36.14). One the person has a run finish or go on with is asked for, and a problem
+// is every run's to report.
+func threadStandsBefore(held *Thread, filing *Thread, startedMillis int64) bool {
+	if startedMillis <= held.OpenedMillis || held.State == ThreadStateFinishing || filing.Kind == ThreadKindProblem {
+		return false
+	}
+	same := func(a *Id, b *Id) bool { return a != nil && b != nil && *a == *b }
+	mine, its := &filing.Source, &held.Source
+	return !same(mine.RunId, its.RunId) && !same(mine.AgentId, its.AgentId) &&
+		(mine.Session == "" || mine.Session != its.Session || mine.Harness != its.Harness)
 }
 
 // Whether filing names a pull request that dropped, a thread of the same branch, did not: the person dropped the branch

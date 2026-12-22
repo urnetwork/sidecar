@@ -129,6 +129,11 @@ type SidecarRequestItem struct {
 	Channel protocol.ApprovalChannel
 	// approve and deny where this device may answer, empty where it may not.
 	Decisions []string
+	// The rule that governs the action counts no approval on Channel, so Decide signs none here; a denial counts. Read
+	// on a daemon's host alone, as Elsewhere is.
+	Uncounted bool
+	// The member's other devices whose approval the rule counts, by name.
+	Elsewhere []string
 	// A calendar write's cards, one per event with its switch, and the link as this device read it (§23.9); nil for
 	// every other kind and a request shown refused.
 	Calendar *CalendarActionCards
@@ -201,6 +206,8 @@ type ApprovalApprover struct {
 	asks ApprovalAutoAskReasons
 	// what an import's model costs, where the device's leg reads the catalog
 	importPrices ApprovalImportPrices
+	// what the config calls the member's other devices, where this build reads its names
+	deviceNames ApprovalDeviceNames
 }
 
 // The reason this device's check journaled for an approval's ask: §27.6's number, false where it journaled none, so the
@@ -235,6 +242,9 @@ func NewApprovalApprover(sidecar *Sidecar, log ApproverLog) *ApprovalApprover {
 		}
 		if prices, ok := any(sidecar).(ApprovalImportPrices); ok {
 			approver.importPrices = prices
+		}
+		if names, ok := any(sidecar).(ApprovalDeviceNames); ok {
+			approver.deviceNames = names
 		}
 	}
 	return approver
@@ -483,6 +493,9 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 			// what it could not show or check it may only refuse
 			item.Decisions = []string{SidecarDecisionDeny}
 		}
+		if self.host == ApprovalHostDaemon {
+			self.readWhere(ctx, item, waiting.Request, identity.SidecarId, own.MemberId)
+		}
 		if render.Kind == SidecarActionDeliveryReview && approvalHostApp(self.host) {
 			if counts[item.ApprovalId] == 1 && detailErr == nil && nameErr == nil && len(item.Decisions) != 0 {
 				item.ReviewBinding = self.deliveryBinding(waiting, render, identity, own, item.Channel)
@@ -555,6 +568,11 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	}
 	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE && check == nil {
 		return ErrApprovalOwnRequest
+	}
+	if decision.Decision == SidecarDecisionApprove {
+		if err := self.checkCounted(request, channel); err != nil {
+			return err
+		}
 	}
 
 	delivery := approvalHostApp(self.host) && SidecarActionKind(request.Action.Action.GetKind()) == SidecarActionDeliveryReview

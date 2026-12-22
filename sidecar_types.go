@@ -350,6 +350,16 @@ type SidecarEffectHolder interface {
 	HolderAway() error
 }
 
+// An effect whose result a person may end, as bridge_close withdraws an exposure's rule. A use answers a call of the
+// same action again with its outcome (AU4) only while what it filed stands: a call after its end is a new act, which
+// takes a decision of its own. An exposure is one; a forward's action, sealed afresh once its grant is withdrawn, is
+// another act by its bytes.
+type SidecarEndedEffect interface {
+	SidecarEffect
+	// Whether what a use filed by doneAt, by the reference it answered, has ended since. False where it cannot say.
+	Ended(ctx context.Context, effectRef []byte, doneAt time.Time) bool
+}
+
 // The signed fields a run needs for the note on an immediate device
 // decision. A receipt grants no authority and never crosses a transport.
 type approvalAutoReceipt struct {
@@ -520,6 +530,9 @@ type sidecarDns struct {
 	stateLock sync.Mutex
 	client    sidecarDnsClient
 	watch     sidecarZoneWatch
+
+	// told when the network's name zones may read differently (dns_label_zone_row.go's AddNameZonesCallback)
+	nameZonesCallbacks CallbackList[func()]
 }
 
 // What the Sidecar holds a DnsClient as.

@@ -1291,22 +1291,30 @@ func (self *BridgeLedger) checkOverlap(rule *BridgeLedgerRule, body *bridge.Brid
 		if other == rule || other.Route == nil || !other.Active() {
 			continue
 		}
-		sameSite := len(body.GetSiteId()) != 0 && bytes.Equal(body.GetSiteId(), other.Route.GetSiteId())
-		for _, prefix := range body.GetPrefixes() {
-			for _, otherPrefix := range other.Route.GetPrefixes() {
-				if !proto.Equal(prefix, otherPrefix) {
-					continue
-				}
-				remap := body.GetExposedPrefix() != nil || other.Route.GetExposedPrefix() != nil
-				if !sameSite && !remap {
-					return errors.New("an identical prefix that is neither an HA replica nor a remap")
-				}
+		if err := bridgeRouteOverlap(other.Route, body); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// D-BRIDGE-8 for one route's body against other's, which is in force.
+func bridgeRouteOverlap(other *bridge.BridgeRouteBody, body *bridge.BridgeRouteBody) error {
+	sameSite := len(body.GetSiteId()) != 0 && bytes.Equal(body.GetSiteId(), other.GetSiteId())
+	for _, prefix := range body.GetPrefixes() {
+		for _, otherPrefix := range other.GetPrefixes() {
+			if !proto.Equal(prefix, otherPrefix) {
+				continue
+			}
+			remap := body.GetExposedPrefix() != nil || other.GetExposedPrefix() != nil
+			if !sameSite && !remap {
+				return errors.New("an identical prefix that is neither an HA replica nor a remap")
 			}
 		}
-		if body.GetExposedPrefix() != nil && proto.Equal(body.GetExposedPrefix(), other.Route.GetExposedPrefix()) {
-			if !sameSite || !proto.Equal(body.GetPrefixes()[0], other.Route.GetPrefixes()[0]) {
-				return errors.New("an exposed prefix another site's route holds")
-			}
+	}
+	if body.GetExposedPrefix() != nil && proto.Equal(body.GetExposedPrefix(), other.GetExposedPrefix()) {
+		if !sameSite || !proto.Equal(body.GetPrefixes()[0], other.GetPrefixes()[0]) {
+			return errors.New("an exposed prefix another site's route holds")
 		}
 	}
 	return nil

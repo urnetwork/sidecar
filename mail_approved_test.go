@@ -191,6 +191,52 @@ func TestMailApprovedRecipientSparesTheGate(t *testing.T) {
 	}
 }
 
+// An address at the person's own domain keeps its approvals as the network's address of the same name does, in the same
+// mailbox and apart from it, and a person takes one back by the address they send from.
+func TestMailApprovedRecipientOfACustomDomainSparesTheGate(t *testing.T) {
+	const custom, recipient = "ann@brand.example", "someone@outside.example"
+	world, _, _ := newMailSendTestWorld(t)
+	ctx := t.Context()
+	func() {
+		world.api.stateLock.Lock()
+		defer world.api.stateLock.Unlock()
+		world.api.status = &MailNetworkStatus{Enabled: true, VerifiedDomains: []string{"brand.example"}, MaySendFromCustomDomains: true}
+	}()
+	accepting := &testMailApprovedState{}
+	binding, _, err := world.client.bound()
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := *binding
+	copied.SpendState = func() (SpendState, error) { return accepting, nil }
+	world.client.Bind(&copied)
+
+	approved := world.client.ApprovedRecipients()
+	action := testMailApprovedAction(t, custom, recipient)
+	approved.Record(ctx, custom, []string{recipient}, [][]byte{accepting.decision(t, action)}, action.Bytes)
+	if !approved.ApprovedAll(ctx, custom, []string{recipient}) {
+		t.Fatal("a written record does not approve its pair")
+	}
+	if approved.ApprovedAll(ctx, testMailSendFrom, []string{recipient}) {
+		t.Fatal("approval for the customer's domain covered the network's own address")
+	}
+	testMailSubmitHold(world.gate, true)
+	actionsBefore, _ := world.gate.counts()
+	result, err := world.client.Send(ctx, &MailSendArgs{From: "Ann@Brand.Example", To: []string{recipient}, Text: "x"})
+	if err != nil || result.Recipients[0].Outcome != MailSendQueued {
+		t.Fatalf("an approved recipient's send %+v: %v", result, err)
+	}
+	if actionsAfter, _ := world.gate.counts(); actionsAfter != actionsBefore {
+		t.Fatal("an approved recipient's send asked the gate")
+	}
+	if removed, err := approved.Remove(ctx, " Ann@Brand.Example ", recipient); err != nil || !removed {
+		t.Fatalf("the pair as a person types it: %v %v", removed, err)
+	}
+	if approved.ApprovedAll(ctx, custom, []string{recipient}) {
+		t.Fatal("a removed record approves")
+	}
+}
+
 // A SpendState in which one device of the test's, its key the state's, signs approvals any rule takes.
 type testMailApprovedState struct {
 	signer *testMailOutboxSigner
