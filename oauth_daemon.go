@@ -662,6 +662,8 @@ func connectionSetEgress(ctx context.Context, connector *Connector, origin Sidec
 const (
 	DaemonMethodConnectionsLs             = "connections.ls"
 	DaemonMethodConnectionsServices       = "connections.services"
+	DaemonMethodConnectionsStatuses       = "connections.statuses"
+	DaemonMethodConnectionsServicesShown  = "connections.services.shown"
 	DaemonMethodConnectionsShow           = "connections.show"
 	DaemonMethodConnectionsDisconnectPlan = "connections.disconnect.plan"
 	DaemonMethodConnectionsDisconnect     = "connections.disconnect"
@@ -693,6 +695,12 @@ const (
 // connections.ls's params.
 type DaemonConnectionsParams struct {
 	Network string `json:"network,omitempty"`
+}
+
+// connections.services.shown's params: the locale the app shows the disclosures in.
+type DaemonConnectionServicesShownParams struct {
+	Network string `json:"network,omitempty"`
+	Locale  string `json:"locale,omitempty"`
 }
 
 // connections.show's and connections.disconnect.plan's params.
