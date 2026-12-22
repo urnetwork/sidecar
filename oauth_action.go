@@ -394,7 +394,7 @@ func (self *ServiceComponent) dispatch(ctx context.Context, effect *serviceWrite
 	if err != nil {
 		return nil, serviceNotDone(err)
 	}
-	if err := self.admit(effect.env, judgment.call, true); err != nil {
+	if err := self.admit(effect.env, judgment.call, effect.arguments); err != nil {
 		return nil, serviceNotDone(err)
 	}
 	if err := self.entries.Begin(effectKey); err != nil {
