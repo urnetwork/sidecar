@@ -40,6 +40,18 @@ func (self *PlanDefinition) modelStrength(modelId string) PlanModelStrength {
 	return PlanModelStrength{}
 }
 
+// The definition's row for a model by the name the company's list would give it (§6.3), or the zero row: what a release
+// that prices the model says of it before the person signed in.
+func (self *PlanDefinition) namedModelStrength(model string) PlanModelStrength {
+	for _, row := range self.ModelStrengths {
+		names, err := InferNormalizeModelId(self.Id, []*InferProviderModel{{Id: row.ModelId, Label: ComputeLabelNone}}, DefaultInferSettings())
+		if err == nil && len(names) == 1 && names[0].Refused == "" && names[0].Model == model {
+			return row
+		}
+	}
+	return PlanModelStrength{}
+}
+
 // Whether each row says something of a model no other row names. Two spellings that normalize to one name are refused,
 // as the company's list would be.
 func (self *PlanDefinition) validModelStrengths() bool {
