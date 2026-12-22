@@ -132,6 +132,8 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				PresencePromptTimeout: 60 * time.Second,
 				// MCP.md's MCP-M3-15 readings: a PreToolUse's wait for its paths, and the ancestry walk's bound
 				HookPathTimeout: 10 * time.Second,
+				// §7.12: the end-of-turn hook's wait for the task it hands over
+				HookTaskTimeout: 10 * time.Second,
 				// §16.6's taint row: 60 s either side of a call, and a config check every 5 min
 				HookLapseTimeout:    60 * time.Second,
 				ConfigCheckInterval: 5 * time.Minute,
