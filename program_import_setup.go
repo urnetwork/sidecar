@@ -74,8 +74,10 @@ type ProgramImportProgress struct {
 	billingAgentId    Id
 	installedEntryId  Id
 	rollback          func(context.Context) error
+	track             *programImportSetupTrack
 	MonthSpentNanoUsd uint64                  `json:"month_spent_nano_usd"`
 	Phase             string                  `json:"phase"`
+	SetupLog          []ProgramImportLogLine  `json:"setup_log,omitempty"`
 	Usage             []ProgramImportUsage    `json:"usage,omitempty"`
 	Seal              ProgramSha256           `json:"-"`
 	Reference         *ProgramImportReference `json:"reference,omitempty"`
@@ -139,7 +141,7 @@ func (self *ProgramSettings) getProgramImport(ctx context.Context, gate ProgramI
 	}
 	if previous == nil && fields.UpdateOf != "" || previous != nil && (previous.Fields == nil ||
 		previous.Name != reference.Name || previous.Fields.Source != fields.Source || fields.UpdateOf != previous.Fields.Commit ||
-		fields.Commit == previous.Fields.Commit || previous.Enclave == "" || previous.Snapshot == "" || previous.Removed) {
+		fields.Commit == previous.Fields.Commit && !importSetupAgain(previous, reference) || previous.Enclave == "" || previous.Snapshot == "" || previous.Removed) {
 		return nil, ErrProgramImportTree
 	}
 	if err := policy.AllowProgram(ctx, detail.Name, fields.Repo, fields.BudgetMonth); err != nil {
@@ -149,7 +151,12 @@ func (self *ProgramSettings) getProgramImport(ctx context.Context, gate ProgramI
 	if err != nil || model != fields.Model {
 		return nil, ErrProgramImportTree
 	}
-	state := &ProgramImportProgress{Phase: "approval", programId: NewId()}
+	track, _ := ctx.Value(programImportTrackKey{}).(*programImportSetupTrack)
+	if track == nil {
+		track = &programImportSetupTrack{}
+	}
+	state := &ProgramImportProgress{Phase: "approval", programId: NewId(), track: track}
+	defer func() { _, state.SetupLog, _ = track.read() }()
 	if previous == nil {
 		state.billingAgentId = NewId()
 	} else {
@@ -205,14 +212,28 @@ func (self *ProgramSettings) getProgramImport(ctx context.Context, gate ProgramI
 	return state, err
 }
 
+// What configures the harness in the import's container. Codex applies a profile to its runtime commands alone and not to
+// the app server an import is run through, so its gateway becomes the default.
+func importInstallCommand(harness string) []string {
+	command := []string{"ur", "install", harness, "--gateway"}
+	if harness == "codex" {
+		command = append(command, "--default")
+	}
+	return command
+}
+
 // The phase transitions are irreversible for this attempt. A mismatch returns before setup.
 func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImportEnclave, policy ProgramImportPolicy, reference *ProgramImportReference, id Id, state *ProgramImportProgress) error {
-	state.Phase = "fetch"
+	state.enter("fetch")
 	checkout, review, err := self.verifyImport(ctx, enclave, policy, reference)
 	if err != nil {
 		return err
 	}
 	fields := review.Reference.Fields
+	state.track.note("Fetched %s at %s. Its files match the digest you reviewed.", fields.Source, fields.Commit)
+	if fields.Featured != nil {
+		state.track.note("Each folder matches its digest, its git tree and its licence.")
+	}
 	env := map[string]string{}
 	for _, entry := range fields.Env {
 		env[entry.Name] = entry.Value
@@ -230,7 +251,7 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 	}
 	slices.Sort(request.Executable)
 	install := &ProgramImportInstall{
-		Command: []string{"ur", "install", fields.Harness, "--gateway"}, Workspace: "/work", Model: fields.Model,
+		Command: importInstallCommand(fields.Harness), Workspace: "/work", Model: fields.Model,
 		Egress: fields.Egress, RuntimeHosts: slices.Clone(fields.RuntimeHosts), Environment: maps.Clone(env),
 	}
 	for _, item := range review.Items {
@@ -247,7 +268,7 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 			install.Items = append(install.Items, item)
 		}
 	}
-	state.Phase = "setup"
+	state.enter("setup")
 	setup := func(ctx context.Context) error { return enclave.Setup(ctx, request) }
 	if fields.Featured != nil {
 		entry, err := featuredImportReview(policy, reference)
@@ -267,10 +288,19 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 		return struct{}{}, ctx.Err()
 	})
 	state.Usage = network.close()
+	state.track.reached(state.Usage)
 	if err != nil {
 		return err
 	}
-	state.Phase = "install"
+	switch {
+	case fields.Featured != nil:
+		state.track.note("Installed the release's setup steps, each at its pinned version, with no script of theirs.")
+	case request.Script != "":
+		state.track.note("Ran the pack's setup, %s, with these hosts alone.", request.Script)
+	default:
+		state.track.note("The pack's setup is off, so nothing of the pack ran.")
+	}
+	state.enter("install")
 	install.Trust, err = checkout.trust(fields.Harness, install)
 	if err != nil {
 		return err
@@ -291,7 +321,9 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 	if err != nil {
 		return err
 	}
-	state.Phase = "snapshot"
+	state.track.note("Ran %s and placed %d of the pack's items.", strings.Join(install.Command, " "), len(install.Items))
+	state.track.note("Sealed %d files the setup and the install wrote.", len(config))
+	state.enter("snapshot")
 	snapshot, err := enclave.Snapshot(ctx, "imports/"+id.String()+"/snapshot.tar.zst", state.Seal)
 	if err != nil {
 		return err
@@ -302,7 +334,8 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 	state.Reference = review.Reference
 	state.Reference.Enclave = id.String()
 	state.Reference.Snapshot = snapshot.String()
-	state.Phase = "ready"
+	state.track.note("Sealed the installed import in your vault, SHA-256 %s.", snapshot)
+	state.enter("ready")
 	return nil
 }
 
