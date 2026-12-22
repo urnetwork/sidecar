@@ -42,7 +42,8 @@ func testFeaturedLocalKeep(t *testing.T, gate *ComputePolicyGate) {
 	settings := DefaultProgramSettings()
 	settings.ImportHost = host
 	notice, err := settings.PackWarning(ctx, name)
-	if err != nil || notice == nil || notice.Withdrawal.Reason != "Unsafe script" {
+	if err != nil || notice == nil || notice.Withdrawal.Reason != "Unsafe script" || notice.Update != "" ||
+		notice.Line != name+" was pulled from Featured skills on 2026-12-03: Unsafe script." {
 		t.Fatalf("missing local warning %v", err)
 	}
 	if err := settings.KeepPack(ctx, name, notice.Withdrawal.Reason, notice.Digest, true); err == nil {

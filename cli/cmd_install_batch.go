@@ -221,6 +221,9 @@ func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepar
 			cli.printf("%s\n", line)
 		}
 	}
+	if err := skills.review(ctx, cli); err != nil {
+		return err
+	}
 	cli.printf("%s", note)
 	for _, item := range plans {
 		plan := item.plan
@@ -244,7 +247,7 @@ func urInstallBatch(ctx context.Context, cli *urCli, options docopt.Opts, prepar
 	if dryRun {
 		return errors.Join(failures...)
 	}
-	if err := skills.preview(ctx, cli); err != nil {
+	if err := skills.preview(cli); err != nil {
 		return err
 	}
 	if changed > 0 || len(skills.reviews) > 0 {

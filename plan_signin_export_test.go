@@ -33,3 +33,8 @@ func (self *PlanDeviceForTest) TestSignin(settings *PlanSettings, clock Clock, e
 	lifecycle.lifecycle.leave.plans = func() (*PlanEnd, error) { return end, nil }
 	return signin, end
 }
+
+// Whether the device's network takes the versionless files a login is kept in.
+func (self *ConnectDeviceForTest) AdmitVersionlessForTest(admitted bool) {
+	self.repos.versionless = admitted
+}
