@@ -135,9 +135,8 @@ func (self *RecordedFloorSession) Picker(ctx context.Context, all bool) (*InferP
 	return BuildInferPicker(&InferModelsListing{Entries: rows}, nil, PickerChat, all, "")
 }
 
-// Simulate a pre-floor client by posting exactly one fixed request with
-// the actual sender's signature. All recipient checks still apply.
-func (self *RecordedFloorSession) SendLegacy(ctx context.Context) error {
+// Publish the recorded session's offer from its host, as its start hook does.
+func (self *RecordedFloorSession) Offer(ctx context.Context) error {
 	// A withdrawn binding ends the recording while the request waits. Only
 	// a new synthetic turn may reopen it. Never reuse a prior reservation.
 	row := self.session
@@ -151,7 +150,13 @@ func (self *RecordedFloorSession) SendLegacy(ctx context.Context) error {
 			return nil
 		},
 	}
-	if err := self.host.Observe(ctx, self.relay, hook); err != nil {
+	return self.host.Observe(ctx, self.relay, hook)
+}
+
+// Simulate a pre-floor client by posting exactly one fixed request with
+// the actual sender's signature. All recipient checks still apply.
+func (self *RecordedFloorSession) SendLegacy(ctx context.Context) error {
+	if err := self.Offer(ctx); err != nil {
 		return err
 	}
 	sender, err := self.phone.attachedVault()
