@@ -23,6 +23,10 @@ import (
 type harnessOutcome struct {
 	status string
 	detail string
+	// The test the Harness ran and what it printed, and what the other checks found, apart for the delivery reviewer
+	// (§49.5). The detail above is one line for the person and the worker.
+	test  harnessReviewEvidence
+	other string
 }
 
 // Match an explicit command claim only when the report quotes its command.
@@ -76,10 +80,11 @@ func (self *harnessAgent) testOutcome(ctx context.Context, command string) harne
 	if err != nil {
 		return harnessOutcome{status: "failed", detail: err.Error()}
 	}
+	test := harnessReviewTest(command, output)
 	if output.TimedOut || output.ExitCode == nil || *output.ExitCode != 0 {
-		return harnessOutcome{status: "failed", detail: "tests failed\n" + output.Stderr + "\n" + output.Stdout}
+		return harnessOutcome{status: "failed", detail: "tests failed\n" + output.Stderr + "\n" + output.Stdout, test: test}
 	}
-	return harnessOutcome{status: "passed", detail: "tests pass"}
+	return harnessOutcome{status: "passed", detail: "tests pass", test: test}
 }
 
 // What one check of a run's work found, in the words the run's check carries.
@@ -88,6 +93,8 @@ type harnessCheckFinding struct {
 	parsed   string
 	checked  []string
 	failures []string
+	// The test's command and output, for the delivery reviewer.
+	test harnessReviewEvidence
 }
 
 // Compare the last answer to the actual materialized files, not the write's
@@ -158,29 +165,40 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 		}
 		failures = append(failures, finding.failures...)
 	}
-	for _, finding := range []harnessCheckFinding{reported, tested} {
-		checked = append(checked, finding.checked...)
-		failures = append(failures, finding.failures...)
-	}
+	checked, failures = append(checked, reported.checked...), append(failures, reported.failures...)
+	// what the delivery reviewer reads beside the test's own output
+	other := slices.Clone(checked)
+	checked, failures = append(checked, tested.checked...), append(failures, tested.failures...)
 	if guard.readback.verified > 0 {
-		checked = append(checked, fmt.Sprintf("%d writes verified by readback", guard.readback.verified))
+		verified := fmt.Sprintf("%d writes verified by readback", guard.readback.verified)
+		checked, other = append(checked, verified), append(other, verified)
 	}
 	if len(parsed) > 0 {
-		checked = append(checked, "files parse ("+strings.Join(parsed, ", ")+")")
+		parse := "files parse (" + strings.Join(parsed, ", ") + ")"
+		checked, other = append(checked, parse), append(other, parse)
 	}
 	if guard.readback.different > 0 {
 		failures = append(failures, fmt.Sprintf("%d writes differ on readback. Do not repeat an outward action.", guard.readback.different))
 	}
 	if guard.readback.unknown > 0 && len(failures) == 0 {
-		return harnessOutcome{status: "none", detail: "A write could not be read back."}
+		return harnessOutcome{status: "none", detail: "A write could not be read back.", test: tested.test, other: "A write could not be read back."}
 	}
 	if len(failures) > 0 {
 		return harnessOutcome{status: "failed", detail: harnessEvidence(self.harness.settings, strings.Join(failures, "\n"))}
 	}
 	if len(checked) > 0 {
-		return harnessOutcome{status: "passed", detail: harnessEvidence(self.harness.settings, strings.Join(checked, ", "))}
+		return harnessOutcome{status: "passed", detail: harnessEvidence(self.harness.settings, strings.Join(checked, ", ")),
+			test: tested.test, other: harnessEvidence(self.harness.settings, strings.Join(other, ", "))}
 	}
-	return harnessOutcome{status: "none", detail: "no independently checkable result"}
+	return harnessOutcome{status: "none", detail: "no independently checkable result", other: "no independently checkable result"}
+}
+
+// The files a failed attempt touched, for the attempt after it, which reads none of its conversation (§31.9).
+func (self *harnessAgent) touchedText(names []string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	return "\n" + HarnessUntrustedText("files touched", harnessEvidence(self.harness.settings, strings.Join(names, "\n")))
 }
 
 // Reads one file the run wrote as it stands and parses it where this build knows its type.
@@ -236,9 +254,9 @@ func (self *harnessAgent) reportFinding(ctx context.Context, workspace *harnessW
 func (self *harnessAgent) testFinding(ctx context.Context, test, report string) harnessCheckFinding {
 	result := self.testOutcome(ctx, test)
 	if result.status == "passed" {
-		return harnessCheckFinding{checked: []string{result.detail}}
+		return harnessCheckFinding{checked: []string{result.detail}, test: result.test}
 	}
-	var finding harnessCheckFinding
+	finding := harnessCheckFinding{test: result.test}
 	if harnessTestClaim.MatchString(report) {
 		finding.failures = append(finding.failures, "the report claims the failing tests passed")
 	}
@@ -294,7 +312,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 				}
 				// A delivery receipt needs no new check. A later pass
 				// changing the files needs one within the original hold.
-				if self.reviewer.sameFiles() {
+				if self.reviewer.sameFiles(ctx) {
 					return false, nil
 				}
 			}
@@ -361,15 +379,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 		guard.calls = nil
 		guard.detections = 0
 		guard.firstLoop = nil
-		names := make([]string, 0, len(guard.files))
-		for name := range guard.files {
-			names = append(names, name)
-		}
-		slices.Sort(names)
-		text = fmt.Sprintf("Attempt %d. %s", guard.attempts, text)
-		if len(names) > 0 {
-			text += "\n" + HarnessUntrustedText("files touched", harnessEvidence(self.harness.settings, strings.Join(names, "\n")))
-		}
+		text = fmt.Sprintf("Attempt %d. %s", guard.attempts, text) + self.touchedText(slices.Sorted(maps.Keys(guard.files)))
 	}
 	text += self.matchingRepair(ctx, self.memory.repair.failed)
 	reviews.consult(self, text)
