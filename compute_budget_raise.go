@@ -142,6 +142,12 @@ func computeBudgetRaisePresent(ctx context.Context, broker ComputeBudgetRaiseBro
 	if err != nil {
 		return nil, err
 	}
+	// the device's own budgets rise with the broker's (budget_raises.go)
+	if device, ok := broker.(interface {
+		noteComputeBudgetRaise(*protocol.ComputeBudgetRaiseAnswer)
+	}); ok {
+		device.noteComputeBudgetRaise(answer)
+	}
 	return reference, nil
 }
 

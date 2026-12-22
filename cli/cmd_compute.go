@@ -13,7 +13,7 @@
 //	ur compute statement --month=<YYYY-MM>    a UTC month's statement and its lots
 //	ur compute refund <lot>                   a Stripe lot's unspent part (§9.12), confirmed on /dev/tty; an Owner's or a
 //	                                          Billing admin's, which the server holds the caller to
-//	ur compute budget [ls]                    the device's budgets and what is left of them: CACL's view (C§16.4)
+//	ur compute budget [ls]                    the device's budgets and what is left of them (C§16.4)
 //	ur compute budget raise …                 kind 21 for an agent's or a gateway grant's budget (§16.3), filed and
 //	                                          waited on until a person decides on an approval-capable device
 //	ur compute spend [--by=<dim>]             §9.13's spend view: each service's total since the first charge and its
@@ -88,25 +88,16 @@ var (
 		}
 	}
 	urComputeOpenBrowser = openUrcliBrowser
-	// The device's budgets and what is left of them, CACL's view (C§16.4); until it lands, refused.
-	urComputeBudgets = func(ctx context.Context, cli *urCli, network string) ([]*urComputeBudget, error) {
-		return nil, errUrComputeBudgetsUnbuilt
+	// The device's budgets and what is left of them (§16.4): its own and agentId's, nil for every agent it knows.
+	urComputeBudgets = func(ctx context.Context, cli *urCli, network string, agentId *sidecar.Id) ([]*sidecar.ComputeBudgetRow, error) {
+		budgets := []*sidecar.ComputeBudgetRow{}
+		params := &sidecar.DaemonComputeBudgetsParams{Network: network, AgentId: agentId}
+		if err := callUrCompute(ctx, cli, sidecar.DaemonMethodComputeBudgets, params, false, &budgets); err != nil {
+			return nil, err
+		}
+		return budgets, nil
 	}
 )
-
-// Where the device's budget view is not built yet: CACL's (C§16.4).
-var errUrComputeBudgetsUnbuilt = errors.New("the device's budgets are not built yet (CACL's view of §16.4): nothing to show or raise from")
-
-// One of the device's budgets as CACL's view gives it.
-type urComputeBudget struct {
-	// agent, a gateway grant or the device; its id.
-	Subject   string     `json:"subject"`
-	SubjectId sidecar.Id `json:"subject_id"`
-	// day, month or run.
-	Period      string `json:"period"`
-	CapNanoUsd  int64  `json:"cap_nano_usd"`
-	LeftNanoUsd int64  `json:"left_nano_usd"`
-}
 
 // One `ur compute` subcommand.
 type urComputeSubcommand struct {
@@ -305,10 +296,11 @@ func parseUrComputeUsd(text string) (int64, error) {
 	return nanoUsd, nil
 }
 
-// A count of credits, a positive whole number.
+// A count of credits, a whole number. Whether credits are sold in that amount is the caller's to say, so an amount such
+// as $0 is refused with the steps and the most a purchase takes.
 func parseUrComputeCredits(text string) (int64, error) {
 	credits, err := strconv.ParseInt(text, 10, 64)
-	if err != nil || credits <= 0 {
+	if err != nil {
 		return 0, fmt.Errorf("%q is no count of credits", text)
 	}
 	return credits, nil
@@ -430,6 +422,12 @@ func urComputeCheckout(ctx context.Context, cli *urCli, network string, args *si
 		return err
 	}
 	if checkout.Changed {
+		if review != nil {
+			if line := review.RenewalLine(); line != "" {
+				cli.printf("changed    %s\n", line)
+				return nil
+			}
+		}
 		cli.printf("changed    %s on Stripe, prorated; its grant lands once the invoice is paid\n", args.Tier.Name())
 		return nil
 	}
@@ -547,6 +545,15 @@ func runUrComputeStatement(ctx context.Context, cli *urCli, options docopt.Opts)
 		}
 		cli.printf("%s\n", line)
 	}
+	for _, month := range view.Reserves {
+		day := func(millis int64) string { return time.UnixMilli(millis).UTC().Format(time.DateOnly) }
+		line := fmt.Sprintf("month reserved %s to %s  enclave %s, %s, %s used", day(month.Reserve.PeriodStartMs), day(month.Reserve.PeriodEndMs),
+			urComputeName(month.Enclave), sidecar.ComputeMoneyText(month.Reserve.AmountNanoUsd), sidecar.ComputeMoneyText(month.Reserve.DrawnNanoUsd))
+		if 0 < month.Reserve.ReturnedNanoUsd {
+			line += fmt.Sprintf(", %s returned", sidecar.ComputeMoneyText(month.Reserve.ReturnedNanoUsd))
+		}
+		cli.printf("%s\n", line)
+	}
 	return nil
 }
 
@@ -590,7 +597,7 @@ func runUrComputeRefund(ctx context.Context, cli *urCli, options docopt.Opts) er
 
 // The device's budgets and what is left of them.
 func runUrComputeBudget(ctx context.Context, cli *urCli, options docopt.Opts) error {
-	budgets, err := urComputeBudgets(ctx, cli, urOptionString(options, "--network"))
+	budgets, err := urComputeBudgets(ctx, cli, urOptionString(options, "--network"), nil)
 	if err != nil {
 		return err
 	}
@@ -636,11 +643,11 @@ func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opt
 		}
 	}
 	// the current amount, which the approver sees beside the new one, from the device's budgets
-	budgets, err := urComputeBudgets(ctx, cli, network)
+	budgets, err := urComputeBudgets(ctx, cli, network, args.AgentId)
 	if err != nil {
 		return fmt.Errorf("%w; nothing was filed", err)
 	}
-	current := (*urComputeBudget)(nil)
+	current := (*sidecar.ComputeBudgetRow)(nil)
 	for _, budget := range budgets {
 		if budget.Subject == subject && budget.SubjectId == subjectId && budget.Period == args.Period {
 			current = budget
