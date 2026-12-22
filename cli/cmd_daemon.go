@@ -867,6 +867,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		closeCtx, cancel := context.WithTimeout(context.Background(), cli.settings.CloseTimeout)
 		defer cancel()
 		running.CloseAndWait(closeCtx)
+		if ephemeral {
+			// nothing of it is left to start again, so its client need not wait out its lease (§18.8)
+			if err := running.EndEphemeralClient(closeCtx); err != nil {
+				log.Warningf("[ur]the ephemeral client was not ended, its lease does: %s", err)
+			}
+		}
 	}
 	defer func() {
 		runningLock.Lock()
