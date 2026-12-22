@@ -98,7 +98,9 @@ type ProgramTemplatePreview struct {
 	ToolPins        map[string]ProgramSha256           `json:"tool_pins,omitempty"`
 	MissingPins     []string                           `json:"missing_pins,omitempty"`
 	// Private to the installation. Only the verified lock digests are part of the preview.
-	baseLocks          map[string]string
+	baseLocks map[string]string
+	// The checks by name that a recurring run adds for the repository's own tests (addSuite).
+	suites             map[string]bool
 	Instructions       string                  `json:"instructions"`
 	Prefix             string                  `json:"prefix"`
 	Trigger            string                  `json:"trigger"`

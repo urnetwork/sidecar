@@ -42,14 +42,17 @@ type ProgramTemplateFixRequest struct {
 // The schedule owner rechecks the active approval, runner, release, base,
 // consent and meter at each boundary. Missing authority stops all work.
 type templateRun struct {
-	cell         ProgramTemplateCell
-	settings     *ProgramSettings
-	approval     *ProgramStandingApproval
-	template     *ProgramTemplate
-	health       *templateHealthRecord
-	work         ProgramTemplateRunChecks
-	guard        templateGuard
-	checks       []ProgramTemplateCheck
+	cell     ProgramTemplateCell
+	settings *ProgramSettings
+	approval *ProgramStandingApproval
+	template *ProgramTemplate
+	health   *templateHealthRecord
+	work     ProgramTemplateRunChecks
+	guard    templateGuard
+	checks   []ProgramTemplateCheck
+	// The checks by name that are the repository's own tests and no rule of the
+	// template's: a failure there holds the work back and is no finding of the run's.
+	suites       map[string]bool
 	pins         map[string]ProgramSha256
 	instructions string
 	evidence     *ProgramTemplateMeasurement
@@ -229,9 +232,14 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		return nil, err
 	}
 	result := &templateRunResult{paused: slices.Sorted(maps.Keys(paused))}
+	skipped := maps.Clone(paused)
+	if skipped == nil {
+		skipped = map[string]bool{}
+	}
+	maps.Copy(skipped, self.suites)
 	var findings []string
 	for i, report := range base {
-		if paused[templateCheckName(self.checks[i])] {
+		if skipped[templateCheckName(self.checks[i])] {
 			continue
 		}
 		for _, finding := range report.findings {
@@ -305,7 +313,9 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			if err := report.against(base[i], witness); err != nil {
 				failures = append(failures, self.checks[i].Tool+": "+err.Error())
 			}
-			left += len(report.findings)
+			if !self.suites[templateCheckName(self.checks[i])] {
+				left += len(report.findings)
+			}
 		}
 		if fixed := len(findings) - left; fixed <= 0 || fixed > 20 {
 			failures = append(failures, "fix between one and twenty findings")
@@ -331,7 +341,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		if _, _, err := self.meter(ctx); err != nil {
 			return result, err
 		}
-		if err := result.markFixed(self.checks, base, candidate, paused); err != nil {
+		if err := result.markFixed(self.checks, base, candidate, skipped); err != nil {
 			return nil, err
 		}
 		result.tree = tree
