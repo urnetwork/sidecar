@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"sync"
 )
 
@@ -138,9 +139,12 @@ func (self *enclaveHarnessRole) crossingView(ctx context.Context) (*harnessCross
 		return nil, ErrConnectionPrivateContainer
 	}
 	view, err := service.observe(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConnectionPrivateContainer, err)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if err != nil || self.active != service || service.ctx.Err() != nil || ctx.Err() != nil {
+	if self.active != service || service.ctx.Err() != nil || ctx.Err() != nil {
 		return nil, ErrConnectionPrivateContainer
 	}
 	return view, nil
