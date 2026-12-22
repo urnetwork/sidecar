@@ -314,6 +314,7 @@ type InferUsage struct {
 	// Recorded by the native Harness only, outside all usage and gateway JSON.
 	planReasoning *planReasoning
 	modelExit     ModelEgress
+	chargeUnknown bool
 	// All the call's input, the provider's input fields summed (InferOpenAiUsage, InferResponsesUsage and
 	// InferMessagesUsage read each API's): reads, writes and fresh input together.
 	InputTokens  uint64 `json:"input_tokens"`
@@ -338,6 +339,12 @@ type InferUsage struct {
 	// Why the call's cache served less than its request shared with the one before, as the device labeled it
 	// (D-CACHE-23, infer_cache_miss.go); nil where it missed nothing or nothing compared it. It stays on the device.
 	CacheMiss *InferCacheMiss `json:"cache_miss,omitempty"`
+}
+
+// Whether the provider counted the call and no charge for it has come from the broker, so ChargeNanoUsd says nothing. It
+// stays on the device.
+func (self *InferUsage) ChargeUnknown() bool {
+	return self.chargeUnknown
 }
 
 // The input that was neither read from a cache nor written to one: all input less reads and writes, never below 0.
