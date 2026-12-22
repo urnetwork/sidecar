@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"strings"
@@ -1007,6 +1008,55 @@ func TestMailIngestRunIngestsOnAWake(t *testing.T) {
 	}
 	cancel()
 	<-done
+}
+
+// A device started before it held the mailbox's key is refused its watch. It asks again RetryInterval on, and from then
+// on a deposit's hint brings its pass. Before, a watch refused at the start stood refused for the ingestor's life, and
+// mail waited for the hourly resync.
+func TestMailIngestRunAsksAgainForARefusedWatch(t *testing.T) {
+	world := newMailIngestTestWorld(t)
+	world.repo.failWatch = fmt.Errorf("%w: no generation of the repo is held", ErrGkmUnavailable)
+	clock := newTestConfigClock()
+	settings := DefaultMailIngestSettings()
+	settings.MinPassInterval = 0
+	ingested := make(chan Id, 4)
+	ingestor := world.ingestor(func(args *MailIngestArgs) {
+		args.Settings = settings
+		args.Clock = clock
+		args.Message = func(message *MailMessage) { ingested <- message.Id }
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ingestor.Run(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-done
+		if wake, watchCount, watchStopCount, _ := world.repo.watching(); wake != nil || watchCount != watchStopCount {
+			t.Errorf("%d of %d watches stopped at the end", watchStopCount, watchCount)
+		}
+	}()
+	if armed := <-clock.armed; armed != settings.RetryInterval {
+		t.Fatalf("after a refused watch the next pass is armed %s on, not %s", armed, settings.RetryInterval)
+	}
+	if wake, watchCount, _, _ := world.repo.watching(); wake != nil || watchCount != 0 {
+		t.Fatalf("a refused watch stands, %d made", watchCount)
+	}
+	clock.Advance(settings.RetryInterval)
+	if armed := <-clock.armed; armed != settings.ResyncInterval {
+		t.Fatalf("with its watch the next pass is armed %s on, not the resync's %s", armed, settings.ResyncInterval)
+	}
+	wake, watchCount, _, _ := world.repo.watching()
+	if wake == nil || watchCount != 1 {
+		t.Fatalf("the second pass made %d watches", watchCount)
+	}
+	deposit := world.depositMessage(testMailIngestMessage("Announced", "body"))
+	wake()
+	if id := <-ingested; id != deposit.id {
+		t.Errorf("the woken pass ingested another deposit")
+	}
 }
 
 // The ACL-backed authority refuses with no engine or no installed state, so an unbound ingestor ingests nothing.

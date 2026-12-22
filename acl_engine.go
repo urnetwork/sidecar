@@ -447,6 +447,25 @@ func (self *AclEngine) checkMs(now time.Time) int64 {
 	return now.UnixMilli() - max(0, self.settings.ClockSkew.Milliseconds())
 }
 
+// checkMs for a repo check of subject. An agents' enclave alone holds nothing before its admission's entry, which the
+// server's clock dated, so the skew counts for it at that end of its interval too: moved back past its own start, the
+// check would refuse it every repo for its first minute.
+func (self *AclEngine) checkRepoMs(state *AclState, subject AclSubject, now time.Time) int64 {
+	nowMs := self.checkMs(now)
+	if subject.Kind != AclSubjectSidecar {
+		return nowMs
+	}
+	sidecar := state.sidecarState(subject.Id)
+	if sidecar == nil || !configRowEnclave(sidecar.facts.Row) {
+		return nowMs
+	}
+	admittedMs := sidecar.facts.Row.GetAdmittedTimeMs()
+	if nowMs < admittedMs && admittedMs <= now.UnixMilli()+max(0, self.settings.ClockSkew.Milliseconds()) {
+		return admittedMs
+	}
+	return nowMs
+}
+
 // Whether a protocol and port pass a rule's local ports: every port for a rule that limits none, none for one whose
 // ports the device does not hold.
 func aclLocalPortsMatch(portsLimited bool, local *AclLocalRule, ipProtocol uint32, port uint32) bool {
@@ -675,7 +694,7 @@ func (self *AclEngine) Check(subject AclSubject, action protocol.AclAction, reso
 		if resource.RepoId == (Id{}) {
 			return AclCheck{Reason: AclReasonNoRepo}
 		}
-		access := state.EvsAccess(subject, resource.RepoId, AclTokenAudienceEvs, time.UnixMilli(nowMs))
+		access := state.EvsAccess(subject, resource.RepoId, AclTokenAudienceEvs, time.UnixMilli(self.checkRepoMs(state, subject, now)))
 		want := map[protocol.AclAction]AclEvsRights{
 			protocol.AclAction_ACL_ACTION_READ: AclEvsRead, protocol.AclAction_ACL_ACTION_WRITE: AclEvsWrite,
 			protocol.AclAction_ACL_ACTION_ADMIN: AclEvsAdmin, protocol.AclAction_ACL_ACTION_DEPOSIT: AclEvsDeposit,

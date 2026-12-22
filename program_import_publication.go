@@ -10,6 +10,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Only one device transaction can attempt setup, replacement or removal
@@ -104,8 +106,9 @@ func (self *programImportOwner) ReplaceImport(ctx context.Context, previous *Pro
 }
 
 // Ends the enclave an update replaced, once the update is published: its machine stops, so it costs nothing more, and
-// its snapshot is erased, since the new one replaces it (§43.16; IMP-12). The person's one approval of the update names
-// no removal, so its settings stay listed as a stopped enclave, theirs to remove.
+// its snapshot is erased, since the new one replaces it (§43.16; IMP-12). The provider answers a stop before its machine
+// has gone, and erases no snapshot of a machine that runs, so the erasure waits for the end. The person's one approval of
+// the update names no removal, so its settings stay listed as a stopped enclave, theirs to remove.
 func (self *programImportFacts) retire(ctx context.Context, erase func(context.Context, EnclaveLifecycleTarget, ProgramSha256) error) error {
 	card, err := self.lifecycle.Keeper.Card(ctx, self.target.EnclaveId)
 	if err != nil {
@@ -118,8 +121,35 @@ func (self *programImportFacts) retire(ctx context.Context, erase func(context.C
 		if err := self.lifecycle.stopReviewed(ctx, self.target, card, EnclaveStopRecord{Cause: EnclaveStopPerson}, nil); err != nil {
 			return err
 		}
+		if err := self.awaitEnded(ctx); err != nil {
+			return err
+		}
 	}
 	return erase(ctx, self.target, self.observation.snapshot)
+}
+
+// Blocks until the enclave's machine has gone, ReplacedEndTimeout at most.
+func (self *programImportFacts) awaitEnded(ctx context.Context) error {
+	keeper := self.lifecycle.Keeper
+	settings := keeper.Store.settings
+	timeout := keeper.Clock.After(settings.ReplacedEndTimeout)
+	for {
+		seen, err := keeper.Observe(ctx, self.target)
+		if err != nil {
+			return err
+		}
+		switch seen.View.GetState() {
+		case protocol.EnclaveState_ENCLAVE_STATE_STOPPED, protocol.EnclaveState_ENCLAVE_STATE_DELETED, protocol.EnclaveState_ENCLAVE_STATE_FAILED:
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timeout:
+			return ErrEnclaveRemovalPending
+		case <-keeper.Clock.After(settings.ReadinessPollInterval):
+		}
+	}
 }
 
 // A provisional lease can be returned only before any append attempt.

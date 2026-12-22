@@ -8,11 +8,16 @@ package sidecar
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"maps"
 	"slices"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 func TestRegisterSuffixOnCollision(t *testing.T) {
@@ -185,6 +190,31 @@ func TestRegisterRefusedWhileAgentReposOff(t *testing.T) {
 	world.featureOn = true
 	if _, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "Fix_It"}); !errors.Is(err, ErrAgentNameInvalid) {
 		t.Fatalf("a name out of the grammar: %v", err)
+	}
+}
+
+// A registration's own poster files both creates, the member's agents repo's and the agent's, and one without leaves them
+// to the evs client's.
+func TestRegisterFilesItsReposByItsOwnPoster(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		world := newTestAgentCardsWorld(t)
+		client := world.client(world.laptop)
+		create := client.args.CreateRepo
+		filed := map[protocol.RepoKind]bool{}
+		client.args.CreateRepo = func(ctx context.Context, args *EvsCreateRepoArgs) (Id, error) {
+			filed[args.Kind] = args.FileStatement != nil
+			return create(ctx, args)
+		}
+		args := &AgentRegisterArgs{Name: "fix", Harness: "ur 1.0"}
+		if own {
+			args.FileStatement = func(ctx context.Context, signedType bridge.SignedType, body proto.Message) error { return nil }
+		}
+		if _, err := client.Register(world.ctx, args); err != nil {
+			t.Fatal(err)
+		}
+		if want := map[protocol.RepoKind]bool{protocol.RepoKind_REPO_KIND_AGENTS: own, protocol.RepoKind_REPO_KIND_AGENT: own}; !maps.Equal(filed, want) {
+			t.Errorf("filed by the registration's own poster %v, want %v", filed, want)
+		}
 	}
 }
 

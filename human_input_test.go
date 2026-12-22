@@ -464,6 +464,10 @@ func TestHumanInputSavedElsewhereBesideOthers(t *testing.T) {
 			name: "the taken name alone", fields: []HumanInputField{savedAway},
 			want: []string{"synthetic heather"}, asked: []HumanInputField{{Kind: "token", Label: "Away"}}, warning: elsewhere,
 		},
+		{
+			name: "a new value under a name saved here", fields: []HumanInputField{{Kind: "token", Label: "Here"}},
+			want: []string{"synthetic heather"}, asked: []HumanInputField{{Kind: "token", Label: "Here"}},
+		},
 	} {
 		request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: here}
 		values, err := input.resolve(t.Context(), request, step.fields)
@@ -486,6 +490,9 @@ func TestHumanInputSavedElsewhereBesideOthers(t *testing.T) {
 	}
 	if saved := vault.saved["Away"]; saved.Destination != away || vault.values["Away"] != "synthetic violet" {
 		t.Errorf("the value saved elsewhere changed: %+v", saved)
+	}
+	if vault.values["Here"] != "synthetic plum" {
+		t.Error("the value saved here was replaced")
 	}
 
 	// a value confirmed for the run fills without asking when the other name joins the call
@@ -516,6 +523,63 @@ func TestHumanInputSavedElsewhereBesideOthers(t *testing.T) {
 	}
 	if _, kept := vault.saved["Other"]; kept {
 		t.Error("a refused answer saved its other value")
+	}
+}
+
+// A call waits for its answer while another saves the name it asks for. The
+// person was offered Save and chose the run, so the answer still fills the
+// call. A stand-in whose binding changed meanwhile asks another question, and
+// takes none.
+func TestHumanInputParkedWhileItsNameIsSaved(t *testing.T) {
+	here := HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}
+	vault := &testHumanNamesVault{saved: map[string]HumanSecret{}, values: map[string]string{}}
+	settings := DefaultHumanInputSettings()
+	settings.DeviceId = NewId()
+	settings.Host = &testHumanHost{}
+	settings.Vault = vault
+	input, err := NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runId := NewId()
+	defer input.EndRun(runId)
+	fresh := HumanInputField{Kind: "token", Label: "Fresh"}
+	asked := HumanInputRequest{
+		RequestId: NewId(), DeviceId: settings.DeviceId, RunId: runId, Tool: "service_call", Destination: here,
+		Fields: []HumanInputField{fresh}, NotAfterMs: input.settings.Clock.Now().Add(time.Minute).UnixMilli(),
+	}
+	input.noteSavedNames(t.Context(), &asked)
+	if !asked.CanSave(fresh) {
+		t.Fatal("a name nobody saved cannot be saved")
+	}
+	input.stateLock.Lock()
+	run, err := input.runWithLock(runId)
+	input.stateLock.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vault.Save(t.Context(), here, fresh, []byte("synthetic violet")); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		name   string
+		change func(request *HumanInputRequest)
+		taken  bool
+	}{
+		{name: "the same question", change: func(request *HumanInputRequest) { input.noteSavedNames(t.Context(), request) }, taken: true},
+		{name: "another warning", change: func(request *HumanInputRequest) { request.Destination.Warning = "Your saved Fresh is elsewhere." }},
+	} {
+		pending := &harnessHumanPrompt{input: input, run: run, request: asked, answer: make(chan *HumanInputAnswer, 1)}
+		pending.answer <- &HumanInputAnswer{DeviceId: settings.DeviceId}
+		again := asked
+		step.change(&again)
+		answer, err := pending.take(t.Context(), input, run, &again)
+		if (answer != nil) != step.taken || (err == nil) != step.taken {
+			t.Errorf("%s: %v, want an answer %t", step.name, err, step.taken)
+		}
+		if step.taken && !again.CanSave(fresh) {
+			t.Errorf("%s: the choices changed after the person had them", step.name)
+		}
 	}
 }
 

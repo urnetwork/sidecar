@@ -364,6 +364,31 @@ func TestBridgeRefusesBeforeSendingAnything(t *testing.T) {
 	}
 }
 
+// The session's key exchange is the hybrid, post-quantum group alone: an enclave with only X25519 ends the bridge before
+// anything of a session is sent.
+func TestBridgeTakesTheHybridKeyExchangeAlone(t *testing.T) {
+	enclave := newTestEnclave(t, true)
+	bridge := &bridgeTls{serverName: testInnerName, rootCAs: enclave.bridge(false).RootCAs, dial: enclave.bridge(false).Dial, echConfigList: enclave.echConfigList}
+	conn, err := bridge.dialTls(context.Background(), "tcp", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if curve := conn.(*tls.Conn).ConnectionState().CurveID; curve != tls.X25519MLKEM768 {
+		t.Fatalf("the session's key exchange is %s", curve)
+	}
+
+	classical := newTestEnclave(t, true)
+	classical.server.TLS.CurvePreferences = []tls.CurveID{tls.X25519}
+	stdout := &bytes.Buffer{}
+	if err := classical.bridge(false).Run(context.Background(), strings.NewReader(testSession), stdout, io.Discard); err == nil {
+		t.Fatal("the bridge carried a session over X25519 alone")
+	}
+	if n := classical.mcpRequests.Load(); n != 0 || stdout.Len() != 0 {
+		t.Fatalf("%d MCP requests reached the enclave, %d bytes answered", n, stdout.Len())
+	}
+}
+
 // A front that doesn't accept the offered config: its retry configs are tried once; with none, the bridge ends.
 func TestBridgeEchRetryConfigs(t *testing.T) {
 	enclave := newTestEnclave(t, true)

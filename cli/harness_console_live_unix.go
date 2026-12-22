@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -100,7 +101,7 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 		frame := &screen.input.frame
 		frame.sessionName = view.agent.Name
 		frame.contextShare = view.agent.Model
-		frame.hint = self.takeUpdateHint()
+		frame.hint = urHarnessConsoleOpeningHint(resume.Working, self.takeUpdateHint())
 		if args.file != nil && args.file.notice != "" {
 			frame.hint = args.file.notice
 			args.file.notice = ""
@@ -128,6 +129,21 @@ func (self *urCli) runHarnessConsole(ctx context.Context, terminal *urHarnessCon
 		params = &sidecar.HarnessAgentParams{Network: args.network, Agent: screen.nextAgent, Watch: true}
 		resume = urHarnessConsoleSession{}
 	}
+}
+
+// The hint line as the console opens: the agents still at work first (DESIGN-UI.md CN8), then a newer release.
+func urHarnessConsoleOpeningHint(working int, update string) string {
+	hint := ""
+	switch {
+	case working == 1:
+		hint = "1 agent still working"
+	case 1 < working:
+		hint = fmt.Sprintf("%d agents still working", working)
+	}
+	if hint != "" && update != "" {
+		return hint + " · " + update
+	}
+	return hint + update
 }
 
 // The renderer, keyboard and size changes share one loop. Detach cancels polling without aborting or closing the run.

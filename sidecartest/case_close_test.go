@@ -544,6 +544,39 @@ func TestCaseCloseMoneyHoldsAMeterToTheBytesTheCaseKnows(t *testing.T) {
 	}
 }
 
+func TestCaseCloseMoneyBoundsWhatACauseMayDraw(t *testing.T) {
+	for _, check := range []struct {
+		name    string
+		most    int64
+		amounts []int64
+		holds   int64
+		wants   []string
+	}{
+		{"nothing, over a direct path", 100, nil, 1000, nil},
+		{"some of it", 100, []int64{-40}, 960, nil},
+		{"all of it", 100, []int64{-100}, 900, nil},
+		{"more than it may", 100, []int64{-101}, 899, []string{"relay dana moved -101 bytes on dana, want at most -100 on dana"}},
+		{"a credit", 100, []int64{40}, 1040, []string{"moved 40 bytes"}},
+		{"twice", 100, []int64{-40, -40}, 920, []string{"relay dana has 2 lines"}},
+		{"the balance is off by one", 100, []int64{-40}, 961, []string{"dana holds 961 bytes"}},
+		{"the balance moved with no line", 100, nil, 960, []string{"dana holds 960 bytes"}},
+		{"a most of nothing", 0, []int64{-40}, 960, []string{"relay dana has 1 lines"}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckMoney, func(caseClose *CaseClose) {
+			ledger := caseClose.Ledgers().Add("transfer", "bytes", func(ctx context.Context) (*CaseLedgerState, error) {
+				state := &CaseLedgerState{OpeningAmounts: map[string]int64{"dana": 1000}, Amounts: map[string]int64{"dana": check.holds}}
+				for index, amount := range check.amounts {
+					state.Lines = append(state.Lines, &CaseLedgerLine{Id: string(rune('1' + index)), Cause: "relay dana", Account: "dana", Amount: amount})
+				}
+				return state, nil
+			})
+			ledger.DrawsAtMost("relay dana", "dana", check.most)
+			caseClose.TurnOn(CaseCheckMoney)
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
 func TestCaseCloseMoneyReadsALedgerOnceTheCaseHasClosed(t *testing.T) {
 	for _, check := range []struct {
 		name  string

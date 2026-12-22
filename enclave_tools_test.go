@@ -269,3 +269,35 @@ func TestEnclaveToolPendingReserve(t *testing.T) {
 		t.Fatal("changed seller")
 	}
 }
+
+// The device's own keychain write, which holds a lock the member's scope reads, is no answer about the person, so an
+// agent's enclave request waits for it. A write that outlasts ReviewCheckTimeout refuses the request.
+func TestEnclaveToolsWaitForAKeychainWrite(t *testing.T) {
+	fixture := newTestProgramExport(t, true, nil)
+	fixture.clock.firesWaits = true
+	tools := &EnclaveTools{core: fixture.host, scope: fixture.scope}
+	gate := fixture.scope.keychain.persistLock
+	// one check begun with the write held, once it has set its bound
+	check := func() <-chan bool {
+		t.Helper()
+		gate.Lock()
+		waits, _ := fixture.clock.waitCount.Get()
+		checked := make(chan bool, 1)
+		go func() { checked <- tools.stands(t.Context(), tools.scope) }()
+		fixture.clock.awaitWaitCount(waits + 1)
+		return checked
+	}
+
+	checked := check()
+	gate.Unlock()
+	if !<-checked {
+		t.Fatal("a keychain write that ended refused the agent's request")
+	}
+
+	checked = check()
+	fixture.clock.Advance(fixture.host.settings.Program.ReviewCheckTimeout)
+	if <-checked {
+		t.Fatal("the agent's request went on while the keychain write was held")
+	}
+	gate.Unlock()
+}

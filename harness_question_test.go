@@ -212,6 +212,33 @@ func TestHarnessAskPersonTaintedSelectionDoesNotBecomePersonText(t *testing.T) {
 	}
 }
 
+// DUE-27. An agent in an enclave asks its person as one on a device does, and
+// the answer reaches its next call.
+func TestHarnessAskPersonInEnclave(t *testing.T) {
+	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), &HarnessArgs{Container: newTestHarnessBashContainer()})
+	if profile := world.harness.profile(); profile != HarnessProfileEnclave {
+		t.Fatalf("the Harness serves %s", profile)
+	}
+	agent := world.agent(t, nil)
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"enclave", HarnessToolAskPerson, testHarnessAskArguments}), harnessTextCall("Continued."))
+	harnessPromptIdle(t, agent, "Prepare the report.")
+	events := log.until(t, HarnessEventQuestion)
+	request := events[len(events)-1].Question()
+	if request == nil || !request.Attended || request.AgentId != agent.Id() {
+		t.Fatalf("question from the enclave: %+v", request)
+	}
+	answer := &HarnessQuestionResponse{Id: request.Id, Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{1}}}}
+	if err := world.harness.AnswerQuestion(agent.Id(), agent.Run().Id(), answer); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if text := testHarnessAskToolText(t, world.router.made()[1], "enclave"); !strings.Contains(text, `"choices":[1]`) {
+		t.Fatalf("the model saw %s", text)
+	}
+}
+
 func TestHarnessAskPersonCrossNetworkWatchAndAnswerRefused(t *testing.T) {
 	world := newHarnessAskAndWaitWorld(t, nil, testHarnessAskTools(), nil)
 	agent := world.agent(t, &HarnessAgentSpec{Name: "selected"})
