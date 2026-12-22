@@ -31,6 +31,9 @@ var ErrProgramImportLicence = errors.New("the licence changed and needs a fresh 
 // installed commit stays.
 var ErrProgramImportUpdateLicence = errors.New("This update doesn't match its reviewed licence, so it wasn't installed.")
 
+// The update is published and runs. Only the end of the enclave it replaced failed, so nothing is to be tried again.
+var ErrProgramImportReplaced = errors.New("The update is installed, but the enclave it replaced could not be ended and may still run. Stop it under Enclaves.")
+
 // A public comparison of the two exact Git commits. The device displays
 // upstream text as untrusted data and never follows instructions in it.
 type ProgramImportCommit struct {
