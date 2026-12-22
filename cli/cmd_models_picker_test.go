@@ -54,6 +54,23 @@ func TestUrModelsPickerShowAndSet(t *testing.T) {
 	}
 }
 
+// The independent reviewer has a line of its own under the recommendations, with its figure and its cost a check, and no
+// row of the list holds one.
+func TestUrModelsPickerShowsTheReviewerBeside(t *testing.T) {
+	view := &sidecar.InferPicker{Task: sidecar.PickerFiles, Title: "Recommended for Files", Recommendations: []string{"writer"},
+		Rows: []*sidecar.InferPickerRow{{Id: "writer", Name: "writer", Group: "On this device", Price: "Free", Privacy: "Local", Why: "Most private"}}}
+	line := "Independent review: off · judge, another family · Best 1.4x · Up to $0.15 a check"
+	if slices.Contains(urPickerLines(view), line) {
+		t.Fatal("a reviewer the host did not name")
+	}
+	view.Reviewer = &sidecar.InferPickerReviewer{Combination: "writer", Model: "judge", Text: "Independent review: off · judge, another family",
+		Figure: "Best 1.4x", Cost: "Up to $0.15 a check"}
+	lines := urPickerLines(view)
+	if index := slices.Index(lines, line); index < 1 || slices.Index(lines, "On this device") != index+1 {
+		t.Fatalf("the picker's lines %q", lines)
+	}
+}
+
 // A pair named for this run is confirmed against its actual host row. It
 // changes neither the worker's normal default nor the member's saved pick.
 func TestUrHarnessPickerCombination(t *testing.T) {

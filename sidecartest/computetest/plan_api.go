@@ -6,6 +6,7 @@ package computetest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -46,6 +47,8 @@ type FakePlanTurn struct {
 	Usage              FakeInferenceUsage
 	Status             int
 	ResetAt            time.Time
+	// Holds the stream after its AfterDeltas text deltas until the test releases it or the client closes.
+	Stall *ScriptedStall
 }
 
 // FakePlanApiArgs attaches an API host to the issuer's existing test listener.
@@ -188,7 +191,7 @@ func (self *FakePlanApi) serveHttp(w http.ResponseWriter, incoming *http.Request
 		self.serveModels(w)
 		return
 	}
-	self.serveResponses(w, body, now)
+	self.serveResponses(incoming.Context(), w, body, now)
 }
 
 func (self *FakePlanApi) serveModels(w http.ResponseWriter) {
@@ -202,7 +205,7 @@ func (self *FakePlanApi) serveModels(w http.ResponseWriter) {
 	fakeOauthWriteJson(w, http.StatusOK, map[string]any{"object": "list", "data": models})
 }
 
-func (self *FakePlanApi) serveResponses(w http.ResponseWriter, raw []byte, now time.Time) {
+func (self *FakePlanApi) serveResponses(ctx context.Context, w http.ResponseWriter, raw []byte, now time.Time) {
 	request := struct {
 		Model  string `json:"model"`
 		Store  *bool  `json:"store"`
@@ -259,7 +262,7 @@ func (self *FakePlanApi) serveResponses(w http.ResponseWriter, raw []byte, now t
 		}
 		stream := &fakePlanResponseStream{
 			writer: w, id: "resp_fixture_" + strconv.FormatUint(sequence, 10), created: now,
-			output: []map[string]any{},
+			output: []map[string]any{}, ctx: ctx, stall: turn.Stall,
 		}
 		stream.write(turn)
 	}
@@ -307,6 +310,8 @@ type fakePlanResponseStream struct {
 	created  time.Time
 	sequence int
 	output   []map[string]any
+	ctx      context.Context
+	stall    *ScriptedStall
 	err      error
 }
 
@@ -401,7 +406,10 @@ func (self *fakePlanResponseStream) text(deltas []string) {
 	self.frame("response.content_part.added", map[string]any{
 		"item_id": id, "output_index": len(self.output), "content_index": 0, "part": part,
 	})
-	for _, delta := range deltas {
+	for index, delta := range deltas {
+		if self.stall != nil && self.err == nil && index == self.stall.AfterDeltas {
+			self.err = self.stall.hold(self.ctx)
+		}
 		self.frame("response.output_text.delta", map[string]any{
 			"item_id": id, "output_index": len(self.output), "content_index": 0, "delta": delta, "logprobs": []any{},
 		})

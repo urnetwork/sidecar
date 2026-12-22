@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"slices"
 )
 
 // Install the origin's taint before the text becomes visible in any queue.
@@ -110,12 +111,63 @@ func (self *harnessAgent) tellParent(cut bool) error {
 		}
 		// No authored data can escape on refusal or an unsuccessful stop.
 		origin := HarnessRunOrigin(self.run.Id(), self.id, false)
-		return parent.deliverStepMessage(ctx, origin, "A plan child did not return a usable answer.", self.step.finish(AgentWorkFailed))
+		reason := "its answer was withheld"
+		if err == nil {
+			reason = harnessStepStop(out.StopReason)
+		}
+		return parent.deliverStepMessage(ctx, origin, fmt.Sprintf("Step %q stopped: %s. The steps that need it cannot start.", self.step.Step, reason), self.step.finish(AgentWorkFailed))
 	}
 	text, err := harnessJsonOf(out)
 	if err != nil {
 		return err
 	}
-	origin := HarnessRunOrigin(self.run.Id(), self.id, trust == HarnessToolUntrusted)
-	return parent.deliverStepMessage(ctx, origin, fmt.Sprintf("Child answer\n%s", text), self.step.finish(AgentWorkDone))
+	self.stateLock.Lock()
+	answers := &harnessAgentWaitTarget{agent: self, idle: self.idle}
+	self.stateLock.Unlock()
+	return parent.deliverWake(ctx, &harnessQueued{wake: true, origin: HarnessRunOrigin(self.run.Id(), self.id, trust == HarnessToolUntrusted),
+		text: fmt.Sprintf("Child answer\n%s", text), step: self.step.finish(AgentWorkDone), answers: answers})
+}
+
+// Why a plan step's child stopped, in the host's own words.
+func harnessStepStop(stopReason string) string {
+	switch stopReason {
+	case HarnessStopCheckFailed:
+		return "its check failed"
+	case HarnessStopAborted:
+		return "it was stopped"
+	case HarnessStopMaxTurns:
+		return "it used every turn it had"
+	}
+	return "it ended with " + stopReason
+}
+
+// A child tells its parent before it turns idle, so an answer agent_wait returns is already queued here as a message
+// too. Take that message back, or the answer reaches the context twice (D-PAR-6). A plan step's message stays without
+// the answer, since its receipt ends the step.
+func (self *harnessAgent) takeBackAnswers(returned []harnessAgentWaitTarget) {
+	taken := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		kept := make([]*harnessQueued, 0, len(self.steering))
+		changed := false
+		for _, item := range self.steering {
+			if item.answers == nil || !slices.Contains(returned, *item.answers) {
+				kept = append(kept, item)
+				continue
+			}
+			changed = true
+			if item.step != nil {
+				receipt := *item
+				receipt.answers = nil
+				receipt.text = fmt.Sprintf("Child %s finished its plan step. agent_wait returned its answer.", item.answers.agent.id)
+				kept = append(kept, &receipt)
+			}
+		}
+		self.steering = kept
+		return changed
+	}()
+	if taken {
+		steering, followUps := self.queues()
+		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
+	}
 }

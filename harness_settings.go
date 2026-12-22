@@ -57,6 +57,8 @@ type HarnessSettings struct {
 	PersonSummaryByteCount int
 	// Characters kept per middle message beyond the limit. Non-positive leaves only its source id.
 	PersonExcerptCharCount int
+	// The most of a compaction summary's list of the files touched and commands run, the newest kept.
+	SummaryWorkByteCount int
 	// Most recent results that stay whole when clearing. Non-positive keeps none by age.
 	ClearingKeepCount int
 	// Keep errors shorter than this many bytes. Non-positive keeps none by size.
@@ -419,7 +421,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		MemoryPreferenceByteCount:   600,
 		MemoryPreferencesByteCount:  2048,
 		MemoryEvidenceByteCount:     1024,
-		LoopCycleCount:              5, PersonSummaryByteCount: 4 * 1024, PersonExcerptCharCount: 200,
+		LoopCycleCount:              5, PersonSummaryByteCount: 4 * 1024, PersonExcerptCharCount: 200, SummaryWorkByteCount: 2 * 1024,
 		ClearingKeepCount:            5,
 		ClearingErrorByteCount:       1024,
 		ClearingMinimumFraction:      0.25,

@@ -127,6 +127,9 @@ func (self *harnessAgent) compactIfDue(ctx context.Context) error {
 			self.cancelAhead()
 			return nil
 		}
+		if self.aheadStands(resolution) {
+			return self.compactAhead(ctx, resolution, threshold, false)
+		}
 		if saved, clear := self.planOlderResults(threshold); clear != nil {
 			if tokens <= threshold {
 				// At the early line, meaningful savings buy another turn.
@@ -235,7 +238,7 @@ func (self *harnessAgent) compactWithSelection(ctx context.Context, reason strin
 		self.emit(NewHarnessCompactionEndEvent(reason, nil, ctx.Err() != nil, false, err.Error()))
 		return err
 	}
-	summary += self.boundedIntentSections(threshold)
+	summary += self.recordedWorkSection(nodes[lead.pinned:cut]) + self.boundedIntentSections(threshold)
 	return self.installSummary(ctx, reason, nodes, lead, cut, summary, leaf, system, branchable, tokensBefore)
 }
 
