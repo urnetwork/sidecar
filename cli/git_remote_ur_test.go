@@ -45,6 +45,19 @@ func TestUrGitCredentialStoresNothing(t *testing.T) {
 	}
 }
 
+// Git runs the helper "ur" as git-credential-ur, the name every package gives this binary beside ur.
+func TestUrRunsAsGitsCredentialHelper(t *testing.T) {
+	for _, name := range []string{"/usr/local/bin/git-credential-ur", "Git-Credential-Ur.EXE"} {
+		cli, stderr := newUrCli(), &bytes.Buffer{}
+		cli.stderr = stderr
+		cli.stdout = &bytes.Buffer{}
+		cli.stdin = strings.NewReader("protocol=http\nhost=127.0.0.1:17000\n\n")
+		if code := cli.main(context.Background(), []string{name, "store"}); code != urExitOk {
+			t.Errorf("%s store: %d %s", name, code, stderr)
+		}
+	}
+}
+
 // The daemon's git-hook mode with no evs client, or no network holding the session, ends the hook with a line on its
 // stderr and exit code 1, which refuses the push.
 func TestUrGitHookModeRefusesAnUnknownSession(t *testing.T) {

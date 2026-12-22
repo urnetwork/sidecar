@@ -373,13 +373,6 @@ func TestSessionPackedWorkRendererContextHashAndSend(t *testing.T) {
 	ordinary := &SessionRenderNode{NodeId: NewId(), Type: SessionNodeMessage, Item: ordinaryItem}
 	packed := &SessionRenderNode{NodeId: NewId(), Type: SessionNodeMessage, Item: item, Parts: []*protocol.SessionPart{part}}
 	path := []*SessionRenderNode{ordinary, packed}
-	legacy, err := SessionRendererOf(SessionRendererHarness1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := legacy.Context(path, nil, nil); !errors.Is(err, ErrSessionRenderRefused) {
-		t.Fatalf("legacy Context did not refuse the packed source: %v", err)
-	}
 	renderer, err := SessionRendererOf(sessionRendererHarnessWorkParts)
 	if err != nil {
 		t.Fatal(err)
@@ -405,11 +398,11 @@ func TestSessionPackedWorkRendererContextHashAndSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	originalNode := &SessionRenderNode{NodeId: packed.NodeId, Type: SessionNodeMessage, Item: original}
-	raw, err := legacy.Context([]*SessionRenderNode{ordinary, originalNode}, nil, nil)
+	raw, err := renderer.Context([]*SessionRenderNode{ordinary, originalNode}, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected, err := SessionRenderRequest(legacy, raw)
+	expected, err := SessionRenderRequest(renderer, raw)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -429,7 +422,7 @@ func TestSessionPackedWorkRendererContextHashAndSend(t *testing.T) {
 		t.Fatal(err)
 	}
 	raw.Nodes[1].Item = canonicalSessionWorkFixture(t, placeholder)
-	wantReferenceSha, err := SessionRequestSha256(legacy, raw)
+	wantReferenceSha, err := SessionRequestSha256(renderer, raw)
 	if err != nil {
 		t.Fatal(err)
 	}

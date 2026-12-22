@@ -542,7 +542,7 @@ func programLocalAgentsOf(harness *Harness, sidecarId Id) []*ProgramLocalAgent {
 				}
 			}
 			local.RunId, local.Measured = runId, &member
-			local.charge = inner.completedProgramCharge()
+			local.charge, local.started = inner.completedProgramCharge(), inner.meterStarted()
 		}
 		agents = append(agents, local)
 	}

@@ -221,6 +221,9 @@ type daemonSocketBackend interface {
 	keyRing() *SocketKeyRing
 	// The network's 10-character label, "" while none is set.
 	label() string
+	// The label, read from api first where none is set, as a listen or a dial reads it: a new device's first socket
+	// call may be ur share add.
+	readLabel(ctx context.Context) (string, error)
 	// This sidecar's id, nil before enrollment.
 	sidecarId() *Id
 	// The network's sealed local state (§5.9), where shares keep their records.
@@ -314,6 +317,22 @@ func (self *sidecarSocketBackend) label() string {
 		return ""
 	}
 	return labels.Label
+}
+
+// See daemonSocketBackend.
+func (self *sidecarSocketBackend) readLabel(ctx context.Context) (string, error) {
+	component, err := self.component()
+	if err != nil {
+		return "", err
+	}
+	if err := component.prepareSocketNetwork(ctx, ""); err != nil {
+		return "", err
+	}
+	_, _, labels := component.current()
+	if labels == nil {
+		return "", &SocketCodeError{Err: ErrSocketUnavailable}
+	}
+	return labels.Label, nil
 }
 
 // See daemonSocketBackend.

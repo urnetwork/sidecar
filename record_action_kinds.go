@@ -233,11 +233,14 @@ var canonicalActionKindRows = append([]*CanonicalActionKindFields{
 		TemplateBound:    []protoreflect.FieldNumber{canonicalActionFieldRequireDefaultEgress},
 	},
 	{
-		// mail_alias_create(alias, group?) (§15.8)
+		// mail_alias_create(alias, group?) (§15.8). A burner's also names the host of its site, and a rotation's the
+		// mailcfg record of the label it replaces, by repo and path: a use is known by its action's bytes, so without
+		// them one site's address would answer for another site's of the same name, and a rotation for the creation
 		Kind:     SidecarActionAliasCreate,
 		Required: []protoreflect.FieldNumber{22},
-		Optional: []protoreflect.FieldNumber{36},
+		Optional: []protoreflect.FieldNumber{5, 14, 15, 36},
 		Versions: []uint32{1},
+		Domains:  []protoreflect.FieldNumber{5},
 	},
 	{
 		// mail_alias_delete(alias): the alias and its mailcfg record's repo, path and base version (§16.6's evs row)

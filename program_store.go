@@ -401,6 +401,33 @@ func (self *ProgramStore) versionPath(ctx context.Context, id Id) ([]*ProgramVer
 	return versions, self.checkReadVault(ctx, scope.vaultId)
 }
 
+// Whether no version of id was ever recorded: the vault's whole history and this writer's journal were read, every
+// program record in them reads, and none is id's. A gap, an erased record or an unreadable one could be, so it is no.
+func (self *ProgramStore) neverRecorded(ctx context.Context, id Id) bool {
+	scope, err := self.readableVaultScope()
+	if err != nil {
+		return false
+	}
+	// the journal first, as put reads it: a push after this only moves an entry into the reader's view
+	pending, err := self.pendingJournal(scope.vaultId)
+	if err != nil {
+		return false
+	}
+	if err := self.record.Reader().Sync(ctx, scope.vaultId); err != nil {
+		return false
+	}
+	history, complete, err := self.readProgramHistory(ctx, scope.vaultId, pending, nil)
+	if err != nil || !complete || !history.journalProved || len(history.unavailable) != 0 || len(history.missing) != 0 {
+		return false
+	}
+	for _, entry := range history.entries {
+		if entry == nil || entry.version == nil || entry.version.Program.Id == id {
+			return false
+		}
+	}
+	return self.checkReadVault(ctx, scope.vaultId) == nil
+}
+
 // Reads each program's newest verified version, in program-id order.
 func (self *ProgramStore) List(ctx context.Context) ([]*ProgramVersion, error) {
 	scope, newest, err := self.versions(ctx, nil, nil)

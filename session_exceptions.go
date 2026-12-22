@@ -110,6 +110,26 @@ func sessionResultText(result map[string]any) string {
 	return builder.String()
 }
 
+// The bytes of result, item's tool result, that the model read as its text: the view where the model's cap cut it, and
+// the untrusted-data markers or meter lines inside it as the render broke them (sessionHarnessMessage). The markers the
+// render puts around the text and the meter it adds after it are the Harness's own.
+func sessionResultTextRead(item any, result map[string]any) string {
+	text := sessionResultText(result)
+	if encoded, err := json.Marshal(result[harnessResultCapMember]); err == nil {
+		cut := &harnessResultCap{}
+		if json.Unmarshal(encoded, cut) == nil {
+			// the entry's id is in the notice alone, which is no part of the text
+			if shown, _, ok := cut.view(text, ""); ok {
+				text = shown
+			}
+		}
+	}
+	if object, ok := item.(map[string]any); ok && object[sessionHarnessUntrustedMember] != nil {
+		return harnessUntrustedBreakMarkers(text)
+	}
+	return harnessQuoteMeterLines(text)
+}
+
 // Where the redactor meets the text of runId's session entries, so a new value's question is its run's
 // (DESIGN-COMPUTE §37.7). The journal seals each item before a model reads it, so it is where most values are new.
 func sessionRedactWhere(runId Id) *RedactWhere {
@@ -130,7 +150,7 @@ func sessionApplyExceptions(value any, tool *SessionToolResult, redactor *Redact
 			if tool.MailReference == nil || result == nil {
 				return nil, nil, fmt.Errorf("%w: %s", ErrSessionMailAsText, tool.Name)
 			}
-			textSha256 := sha256.Sum256([]byte(sessionResultText(result)))
+			textSha256 := sha256.Sum256([]byte(sessionResultTextRead(value, result)))
 			reference := tool.MailReference
 			messageIds := append([]string{}, reference.MessageIds...)
 			// the text's hash whole in the content a render reads, so request_sha256 holds it (see the file header)

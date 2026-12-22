@@ -24,6 +24,9 @@
 //	ur admin idp add --issuer= --client-id=     POST /network/idp, a private_key_jwt IdP; a client_secret IdP is
 //	                                            refused here, before any consent, since the authorization URL and
 //	                                            the consent page carry the command's body: the console adds it
+//	ur admin idp require|optional               POST /network/sso-required {required}: whether the team refuses every
+//	                                            sign-in but its IdP's (§7.6), which the server refuses until the
+//	                                            Owner has signed in through the IdP once
 //	ur admin domains add|verify|remove <domain> POST /network/domain-add, domain-verify, domain-remove
 //	ur admin audit-webhook [list]               POST /network/audit-webhook {}, the team's SIEM webhooks
 //	ur admin audit-webhook add <url>            POST /network/audit-webhook {url}, its signing key printed once
@@ -131,9 +134,13 @@ var (
 		run:   runUrAdminScimChanges,
 	})
 	_ = registerUrAdminPart(&urAdminPart{
-		word:  "idp",
-		usage: []string{"  ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<client_auth>] [--device]"},
-		run:   runUrAdminIdp,
+		word: "idp",
+		usage: []string{
+			"  ur admin idp add --issuer=<issuer> --client-id=<client_id> [--client-auth=<client_auth>] [--device]",
+			"  ur admin idp require [--device]",
+			"  ur admin idp optional [--device]",
+		},
+		run: runUrAdminIdp,
 	})
 	_ = registerUrAdminPart(&urAdminPart{
 		word: "domains",
@@ -461,6 +468,7 @@ func urMemberRevokePlanLines(plan *urMemberRevokePlanReply) []string {
 			len(plan.AgentIds), ids(plan.AgentIds)))
 	}
 	lines = append(lines, fmt.Sprintf("  %d repo(s) need a new generation before the next write: %s", len(plan.ReposRotating), ids(plan.ReposRotating)))
+	lines = append(lines, "  "+sidecar.MemberRemovalNotice)
 	lines = append(lines, "  the server denies the member at once; the signed MemberRevoke is the removal")
 	return lines
 }
@@ -651,8 +659,11 @@ const (
 	urAdminIdpClientAuthClientSecret  = "client_secret"
 )
 
-// ur admin idp add.
+// ur admin idp add|require|optional.
 func runUrAdminIdp(ctx context.Context, cli *urCli, options docopt.Opts) error {
+	if require := urOptionBool(options, "require"); require || urOptionBool(options, "optional") {
+		return runUrAdminIdpRequired(ctx, cli, options, require)
+	}
 	issuer, _ := options.String("--issuer")
 	clientId, _ := options.String("--client-id")
 	clientAuth, _ := options.String("--client-auth")
@@ -680,6 +691,29 @@ func runUrAdminIdp(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return err
 	}
 	cli.printf("IdP %s added for %s: it signs people in to this team alone\n", result.IdpId, issuer)
+	return nil
+}
+
+// ur admin idp require|optional: whether the team refuses every sign-in but its IdP's.
+func runUrAdminIdpRequired(ctx context.Context, cli *urCli, options docopt.Opts, required bool) error {
+	command, err := urAdminCommand("POST", "/network/sso-required", map[string]any{"required": required})
+	if err != nil {
+		return err
+	}
+	result := &struct {
+		SsoRequired bool `json:"sso_required"`
+	}{}
+	if err := urAdminRun(ctx, cli, options, command, result); err != nil {
+		return err
+	}
+	if result.SsoRequired != required {
+		return errors.New("the answer to POST /network/sso-required does not hold the rule it was asked for")
+	}
+	if required {
+		cli.printf("the team takes only its IdP's sign-ins from now on; people signed in already stay signed in\n")
+	} else {
+		cli.printf("the team takes its members' other sign-ins again\n")
+	}
 	return nil
 }
 
