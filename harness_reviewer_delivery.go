@@ -379,7 +379,7 @@ func (self *harnessDeliveryReviewer) sameFiles(ctx context.Context) bool {
 			return false
 		}
 	}
-	return self.files.matches(self.agent.workspace) && self.agent.holdsReviewTree(ctx, self.tree)
+	return self.files.matches(self.agent.checkingWorkspace()) && self.agent.holdsReviewTree(ctx, self.tree)
 }
 
 // The result and its evidence (§49.5). Deterministic checks record which
@@ -407,11 +407,12 @@ func (self *harnessDeliveryReviewer) input(ctx context.Context, answer string, p
 		names = append(names, name)
 	}
 	slices.Sort(names)
+	workspace := self.agent.checkingWorkspace()
 	for _, name := range names {
-		if self.agent.workspace == nil {
+		if workspace == nil {
 			return harnessReviewInput{}, ErrHarnessReviewUnavailable
 		}
-		data, _, err := self.agent.workspace.ReadFile(name, self.agent.workspace.CapByteCount())
+		data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
 		if err != nil || !utf8.Valid(data) {
 			return harnessReviewInput{}, ErrHarnessReviewUnavailable
 		}

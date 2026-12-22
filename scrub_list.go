@@ -211,6 +211,8 @@ type RedactionDecided struct {
 	FileRepositories []string `json:"file_repositories,omitempty"`
 	// Where the value had gone by the time it was redacted, which redacting it cannot take back (§37.10).
 	Caveats []RedactionCaveat `json:"caveats,omitempty"`
+	// The exports and packets that may still hold it, from the record alone (§37.9).
+	Exports []RedactionExport `json:"exports,omitempty"`
 }
 
 // What `redact` would do with a string, before the person confirms (§37.12): nothing of the string itself.
@@ -228,7 +230,7 @@ type RedactionPreview struct {
 	RunCount      int  `json:"run_count,omitempty"`
 	// A sample of matching places, never the matched text.
 	Places []RedactionPlace `json:"places,omitempty"`
-	// Prior disclosures whose export filters include a matching entry.
+	// Prior disclosures whose export filters include a matching entry, or whose packet names one.
 	Exports []RedactionExport `json:"exports,omitempty"`
 	Caveats []RedactionCaveat `json:"caveats,omitempty"`
 	// A file link whose spelling or resolved path includes this value.
