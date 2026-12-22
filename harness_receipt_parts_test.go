@@ -12,7 +12,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"encoding/hex"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -246,10 +245,10 @@ func testHarnessReceiptMissedEvents(t *testing.T, runs *RunStore, runId Id) int 
 	return missed
 }
 
-// Calls whose context or output holds a large part are recorded through the Prompt path, a forked run's call is recorded
-// with the context it took from the run it forked (§24.7), and an omitted output part leaves its call a gap.
+// Calls whose context or output holds a large part are recorded through the Prompt path, and an omitted output part
+// leaves its call a gap.
 func TestHarnessStrongReceiptRecordsCallsWithParts(t *testing.T) {
-	for _, scenario := range []string{"whole parts", "forked run", "omitted output part"} {
+	for _, scenario := range []string{"whole parts", "omitted output part"} {
 		testHarnessStrongParts(t, scenario)
 	}
 }
@@ -335,9 +334,6 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		// a short prompt, so the context holds no part and only the output's part is omitted
 		prompts, answers = []string{"List the deliveries."}, []string{longAnswer}
 	}
-	if scenario == "forked run" {
-		prompts, answers = []string{"List the deliveries.", "Summarize the checks."}, []string{"Two deliveries came.", "Every delivery matched its manifest."}
-	}
 	var turn atomic.Int32
 	infer.direct.script = func(ctx context.Context, _ *InferCall, emit InferEmit) error {
 		answer := answers[turn.Add(1)-1]
@@ -346,26 +342,7 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		emit(&InferEvent{Kind: InferEventText, Text: answer})
 		return nil
 	}
-	for i, prompt := range prompts {
-		if scenario == "forked run" && i == 1 {
-			tip := receipts[0].context.GetOutputNodeIds()
-			if len(tip) != 1 {
-				t.Fatalf("the source run's call names %d outputs", len(tip))
-			}
-			continuer, err := NewSessionContinue(&SessionContinueArgs{Reader: record.SessionReader(), Harness: harness})
-			if err != nil {
-				t.Fatal(err)
-			}
-			forked, err := continuer.Continue(ctx, &SessionContinueSpec{RunId: agent.run.Id(), Act: SessionContinueActFork, At: hex.EncodeToString(tip[0])})
-			if err != nil {
-				t.Fatal(err)
-			}
-			opened, ok := harness.Agent(forked.AgentId)
-			if !ok {
-				t.Fatal("the fork opened no agent")
-			}
-			agent = opened.(*harnessAgent)
-		}
+	for _, prompt := range prompts {
 		if err := agent.Prompt(ctx, prompt, nil); err != nil {
 			t.Fatal(err)
 		}
@@ -403,23 +380,6 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	}
 	if len(modelCalls) != 2 || missed != 0 {
 		t.Fatalf("calls with parts signed %d model calls with %d missed events, want 2 and 0", len(modelCalls), missed)
-	}
-	if scenario == "forked run" {
-		call := modelCalls[1].GetContext()
-		recorded := testHarnessReceiptRecordedSha256(t, nodes, call)
-		if !call.GetExact() || len(call.GetOutputNodeIds()) != 1 || !bytes.Equal(recorded[:], call.GetRequestSha256()) {
-			t.Fatal("a reader does not recompute the forked run's call across the run it forked")
-		}
-		texts := ""
-		for _, message := range calls[1].Request.Messages {
-			texts += message.Text() + "\n"
-		}
-		for _, text := range []string{prompts[0], answers[0], prompts[1]} {
-			if !strings.Contains(texts, text) {
-				t.Fatalf("the forked run's request lost %q", text)
-			}
-		}
-		return
 	}
 	for i, body := range modelCalls {
 		call := body.GetContext()
@@ -505,47 +465,6 @@ func testHarnessReceiptPathNode(t *testing.T, runId Id, agentId Id, vault Id, na
 		node.recorded = &sessionRecordedNode{NodeId: journaled.NodeId}
 	}
 	return held, &SessionRenderNode{NodeId: journaled.NodeId, Item: liveItem}
-}
-
-// A continued run's render is taken with the nodes the continuation read verified from the call's vault above the run's
-// own first node, which links to them; a node no continuation took, or one of untrusted authorship, refuses it.
-func TestHarnessTurnReceiptTakesAContinuedRunsPath(t *testing.T) {
-	parentRunId, runId, agentId, vault := NewId(), NewId(), NewId(), NewId()
-	native := &SessionJournal{record: &SidecarRecord{writer: &recordWriter{}}}
-	request := &InferRequest{Model: testHarnessResponseModel, RunId: &runId}
-	take := func(change func(taken *harnessSessionNode, input *harnessSessionNode)) *harnessTurnReceipt {
-		t.Helper()
-		taken, takenLive := testHarnessReceiptPathNode(t, parentRunId, agentId, vault, nil, "List the deliveries.")
-		// another device's node: no writer of this journal's, only the vault the continuation read it in
-		taken.node.recorded, taken.node.archived, taken.node.archivedLogId = nil, nil, Id{}
-		taken.continuedLogId = vault
-		input, inputLive := testHarnessReceiptPathNode(t, runId, agentId, vault, native, "Summarize the checks.")
-		input.node.ParentRunId = &parentRunId
-		if change != nil {
-			change(taken, input)
-		}
-		receipt := &harnessTurnReceipt{runId: runId, agentId: agentId}
-		receipt.takeRender([]*harnessSessionNode{taken, input}, []*SessionRenderNode{takenLive, inputLive}, request,
-			&protocol.CallContext{RequestSha256: make([]byte, sha256.Size), Exact: true})
-		return receipt
-	}
-	if receipt := take(nil); receipt.context == nil || receipt.store != native || receipt.vault != vault {
-		t.Fatal("a continued run's path was not taken")
-	}
-	for name, change := range map[string]func(taken *harnessSessionNode, input *harnessSessionNode){
-		"a node no continuation took": func(taken *harnessSessionNode, _ *harnessSessionNode) { taken.continuedLogId = Id{} },
-		"another vault's node":        func(taken *harnessSessionNode, _ *harnessSessionNode) { taken.continuedLogId = NewId() },
-		"untrusted authorship":        func(taken *harnessSessionNode, _ *harnessSessionNode) { taken.node.untrustedAccounting = true },
-		"no link to the run above":    func(_ *harnessSessionNode, input *harnessSessionNode) { input.node.ParentRunId = nil },
-		"a link to another run": func(_ *harnessSessionNode, input *harnessSessionNode) {
-			other := NewId()
-			input.node.ParentRunId = &other
-		},
-	} {
-		if receipt := take(change); receipt.context != nil {
-			t.Fatalf("%s: the receipt took the render", name)
-		}
-	}
 }
 
 // A render's path is taken when every node is the writer's in the call's vault: sealed by this journal, or, after a

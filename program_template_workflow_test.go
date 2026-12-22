@@ -77,6 +77,11 @@ func TestProgramTemplateGateWorkflow(t *testing.T) {
 	if text, ok := templateMergeConfig(merged, again.Content); again.Path != file.Path || !ok || text != merged {
 		t.Fatalf("a second install changed the workflow it had written: %s", text)
 	}
+	// installed after Guardrails, it still waits for the repository's own jobs
+	after := templateWorkflowFile(preview, map[string]string{".github/workflows/ci.yml": workflow, ".github/workflows/ur-guardrails.yml": templateWorkflow(&ProgramTemplatePreview{Template: "guardrails"}), ".ur/guardrails/manifest.json": "{}\n"})
+	if after.Path != file.Path || after.Strategy != file.Strategy || after.Content != file.Content {
+		t.Fatalf("beside Guardrails' workflow the gate went to %s as:\n%s", after.Path, after.Content)
+	}
 	for _, row := range []struct {
 		results [3]string
 		want    string
@@ -100,6 +105,8 @@ func TestProgramTemplateGateWorkflow(t *testing.T) {
 	for name, files := range map[string]map[string]string{
 		"none":     {"main.go": ""},
 		"two":      {".github/workflows/a.yml": "on: pull_request\njobs:\n  a:\n    steps: []\n", ".github/workflows/b.yaml": "on: [push, pull_request]\njobs:\n  b:\n    steps: []\n"},
+		"named":    {".github/workflows/a.yml": "on: pull_request\njobs:\n  a:\n    steps: []\n", ".github/workflows/ur-tests.yml": "on: pull_request\njobs:\n  b:\n    steps: []\n"},
+		"its own":  {".github/workflows/ur-ci-gate.yml": templateWorkflow(preview), ".ur/ci-gate/manifest.json": "{}\n"},
 		"filtered": {".github/workflows/a.yml": "on:\n  pull_request:\n    paths: ['api/**']\njobs:\n  a:\n    steps: []\n"},
 		"push":     {".github/workflows/a.yml": "on: push\njobs:\n  a:\n    steps: []\n"},
 		"broken":   {".github/workflows/a.yml": "on: [pull_request"},

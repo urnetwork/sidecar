@@ -334,6 +334,13 @@ func (self *harnessHostLease) generated(usage *InferUsage, last time.Time) {
 	self.pool.changedWithLock()
 }
 
+// A child's copy of its parent's tree. The daemon clones it itself, within the caps its git tool has, so it starts
+// beside a model call or a command whatever is known of their memory; storage and writer limits still hold it.
+func harnessWorkspaceCopyWork(size int64) harnessHostWork {
+	return harnessHostWork{kind: "workspace copy", writer: true, bounded: true, bytes: size,
+		on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "workspace copy"}}
+}
+
 // Measure the parent tree before copying. Any failure releases the
 // reservation with the new workspace's ordinary rollback path.
 func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harnessAgent) error {
@@ -344,8 +351,7 @@ func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harne
 	if err != nil {
 		return err
 	}
-	lease, err := parent.localLease(ctx, harnessHostWork{kind: "workspace copy", writer: true, bytes: size,
-		on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "workspace copy"}})
+	lease, err := parent.localLease(ctx, harnessWorkspaceCopyWork(size))
 	if err != nil {
 		return err
 	}

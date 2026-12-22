@@ -129,7 +129,7 @@ func TestClaudeGatewayRejectsUnmappedOrIneligibleTier(t *testing.T) {
 
 func TestClaudeGatewayRefusesBeforeDaemon(t *testing.T) {
 	for _, args := range [][]string{
-		{"install", "claude", "--project", "--gateway"}, {"install", "claude", "--gateway", "--default"},
+		{"install", "claude", "--project", "--gateway"}, {"install", "claude", "--default"},
 		{"install", "claude", "--gateway", "--cloud-key-file=/not-used"},
 	} {
 		cli, _, _ := newTestUrCli("")

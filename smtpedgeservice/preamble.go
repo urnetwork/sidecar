@@ -207,12 +207,15 @@ func (self *smtpPreambleHandler) decide(ctx context.Context, stream *smtpPreambl
 		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_TRY_LATER, self.settings.GateRetryTimeout, smtpPreambleReasonDialer)
 	}
 	now := self.clock.Now()
-	gate := checkSmtpGate(self.gate, self.abuse, &SmtpGateRequest{
-		NetworkId:        stream.NetworkId,
-		SidecarId:        stream.SidecarId,
-		HeaderFromDomain: preamble.GetHeaderFromDomain(),
-		Flags:            preamble.GetFlags(),
-	}, now, self.settings)
+	checkGate := func() *SmtpGateDecision {
+		return checkSmtpGate(self.gate, self.abuse, &SmtpGateRequest{
+			NetworkId:        stream.NetworkId,
+			SidecarId:        stream.SidecarId,
+			HeaderFromDomain: preamble.GetHeaderFromDomain(),
+			Flags:            preamble.GetFlags(),
+		}, now, self.settings)
+	}
+	gate := checkGate()
 	if gate.Code != protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK {
 		return self.refuse(gate.Code, gate.RetryAfter, gate.Reason)
 	}
@@ -222,15 +225,27 @@ func (self *smtpPreambleHandler) decide(ctx context.Context, stream *smtpPreambl
 		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_KEYS, 0, smtpPreambleReasonKeys)
 	}
 
-	quota, err := self.quota.Reserve(ctx, &SmtpQuotaRequest{
-		NetworkId:        stream.NetworkId,
-		Label:            gate.Label,
-		RecipientCount:   preamble.GetRecipientCount(),
-		MessageByteCount: preamble.GetMessageByteCount(),
-		RecipientDomain:  preamble.GetRecipientDomain(),
-		Limits:           gate.Limits,
-		Community:        gate.Community,
-	})
+	reserve := func() (*SmtpQuotaDecision, error) {
+		return self.quota.Reserve(ctx, &SmtpQuotaRequest{
+			NetworkId:        stream.NetworkId,
+			Label:            gate.Label,
+			RecipientCount:   preamble.GetRecipientCount(),
+			MessageByteCount: preamble.GetMessageByteCount(),
+			RecipientDomain:  preamble.GetRecipientDomain(),
+			Limits:           gate.Limits,
+			Community:        gate.Community,
+		})
+	}
+	quota, err := reserve()
+	if err == nil && quota.Code == protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA && self.settings.GateRetryTimeout < quota.RetryAfter &&
+		self.gate.Reread(ctx, stream.NetworkId, self.settings.RefusalLimitsMaxAge) {
+		// The sender would hold this message until the next UTC day. The person may have bought a plan since the
+		// gate last loaded, so the refusal stands only on the plan the network has now.
+		if gate = checkGate(); gate.Code != protocol.SmtpPreambleCode_SMTP_PREAMBLE_OK {
+			return self.refuse(gate.Code, gate.RetryAfter, gate.Reason)
+		}
+		quota, err = reserve()
+	}
 	if err != nil {
 		return self.refuse(protocol.SmtpPreambleCode_SMTP_PREAMBLE_TRY_LATER, self.settings.QuotaRetryTimeout, smtpPreambleReasonQuota)
 	}

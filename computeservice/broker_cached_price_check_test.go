@@ -147,7 +147,7 @@ func newTestCachedPriceWorld(t *testing.T) *testCachedPriceWorld {
 		t.Fatal(err)
 	}
 	self.job.job = job
-	self.source = testPriceListSourceOver(t, self.job, readPolicy, rows)
+	self.source = testPriceListSourceOver(t, self.job, readPolicy)
 	return self
 }
 
