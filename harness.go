@@ -713,7 +713,7 @@ func harnessEventMembersValid(event *HarnessEvent) bool {
 func harnessOwnsRunEvent(event *HarnessEvent) bool {
 	return harnessOwnsQuestionEvent(event) || event.Type == HarnessEventReview || event.Type == HarnessEventWait ||
 		event.Type == HarnessEventHosts || event.Type == HarnessEventPlanCut || event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
-		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed
+		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed || event.Type == HarnessEventHumanInput
 }
 
 // Checks the emitter's authority against the same snapshot that can be published. Only the observer's copy carries a
@@ -734,7 +734,7 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 	}
 	protected := harnessOwnsRunEvent(published)
 	if protected && !allowRunEvent {
-		return 0, fmt.Errorf("%w: review, question, wait and parked call events are emitted by the Harness", ErrHarnessEventInvalid)
+		return 0, fmt.Errorf("%w: review, question, wait, parked call and private input events are emitted by the Harness", ErrHarnessEventInvalid)
 	}
 	calendarNotice := calendar != nil
 	if !calendarNotice && published.Type == harnessEventCalendarProposal {

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,6 +27,8 @@ type harnessHumanPrompt struct {
 	answer  chan *HumanInputAnswer
 	// Set before closing ready, read only after it closes.
 	declined bool
+	// Whether the run's record says these stand-ins were filled (human_event.go).
+	filled atomic.Bool
 }
 
 // The secure dialog shows the current committed goal, with the capture
@@ -142,6 +145,9 @@ func (self *harnessParkedCalls) watchHuman(ctx context.Context, entry *harnessPa
 	}
 	resume := harnessObserveWorkWait(ctx, entry.view.RunId, entry.view.AgentId,
 		harnessHumanWaitingOn, AgentWorkAttentionApproval, pending.request.RequestId.String())
+	if err := entry.agent.emitHumanInput(newHarnessHumanInput(HarnessHumanInputWaiting, entry.view.CallId, &pending.request, self.harness.clock.Now())); err != nil {
+		self.harness.log.Warningf("[harness]a private input's wait was not shown: %v", err)
+	}
 	entry.agent.parkedWorkers.Go(func() { pending.ask(life) })
 	err := self.harness.Wait(life, wait, pending.ready, func() error {
 		cancel()
@@ -152,11 +158,18 @@ func (self *harnessParkedCalls) watchHuman(ctx context.Context, entry *harnessPa
 	case ctx.Err() != nil:
 		return true
 	case err != nil || !self.harness.clock.Now().Before(entry.view.Expires):
+		self.humanDeclined(ctx, entry, &pending.request, harnessHumanWhyExpired)
 		self.settle(ctx, entry, HarnessParkedExpired, "declined")
 		return true
 	case pending.declined:
+		self.humanDeclined(ctx, entry, &pending.request, harnessHumanWhyDeclined)
 		self.settle(ctx, entry, HarnessParkedDenied, "declined")
 		return true
 	}
-	return self.remake(life, entry)
+	done := self.remake(life, entry)
+	if entry.human == pending {
+		// the call was never made again, so nothing took the answer
+		self.humanUnused(ctx, entry, pending)
+	}
+	return done
 }
