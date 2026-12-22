@@ -85,7 +85,7 @@ func (self *attachedVault) awaitWithdrawal(ctx context.Context, opening *AgentMe
 	// Bound only the local observation. The queued task stays pending
 	// until its own session signs an exact withdrawal or start.
 	wait := &HarnessWait{Row: "K-35", Cause: HarnessWaitSession, Holds: HarnessWaitHoldsCall,
-		On: "the attached session's withdrawal receipt", Deadline: deadline}
+		On: "the connected harness's withdrawal receipt", Deadline: deadline}
 	read := func(ctx context.Context) (time.Duration, error) {
 		thread, err := self.agents.Thread(ctx, opening.RepoId, opening.Message.Thread)
 		if err != nil {
