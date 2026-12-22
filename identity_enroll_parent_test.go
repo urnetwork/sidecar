@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -92,6 +93,61 @@ func TestSdkChildFirstEnrollmentGoesOnAfterALostBind(t *testing.T) {
 	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
 	if identity := world.sidecar.Identity(); identity.ClientId != child || len(used) != 1 || used[0] != child {
 		t.Fatalf("the enrollment ended on client %s and told its host of %v, not %s", identity.ClientId, used, child)
+	}
+	world.api.stateLock.Lock()
+	defer world.api.stateLock.Unlock()
+	if len(world.api.removed) != 0 || len(world.api.bindingsBy) != 1 {
+		t.Fatalf("%d clients were removed and %d identities bound, not 0 and 1", len(world.api.removed), len(world.api.bindingsBy))
+	}
+}
+
+// A first enrollment whose mint reached api and got no answer mints again with the same ClientKey, which api answers
+// with the client it made: the network ends with one client and one sidecar_id. Another device's try names a new key.
+func TestSdkChildFirstEnrollmentGoesOnAfterALostMint(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	parent, other := NewId(), NewId()
+	minted, keys := map[string]Id{}, [][]byte{}
+	credential := func(parentClientId Id, lost bool) *SidecarEnrollCredential {
+		return &SidecarEnrollCredential{
+			ParentClientId: parentClientId,
+			MintChild: func(ctx context.Context, clientPublicKey []byte) (*SidecarAuthClientResult, error) {
+				keys = append(keys, bytes.Clone(clientPublicKey))
+				child, known := minted[string(clientPublicKey)]
+				if !known {
+					child = NewId()
+					minted[string(clientPublicKey)] = child
+				}
+				if lost {
+					return nil, errors.New("the answer was lost")
+				}
+				return &SidecarAuthClientResult{
+					ByClientJwt: testPairChildToken(world.api.networkId, child, true), ClientId: child,
+					AdminRefused: true, StrictExp: true,
+				}, nil
+			},
+			UseChild: func(*SidecarAuthClientResult) { t.Error("a child no one learned of was used in place of a mint") },
+		}
+	}
+	for range 2 {
+		if err := world.sidecar.Enroll(t.Context(), credential(parent, true)); err == nil {
+			t.Fatal("an enrollment whose mint got no answer succeeded")
+		}
+	}
+	if len(keys) != 2 || len(minted) != 1 {
+		t.Fatalf("%d tries of one device named %d keys, not one", len(keys), len(minted))
+	}
+	if err := world.sidecar.Enroll(t.Context(), credential(other, true)); err == nil {
+		t.Fatal("an enrollment whose mint got no answer succeeded")
+	}
+	if len(minted) != 2 {
+		t.Fatal("another device's try named the first one's key")
+	}
+	if err := world.sidecar.Enroll(t.Context(), credential(other, false)); err != nil {
+		t.Fatal(err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+	if identity := world.sidecar.Identity(); len(minted) != 2 || identity.ClientId != minted[string(keys[2])] {
+		t.Fatalf("the enrollment ended on client %s after %d mints", identity.ClientId, len(minted))
 	}
 	world.api.stateLock.Lock()
 	defer world.api.stateLock.Unlock()
