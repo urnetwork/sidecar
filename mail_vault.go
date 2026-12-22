@@ -200,6 +200,9 @@ type MailVault struct {
 	// zero before the first.
 	addressEntryIds  map[string][]Id
 	addressIndexTime time.Time
+	// The Block Wizard's decisions by path as this vault last read or wrote each, at most SenderMaxCount blocks and
+	// what else she decided: a read of them all fetches only those whose version moved since.
+	blockDecisions map[string]*mailBlockDecision
 }
 
 // The vault of args.Repo's mailbox.
@@ -233,6 +236,7 @@ func newMailVault(store mailVaultStore, ownerMemberId Id, sidecarId Id, authorit
 		settings:        settings,
 		erasedPathIds:   map[string]Id{},
 		addressEntryIds: map[string][]Id{},
+		blockDecisions:  map[string]*mailBlockDecision{},
 	}
 }
 
