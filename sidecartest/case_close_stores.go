@@ -73,6 +73,10 @@ func (self *CaseClose) ScanPrivacy(name string, capture *PrivacyCapture, setting
 		}
 		report := capture.ScanReport()
 		for _, class := range settings.Classes {
+			if class == PrivacyClassObject && report.ClassItemCounts[class] == 0 && self.settings.NoObjectsReason != "" {
+				reading.Note("no "+string(class), self.settings.NoObjectsReason)
+				continue
+			}
 			reading.Looked(string(class), report.ClassItemCounts[class])
 		}
 		for class, count := range report.ClassItemCounts {

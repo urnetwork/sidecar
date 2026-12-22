@@ -28,6 +28,7 @@ type EnclaveSshBinding struct {
 	stateLock sync.Mutex
 	local     *sshDeviceIdentity
 	commands  sshCommandHost
+	cards     enclaveCardTakeover
 }
 
 // Both launch paths answer daemon challenges through the same measured

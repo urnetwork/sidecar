@@ -379,6 +379,28 @@ func (self *ProgramStore) Get(ctx context.Context, id Id) (*ProgramVersion, erro
 	return version, lookupErr
 }
 
+// Reads the newest definition of id, as Get does, and after it each proved version it came from, back to the first.
+func (self *ProgramStore) versionPath(ctx context.Context, id Id) ([]*ProgramVersion, error) {
+	scope, history, err := self.syncedProgramHistory(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if history.unavailable[id] {
+		return nil, ErrProgramStandingHistoryUnproved
+	}
+	lineage := programVersionLineage(history)
+	version := history.latestProgramVersions(lineage, &id)[id]
+	if version == nil {
+		return nil, ErrProgramNotFound
+	}
+	versions := []*ProgramVersion{version}
+	for version.Replaces != nil && lineage[*version.Replaces] != nil {
+		version = lineage[*version.Replaces].version
+		versions = append(versions, version)
+	}
+	return versions, self.checkReadVault(ctx, scope.vaultId)
+}
+
 // Reads each program's newest verified version, in program-id order.
 func (self *ProgramStore) List(ctx context.Context) ([]*ProgramVersion, error) {
 	scope, newest, err := self.versions(ctx, nil, nil)
@@ -517,19 +539,7 @@ func (self *ProgramStore) checkReadVault(ctx context.Context, vaultId Id) error 
 
 // Captures and syncs the current vault, then selects the newest version of each linked program in it.
 func (self *ProgramStore) versions(ctx context.Context, id *Id, view *programDefinitionView) (programVaultScope, map[Id]*ProgramVersion, error) {
-	scope, err := self.readableVaultScope()
-	if err != nil {
-		return programVaultScope{}, nil, err
-	}
-	reader := self.record.Reader()
-	if err := reader.Sync(ctx, scope.vaultId); err != nil {
-		return programVaultScope{}, nil, err
-	}
-	if current, err := self.readableVaultScope(); err != nil || current.vaultId != scope.vaultId ||
-		(view != nil && current.memberId != scope.memberId) {
-		return programVaultScope{}, nil, ErrProgramVaultUnavailable
-	}
-	history, _, err := self.readProgramHistory(ctx, scope.vaultId, nil, view)
+	scope, history, err := self.syncedProgramHistory(ctx, view)
 	if err != nil {
 		return programVaultScope{}, nil, err
 	}
@@ -540,6 +550,26 @@ func (self *ProgramStore) versions(ctx context.Context, id *Id, view *programDef
 		return programVaultScope{}, nil, ErrProgramVaultUnavailable
 	}
 	return scope, history.latestProgramVersions(programVersionLineage(history), id), nil
+}
+
+// The history of the member's readable vault, synced first.
+func (self *ProgramStore) syncedProgramHistory(ctx context.Context, view *programDefinitionView) (programVaultScope, programHistory, error) {
+	scope, err := self.readableVaultScope()
+	if err != nil {
+		return programVaultScope{}, programHistory{}, err
+	}
+	if err := self.record.Reader().Sync(ctx, scope.vaultId); err != nil {
+		return programVaultScope{}, programHistory{}, err
+	}
+	if current, err := self.readableVaultScope(); err != nil || current.vaultId != scope.vaultId ||
+		(view != nil && current.memberId != scope.memberId) {
+		return programVaultScope{}, programHistory{}, ErrProgramVaultUnavailable
+	}
+	history, _, err := self.readProgramHistory(ctx, scope.vaultId, nil, view)
+	if err != nil {
+		return programVaultScope{}, programHistory{}, err
+	}
+	return scope, history, nil
 }
 
 // Readers and the import writer precondition select the same winning
@@ -695,7 +725,16 @@ func (self *ProgramStore) readProgramHistory(ctx context.Context, vaultId Id, pe
 		for _, entry := range unreadable {
 			history.blockUnknownHealth(entry)
 		}
+		// a journal entry or an unreadable one is no part of what the log's revision names
+		proof, whole := programHealthProofOf(log, auth, self.settings.TemplateMaxByteCount)
+		whole = whole && len(unreadable) == 0 && (pending == nil || len(pending.entries) == 0)
+		if whole && log.programHealth == proof {
+			return
+		}
 		history.verifyHealth(log, auth, &self.settings)
+		if whole && len(history.unavailable) == 0 {
+			log.programHealth = proof
+		}
 	})
 	return history, complete, err
 }

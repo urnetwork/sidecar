@@ -114,6 +114,8 @@ const (
 	FakeInstanceFaultUnlisted FakeInstanceFault = "unlisted"
 	// The body carries no GPU evidence, though the machine has GPUs.
 	FakeInstanceFaultGpuMissing FakeInstanceFault = "gpu_missing"
+	// The body leaves out the last GPU's evidence.
+	FakeInstanceFaultGpuShort FakeInstanceFault = "gpu_short"
 )
 
 // Every wrapper fault.
@@ -129,7 +131,11 @@ var FakeInstanceFaults = []FakeInstanceFault{
 	FakeInstanceFaultExcluded,
 	FakeInstanceFaultUnlisted,
 	FakeInstanceFaultGpuMissing,
+	FakeInstanceFaultGpuShort,
 }
+
+// The faults of a machine's GPU evidence, which one without GPUs cannot have.
+var fakeInstanceFaultsGpu = []FakeInstanceFault{FakeInstanceFaultGpuMissing, FakeInstanceFaultGpuShort}
 
 // The faults that leave an instance's entry out of the answer, the first of them alone acting where several are given.
 var fakeInstanceFaultsAbsent = []FakeInstanceFault{FakeInstanceFaultUnlisted, FakeInstanceFaultFailed, FakeInstanceFaultExcluded}
@@ -777,11 +783,11 @@ func (self *FakeTeeInstance) SetFaults(faults *FakeTeeInstanceFaults) error {
 		if !slices.Contains(FakeInstanceFaults, fault) {
 			return fmt.Errorf("%w: no instance fault %q", ErrFakeProviderInvalid, fault)
 		}
-		if fault == FakeInstanceFaultGpuMissing && len(self.gpus) == 0 {
+		if slices.Contains(fakeInstanceFaultsGpu, fault) && len(self.gpus) == 0 {
 			return fmt.Errorf("%w: instance %s has no GPU to miss", ErrFakeProviderInvalid, self.id)
 		}
 	}
-	if err := fakeTeeCheckFaults(faults.Cpu, FakeTeeFaults...); err != nil {
+	if err := fakeTeeCheckFaults(faults.Cpu, FakeTeeFaultsOf(sidecar.ComputePolicyCpuTdx)...); err != nil {
 		return err
 	}
 	for name, gpuFaults := range faults.Gpu {
@@ -880,6 +886,8 @@ type fakeTeeBodyEvidenceJson struct {
 type fakeTeeGpuEntry struct {
 	Evidence    string `json:"evidence"`
 	Certificate string `json:"certificate"`
+	// The legacy evidence's mode flag, which no GPU signs.
+	CcMode string `json:"cc_mode,omitempty"`
 }
 
 // What one entry is made from, read under the lock.
@@ -944,8 +952,15 @@ func (self *FakeTeeService) entry(args *fakeTeeEntryArgs, nonceHex string) (*fak
 		if err != nil {
 			return nil, none, err
 		}
-		for _, item := range gpus.Items {
-			body.Evidence.NvtrustEvidence = append(body.Evidence.NvtrustEvidence, &fakeTeeGpuEntry{Evidence: item.Evidence, Certificate: item.Certificate})
+		for index, item := range gpus.Items {
+			if has(FakeInstanceFaultGpuShort) && index == len(gpus.Items)-1 {
+				break
+			}
+			entry := &fakeTeeGpuEntry{Evidence: item.Evidence, Certificate: item.Certificate}
+			if slices.Contains(args.faults.Gpu[instance.gpus[index]], FakeGpuFaultModeFlag) {
+				entry.CcMode = "on"
+			}
+			body.Evidence.NvtrustEvidence = append(body.Evidence.NvtrustEvidence, entry)
 		}
 	}
 	encoded, err := json.Marshal(body)
@@ -1016,7 +1031,10 @@ func (self *FakeTeeService) evidence(read *FakeTeeEvidenceRead) ([]byte, error) 
 			carried = append(carried, string(fault))
 		}
 		if !slices.Contains(instance.faults.Wrapper, FakeInstanceFaultGpuMissing) {
-			for _, faults := range instance.faults.Gpu {
+			for name, faults := range instance.faults.Gpu {
+				if slices.Contains(instance.faults.Wrapper, FakeInstanceFaultGpuShort) && name == instance.gpus[len(instance.gpus)-1] {
+					continue
+				}
 				gpuCarried = append(gpuCarried, faults...)
 			}
 		}

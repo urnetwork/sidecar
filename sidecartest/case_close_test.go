@@ -405,6 +405,26 @@ func TestCaseCloseMetadataFindsAFamilyWithNoRow(t *testing.T) {
 	}
 }
 
+func TestCaseClosePrivacyNeedsAnObjectUnlessTheCaseKeepsNone(t *testing.T) {
+	for _, check := range []struct {
+		name   string
+		reason string
+		wants  []string
+	}{
+		{"an empty store", "", []string{"looked at no CC3/object"}},
+		{"a network that keeps its own", "its files are on a device of its own", nil},
+	} {
+		settings := caseTestSettings()
+		settings.NoObjectsReason = check.reason
+		recorder := caseCloseOf(t, settings, CaseCheckPrivacy, func(caseClose *CaseClose) {
+			capture := NewPrivacyCapture()
+			caseClose.Screens().Showed("phone", "file", capture.CanaryText("file name"))
+			caseClose.ScanPrivacy("world", capture, &CasePrivacySettings{Classes: []PrivacyClass{PrivacyClassObject}})
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
 func TestCaseCloseMetadataNeedsAnObjectUnlessTheCaseKeepsNone(t *testing.T) {
 	for _, check := range []struct {
 		name   string

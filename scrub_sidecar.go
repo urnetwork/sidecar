@@ -13,7 +13,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"time"
 	"unicode"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -95,9 +94,10 @@ func (self *Sidecar) activeRedactions() *RedactionList {
 	return list
 }
 
-// Counts the bodies this device holds and may read, once it has read what the
-// vault took since its last sync, its own runs' entries among them (§37.10,
-// §37.12). A vault that does not answer in time leaves the bodies held already,
+// Counts the bodies this device may read: what the vault took since its last
+// sync is read first, then the session bodies filed apart, which it fetches,
+// scans and drops (§24.5, §37.10, §37.12). All that reading has one bounded
+// wait. A vault that does not answer in time leaves the bodies held already,
 // and a count that says it is not complete. The list alone remains usable
 // before a vault has been bound or unlocked.
 func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*RedactionPreview, error) {
@@ -121,12 +121,16 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 	if err != nil || !auth.Reads(route.logId, record.writer.sidecarId) {
 		return preview, ctx.Err()
 	}
-	readErr := record.readNewest(ctx, route.logId, list.Settings().HistorySyncTimeout)
+	readCtx, cancel := context.WithTimeout(ctx, list.Settings().HistorySyncTimeout)
+	defer cancel()
+	readErr := record.readNewest(readCtx, route.logId)
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	err = preview.scanHistory(ctx, value, list.Settings(), func(ctx context.Context, from int, limit int) ([]*RecordReadEntry, int, error) {
 		return record.reader.EntriesPage(ctx, route.logId, from, limit)
+	}, func(visit func(*RecordReadEntry) error) error {
+		return record.reader.visitDeferredBodies(readCtx, route.logId, visit)
 	})
 	if err != nil {
 		return nil, err
@@ -154,12 +158,9 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 }
 
 // Sends what this device's writer still holds, then reads what logId has past
-// the reader's last sync, both within timeout. An entry that could not be sent
-// does not keep the others from being read. An error leaves the reader what it
-// verified.
-func (self *SidecarRecord) readNewest(ctx context.Context, logId Id, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
+// the reader's last sync. An entry that could not be sent does not keep the
+// others from being read. An error leaves the reader what it verified.
+func (self *SidecarRecord) readNewest(ctx context.Context, logId Id) error {
 	sendErr := self.Flush(ctx)
 	return errors.Join(sendErr, self.reader.Sync(ctx, logId))
 }

@@ -270,6 +270,41 @@ func TestEnclaveDaemonJoinWaitsForACoveringConfigKey(t *testing.T) {
 	}
 }
 
+// A key found missing between two agents' cards has the join try again, and the first agent's card then names this
+// incarnation already: its receipt is kept, so the held runs of both agents are there to reopen.
+func TestEnclaveDaemonKeepsCardReceiptsAcrossTries(t *testing.T) {
+	env := newTestAgentsEnclaveEnv(t)
+	world := env.world
+	if _, err := world.client(env.first).Register(world.ctx, &AgentRegisterArgs{Name: "tester", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	second := testConfigId("agents build1 incarnation 2")
+	world.addIncarnation(second, env.enclave)
+	world.revoke(env.first)
+	client := world.client(second)
+	world.nextWriteErrs = []error{nil, fmt.Errorf("%w: the commit got no answer", ErrGkmUnavailable)}
+	daemon, err := NewEnclaveDaemon(testEnclaveDaemonArgs(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cards := &enclaveCardTakeover{}
+	tries := 0
+	var transfers map[AgentName]enclaveCardTransfer
+	if err := daemon.awaitKeys(t.Context(), func(ctx context.Context) (err error) {
+		tries++
+		transfers, err = cards.take(ctx, client)
+		return err
+	}); err != nil || tries != 2 {
+		t.Fatalf("the takeover after %d tries: %v", tries, err)
+	}
+	for _, name := range []AgentName{"builder", "tester"} {
+		transfer := transfers[name]
+		if transfer.previous.SidecarId != env.first || transfer.current.SidecarId != second || transfer.version == 0 {
+			t.Errorf("%s's receipt: %+v", name, transfer)
+		}
+	}
+}
+
 // TestEnclaveDaemonSelfRevokesOnStopping distinguishes a failed liveness read from an authenticated stop.
 func TestEnclaveDaemonSelfRevokesOnStopping(t *testing.T) {
 	testEnclaveDaemonStop(t, nil)

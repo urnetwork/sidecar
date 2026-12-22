@@ -1041,6 +1041,17 @@ func readDeviceSealFile(ctx context.Context, client *EvsClient, repoId Id, path 
 	}, nil
 }
 
+// Deletes a connection's or a calendar link's repo now, so no restore brings the sealed copies back, on whichever of
+// the member's devices the person disconnects or removes it, not only the one that made it (DESIGN-COMPUTE §25.7's
+// Disconnect row, QD-1659).
+func (self *deviceSealSidecarStore) deleteRepo(ctx context.Context, repoId Id) error {
+	client, err := self.evs()
+	if err != nil {
+		return err
+	}
+	return client.Repo(repoId).DeleteOwned(ctx, true)
+}
+
 // See deviceSealStore.
 func (self *deviceSealSidecarStore) listFiles(ctx context.Context, repoId Id, directory string) ([]string, error) {
 	client, err := self.evs()

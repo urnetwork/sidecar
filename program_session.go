@@ -636,16 +636,25 @@ type harnessPromptSessions interface {
 var _ harnessPromptSessions = (*ProgramSession)(nil)
 
 // Whether programId is still only the record of a session's first prompt, as the Harness observed it: every session
-// draws a program (§29.5), so its id alone does not make a run unattended (§49.10). A definition the person has
-// confirmed since, an imported or derived one, and one that cannot be read are programs.
+// draws a program (§29.5), so its id alone does not make a run unattended (§49.10). Nor does a plan kept in it since,
+// whose Go was the person's word on the plan and not on a program (§34.8). A definition the person has confirmed since,
+// an imported or derived one, and one that cannot be read are programs.
 func (self *ProgramSession) promptSession(ctx context.Context, programId Id) bool {
 	store, err := self.store()
 	if err != nil || store == nil {
 		return false
 	}
-	version, err := store.Get(ctx, programId)
-	return err == nil && version != nil && version.Program != nil && version.Program.Kind == ProgramKindPrompt &&
-		version.Source == RecordSourceObserved
+	versions, err := store.versionPath(ctx, programId)
+	if err != nil {
+		return false
+	}
+	first := versions[len(versions)-1]
+	for i := range len(versions) - 1 {
+		if !versions[i].keepsPlanOver(versions[i+1]) {
+			return false
+		}
+	}
+	return first.Program.Kind == ProgramKindPrompt && first.Source == RecordSourceObserved
 }
 
 // RecordPromptProgram's write.

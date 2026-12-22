@@ -331,14 +331,15 @@ func sidecarDecideRevokeOffer(ctx context.Context, self *Sidecar, authority Side
 	return nil
 }
 
-// The safety number of item's device, over this sidecar's anchored genesis and the device's identity key's hash:
+// The safety number of item's device, over the genesis of the log its admission would join (LogAnchor), as that device
+// shows it, and the device's identity key's hash:
 // the hash of the key an admission request carries, or, for an admission already in the log, the hash its row holds
 // (admissionIdentityKeySha256), so no key store is asked. Empty where either is unknown.
 func (self *Sidecar) itemSafetyNumber(authority SidecarAuthority, item *sidecarApprovalRecord) string {
 	if item.Kind != SidecarApprovalAdmission && item.Kind != SidecarApprovalAdmissionAlarm {
 		return ""
 	}
-	anchor, err := self.Anchor()
+	anchor, err := self.LogAnchor()
 	if err != nil {
 		return ""
 	}

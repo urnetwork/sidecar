@@ -26,7 +26,9 @@
 //	           session then acts in: per harness process, a hook event holds the harness's lock alone from before
 //	           its dispatch to after its answer's taint, and a call holds it shared from before its forwarding to
 //	           after its answer's taint (an MCP call to its answer, or its cancellation), so no call of a harness
-//	           acts in a run its hook opened before that run's taint is written
+//	           acts in a run its hook opened before that run's taint is written. An import's tool call, which may wait
+//	           for the person, holds nothing meanwhile; its answer is held apart from a hook event that runs, and
+//	           never waits behind one that still waits for another call
 //	inbox      evs_write and evs_delete under inbox/ are refused here (§20.4), by SKILL's guard where it is wired and
 //	           for every repo until then, the closed side
 //	secrets    no key, token or link secret crosses it but the gateway's hour-long tokens (IC-11): control answers
@@ -297,7 +299,11 @@ type EnclaveContainerSocketArgs struct {
 
 // One harness process's ordering of hook events against calls.
 type enclaveContainerHarnessLock struct {
+	// a call's shared, a hook event's alone
 	lock sync.RWMutex
+	// a parked call's answer's shared, a hook event's alone, taken once the event has lock: an answer holds its
+	// session's stream, which the calls that event waits for need for their own answers
+	answerLock sync.RWMutex
 	// sessions and calls holding or waiting for it; it is dropped at zero
 	holderCount int
 }
@@ -560,6 +566,25 @@ func (self *EnclaveContainerSocket) lockCall(harness ProcessIdentity) func() {
 	}
 }
 
+// Holds the answer of a parked call apart from harness's hook events, until the returned release. It waits only for an
+// event that runs, which every other call has already made way for.
+func (self *EnclaveContainerSocket) lockAnswer(harness ProcessIdentity) func() {
+	lock, release := self.harnessLock(harness)
+	if !lock.answerLock.TryRLock() {
+		if onLockWait := self.lockWaitHook(); onLockWait != nil {
+			onLockWait(harness)
+		}
+		lock.answerLock.RLock()
+	}
+	once := sync.Once{}
+	return func() {
+		once.Do(func() {
+			lock.answerLock.RUnlock()
+			release()
+		})
+	}
+}
+
 // Holds harness's lock alone, a hook event's, until the returned release.
 func (self *EnclaveContainerSocket) lockHook(harness ProcessIdentity) func() {
 	lock, release := self.harnessLock(harness)
@@ -569,7 +594,9 @@ func (self *EnclaveContainerSocket) lockHook(harness ProcessIdentity) func() {
 		}
 		lock.lock.Lock()
 	}
+	lock.answerLock.Lock()
 	return func() {
+		lock.answerLock.Unlock()
 		lock.lock.Unlock()
 		release()
 	}
@@ -786,7 +813,8 @@ func (self *enclaveContainerMcpWriter) park(key string) {
 	self.parked[key] = true
 }
 
-// Takes a parked call's order again for its answer, so no hook opens a run between the answer's taint and the answer.
+// Holds a parked call's answer apart from the harness's hooks, so none opens a run between the answer's taint and the
+// answer.
 func (self *enclaveContainerMcpWriter) unpark(key string) {
 	parked := func() bool {
 		self.stateLock.Lock()
@@ -796,7 +824,7 @@ func (self *enclaveContainerMcpWriter) unpark(key string) {
 		return parked
 	}()
 	if parked {
-		self.hold(key, self.socket.lockCall(self.caller.Harness))
+		self.hold(key, self.socket.lockAnswer(self.caller.Harness))
 	}
 }
 
