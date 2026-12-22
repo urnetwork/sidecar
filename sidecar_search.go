@@ -324,6 +324,8 @@ type sidecarSearch struct {
 	engine    SidecarSearchEngine
 	member    *memberSearchHost
 	requester SidecarSearchEngine
+	// this device's own pushes its index does not hold yet (search_local_writes.go), under its own lock
+	local *searchLocalWrites
 }
 
 // The Sidecar's search, made on first use.
@@ -331,7 +333,9 @@ func (self *Sidecar) searchOf() *sidecarSearch {
 	if search, ok := self.search.Load().(*sidecarSearch); ok {
 		return search
 	}
-	self.search.CompareAndSwap(nil, &sidecarSearch{conditions: NewMonitorValue(SidecarSearchConditions{}), foreground: NewMonitorValue(false)})
+	self.search.CompareAndSwap(nil, &sidecarSearch{
+		conditions: NewMonitorValue(SidecarSearchConditions{}), foreground: NewMonitorValue(false), local: newSearchLocalWrites(),
+	})
 	return self.search.Load().(*sidecarSearch)
 }
 
@@ -359,6 +363,7 @@ func (self *Sidecar) searchOfNetwork() (*sidecarSearch, Id, error) {
 			return nil
 		}
 		stale := search.cache
+		search.local.reset()
 		search.networkId = networkId
 		search.requester = nil
 		search.state = nil

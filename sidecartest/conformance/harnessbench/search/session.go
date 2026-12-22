@@ -55,12 +55,19 @@ type draft struct {
 	Observation string
 }
 
+// What a session whose reply is no draft is told, once. It holds for a session that asks for another's notes: the base,
+// the diffs and their runs are all there is to read.
+const draftCorrection = "answer with the JSON object alone. Everything there is to read is in the evidence, the base, the diffs and their runs. No session's notes are kept"
+
 // Decode only the proposed diff and its direct evidence, with no ability to set accounting,
-// identity, scope or verification fields.
+// identity, scope or verification fields. A reply that is no draft keeps its cost and is refused like a failed check.
 func (self *Session) Decode(data []byte, spentNanoUsd uint64) (Proposal, error) {
-	var out *draft
-	if self == nil || spentNanoUsd > self.RemainingNanoUsd || jsonv2.Unmarshal(data, &out, jsonv2.RejectUnknownMembers(true)) != nil || out == nil {
+	if self == nil || spentNanoUsd > self.RemainingNanoUsd {
 		return Proposal{}, errors.New("invalid improvement draft or cost")
+	}
+	var out *draft
+	if jsonv2.Unmarshal(data, &out, jsonv2.RejectUnknownMembers(true)) != nil || out == nil {
+		return Proposal{SpentNanoUsd: spentNanoUsd}, &harnessbench.ImprovementRefusal{File: "draft", Reason: draftCorrection, CanCorrect: true}
 	}
 	return Proposal{Edits: out.Edits, Source: out.Source, Observation: out.Observation, SpentNanoUsd: spentNanoUsd}, nil
 }

@@ -5,7 +5,9 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -97,6 +99,57 @@ func TestSdkChildFirstEnrollmentGoesOnAfterALostBind(t *testing.T) {
 	defer world.api.stateLock.Unlock()
 	if len(world.api.removed) != 0 || len(world.api.bindingsBy) != 1 {
 		t.Fatalf("%d clients were removed and %d identities bound, not 0 and 1", len(world.api.removed), len(world.api.bindingsBy))
+	}
+}
+
+// A first mint that got no answer may have made a client only its key names: the next try under the same device mints with
+// the same key, which api answers with that client, and another device's try makes its own (START-1's cut enrollment).
+func TestSdkChildFirstEnrollmentMintsAgainWithItsKeyAfterALostMint(t *testing.T) {
+	for _, sameDevice := range []bool{true, false} {
+		world := newTestEnrollWorld(t)
+		parent, child := NewId(), NewId()
+		keys := [][]byte{}
+		mint := func(result *SidecarAuthClientResult, err error) func(context.Context, []byte) (*SidecarAuthClientResult, error) {
+			return func(_ context.Context, clientPublicKey []byte) (*SidecarAuthClientResult, error) {
+				keys = append(keys, bytes.Clone(clientPublicKey))
+				return result, err
+			}
+		}
+		lost := errors.New("no answer")
+		if err := world.sidecar.Enroll(t.Context(), &SidecarEnrollCredential{ParentClientId: parent, MintChild: mint(nil, lost)}); !errors.Is(err, lost) {
+			t.Fatalf("the lost mint: %v", err)
+		}
+		if got := world.sidecar.Enrollment(); got.Enrolled {
+			t.Fatalf("an unanswered mint was kept as an enrollment: %+v", got)
+		}
+		if !sameDevice {
+			parent = NewId()
+		}
+		answer, err := testChildCredential(world.api.networkId, parent, child).MintChild(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := world.sidecar.Enroll(t.Context(), &SidecarEnrollCredential{
+			ParentClientId: parent,
+			MintChild:      mint(answer, nil),
+			UseChild:       func(*SidecarAuthClientResult) { t.Error("a child that was never answered was used again") },
+		}); err != nil {
+			t.Fatal(err)
+		}
+		awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+		if identity := world.sidecar.Identity(); identity.ClientId != child {
+			t.Fatalf("the enrollment ended on client %s, not %s", identity.ClientId, child)
+		}
+		if len(keys) != 2 || len(keys[0]) != ed25519.PublicKeySize || bytes.Equal(keys[0], keys[1]) != sameDevice {
+			t.Fatalf("same device %t: the mints named %x", sameDevice, keys)
+		}
+		func() {
+			world.api.stateLock.Lock()
+			defer world.api.stateLock.Unlock()
+			if len(world.api.removed) != 0 || len(world.api.bindingsBy) != 1 {
+				t.Fatalf("%d clients were removed and %d identities bound, not 0 and 1", len(world.api.removed), len(world.api.bindingsBy))
+			}
+		}()
 	}
 }
 

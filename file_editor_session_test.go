@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Every stored version is immutable.
@@ -137,5 +139,30 @@ func TestFileEditorConflictChoices(t *testing.T) {
 				t.Fatalf("copy %q", view.Path)
 			}
 		}
+	}
+}
+
+// A save says which version it made and how many lines it added and removed, a merge against the version it merged into.
+func TestFileEditorSaveCounts(t *testing.T) {
+	link := &protocol.FileLink{Kind: 1, Who: 1, Where: 1, FileId: NewId().Bytes(), RepoId: NewId().Bytes(), RefId: NewId().Bytes(), Path: "notes/123.md", Version: 13}
+	version := func(token, text string) *fileEditorVersion {
+		return &fileEditorVersion{path: "ur://dana/notes/notes/123.md", token: token, data: []byte(text), link: link}
+	}
+	store := &testFileEditorStore{version: version("1", "one\ntwo\nthree\n")}
+	saved, err := store.open().save(t.Context(), "one\n2\nthree\nfour\n", "")
+	if err != nil || saved.State != "saved" || saved.AddedCount != 2 || saved.RemovedCount != 1 {
+		t.Fatalf("saved %+v, %v", saved, err)
+	}
+	store = &testFileEditorStore{version: version("1", "one\ntwo\nthree\nfour\nfive\n")}
+	session := store.open()
+	store.version = version("2", "ONE\ntwo\nthree\nfour\nfive\n")
+	store.version.writer = "build-helper"
+	merged, err := session.save(t.Context(), "one\ntwo\nthree\nfour\nFIVE\n", "")
+	if err != nil || merged.State != "merged" || merged.AddedCount != 1 || merged.RemovedCount != 1 || merged.Writer != "build-helper" {
+		t.Fatalf("merged %+v, %v", merged, err)
+	}
+	result := session.result("opened", version("3", ""), nil)
+	if result.Name != "notes/123.md" || result.VersionNumber != 13 {
+		t.Fatalf("described %+v", result)
 	}
 }

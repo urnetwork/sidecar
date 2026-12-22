@@ -4,6 +4,8 @@ package computeservice
 
 import (
 	"context"
+	"fmt"
+	"time"
 
 	operator "github.com/urnetwork/operator-core"
 
@@ -19,6 +21,24 @@ type enclaveLaunchLimits struct {
 	tryMaxCount   int
 	// The signed start's choice of no month. Nil, a restart nobody signed, keeps the last incarnation's.
 	monthOff *bool
+}
+
+// One of §11.13's limits, which a new incarnation would pass.
+type enclaveLimitReachedError struct {
+	// Which, one of sidecar's EnclaveLimitReason words.
+	reason string
+	// How long until the day it counts ends; zero for the enclaves at once, which end when one of them does.
+	retryAfter time.Duration
+}
+
+// The limit alone, one of a closed set.
+func (self *enclaveLimitReachedError) Error() string {
+	return fmt.Sprintf("%v: %s", ErrEnclaveLimit, self.reason)
+}
+
+// Every one is ErrEnclaveLimit.
+func (self *enclaveLimitReachedError) Unwrap() error {
+	return ErrEnclaveLimit
 }
 
 // A start is an explicit request for the next incarnation of a stopped or failed enclave.
@@ -40,6 +60,20 @@ func enclaveCheckStart(requested *EnclaveRecord, latest *EnclaveRecord, tryMaxCo
 			return ErrEnclaveLimit
 		}
 		requested.tryCount = latest.tryCount + 1
+	}
+	return nil
+}
+
+// The limit that one more incarnation would pass, an *enclaveLimitReachedError, or nil. A day's limit comes first:
+// ending another enclave doesn't lift it.
+func enclaveLimitReached(tier *sidecar.EnclaveTierLimit, activeMax, active, starts, failed int64, untilNextDay time.Duration) error {
+	switch {
+	case int64(tier.IncarnationMaxCountPerDay) <= starts:
+		return &enclaveLimitReachedError{reason: sidecar.EnclaveLimitReasonStarts, retryAfter: untilNextDay}
+	case int64(tier.FailedTryMaxCountPerDay) <= failed:
+		return &enclaveLimitReachedError{reason: sidecar.EnclaveLimitReasonFailedStarts, retryAfter: untilNextDay}
+	case activeMax <= active:
+		return &enclaveLimitReachedError{reason: sidecar.EnclaveLimitReasonEnclaves}
 	}
 	return nil
 }
@@ -81,9 +115,8 @@ func enclaveCheckLimits(ctx context.Context, tx operator.DbTx, requested *Enclav
 	if limits.accountMax > 0 {
 		activeMax = min(activeMax, limits.accountMax)
 	}
-	if int64(activeMax) <= active || int64(limits.tier.IncarnationMaxCountPerDay) <= starts ||
-		int64(limits.tier.FailedTryMaxCountPerDay) <= failed {
-		return ErrEnclaveLimit
+	if err := rows.Err(); err != nil {
+		return err
 	}
-	return rows.Err()
+	return enclaveLimitReached(limits.tier, int64(activeMax), active, starts, failed, until.Sub(requested.CreatedTime))
 }

@@ -54,8 +54,7 @@ func (self *harnessAgent) workEnded() {
 			ended()
 		}
 		if agent.copyDone() {
-			// a close waits for the agent's workers, which this may be one of
-			go agent.Close()
+			agent.harness.freeCopy(agent)
 		}
 	}
 }
@@ -91,9 +90,11 @@ func (self *harnessAgent) atRest() bool {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if self.closed {
-		return true
-	}
+	return self.closed || self.restsWithLock()
+}
+
+// atRest of an open agent whose jobs have all been told.
+func (self *harnessAgent) restsWithLock() bool {
 	if self.running || self.paused != nil || 0 < self.wakingCount {
 		return false
 	}
