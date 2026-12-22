@@ -143,6 +143,22 @@ func (self *PlanStore) list(ctx context.Context, memberId Id) ([]*ConnectionEntr
 	return entries, nil
 }
 
+// list for a sign-in, which must not end because another of the person's devices signs in at the same moment: listed
+// again while a repo is still settling (connectionRepoUnsettled), SignInRepoWaitCount times.
+func (self *PlanStore) listSettled(ctx context.Context, memberId Id) ([]*ConnectionEntry, error) {
+	for waitCount := 0; ; waitCount += 1 {
+		entries, err := self.list(ctx, memberId)
+		if err == nil || !connectionRepoUnsettled(err) || self.settings.SignInRepoWaitCount <= waitCount {
+			return entries, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-self.connections.clock.After(self.settings.SignInRepoWait):
+		}
+	}
+}
+
 // The first of entries that is a standing login of planId, in List's order; nil for none.
 func planLoginOf(entries []*ConnectionEntry, planId string) *ConnectionEntry {
 	for _, entry := range entries {
@@ -156,7 +172,21 @@ func planLoginOf(entries []*ConnectionEntry, planId string) *ConnectionEntry {
 // The person's login of planId: the first connected where two stand (see the file header). ErrPlanNotConnected for
 // none.
 func (self *PlanStore) Get(ctx context.Context, planId string) (*ConnectionEntry, error) {
-	entries, err := self.List(ctx)
+	return self.get(ctx, planId, self.list)
+}
+
+// Get for a sign-in: see listSettled.
+func (self *PlanStore) getSettled(ctx context.Context, planId string) (*ConnectionEntry, error) {
+	return self.get(ctx, planId, self.listSettled)
+}
+
+// Get by list, one of this store's two.
+func (self *PlanStore) get(ctx context.Context, planId string, list func(ctx context.Context, memberId Id) ([]*ConnectionEntry, error)) (*ConnectionEntry, error) {
+	_, memberId, err := self.member(false)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := list(ctx, memberId)
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +326,7 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 
 	self.saveLock.Lock()
 	defer self.saveLock.Unlock()
-	entries, err := self.list(ctx, memberId)
+	entries, err := self.listSettled(ctx, memberId)
 	if err != nil {
 		return nil, err
 	}
@@ -330,7 +360,7 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 	if err == nil {
 		// another device's sign-in of the same plan may have landed meanwhile: the first connected stands
 		var standing []*ConnectionEntry
-		if standing, err = self.list(ctx, memberId); err == nil {
+		if standing, err = self.listSettled(ctx, memberId); err == nil {
 			if winner := planLoginOf(standing, definition.Id); winner != nil && winner.RepoId != repoId {
 				err = ErrPlanLoginStands
 			}
