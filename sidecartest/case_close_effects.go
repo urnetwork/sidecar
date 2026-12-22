@@ -155,6 +155,9 @@ type CaseLedgerState struct {
 	// What each account held before the case, and holds now.
 	OpeningAmounts map[string]int64
 	Amounts        map[string]int64
+	// The most a cause may have drawn, by cause, as another part of the product than the ledger's writer counted it: a
+	// meter that counts twice raises its line and its balance alike, and only this tells.
+	CauseMostDraws map[string]int64
 }
 
 type CaseLedgerRead func(ctx context.Context) (*CaseLedgerState, error)
@@ -180,6 +183,8 @@ type CaseLedger struct {
 	read      CaseLedgerRead
 	// what each cause must have moved, by cause: an amount of zero is a cause that moved nothing
 	causeWants map[string]*caseLedgerWant
+	// the causes the case said two different things of
+	contradictions []string
 }
 
 // cause moved amount on account, once: a credit, or a debit when negative.
@@ -224,8 +229,12 @@ func (self *CaseLedger) wantAmount(call string, cause string, want *caseLedgerWa
 	err := func() error {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.causeWants[cause] != nil {
-			return &CaseUnscriptedError{Piece: self.name + " ledger", Call: call, Why: "the case already says what this cause moves"}
+		if before := self.causeWants[cause]; before != nil {
+			if *before == *want {
+				return nil
+			}
+			self.contradictions = append(self.contradictions, cause)
+			return &CaseUnscriptedError{Piece: self.name + " ledger", Call: call, Why: "the case already says otherwise of what this cause moves"}
 		}
 		self.causeWants[cause] = want
 		return nil
@@ -299,11 +308,14 @@ func (self *CaseLedger) reconcile(ctx context.Context, reading *CaseReading) err
 	if err != nil {
 		return err
 	}
-	causeWants := func() map[string]*caseLedgerWant {
+	causeWants, contradictions := func() (map[string]*caseLedgerWant, []string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		return maps.Clone(self.causeWants)
+		return maps.Clone(self.causeWants), slices.Clone(self.contradictions)
 	}()
+	for _, cause := range contradictions {
+		reading.Findf("the case says two different things of %s on the %s ledger", cause, self.name)
+	}
 	reading.Looked(self.name+" causes", len(causeWants))
 	reading.Looked(self.name+" accounts", len(state.Amounts))
 	reading.Note(self.name+" lines", fmt.Sprint(len(state.Lines)))
@@ -353,6 +365,17 @@ func (self *CaseLedger) reconcile(ctx context.Context, reading *CaseReading) err
 			if line.Account != want.account || !held {
 				reading.Findf("%s moved %d %s on %s, %s%d on %s", cause, line.Amount, self.unit, line.Account, amount, want.amount, want.account)
 			}
+		}
+	}
+	for _, cause := range slices.Sorted(maps.Keys(state.CauseMostDraws)) {
+		drawn := int64(0)
+		for _, line := range causeLines[cause] {
+			drawn -= line.Amount
+		}
+		most := state.CauseMostDraws[cause]
+		reading.Note(cause+" drew and may have", fmt.Sprintf("%d of %d %s", drawn, most, self.unit))
+		if most < drawn {
+			reading.Findf("%s drew %d %s on the %s ledger, and only %d were counted for it where they passed", cause, drawn, self.unit, self.name, most)
 		}
 	}
 	for _, cause := range slices.Sorted(maps.Keys(causeLines)) {

@@ -300,10 +300,12 @@ func (self *rgEvsDirectory) verifyEntry(ctx context.Context, entry rgWalkEntry) 
 	return ctx.Err()
 }
 
+// The entry's content at the ref, read by its name in this directory.
 func (self *rgEvsDirectory) readEntry(ctx context.Context, entry rgWalkEntry, limit int64) ([]byte, error) {
 	return self.readFile(ctx, entry.name, limit)
 }
 
+// The same read, with the raw bytes it took and whether they were held here.
 func (self *rgEvsDirectory) readEntryCounted(ctx context.Context, entry rgWalkEntry, limit int64) (rgWalkRead, error) {
 	return self.readFileCounted(ctx, entry.name, limit)
 }

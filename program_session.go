@@ -667,8 +667,8 @@ var _ harnessPromptSessions = (*ProgramSession)(nil)
 // draws a program (§29.5), so its id alone does not make a run unattended (§49.10). Nor does a plan kept in it since,
 // whose Go was the person's word on the plan and not on a program (§34.8). A definition the person has confirmed since,
 // an imported or derived one, and one that cannot be read are programs. An id no version was ever recorded for is a
-// session whose prompts could not be recorded, as on a device whose journal has not pushed yet, since every run of a
-// program starts from its recorded definition.
+// session whose prompts could not be recorded, as while the device's writer still spools, since every run of a program
+// starts from its recorded definition.
 func (self *ProgramSession) promptSession(ctx context.Context, programId Id) bool {
 	store, err := self.store()
 	if err != nil || store == nil {

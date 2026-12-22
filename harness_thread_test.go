@@ -373,6 +373,29 @@ func TestThreadEndCheckMatchesTheQuestionItFiled(t *testing.T) {
 	}
 }
 
+// The person's next message answers what the run said to them. A question the agent filed and left unsaid was never in
+// their view, so it stays open through every message until they answer or drop it.
+func TestThreadNextMessageAnswersOnlyWhatTheRunSaid(t *testing.T) {
+	world := newHarnessThreadTestWorld(t, true)
+	filing := `{"threads":[{"kind":"question","title":"Which release?","why":"choose a release"},{"kind":"question","title":"Which color?","why":"choose a color"}]}`
+	world.router.script(harnessToolsCall([3]string{"file", HarnessToolThreadFile, filing}), harnessTextCall("Two questions wait for you. Which color?"))
+	log := harnessCollect(t, world.agent)
+	harnessPromptIdle(t, world.agent, "Fix the cache.")
+	log.until(t, HarnessEventAgentSettled)
+	if counted := world.counted(t); counted["Which release?"] == nil || counted["Which color?"] == nil {
+		t.Fatalf("the agent filed %v", counted)
+	}
+	for _, message := range []string{"Blue.", "Now rest."} {
+		world.router.script(harnessTextCall("Settled."))
+		harnessPromptIdle(t, world.agent, message)
+		log.until(t, HarnessEventAgentSettled)
+		counted := world.counted(t)
+		if counted["Which release?"] == nil || counted["Which color?"] != nil {
+			t.Fatalf("after %q these are open: %v", message, counted)
+		}
+	}
+}
+
 // The last plan marks each ask it answered. Clearing the plan cannot silently dispose of an earlier ask.
 func TestThreadEndCheckKeepsTheUnansweredAsk(t *testing.T) {
 	world := newHarnessThreadTestWorld(t, false)

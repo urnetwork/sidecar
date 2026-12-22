@@ -40,6 +40,9 @@ type ProgramTemplateOffer struct {
 	// How Model is served to this owner, as the bench names a measured pair,
 	// with no template or manifest. Zero is unmeasured.
 	Cell ProgramTemplateCell
+	// The person's connection to the repository's git host, which reads it and carries a delivered branch (§41.12).
+	// Zero where Hosted is false, and a run's work then stays in the member's EVS repository.
+	Connection Id
 }
 
 // A first installation names the approved schedule entry. A later check

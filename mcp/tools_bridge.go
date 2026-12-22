@@ -165,7 +165,7 @@ type mcpBridgeForwardOut struct {
 
 // bridge_list's data.
 type mcpBridgeListOut struct {
-	// pending, legacy, enforcing_document or enforcing_no_document (§17.8).
+	// pending, legacy, enforcing_doc or enforcing_nodoc (§17.8).
 	State string `json:"state"`
 	// The network's block and the one a change replaced, which drains.
 	Block         string `json:"block,omitempty"`

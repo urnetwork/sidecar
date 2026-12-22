@@ -137,6 +137,9 @@ func (self *Sidecar) run() {
 		}
 		self.reconciledInstanceState.Set("")
 		self.reconcile(instanceState)
+		if instanceState == SidecarInstanceOpen {
+			self.resumeHarnessStores()
+		}
 		self.reconciledInstanceState.Set(instanceState)
 		select {
 		case <-self.ctx.Done():

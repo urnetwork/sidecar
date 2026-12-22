@@ -52,6 +52,20 @@ func (self *MailClient) ApprovedRecipients() *MailApprovedRecipients {
 	return &MailApprovedRecipients{client: self}
 }
 
+// alias in the form a send records it under, its From's, and the network's own address whose mail it is: alias itself,
+// or, for an address at a domain of the person's, the network's of the same local part (mailVerifiedCustomFrom). The
+// domain is not checked here: a send holds its From to the network's verified ones before it reads a record.
+func mailApprovedAlias(row NetworkLabelRow, alias string) (string, MailRecipient, bool) {
+	if own, ok := mailSendOwnRecipient(row, alias); ok {
+		return own.Address(), own, true
+	}
+	own, domain, ok := mailCustomAddress(MailZone{Net: row.Label, Root: row.Root}, alias)
+	if !ok {
+		return "", MailRecipient{}, false
+	}
+	return own.LocalPart + "@" + domain, own, true
+}
+
 // The store of the repo holding alias's mail, the mailbox or group repo its record names.
 func (self *MailApprovedRecipients) store(ctx context.Context, alias string) (mailStore, error) {
 	client := self.client
@@ -63,7 +77,7 @@ func (self *MailApprovedRecipients) store(ctx context.Context, alias string) (ma
 	if binding, _, err := client.bound(); err == nil && binding.Network != nil {
 		row = binding.Network()
 	}
-	recipient, own := mailSendOwnRecipient(row, alias)
+	_, recipient, own := mailApprovedAlias(row, alias)
 	if !own {
 		return nil, ErrMailRecipientApproval
 	}
@@ -179,15 +193,15 @@ func (self *MailApprovedRecipients) Record(ctx context.Context, alias string, re
 
 // Removes the record approving recipient for alias, as `ur mail recipients rm` asks, and says whether one stood. alias
 // and recipient are as a person types them: each is put in the one form a send records it under, the alias this
-// network's address and the recipient with its canonical domain. ErrMailRecipientApproval for an alias that has no mailbox in this
-// network, or a recipient that is no address.
+// network's address or one at the person's own domain, and the recipient with its canonical domain.
+// ErrMailRecipientApproval for an alias that has no mailbox in this network, or a recipient that is no address.
 func (self *MailApprovedRecipients) Remove(ctx context.Context, alias string, recipient string) (bool, error) {
 	client := self.client
 	row := client.networkRow()
 	if binding, _, err := client.bound(); err == nil && binding.Network != nil {
 		row = binding.Network()
 	}
-	from, own := mailSendOwnRecipient(row, strings.TrimSpace(alias))
+	alias, _, own := mailApprovedAlias(row, strings.TrimSpace(alias))
 	if !own {
 		return false, ErrMailRecipientApproval
 	}
@@ -195,7 +209,7 @@ func (self *MailApprovedRecipients) Remove(ctx context.Context, alias string, re
 	if err != nil || len(recipients) != 1 {
 		return false, ErrMailRecipientApproval
 	}
-	alias, recipient = from.Address(), recipients[0]
+	recipient = recipients[0]
 	store, err := self.store(ctx, alias)
 	if err != nil {
 		return false, err
