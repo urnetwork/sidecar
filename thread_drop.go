@@ -344,10 +344,17 @@ func (self *threadWorkHost) applyDrop(ctx context.Context, d *threadDecision, ch
 		if err != nil || choice.Verb != ThreadDrop {
 			return ErrThreadInvalid
 		}
+		now := d.store.Now()
+		// the thread itself keeps the wait: the holder carries the drop out when it is back (thread_drop_waiting.go)
+		waiting, err := HoldWait(&HarnessWait{Row: "K-99", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall,
+			On: self.drops.deviceName(holder)}, now)
+		if err != nil {
+			return err
+		}
 		_, err = d.store.changeReviewed(ctx, v.Thread.Id, &v.EntryId, RecordSourceApprover, func(t *Thread) error {
 			t.Source.SidecarId = &holder
-			t.DropMillis = d.store.Now().UnixMilli()
-			t.Next = threadTextCut(threadDropWaits+self.drops.deviceName(holder), self.drops.settings.NextMaxCharCount)
+			t.DropMillis = waiting.Started.UnixMilli()
+			t.Next = threadTextCut(threadDropWaits+waiting.On, self.drops.settings.NextMaxCharCount)
 			return nil
 		})
 		return err
