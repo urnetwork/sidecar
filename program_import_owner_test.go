@@ -203,6 +203,60 @@ func TestProgramImportOwnerEarlyRefusal(t *testing.T) {
 	}
 }
 
+// A vault that holds one record its person removed.
+type importRemovedFixture struct {
+	*importRunnerFixture
+	versions []*ProgramVersion
+}
+
+func (self *importRemovedFixture) removedImport(ctx context.Context, name string) (*ProgramImportReference, error) {
+	version, err := removedImportVersion(self.versions, name)
+	if err != nil || version == nil {
+		return nil, err
+	}
+	return version.Program.Import.clone(), nil
+}
+
+// The name reads as removed only once nothing is installed under it, from its newest removal. The list of installations
+// and every act still find nothing.
+func TestProgramImportShownAfterRemoval(t *testing.T) {
+	removal := func(push int64, commit string) *ProgramVersion {
+		p, _ := testProgramImportDefinition(t)
+		p.Import.Removed, p.Import.Enclave, p.Import.Snapshot = true, "", ""
+		p.Import.Fields.Commit = strings.Repeat(commit, 40)
+		return &ProgramVersion{Program: p, EntryId: NewId(), Source: RecordSourceApprover, PushTimeMillis: push}
+	}
+	host := &importRemovedFixture{importRunnerFixture: &importRunnerFixture{importFixture: testImportFixture(t)},
+		versions: []*ProgramVersion{removal(2, "c"), removal(3, "d"), removal(1, "a")}}
+	settings := DefaultProgramSettings()
+	settings.ImportHost = host
+	name := host.versions[0].Program.Import.Name
+	rows, err := settings.ShownPacks(t.Context(), name)
+	if err != nil || len(rows) != 1 || rows[0].Phase != "removed" || !rows[0].Reference.Removed || rows[0].Live != nil ||
+		rows[0].Reference.Fields.Commit != strings.Repeat("d", 40) {
+		t.Fatalf("removed row %+v, %v", rows, err)
+	}
+	if rows, err := settings.ShownPacks(t.Context(), ""); err != nil || len(rows) != 0 {
+		t.Fatalf("the installed list holds a removed row: %+v, %v", rows, err)
+	}
+	if _, err := settings.ShownPacks(t.Context(), "never-installed"); !errors.Is(err, ErrProgramNotFound) {
+		t.Fatal(err)
+	}
+	if _, err := settings.InstalledPacks(t.Context(), name); !errors.Is(err, ErrProgramNotFound) {
+		t.Fatal(err)
+	}
+	live, _ := testProgramImportDefinition(t)
+	host.saved = []*ProgramImportProgress{{Phase: "ready", Reference: live.Import}}
+	if rows, err := settings.ShownPacks(t.Context(), name); err != nil || len(rows) != 1 || rows[0].Phase != "ready" {
+		t.Fatalf("installed again %+v, %v", rows, err)
+	}
+	host.saved = nil
+	host.versions[0].Source = RecordSourceUnknown
+	if _, err := settings.ShownPacks(t.Context(), name); !errors.Is(err, ErrProgramImportChanged) {
+		t.Fatalf("an unapproved removal: %v", err)
+	}
+}
+
 func TestProgramImportOwnerReuseAfterRemoval(t *testing.T) {
 	p, _ := testProgramImportDefinition(t)
 	versions := []*ProgramVersion{{Program: p, EntryId: NewId(), Source: RecordSourceApprover}}

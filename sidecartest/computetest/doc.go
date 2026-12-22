@@ -55,6 +55,20 @@
 //     under a test root chain with Apple's policy extensions) and stores_play.go's FakePlay (the Android Publisher
 //     API's purchases, subscriptionsv2, voided purchases and order refunds, RTDN pushes under an id token its tokeninfo
 //     answers); each market's notifications wait until the test delivers them, once, twice, out of order or never.
+//     stores_stripe_paygo.go is Stripe's metered compute subscription (TIER-7, TIER-14, TIER-22): usage by meter event,
+//     the invoice the threshold makes and the period's own, a Team's base price and seats on it, and an invoice that
+//     fails, is retried, paid, voided or given up. stores_traffic.go keeps every market's calls and fails them on demand
+//     (FakeStoreFault), counting where it acted.
+//   - crypto_rail.go, FakeCryptoRail, and crypto_rail_zcash.go, FakeZcashRail: the wallet daemon and node a coin payment
+//     is watched through (§9.5; TIER-6), blocks the test mines, one payment paid once or twice and a reorg that orphans
+//     it; crypto_rail_rates.go, FakeCryptoRates, the price pages a quote needs two of to agree; crypto_rail_usdc.go,
+//     FakeUsdcRail, a Solana USDC payment and its webhook, delivered once or twice. crypto_rail_rpc.go keeps the daemons'
+//     requests, names one no test scripted (ErrFakeCryptoRailUnscripted) and fails them on demand.
+//   - stored_count.go, FakeStoredCount: the hosted store's hourly stored count (TIER-19, TIER-23 to TIER-29), scripted
+//     by a test or recorded from server's own sampler, with the faults that fail or reorder a page.
+//   - reserve_recorder.go, ComputeReserveRecorder: every move of the credit the ledger sets aside, for an enclave's
+//     month and for stored bytes, from a trigger on the test's private database, each draw beside its charge, and a
+//     fault that fails a reserve's write.
 //   - provider.go and provider_direct.go, FakeInferenceProvider: engy- and SayGM-like providers without a TEE (§6.6's
 //     direct path), each an OpenAI-compatible host over TLS under the test authority, verifying btauth/1 for real
 //     from the senders it trusts (FakeBtauthSigner, the broker's K_P) and refusing what it cannot check, serving the
@@ -98,8 +112,9 @@
 //   - git_host*.go, FakeGitHost: a git host over HTTPS a real git client clones from and pushes to (§36, §41, §42),
 //     bare repositories that the machine's own git serves, answering as Forgejo at git.example and as GitHub at
 //     github.example, or as GitLab or Bitbucket: pull requests and reviews, branch protection, workflow runs whose jobs
-//     a test's functions decide, archives and comparisons, tokens with scopes. Every request and every ref pushed is
-//     logged with whose token made it, faults count where they acted, and a call it doesn't serve is a named error.
+//     a test's functions decide or whose own steps run in a shell, archives and comparisons, tokens with scopes. Every
+//     request and every ref pushed is logged with whose token made it, faults count where they acted, and a call it
+//     doesn't serve is a named error.
 //     git_host_reach.go lists how a client reaches it: the product's egress, a real git client's environment, a
 //     listener in another network.
 //   - web.go and web_resolver.go, FakeWeb: the web a fetch reaches (§22.4), named sites over HTTP and HTTPS under a test
@@ -167,6 +182,9 @@
 //   - skills_site.go, PutSkills: a site that publishes skills at the well-known index.
 //   - home.go, FakeHome: a person's home as macOS, Linux and Windows lay it out, with the harnesses INST-1 lists
 //     installed in each way they come, every one a stand-in that leaves a marker if it runs.
+//   - release_computer.go, FakeReleaseComputer: ur on a computer of its own (the package computer), installed and
+//     updated by install.sh, apt, dpkg, dnf, rpm and pacman for real, and laid out as npm's, Homebrew's, a snap's, a
+//     cloud image's and a person's own copy.
 //
 // Its rules, as sidecartest's:
 //

@@ -20,6 +20,7 @@ package sidecar
 
 import (
 	"context"
+	"time"
 )
 
 // The app's host (§7.5, §6.5).
@@ -30,6 +31,13 @@ type HarnessHost interface {
 	Mobile() bool
 	// Whether the app is in the foreground now: agents answer only then.
 	Foreground() bool
+}
+
+// A host that knows the time zone the person lives in (§35.5). On a phone only the app does: Go keeps no local zone
+// there, so the process itself reads every wall time as UTC.
+type HarnessZoneHost interface {
+	// The person's zone now, nil where the app has not told it.
+	TimeZone() *time.Location
 }
 
 // The host as the Harness holds it.
@@ -54,6 +62,17 @@ func (self *Harness) appHost() HarnessHost {
 		return nil
 	}
 	return slot.host
+}
+
+// The zone the person means by a wall time, as in "by 5 pm": the app's where its host knows one, else the Harness's
+// own. Nil keeps the clock's.
+func (self *Harness) personZone() *time.Location {
+	if host, ok := self.appHost().(HarnessZoneHost); ok {
+		if zone := host.TimeZone(); zone != nil {
+			return zone
+		}
+	}
+	return self.deadlineZone
 }
 
 // Whether the loop may start an item now: the host's foreground where one is set, else the foreground source's, and
