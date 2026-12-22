@@ -411,6 +411,7 @@ func (self *Sidecar) ConfirmedStatements(check SidecarPresenceCheck) EvsFileStat
 	}
 }
 
+// Files one statement as an act its person confirms, and waits until client has read the config that holds it.
 func (self *Sidecar) fileConfirmedStatement(ctx context.Context, client *ConfigClient, check SidecarPresenceCheck, kind bridge.SignedType, body proto.Message) error {
 	if client == nil {
 		return ErrEvsNoConfig

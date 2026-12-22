@@ -533,6 +533,7 @@ type sidecarEgressWindowLogger struct {
 	Logger
 }
 
+// Never enabled, at any level.
 func (self sidecarEgressWindowLogger) V(level int32) Verbose {
 	return NewNoopLogger().V(level)
 }

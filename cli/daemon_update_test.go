@@ -209,6 +209,44 @@ func TestUpdateRestartNowRestartsAtOnce(t *testing.T) {
 	}
 }
 
+// UPD-9: a daemon whose next check was drawn long before draws it again at its first look after `ur update --daily on`,
+// so the check comes within the day the command names, not once the time it had drawn has come.
+func TestUpdateDaemonChecksWithinTheDayAfterDailyOn(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	// the last minute of whatever is drawn from
+	world.host.random = func(n int64) int64 { return n - 1 }
+	clock := sidecartest.NewFakeClock(world.clock)
+	job := newTestUpdateJob(t, world, clock, (&testUpdateRestarts{}).args(true, false))
+	ctx := context.Background()
+	job.step(ctx)
+	clock.Advance(world.readState().NextCheckAt.Sub(clock.Now()))
+	job.step(ctx)
+	drawn := world.readState().NextCheckAt
+	if reads := testUpdateStatementReads(world.urio.recorded()); reads != 1 || drawn.Sub(clock.Now()) <= world.settings.CheckPeriod {
+		t.Fatalf("after %d checks the next is drawn for %s, at %s", reads, drawn, clock.Now())
+	}
+
+	for _, setting := range []string{"off", "on"} {
+		if code, _, stderr := world.update(nil, "--daily", setting); code != urExitOk {
+			t.Fatalf("--daily %s: %d %q", setting, code, stderr)
+		}
+	}
+	on := clock.Now()
+	clock.Advance(world.settings.WatchInterval)
+	job.step(ctx)
+	again := world.readState().NextCheckAt
+	if again.IsZero() || again.After(on.Add(world.settings.CheckPeriod+world.settings.WatchInterval)) {
+		t.Fatalf("the checks were turned on at %s, and the next is drawn for %s", on, again)
+	}
+	clock.Advance(again.Sub(clock.Now()))
+	job.step(ctx)
+	if reads := testUpdateStatementReads(world.urio.recorded()); reads != 2 {
+		t.Fatalf("the daemon read latest.json %d times by %s, want a second time", reads, clock.Now())
+	}
+}
+
 // No job runs where nothing updates in place: another system, or a build from source.
 func TestUpdateDaemonJobOnlyOnALinuxRelease(t *testing.T) {
 	world := newTestUpdateWorld(t, testUpdateOld)

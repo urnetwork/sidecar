@@ -458,10 +458,10 @@ func TestTaintedSendIntoOwnEnclaveReadsTheDaemonsCredentials(t *testing.T) {
 		secrets func() (SafetySecretMatcher, error)
 		rules   []uint32
 	}{
-		{"ordinary words", "The visit is on 4 March 2027 at noon.", func() (SafetySecretMatcher, error) { return held, nil }, nil},
-		{"a credential", "It is fixture credential.", func() (SafetySecretMatcher, error) { return held, nil }, []uint32{uint32(SafetyRuleSecret)}},
-		{"unread credentials", "The visit is on 4 March 2027 at noon.", func() (SafetySecretMatcher, error) { return held, ErrSidecarStoreLocked }, []uint32{uint32(SafetyRuleSecret)}},
-		{"no credentials", "The visit is on 4 March 2027 at noon.", nil, []uint32{uint32(SafetyRuleSecret)}},
+		{name: "ordinary words", body: "The visit is on 4 March 2027 at noon.", secrets: func() (SafetySecretMatcher, error) { return held, nil }, rules: nil},
+		{name: "a credential", body: "It is fixture credential.", secrets: func() (SafetySecretMatcher, error) { return held, nil }, rules: []uint32{uint32(SafetyRuleSecret)}},
+		{name: "unread credentials", body: "The visit is on 4 March 2027 at noon.", secrets: func() (SafetySecretMatcher, error) { return held, ErrSidecarStoreLocked }, rules: []uint32{uint32(SafetyRuleSecret)}},
+		{name: "no credentials", body: "The visit is on 4 March 2027 at noon.", secrets: nil, rules: []uint32{uint32(SafetyRuleSecret)}},
 	} {
 		tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return env.laptop, nil }, Secrets: check.secrets})
 		if err != nil {

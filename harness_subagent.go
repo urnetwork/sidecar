@@ -429,6 +429,7 @@ func (self *HarnessSubagent) Steer(ctx context.Context, steer *HarnessSubagentSt
 	return nil
 }
 
+// Hands the text to the run's agent with the asking run's marks on it. A run whose agent has closed has ended.
 func (self *HarnessSubagent) steer(ctx context.Context, steer *HarnessSubagentSteer) error {
 	// marks follow the work as taint does (§7.8): the text carries the asking run's into its receiver
 	if marks := self.agent.harness.askerMarks(steer.RunId); marks != 0 {

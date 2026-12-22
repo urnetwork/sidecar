@@ -288,6 +288,9 @@ message InferSettleAnswer {
   int64 retry_after_ms = 7;
   // Part of the network's direct charge past the call's budget reservation.
   int64 overrun_nano_usd = 8;
+  // Which budget that part ran past, by category and period (agent_day, ceiling_month); empty with no overrun, and for
+  // a row kept before budgets were named (§44.4, QD-1979).
+  string binding_budget = 9;
 }
 
 // POST compute/v1/infer/dispute's request (§6.7; INFER-M12-06): a charge_mismatch, compute-8's fields alone. A claim the

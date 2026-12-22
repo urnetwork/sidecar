@@ -473,6 +473,38 @@ sys.exit(int(open(os.path.expanduser("~/fifo-%d" % os.getpid())).read()))
 	shell(t, bare, 127, "systemctl --user daemon-reload")
 }
 
+// A service that asks for its own restart, and reads all systemctl says before it ends, as a program that keeps a
+// command's output does. Systemd does the job itself, so nothing holds that output open.
+func TestComputerRestartsAServiceThatAsksForItself(t *testing.T) {
+	on := newComputer(t, &computer.Args{Family: computer.Plain, Units: true})
+	const asks = `#!/usr/bin/python3
+import os, signal, subprocess
+home = os.path.expanduser("~/")
+if os.path.exists(home + "asked"):
+    with open(home + "again", "w") as file:
+        file.write("started again")
+    raise SystemExit
+open(home + "asked", "w").close()
+signal.signal(signal.SIGTERM, lambda *_: None)
+subprocess.check_output(["systemctl", "--user", "--no-block", "restart", "asks"], stderr=subprocess.STDOUT)
+`
+	for name, data := range map[string]string{
+		"/usr/local/bin/asks":                          asks,
+		"/home/dana/.config/systemd/user/asks.service": "[Service]\nExecStart=/usr/local/bin/asks\n",
+	} {
+		if err := on.WriteFile(name, []byte(data), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	shell(t, on, 0, "mkfifo ~/again")
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	result, err := on.Run(ctx, &computer.Command{Argv: []string{"/bin/sh", "-c", "systemctl --user start asks && cat ~/again"}})
+	if err != nil || result.Exit != 0 || result.Stdout != "started again" {
+		t.Fatalf("the service waits for its own restart: %+v and %v", result, err)
+	}
+}
+
 func TestComputerIsAMacToAScript(t *testing.T) {
 	on := newComputer(t, &computer.Args{Family: computer.Macos, Programs: map[string][]byte{"/usr/bin/pkgutil": []byte("#!/bin/sh\necho \"pkgutil $*\"\nexit 1\n")}})
 	if got := shell(t, on, 0, `uname -s; uname -m; echo "$HOME"; pkgutil --pkgs || true; command -v dpkg rpm pacman || true`).Stdout; got != "Darwin\narm64\n/Users/dana\npkgutil --pkgs\n" {
