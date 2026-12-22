@@ -19,6 +19,8 @@ type threadTestLog struct {
 	writer    Id
 	clock     Clock
 	versions  map[Id]*ThreadVersion
+	// what a read leaves out: what the vault has yet to take, which the store itself keeps as pending
+	held bool
 	// each body as encoded, for the check that nothing reads in the clear
 	bodies [][]byte
 }
@@ -34,6 +36,9 @@ func (self *threadTestLog) read(ctx context.Context, settings *ThreadSettings) (
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	versions := map[Id]*ThreadVersion{}
+	if self.held {
+		return versions, nil, nil
+	}
 	for entryId, version := range self.versions {
 		copied := *version
 		copied.Thread = version.Thread.Clone()
