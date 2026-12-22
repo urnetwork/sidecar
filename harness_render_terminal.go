@@ -39,6 +39,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The renderer's own escapes: ANSI's select graphic rendition codes, and OSC 8's link brackets with ST.
@@ -107,10 +109,12 @@ type harnessTerminalBlock struct {
 
 // What the status line shows.
 type harnessTerminalStatus struct {
-	model         string
-	label         ComputeLabel
-	cpu           string
-	profile       string
+	model   string
+	label   ComputeLabel
+	cpu     string
+	profile string
+	// Who holds the TEE's machine and where its seller says it is (InferHolderLine), empty for a label with no TEE.
+	holder        string
 	chargeNanoUsd uint64
 	runNanoUsd    uint64
 }
@@ -639,7 +643,8 @@ func (self *HarnessTerminalRenderer) statusLineWithLock(ctx context.Context) str
 	return self.style(harnessTerminalDim, "── "+strings.Join(parts, " · "))
 }
 
-// The badge for the label the last attestation event named (§7.6): local, none, AP, or a TEE label with its profile.
+// The badge for the label the last attestation event named (§7.6): local, none, AP, or a TEE label with its profile,
+// each TEE's with its machine's holder and its seller's region as a claim (§4.3.1, D-TEE-2).
 func (self *HarnessTerminalRenderer) badgeWithLock() string {
 	switch self.status.label {
 	case ComputeLabelLocal:
@@ -647,7 +652,7 @@ func (self *HarnessTerminalRenderer) badgeWithLock() string {
 	case ComputeLabelNone:
 		return "not in a TEE: the provider can read this"
 	case ComputeLabelAp:
-		return "provider trusted"
+		return self.status.holder + " · provider trusted"
 	case ComputeLabelA1, ComputeLabelA2:
 		badge := "TEE"
 		if self.status.cpu != "" {
@@ -656,7 +661,7 @@ func (self *HarnessTerminalRenderer) badgeWithLock() string {
 		if self.status.profile != "" {
 			badge += ", profile " + HarnessSanitizeLine(self.status.profile)
 		}
-		return badge + " (" + self.status.label.Words() + ")"
+		return badge + " (" + self.status.label.Words() + ") · " + self.status.holder
 	case "":
 		return "label not shown yet"
 	}
@@ -690,12 +695,19 @@ func (self *HarnessTerminalRenderer) attestationWithLock(event *HarnessEvent) {
 	}
 	self.status.cpu, self.status.profile = "", ""
 	result := struct {
-		Cpu       string `json:"cpu"`
-		ProfileId string `json:"profileId"`
+		Label       string `json:"label"`
+		Cpu         string `json:"cpu"`
+		ProfileId   string `json:"profileId"`
+		Holder      string `json:"holder"`
+		Custodian   string `json:"custodian"`
+		RegionClaim string `json:"regionClaim"`
 	}{}
 	if event.Decode("result", &result) {
 		self.status.cpu, self.status.profile = result.Cpu, result.ProfileId
 	}
+	self.status.holder = HarnessSanitizeLine(InferHolderLine(self.status.label, &protocol.AttestationResult{
+		Label: result.Label, Holder: result.Holder, Custodian: result.Custodian, RegionClaim: result.RegionClaim,
+	}))
 }
 
 // nano-USD as dollars: to the micro-dollar, at least two decimals.

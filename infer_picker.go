@@ -99,7 +99,12 @@ func inferPickerMember(entry *InferModelsEntry) (group string, privacy string, p
 	case "local":
 		return "On this device", "on this device", "Local · free"
 	case "tee":
-		return "In verified hardware", "In a TEE at " + entry.Provider + " · " + string(entry.Label), tokenPrice
+		// No catalog names a holder a device verified, and a seller's region is a claim, which HolderLine shows apart.
+		label := InferHolderLine(entry.Label, nil)
+		if label == "" {
+			label = string(entry.Label)
+		}
+		return "In verified hardware", "In a TEE at " + entry.Provider + " · " + label, tokenPrice
 	case "plan":
 		name, company := entry.Provider, entry.Provider
 		switch entry.Provider {
