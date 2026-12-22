@@ -17,7 +17,7 @@ func newTestView(t *testing.T) (*view, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tested := &view{root: filepath.Join(directory, "root"), home: "/home/dana", scratch: filepath.Join(directory, "scratch"), linkCount: 8}
+	tested := &view{root: filepath.Join(directory, "root"), accounts: []*account{{name: "dana", id: 1000, home: "/home/dana"}, {name: "sam", id: 1001, home: "/home/sam"}}, scratch: filepath.Join(directory, "scratch"), linkCount: 8}
 	machine := filepath.Join(directory, "machine")
 	for _, folder := range []string{tested.root + "/home/dana/work", tested.root + "/usr/bin", tested.root + "/etc", tested.scratch, machine + "/share/man"} {
 		if err := os.MkdirAll(folder, 0o755); err != nil {
@@ -134,8 +134,13 @@ func TestViewKnowsWhereThePersonWrites(t *testing.T) {
 	for name, want := range map[string]bool{
 		"/home/dana": true, "/home/dana/x": true, "/home/danae": false, "/home": false, "/tmp": false, "/tmp/x": true, "/run/user/1000/ur": true, "/usr/local/bin/ur": false, "/var/cache/ur": false,
 	} {
-		if got := tested.personal(name); got != want {
+		if got := tested.personal(name, tested.accounts[0]); got != want {
 			t.Fatalf("%s: got %t", name, got)
+		}
+	}
+	for name, want := range map[string]uint32{"/home/dana/x": 1000, "/home/sam": 1001, "/run/user/1001/ur": 1001, "/tmp/x": 1001, "/tmp": 0, "/etc/hosts": 0, "/home": 0} {
+		if got := tested.owner(name, tested.accounts[1]); got != want {
+			t.Fatalf("%s: sam sees %d as its owner", name, got)
 		}
 	}
 	if got := tested.guestOf(tested.root + "/usr/bin"); got != "/usr/bin" {

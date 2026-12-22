@@ -9,6 +9,7 @@ package sidecar
 import (
 	"crypto/x509"
 	"errors"
+	"net/http"
 )
 
 // The TEE half of an enrolled fixture.
@@ -16,6 +17,9 @@ type EnrolledTeeInferTestArgs struct {
 	// The test roots of the evidence hosts, which the device's TLS inside the broker's tunnel trusts in the system's
 	// place.
 	EvidenceRoots *x509.CertPool
+	// What reaches the broker's tunnel, whose WebSocket takes the dialer and the TLS config of an *http.Transport; nil
+	// takes BrokerHttp, which a case that wraps its transport to watch the device's requests may not leave one.
+	TunnelHttp *http.Client
 	// Nil takes the device's.
 	Settings *AttestSettings
 	// The clock evidence, nonces and prepares are aged by, where a case moves the time between a run's calls; nil takes
@@ -49,7 +53,21 @@ func newEnrolledTeePathForTest(args *EnrolledDirectInferTestArgs, client *Comput
 		clock = device.clock
 	}
 	infer := device.settings.Infer
-	tunnel := &AttestTunnel{client: client, settings: attest, rootCAs: tee.EvidenceRoots, log: device.log}
+	reach := client
+	if tee.TunnelHttp != nil {
+		var err error
+		if reach, err = newComputeServiceClient(&computeServiceClientArgs{
+			BaseUrl:     infer.ComputeServiceUrl,
+			Credentials: &computeServiceSidecarCredentials{sidecar: device, resource: infer.ComputeServiceUrl},
+			Settings:    infer,
+			HttpClient:  tee.TunnelHttp,
+			Clock:       clock,
+			Log:         device.log,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	tunnel := &AttestTunnel{client: reach, settings: attest, rootCAs: tee.EvidenceRoots, log: device.log}
 	collateral, err := NewAttestCollateralClient(&AttestCollateralClientArgs{
 		Settings: attest, CacheUrl: infer.ComputeServiceUrl, CacheHttpClient: args.BrokerHttp, Clock: clock, Log: device.log,
 	})

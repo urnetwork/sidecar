@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"slices"
@@ -22,8 +23,14 @@ import (
 //go:embed programimports/featured.json
 var programFeaturedRelease []byte
 
-// Each signed pin still needs a local match against the actual fetched folder.
-var errFeaturedInvalid = errors.New("the reviewed skill release could not be verified")
+var (
+	// Each signed pin still needs a local match against the actual fetched folder.
+	errFeaturedInvalid = errors.New("the reviewed skill release could not be verified")
+	// The files are the pin's, and state another licence than the entry signed for them (CO-102).
+	ErrProgramFeaturedLicence = errors.New("This folder's licence isn't the one this skill was reviewed with.")
+	// A link import asked for a featured skill's name.
+	ErrProgramImportReserved = errors.New("This name is reserved for the featured skill")
+)
 
 // Reserved names are independent of whether this release can offer the skill.
 // Earlier repository names have to be reviewed in the same release.
@@ -389,12 +396,18 @@ func readFeaturedRelease(data []byte) ([]featuredReview, error) {
 	return entries, nil
 }
 
+// A name a link import never takes, case ignored.
+func featuredNameReserved(name string) bool {
+	_, reserved := featuredIdentities[strings.ToLower(name)]
+	return reserved
+}
+
 // Compare against the reserved alphabet in deterministic order. Every link
 // still shows its own full source. A near match never inherits a featured pin.
 func featuredNameReview(name string) (string, error) {
 	name = strings.ToLower(name)
-	if _, exists := featuredIdentities[name]; exists {
-		return "", errFeaturedInvalid
+	if featuredNameReserved(name) {
+		return "", fmt.Errorf("%w: %s", ErrProgramImportReserved, name)
 	}
 	for _, reserved := range slices.Sorted(maps.Keys(featuredIdentities)) {
 		if len(name) > len(reserved)+2 || len(name)+2 < len(reserved) {
