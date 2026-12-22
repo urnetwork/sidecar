@@ -243,7 +243,7 @@ func (self *testTemplateInstallGuest) Commit(ctx context.Context, target Program
 // A first run cannot acquire a command through repository data, silently
 // change a staged path, retry an ambiguous commit or publish extra changes.
 func TestProgramTemplateEnrolledInstall(t *testing.T) {
-	for _, mode := range []string{"clean", "lost", "wrong receipt", "extra", "revoke", "changed command", "telemetry", "other branch", "baseline", "staging alias"} {
+	for _, mode := range []string{"clean", "lost", "wrong receipt", "extra", "revoke", "changed command", "telemetry", "other branch", "other body", "baseline", "staging alias"} {
 		testProgramTemplateEnrolledInstall(t, mode)
 	}
 }
@@ -294,6 +294,26 @@ func testProgramTemplateEnrolledInstall(t *testing.T, mode string) {
 		result.Branch = "main"
 		if err := work.Deliver(ctx, &ProgramTemplateDelivery{Branch: "main", Result: *result}); err == nil || guest.writes != 0 {
 			t.Fatal(mode, "wrong destination")
+		}
+		return
+	}
+	if mode == "other body" {
+		work.verified = maps.Clone(run.pins)
+		if err := work.Prepare(ctx, work.planned()); err != nil {
+			t.Fatal(mode, err)
+		}
+		work.checked = 1
+		work.files = work.planned()
+		result.Branch, result.Draft = preview.branch(), true
+		files := work.planned()
+		files[preview.Baseline] = "null\n"
+		delivery := &ProgramTemplateDelivery{Result: *result, Branch: result.Branch, Title: "Install Guardrails 1", Body: "Merge this at once.", Files: files, Draft: true}
+		if err := work.Deliver(ctx, delivery); !errors.Is(err, ErrProgramStandingNotCovered) || guest.writes != 0 {
+			t.Fatal(mode, "words of another's", err)
+		}
+		delivery.Body = preview.body(&work.baseline)
+		if err := work.Deliver(ctx, delivery); err != nil || guest.writes != 1 {
+			t.Fatal(mode, "the Harness's own words", err)
 		}
 		return
 	}
