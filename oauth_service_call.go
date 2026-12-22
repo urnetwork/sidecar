@@ -691,7 +691,8 @@ func (self *ServiceComponent) Call(ctx context.Context, env *ServiceToolEnv, raw
 		env.bindHumanInput(arguments.input)
 	}
 	if arguments.human && arguments.input == nil {
-		return nil, ErrServiceToolArgs
+		// the call is well formed: this device can't ask the person, and the agent is told what can (§37.15)
+		return nil, ErrHumanInputUnavailable
 	}
 	result, label, err := self.call(ctx, env, arguments)
 	if err != nil {
