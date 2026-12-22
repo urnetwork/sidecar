@@ -190,6 +190,7 @@ type testRemoteChildParent struct {
 	wrap    time.Time
 }
 
+// The laptop with its member's desktop in reach, and the parent asked for work in 20 minutes.
 func newTestRemoteChildParent(t *testing.T) *testRemoteChildParent {
 	t.Helper()
 	core, net := testRemoteHarnessController(t)

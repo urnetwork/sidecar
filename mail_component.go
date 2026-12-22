@@ -27,6 +27,8 @@
 //	outcomes  while mail is on, once an OutcomeSweepInterval, the member's or/ records past their 30 days are removed
 //	          (§15.7; MAIL-M9-02); and a send watch reads or/ as it changes, raising mail_send for each outcome that
 //	          changed (§15.10's step 4; QD-1122, mail_send_result.go)
+//	enclave   on a standing agents' enclave the pass binds and ends there: it reads its sponsor's mail, one of whose
+//	          devices it is, and does nothing else of mail's (DESIGN-COMPUTE §11.4; mailReaderOf)
 //	idle      Active while mail is on, so a daemon with mail on never idles out (§5.8); `ur status` says so and
 //	          prompts for a mail indexer until one stands (§15.6)
 //
@@ -545,6 +547,12 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 		self.setReceiverStatus(run, MailClientReceiverStatus{Problem: "mail has nothing to work on yet"})
 		self.setSenderStatus(run, MailClientSenderStatus{Problem: "mail has nothing to work on yet"})
 		return false
+	}
+	if state := binding.Engine.State(); state != nil && state.AgentsEnclaveStanding(self.sidecarId, self.clock.Now().UnixMilli()) {
+		// its Harness reads its sponsor's mail through the binding, and the rest of the pass is an untagged device's
+		self.setReceiverStatus(run, MailClientReceiverStatus{Problem: "an agents' enclave receives no mail"})
+		self.setSenderStatus(run, MailClientSenderStatus{Problem: "an agents' enclave sends no mail"})
+		return true
 	}
 	if binding.Api != nil {
 		if network, err := binding.Api.MailStatus(ctx); err == nil {

@@ -218,7 +218,7 @@ func (self *harnessAgent) deadlineSteer(at time.Time) string {
 	if threshold > 0 && threshold <= state.drift {
 		state.drift = 0
 		state.driftWarned = true
-		return "This isn't in the first pass. Note it under later. Next in the first pass: " + HarnessUntrustedText("step id", HarnessSanitizeLine(state.nextStep))
+		return "This isn't in the first pass. Note it under later. Next in the first pass: " + HarnessUntrustedText("the plan", HarnessSanitizeLine(state.nextStep))
 	}
 	return ""
 }
