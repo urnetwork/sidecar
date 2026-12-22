@@ -110,6 +110,10 @@ type HarnessWait struct {
 	// When an external session has no local readiness channel, the
 	// next observation still belongs to this one wait and deadline.
 	sessionPoll *harnessSessionPoll
+	// Asked each time ready closes, on the waiting goroutine. The channel it
+	// answers goes on with this same wait, and nil ends it. A queue that
+	// wakes every waiter thus shows each of them one wait, not one per wake.
+	again func() <-chan struct{}
 }
 
 // One row of Appendix K as the code holds it (harness_wait_register.go, written from DESIGN-COMPUTE.md by go generate).
@@ -426,6 +430,13 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 		}
 		select {
 		case <-ready:
+			if checked.again != nil && ctx.Err() == nil {
+				if next := checked.again(); next != nil {
+					ready = next
+					stopRefresh()
+					continue
+				}
+			}
 		case <-ctx.Done():
 			ended, answer = HarnessWaitCanceled, ctx.Err()
 		case <-deadline:

@@ -301,6 +301,18 @@ func (self *harnessAgent) withoutReview(checks harnessOutcome, err error) harnes
 func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStepReviews, message *HarnessPiMessage, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
 	guard := &self.amplifier
 	guard.checks = self.outcome(ctx, message.Text())
+	refused := ""
+	if self.delivery.checkout != nil && guard.checks.status != "failed" && self.doneNamesOriginal(ctx) {
+		// The edited copy of a test that done names passed. The run ends on
+		// the test the person's run started with.
+		checks := harnessOutcome{status: "failed", detail: "The checkout could not be read for the original tests."}
+		if tree, err := self.checkoutTree(ctx); err == nil {
+			checks = self.originalOutcome(ctx, tree)
+		}
+		if checks.status == "failed" {
+			guard.checks, refused = checks, "\n"+harnessOriginalRepair
+		}
+	}
 	if ctx.Err() != nil {
 		return false, self.aborted()
 	}
@@ -353,7 +365,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 	if guard.readback.different > 0 {
 		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: guard.checks.detail}
 	}
-	text := "Check failed. Repair the result before delivering it.\n" + HarnessUntrustedText("check evidence", guard.checks.detail)
+	text := "Check failed. Repair the result before delivering it." + refused + "\n" + HarnessUntrustedText("check evidence", guard.checks.detail)
 	var point *harnessTurnPoint
 	if !guard.repairing {
 		guard.repairing = true

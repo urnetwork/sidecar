@@ -7,6 +7,7 @@ package sidecar
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"slices"
 	"strings"
@@ -40,11 +41,22 @@ type ModelEgressDialer struct {
 	clock    Clock
 	settings *PlanSettings
 	route    func(context.Context, *modelEgressRequest) (ServiceEgressDialer, string, error)
+	// The roots a plan's company must chain to, read with each request. Nil, or a nil answer, takes the system's.
+	roots func() (*x509.CertPool, error)
 }
 
 // This device's shared route checks for plan and direct model calls.
 func (self *Sidecar) ModelEgressDialer() *ModelEgressDialer {
-	return &ModelEgressDialer{clock: self.clock, settings: DefaultPlanSettings(), route: self.modelEgressRoute}
+	return &ModelEgressDialer{clock: self.clock, settings: self.planSettings(), route: self.modelEgressRoute, roots: self.modelEgressRoots}
+}
+
+// The roots this Sidecar's service connections trust, so a plan's company is judged by the same ones.
+func (self *Sidecar) modelEgressRoots() (*x509.CertPool, error) {
+	service, err := self.ServiceEgress()
+	if err != nil {
+		return nil, err
+	}
+	return service.rootCAs, nil
 }
 
 // The exact device named by target, refusing a missing or ambiguous name.

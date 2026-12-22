@@ -166,6 +166,12 @@ type HarnessPurchases interface {
 	MayBuy(ctx context.Context) (bool, string, error)
 }
 
+// Purchase rights that also know the plans: what the next one adds, for the person's failure choice alone. An agent
+// never reads it (§48.15).
+type HarnessPlans interface {
+	PlanLine(ctx context.Context) (string, error)
+}
+
 // What raising a budget asks (§16.3's kind 21).
 type HarnessBudgetRaise struct {
 	RunId   Id
@@ -459,8 +465,14 @@ func (self *harnessSubscribers) close() {
 
 // One sidecar host's Harness.
 type Harness struct {
-	tokens        harnessJobTokens
-	hosts         *HarnessHostPool
+	tokens harnessJobTokens
+	// The scheduler of a Harness that names its hosts itself. A daemon's is
+	// opened from its identity by openHosts. Read both through hostPool.
+	hostsLock sync.Mutex
+	hosts     *HarnessHostPool
+	openHosts func(current *HarnessHostPool) *HarnessHostPool
+	// Writes of this device's status to the vault, joined at Close.
+	hostSaves     sync.WaitGroup
 	workspaceRate harnessVolumeRate
 	firstPassWake func()
 	deadlineZone  *time.Location
@@ -833,6 +845,7 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.hostSaves.Wait()
 	self.tokens.close()
 	self.subscribers.close()
 }

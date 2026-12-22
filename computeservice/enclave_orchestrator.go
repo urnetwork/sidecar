@@ -398,6 +398,10 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 			if errors.Is(reserveErr, ErrEnclaveReserveUnfunded) {
 				return failed, errors.Join(ErrEnclaveReserveUnfunded, failErr)
 			}
+			var refused *enclaveHoldRefusedError
+			if errors.As(holdErr, &refused) {
+				return failed, errors.Join(refused, failErr)
+			}
 			return failed, errors.Join(ErrEnclaveFirstHold, failErr)
 		}
 

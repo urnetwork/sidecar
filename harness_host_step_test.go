@@ -323,3 +323,49 @@ func TestHarnessHostsGroupPublication(t *testing.T) {
 		}
 	}
 }
+
+// DUE-20. Another child's answer marks the run while a step waits for a host.
+// The step then runs here rather than fail for having waited.
+func TestHarnessHostsWaitingStepStaysOnceTainted(t *testing.T) {
+	agent, child, _ := testHarnessPortableStep(t)
+	pool := agent.harness.hosts
+	step := AgentWorkStep{Id: "next", Title: "Compare again", Estimate: 1, Agent: &AgentWorkLaunch{Model: "model", Instructions: "Compare again", AnswerSchema: []byte(`{"type":"boolean"}`), Tools: []string{AgentToolWorkPlan}}}
+	receipt := &harnessStepReceipt{Goal: 1, Step: step.Id, State: AgentWorkDoing, Launch: "next"}
+	spec := &HarnessLaunchSpec{Name: "step-next", AnswerSchema: step.Agent.AnswerSchema, Model: step.Agent.Model, Instructions: step.Agent.Instructions, Tools: step.Agent.Tools}
+	type outcome struct {
+		placed bool
+		err    error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		placed, err := agent.placeStep(agent.lifeCtx, receipt, step, spec)
+		done <- outcome{placed: placed, err: err}
+	}()
+	bound := time.After(5 * time.Second)
+	poll := time.NewTicker(time.Millisecond)
+	defer poll.Stop()
+	for queued := false; !queued; {
+		select {
+		case <-poll.C:
+		case <-bound:
+			t.Fatal("the second step never waited for the busy hosts")
+		}
+		pool.stateLock.Lock()
+		queued = len(pool.queue) == 1
+		pool.stateLock.Unlock()
+	}
+	child.finish()
+	select {
+	case got := <-done:
+		if got.placed || got.err != nil {
+			t.Fatalf("the waiting step was placed=%t with %v", got.placed, got.err)
+		}
+	case <-bound:
+		t.Fatal("the second step never left the queue")
+	}
+	pool.stateLock.Lock()
+	defer pool.stateLock.Unlock()
+	if len(pool.queue) != 0 || len(pool.hosts[Id{2}].active) != 0 {
+		t.Fatal("the step that stayed holds the other host")
+	}
+}

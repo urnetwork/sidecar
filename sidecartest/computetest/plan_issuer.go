@@ -107,9 +107,11 @@ type FakePlanIssuer struct {
 	recorder          *ExitRecorder
 
 	registrations map[string]FakePlanRegistration
-	deviceCodes   map[string]*fakePlanDeviceCode
-	userCodes     map[string]*fakePlanDeviceCode
-	tierDenied    map[string]bool
+	// whose browser a registration naming no person belongs to
+	visitor     string
+	deviceCodes map[string]*fakePlanDeviceCode
+	userCodes   map[string]*fakePlanDeviceCode
+	tierDenied  map[string]bool
 }
 
 // NewFakePlanIssuer serves only synthetic hosts through the shared loopback TLS fake.
@@ -275,6 +277,23 @@ func (self *FakePlanIssuer) AddPerson(name string) error {
 	return self.oauth.AddUser(&FakeOauthUserArgs{Name: name})
 }
 
+// SetVisitor names the person at the browser. A registration that names no person, as the product's never does, is
+// theirs from here on.
+func (self *FakePlanIssuer) SetVisitor(person string) error {
+	self.oauth.stateLock.Lock()
+	defer self.oauth.stateLock.Unlock()
+	if self.oauth.users[person] == nil || self.kind != FakePlanChatGpt {
+		return fmt.Errorf("%w: there is no browser plan for this person", ErrFakePlanArgs)
+	}
+	self.visitor = person
+	return nil
+}
+
+// Oauth is the issuer's token half: its grants, every token presented to it, and the stops a lost answer needs.
+func (self *FakePlanIssuer) Oauth() *FakeOauthIssuer {
+	return self.oauth
+}
+
 // Registration returns an independent copy of a person's current client and host IDs.
 func (self *FakePlanIssuer) Registration(person string) (FakePlanRegistration, bool) {
 	self.oauth.stateLock.Lock()
@@ -389,6 +408,9 @@ func (self *FakePlanIssuer) serveRegistration(w http.ResponseWriter, request *ht
 	}
 	self.oauth.stateLock.Lock()
 	defer self.oauth.stateLock.Unlock()
+	if !form.Has("person") {
+		person = self.visitor
+	}
 	if self.oauth.users[person] == nil {
 		fakePlanWriteError(w, http.StatusBadRequest, FakeOauthInvalidRequest, "computetest: unregistered fixture person")
 		return
