@@ -882,12 +882,18 @@ func (self *MailClient) Disable(ctx context.Context) error {
 // next call: a creation is taken up again under its id, never filed twice (MailRepos). On Community a store with no
 // mail repos makes none while mail reads enabled (ErrMailOnReceiver).
 func (self *MailClient) Enable(ctx context.Context) (*MailEnabled, error) {
-	return self.enable(ctx, false)
+	return self.enable(ctx, false, nil)
+}
+
+// Enable, its statements filed by fileStatement, which `ur mail enable` brings after its person's yes
+// (Sidecar.ConfirmedStatements): a daemon's evs client files none by itself. Nil files by the binding's own.
+func (self *MailClient) EnableFiledBy(ctx context.Context, fileStatement EvsFileStatementFunction) (*MailEnabled, error) {
+	return self.enable(ctx, false, fileStatement)
 }
 
 // Enable, chosen where the person chose this device as the receiver (ChooseReceiverHere), which makes the mail repos
 // here on Community whatever GET /mail/status reads.
-func (self *MailClient) enable(ctx context.Context, chosen bool) (*MailEnabled, error) {
+func (self *MailClient) enable(ctx context.Context, chosen bool, fileStatement EvsFileStatementFunction) (*MailEnabled, error) {
 	binding, _, err := self.bound()
 	if err != nil {
 		return nil, err
@@ -899,6 +905,7 @@ func (self *MailClient) enable(ctx context.Context, chosen bool) (*MailEnabled, 
 	if err != nil {
 		return nil, err
 	}
+	repos = repos.FiledBy(fileStatement)
 	if _, ok := repos.MailConfigRepo(); !ok {
 		if !chosen {
 			if err := self.communityMayCreate(ctx, binding); err != nil {

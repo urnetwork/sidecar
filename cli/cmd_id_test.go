@@ -7,13 +7,17 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // A MailClient as the id and mail methods reach it, as a test sets it.
@@ -28,15 +32,18 @@ type testUrMailClient struct {
 	members      []string
 	enables      int
 	disables     int
+	// what filed the last enable's statements
+	filed sidecar.EvsFileStatementFunction
 	// an approval every create and remove waits on, while set
 	pending *sidecar.Id
 	status  *sidecar.MailClientStatus
 }
 
-func (self *testUrMailClient) Enable(ctx context.Context) (*sidecar.MailEnabled, error) {
+func (self *testUrMailClient) EnableFiledBy(ctx context.Context, fileStatement sidecar.EvsFileStatementFunction) (*sidecar.MailEnabled, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.enables += 1
+	self.filed = fileStatement
 	return &sidecar.MailEnabled{EnabledTime: time.Date(2026, time.November, 14, 9, 0, 0, 0, time.UTC)}, nil
 }
 
@@ -203,13 +210,22 @@ func TestUrMailEnableAndStatus(t *testing.T) {
 	daemon := startTestControlDaemon(t, target, nil)
 	cli, stdout, _ := newTestUrCli(daemon.socketPath)
 	ctx := context.Background()
-	if code := cli.main(ctx, []string{"ur", "mail", "enable"}); code != urExitOk || client.enables != 1 {
-		t.Fatalf("enable: exit %d", code)
+	if code := cli.main(ctx, []string{"ur", "mail", "enable"}); code == urExitOk || client.enables != 0 {
+		t.Fatalf("enable with no terminal to ask on: exit %d", code)
 	}
-	stdout.Reset()
-	if code := cli.main(ctx, []string{"ur", "mail", "disable"}); code != urExitOk || client.disables != 1 || client.enables != 1 ||
-		!strings.Contains(stdout.String(), "mail is off") {
-		t.Fatalf("disable: exit %d, printed %q", code, stdout.String())
+	for _, answer := range []string{"no", "yes"} {
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{answer}}, nil }
+		if code := cli.main(ctx, []string{"ur", "mail", "enable"}); code != urExitOk || (client.enables == 1) != (answer == "yes") {
+			t.Fatalf("enable answered %s: exit %d, %d enables", answer, code, client.enables)
+		}
+	}
+	for _, answer := range []string{"no", "yes"} {
+		stdout.Reset()
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{answer}}, nil }
+		if code := cli.main(ctx, []string{"ur", "mail", "disable"}); code != urExitOk || client.enables != 1 ||
+			(client.disables == 1) != (answer == "yes") || strings.Contains(stdout.String(), "mail is off") != (answer == "yes") {
+			t.Fatalf("disable answered %s: exit %d, %d disables, printed %q", answer, code, client.disables, stdout.String())
+		}
 	}
 	stdout.Reset()
 	if code := cli.main(ctx, []string{"ur", "mail", "status"}); code != urExitOk {
@@ -218,6 +234,41 @@ func TestUrMailEnableAndStatus(t *testing.T) {
 	out := stdout.String()
 	if !strings.Contains(out, "mail:       on") || !strings.Contains(out, "ur approve "+approvalId.String()) || !strings.Contains(out, sidecar.MailIndexerPrompt) {
 		t.Fatalf("status printed %q", out)
+	}
+}
+
+// A target whose daemon files a confirmed command's statements, for the network it names.
+type testUrMailStatementTarget struct {
+	testUrMailTarget
+	filedOn []string
+}
+
+func (self *testUrMailStatementTarget) mailStatements(network string) (sidecar.EvsFileStatementFunction, error) {
+	return func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
+		self.filedOn = append(self.filedOn, network)
+		return nil
+	}, nil
+}
+
+// mail.enable and mail.disable are Confirm methods, and an enable brings the poster of its person's yes, since a daemon's
+// evs client files nothing.
+func TestUrMailEnableFilesByThePersonsYes(t *testing.T) {
+	client := &testUrMailClient{}
+	target := &testUrMailStatementTarget{testUrMailTarget: testUrMailTarget{client: client}}
+	for _, method := range urMailMethods(target) {
+		if method.Confirm != (method.Name != urMethodMailStatus) {
+			t.Errorf("%s: confirm %t", method.Name, method.Confirm)
+		}
+	}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	ctx := context.Background()
+	if code := cli.main(ctx, []string{"ur", "mail", "enable", "--network=acme"}); code != urExitOk || client.enables != 1 || client.filed == nil {
+		t.Fatalf("enable: exit %d, %d enables", code, client.enables)
+	}
+	if err := client.filed(ctx, bridge.SignedType_SIGNED_REPO_CREATE, nil); err != nil || !slices.Equal(target.filedOn, []string{"acme"}) {
+		t.Fatalf("the statements went to %q: %v", target.filedOn, err)
 	}
 }
 

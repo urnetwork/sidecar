@@ -1,10 +1,11 @@
 // ur mail (§15.6, §15.15; MAIL-M7-17): a network's mail, which the daemon's mail component runs and keeps the daemon up
 // while it is on (§5.8).
 //
-//	ur mail enable [--network=<net>]   turns mail on: mailcfg, this device's member's mailbox and its RepoAdmin, then
-//	                                   POST /mail/enable, which turns on the network's mail records (§12)
-//	ur mail disable [--network=<net>]  turns mail off: POST /mail/disable, after which the network's addresses take no
-//	                                   mail. Its messages and addresses stay
+//	ur mail enable [--network=<net>]   asks on /dev/tty, then turns mail on: mailcfg, this device's member's mailbox and
+//	                                   its RepoAdmin, their statements filed by that yes, then POST /mail/enable, which
+//	                                   turns on the network's mail records (§12)
+//	ur mail disable [--network=<net>]  asks on /dev/tty, then turns mail off: POST /mail/disable, after which the
+//	                                   network's addresses take no mail. Its messages and addresses stay
 //	ur mail status [--network=<net>]   the network's mail status, this device's receiver and sender, each with why it
 //	                                   does not run where it does not, and §15.6's prompt for a desktop, NAS or VPS
 //	                                   indexer while none stands
@@ -54,9 +55,15 @@ func init() {
 	urStatusSections = append(urStatusSections, printUrStatusMail)
 }
 
+// What ur mail enable asks before it makes anything.
+const urMailEnableQuestion = "Turn mail on for your network? It makes the network's mail settings and your mailbox, and the daemon stays up while mail is on."
+
+// What ur mail disable asks before the network's addresses stop taking mail.
+const urMailDisableQuestion = "Turn mail off for your network? Its addresses stop taking mail on every device; your messages and addresses stay."
+
 // The daemon's MailClient as the mail and id methods use it: *sidecar.MailClient is one, and a test stands a fake in.
 type urMailClient interface {
-	Enable(ctx context.Context) (*sidecar.MailEnabled, error)
+	EnableFiledBy(ctx context.Context, fileStatement sidecar.EvsFileStatementFunction) (*sidecar.MailEnabled, error)
 	Disable(ctx context.Context) error
 	Status(ctx context.Context) (*sidecar.MailClientStatus, error)
 	Aliases(ctx context.Context) ([]*sidecar.MailAddressLookup, error)
@@ -74,6 +81,37 @@ type urMailTarget interface {
 
 // The hosted network's MailClient.
 func (self *urDaemonNetwork) mailClient(network string) (urMailClient, error) {
+	running, err := self.mailSidecar(network)
+	if err != nil {
+		return nil, err
+	}
+	return running.StartMail()
+}
+
+// A target whose confirmed mail commands file statements on the network they name.
+type urMailStatementTarget interface {
+	mailStatements(network string) (sidecar.EvsFileStatementFunction, error)
+}
+
+// The poster of the person's yes on network, picked as mailClient picks it.
+func (self *urDaemonNetwork) mailStatements(network string) (sidecar.EvsFileStatementFunction, error) {
+	running, err := self.mailSidecar(network)
+	if err != nil {
+		return nil, err
+	}
+	return running.ConfirmedStatements(self.presenceCheck(running)), nil
+}
+
+// The poster of a confirmed mail command over target, nil where the target has none, which leaves the client's own.
+func urMailStatements(target any, network string) (sidecar.EvsFileStatementFunction, error) {
+	if statements, ok := target.(urMailStatementTarget); ok {
+		return statements.mailStatements(network)
+	}
+	return nil, nil
+}
+
+// The hosted network's running sidecar, by name or by §5.8's pick.
+func (self *urDaemonNetwork) mailSidecar(network string) (*sidecar.Sidecar, error) {
 	if self.daemon == nil {
 		return nil, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
 	}
@@ -85,7 +123,7 @@ func (self *urDaemonNetwork) mailClient(network string) (urMailClient, error) {
 	if !ok {
 		return nil, fmt.Errorf("no sidecar runs: %s", self.noSidecar)
 	}
-	return running.StartMail()
+	return running, nil
 }
 
 // mail.enable's reply.
@@ -174,6 +212,8 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	return []*sidecar.DaemonMethod{
 		{
 			Name: urMethodMailEnable,
+			// it makes repos in the person's name, so it is their yes: ur's on /dev/tty, or an app's button
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urNetworkParams{}
 				if err := decodeUrParams(call, params); err != nil {
@@ -183,7 +223,11 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
-				enabled, err := client.Enable(ctx)
+				statements, err := urMailStatements(target, params.Network)
+				if err != nil {
+					return nil, err
+				}
+				enabled, err := client.EnableFiledBy(ctx, statements)
 				if err != nil {
 					return nil, err
 				}
@@ -192,6 +236,8 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 		},
 		{
 			Name: urMethodMailDisable,
+			// every address of the network stops taking mail, so it is the person's yes
+			Confirm: true,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urNetworkParams{}
 				if err := decodeUrParams(call, params); err != nil {
@@ -234,15 +280,31 @@ func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case options["records"] == true:
 		return runUrMailRecords(ctx, cli, options)
 	case options["enable"] == true:
+		confirmed, err := confirmOnTty(cli, urMailEnableQuestion)
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			cli.printf("mail is as it was\n")
+			return nil
+		}
 		reply := &urMailEnableReply{}
-		if err := cli.callDaemon(ctx, urMethodMailEnable, &urNetworkParams{Network: network}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodMailEnable, &urNetworkParams{Network: network}, true, reply); err != nil {
 			return err
 		}
 		cli.printf("mail is on for the network; the daemon stays up while it is\n")
 		return nil
 	case options["disable"] == true:
+		confirmed, err := confirmOnTty(cli, urMailDisableQuestion)
+		if err != nil {
+			return err
+		}
+		if !confirmed {
+			cli.printf("mail is as it was\n")
+			return nil
+		}
 		reply := &urMailDisableReply{}
-		if err := cli.callDaemon(ctx, urMethodMailDisable, &urNetworkParams{Network: network}, false, reply); err != nil {
+		if err := cli.callDaemon(ctx, urMethodMailDisable, &urNetworkParams{Network: network}, true, reply); err != nil {
 			return err
 		}
 		cli.printf("mail is off for the network: its addresses take no mail, and its messages stay\n")
