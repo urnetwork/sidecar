@@ -55,7 +55,7 @@ func (self *HarnessProcessContainerForTest) Serve(t testing.TB, settings *Harnes
 	if settings == nil || settings.container != nil {
 		t.Fatal("give the container to a new device's own Harness settings")
 	}
-	settings.container = self
+	settings.container, settings.unmeasuredContainer = self, true
 }
 
 // Where the container's /workspace is on this host.
