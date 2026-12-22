@@ -106,12 +106,21 @@ func (self *harnessAgent) canStartStep(step AgentWorkStep, reading HarnessDeadli
 		if len(ids) == 0 {
 			return errors.New("finish the first pass first: the checks are open")
 		}
-		return fmt.Errorf("finish the first pass first: steps %s are open", strings.Join(ids, ", "))
+		return fmt.Errorf("finish the first pass first: %s open", harnessOpenSteps(ids))
 	}
 	if !reading.Due.IsZero() && (step.Estimate <= 0 || now.Add(self.correctedDuration(step.Estimate)).After(reading.FinalizeAt)) {
 		return errors.New("this later item would not finish before finalize")
 	}
 	return nil
+}
+
+// The open steps as a sentence names them: "step 1 is", or "steps 1, 2 and 3 are" (§35.6).
+func harnessOpenSteps(ids []string) string {
+	last := len(ids) - 1
+	if last <= 0 {
+		return "step " + strings.Join(ids, "") + " is"
+	}
+	return "steps " + strings.Join(ids[:last], ", ") + " and " + ids[last] + " are"
 }
 
 // Inspect the staged declaration before committing a receipt. A rejection
