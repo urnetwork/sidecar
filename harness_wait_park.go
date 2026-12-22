@@ -553,7 +553,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 		succeeded = "the editor released the file and the checked write ran: "
 	}
 
-	claim := entry.agent.workspaceRef.keyQueue.reserve(harnessCallKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
+	claim := entry.agent.workspaceRef.keyQueue.reserveCall(entry.agent.id, harnessCallKeys(entry.tool, entry.toolCall.Arguments), entry.toolCall.Id)
 	release := func() { entry.agent.workspaceRef.keyQueue.release(claim) }
 	transferred := false
 	defer func() {
@@ -599,7 +599,8 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	call.reviewUntil = entry.view.Expires
 	call.reviewRequired = entry.reviewRequired
 	call.review = entry.review
-	call.human = entry.human
+	human := entry.human
+	call.human = human
 	entry.human = nil
 	previousAnswer := entry.answer
 	call.dialogAnswer = previousAnswer
@@ -619,6 +620,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			update = func(partial *HarnessToolUpdate) { job.update(partial.Text) }
 		}
 		ran, err := harnessRunToolCall(ctx, call, entry.spec, entry.tool, entry.toolCall.Arguments, update)
+		self.humanUnused(ctx, entry, human)
 		result := &harnessCallResult{toolCall: entry.toolCall, keep: true, builtIn: entry.spec.BuiltIn, resumeError: err}
 		if err != nil {
 			result.isError = true
@@ -802,13 +804,13 @@ func (self *harnessParkedCalls) tell(ctx context.Context, entry *harnessParkedCa
 // Drops entry from the parked calls.
 func (self *harnessParkedCalls) forget(entry *harnessParkedCall) {
 	self.stateLock.Lock()
-	threadId := entry.threadId
+	threadId, view := entry.threadId, entry.view
 	delete(self.agents[entry.agent.id], entry.view.Id)
 	if len(self.agents[entry.agent.id]) == 0 {
 		delete(self.agents, entry.agent.id)
 	}
 	self.stateLock.Unlock()
-	self.closeThread(threadId)
+	self.closeThread(threadId, &view)
 }
 
 // Emits a parked-call event, logging one that does not emit.

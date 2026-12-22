@@ -93,6 +93,9 @@ type CloudWorldSettings struct {
 	// What the device verifies enclaves' evidence under and the TEE their VMs boot in (cloud_fake_tee.go); nil makes no
 	// enclave, the wizard having no provider.
 	Enclaves *CloudWorldEnclaves
+	// Whether a plan names the machine type the wizard's settings offer for its shape, as the clouds' own adapters do, in
+	// place of the fake's.
+	OfferedMachines bool
 }
 
 // The defaults, a fresh value each call.
@@ -891,12 +894,15 @@ func (self *CloudWorldAdapter) Cloud() string {
 	return self.cloud
 }
 
-// The fake's plan.
+// The fake's plan, on the offer's machine where the world's settings say so.
 func (self *CloudWorldAdapter) Plan(ctx context.Context, args *sidecar.CloudPlanArgs) (*sidecar.CloudPlan, error) {
 	var plan *sidecar.CloudPlan
 	err := self.do("plan", sidecar.Id{}, func() error {
 		var err error
 		plan, err = self.inner.Plan(ctx, args)
+		if err == nil && self.world.settings.OfferedMachines {
+			plan.MachineType = self.world.cloudSettings.Clouds[self.cloud].ShapeMachineTypes[args.Shape]
+		}
 		return err
 	})
 	return plan, err

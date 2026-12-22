@@ -119,6 +119,12 @@ func (self *featuredReview) configure(found *importDetection, checkout *importCh
 // Show exactly what Get will bind. The actual checkout is read by immutable
 // commit, so a moved branch never changes the selected release.
 func (self *ProgramSettings) PreviewFeaturedSkill(ctx context.Context, name string) (*ProgramPackReview, error) {
+	return self.previewFeatured(ctx, name, ProgramImportOptions{})
+}
+
+// PreviewFeaturedSkill with the model, size, network, idle stop and budget the person chose. configure sets the rest from
+// the pin, whatever options says.
+func (self *ProgramSettings) previewFeatured(ctx context.Context, name string, options ProgramImportOptions) (*ProgramPackReview, error) {
 	if self == nil || self.ImportHost == nil {
 		return nil, ErrProgramImportUnavailable
 	}
@@ -134,7 +140,7 @@ func (self *ProgramSettings) PreviewFeaturedSkill(ctx context.Context, name stri
 	if err != nil {
 		return nil, err
 	}
-	return checkout.reviewEntry(ctx, source, self.ImportHost, ProgramImportOptions{}, review)
+	return checkout.reviewEntry(ctx, source, self.ImportHost, options, review)
 }
 
 // Check each result against the pinned package, with no fallback to a

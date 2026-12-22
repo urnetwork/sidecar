@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -31,6 +32,10 @@ func testAttachedDispatchFor(t *testing.T, row *attachedSession) *testAttachedDi
 	t.Helper()
 	env := newTestAgentThreadEnv(t)
 	d := &testAttachedDispatch{local: testAttachedVault(t, env.laptop), sender: testAttachedVault(t, env.phone), allowed: true}
+	// a harness that joins after version 1 is tried as its own release would offer it
+	if !slices.Contains(d.local.paths.Launch, row.Harness) {
+		d.local.paths.Launch = append(d.local.paths.Launch, row.Harness)
+	}
 	for _, path := range d.local.paths.Paths {
 		if path.Binary == row.Harness && path.Version == row.Version && path.Path == row.Path {
 			path.State = "pass"
@@ -210,6 +215,68 @@ func TestAttachedStartUndelivered(t *testing.T) {
 	}
 }
 
+// A task ends with the turn it ran in, though the turn's hook stayed for no
+// other: the asking device reads the result, or that its stop ended the run, and
+// the task behind it keeps its place. A turn some other task ran in ends nothing.
+func TestAttachedTurnEndsWithoutItsHook(t *testing.T) {
+	for _, stopping := range []bool{false, true} {
+		ctx := t.Context()
+		d := newTestAttachedDispatch(t)
+		if err := d.host.publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		task := d.next(t, true)
+		if task == nil {
+			t.Fatal("missing delivery")
+		}
+		started := d.sent
+		request := *started.Message.Run
+		waiting, err := d.sender.postPerson(ctx, "fix", nil, &request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.next(t, false) != nil {
+			t.Fatal("a busy session started a second task")
+		}
+		if id := d.relay.RunningTask(d.host.queue, "session"); id != task.Thread {
+			t.Fatalf("the session runs %v, want %v", id, task.Thread)
+		}
+		if stopping {
+			if _, err := d.sender.postPerson(ctx, "", d.card(t), &AgentAttachedRun{Op: "stop"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		end := func(task AgentThreadId) {
+			t.Helper()
+			if err := d.host.EndTurn(ctx, d.relay, "session", task, "checked"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		end(waiting.Message.Thread)
+		if card := d.card(t); card.finished() {
+			t.Fatalf("another task's turn ended the run: %+v", card)
+		}
+		end(task.Thread)
+		state, stopped := "finished", "done"
+		if stopping {
+			state, stopped = "stopped", "stopped"
+		}
+		if card := d.card(t); card.State != state || card.Stopped != stopped || card.Result != "checked" {
+			t.Fatalf("the ended run reads %+v", card)
+		}
+		if id := d.relay.RunningTask(d.host.queue, "session"); id != (AgentThreadId{}) || !d.relay.HasTask(d.host.queue, "session") {
+			t.Fatalf("the session runs %v once its turn ended", id)
+		}
+		d.sent = waiting
+		if card := d.card(t); card.finished() || card.started {
+			t.Fatalf("the run that waited behind it reads %+v", card)
+		}
+		if next := d.next(t, true); next == nil || next.Thread != waiting.Message.Thread {
+			t.Fatalf("the session's next turn takes %+v", next)
+		}
+	}
+}
+
 // A later permission supersedes the previous one. Only the live original
 // message may authorize one answer, and only before its exact deadline.
 func TestAttachedRelayPromptOnce(t *testing.T) {
@@ -312,6 +379,39 @@ func TestAttachedPromptResumes(t *testing.T) {
 	if card := d.card(t); card.finished() || card.State == "waiting" || card.Prompt != nil {
 		t.Fatalf("a run whose prompt was answered at the session reads %+v", card)
 	}
+	// a word that does not land as the tool ends is told at the host's next poll, unless the session shows another prompt
+	clock := newHarnessTestClock()
+	clock.now = d.host.clock.Now()
+	d.host.clock = clock
+	func() {
+		d.host.stateLock.Lock()
+		defer d.host.stateLock.Unlock()
+		d.host.arm()
+	}()
+	poll := func() { clock.Advance(d.local.agents.settings.WatchPassMinInterval) }
+	late, cancel := context.WithCancel(ctx)
+	cancel()
+	for _, again := range []bool{false, true} {
+		if _, _, _, err := d.host.prompt(ctx, d.relay, "session", "hook", d.sent.Message.Thread, "Bash", "Bash\nmake", false); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.host.Resumed(late, d.relay, "session"); err == nil {
+			t.Fatal("a word was sent with no time left for it")
+		}
+		if again {
+			if _, _, _, err := d.host.prompt(ctx, d.relay, "session", "hook", d.sent.Message.Thread, "Bash", "Bash\nmake test", false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if card := d.card(t); card.State != "waiting" {
+			t.Fatalf("a run nobody spoke of again reads %+v", card)
+		}
+		poll()
+		if card := d.card(t); (card.State == "waiting" && card.Prompt != nil) != again {
+			t.Fatalf("after the poll, with another prompt %t, the run reads %+v", again, card)
+		}
+	}
+	resumed()
 	_, prompt, _, err := d.host.prompt(ctx, d.relay, "session", "hook", d.sent.Message.Thread, "Bash", "Bash\nmake", true)
 	if err != nil {
 		t.Fatal(err)

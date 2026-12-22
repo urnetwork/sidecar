@@ -363,7 +363,7 @@ func (self *harnessAgent) batchKeys(ctx context.Context, toolCalls []*HarnessPiT
 // one item at a time so a phone can pause at each item boundary.
 func harnessAllExclusive(keys [][]HarnessToolKey) bool {
 	for _, held := range keys {
-		if len(held) != 1 || held[0].Kind != string(harnessKeyEvery) || !held[0].Writes {
+		if !slices.ContainsFunc(held, func(key HarnessToolKey) bool { return key.Kind == string(harnessKeyEvery) && key.Writes }) {
 			return false
 		}
 	}
@@ -373,7 +373,7 @@ func harnessAllExclusive(keys [][]HarnessToolKey) bool {
 // Even a serial turn shares keys with an action resuming after approval.
 // A nil result means the key came free while the app was in the background.
 func (self *harnessAgent) runSerialCall(ctx context.Context, call *HarnessPiToolCall, keys []HarnessToolKey) *harnessCallResult {
-	claim := self.workspaceRef.keyQueue.reserve(keys, call.Id)
+	claim := self.workspaceRef.keyQueue.reserveCall(self.id, keys, call.Id)
 	release := func() { self.workspaceRef.keyQueue.release(claim) }
 	if err := claim.acquire(ctx, self); err != nil {
 		release()
@@ -540,7 +540,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 		if i < len(early) || i < len(announced) && announced[i] != nil {
 			continue
 		}
-		claim := self.workspaceRef.keyQueue.reserve(keys[i], toolCall.Id)
+		claim := self.workspaceRef.keyQueue.reserveCall(self.id, keys[i], toolCall.Id)
 		group.Go(func() {
 			release := func() { self.workspaceRef.keyQueue.release(claim) }
 			if err := claim.acquire(ctx, self); err != nil {
