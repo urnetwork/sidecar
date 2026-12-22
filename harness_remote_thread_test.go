@@ -130,15 +130,14 @@ func testHarnessManagementHost(t *testing.T, world *testSshDevices, requested bo
 	h := world.server.target
 	h.stamper = newHarnessEventStamper()
 	h.subscribers = newHarnessSubscribers(h.settings, h.log)
+	// a running agent's id is not its card's, and it has no status before its first turn
+	registration.AgentId = NewId()
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	run := newHarnessTestRun(t, runs, &HarnessRunArgs{AgentId: registration.AgentId})
 	world.agent = testHarnessManageAgent(h, registration.AgentId, run.Id(), "fix", "local-gemma")
 	world.agent.run = run
 	world.agent.subscribers = newHarnessSubscribers(h.settings, h.log)
 	h.agents = map[Id]*harnessAgent{registration.AgentId: world.agent}
-	if err := target.WriteStatus(t.Context(), &AgentStatusWrite{Name: "fix", Status: &AgentStatus{State: AgentStateIdle, Updated: cards.now(), RunId: run.Id()}}); err != nil {
-		t.Fatal(err)
-	}
 	attach := func(identity *sshDeviceIdentity, client *AgentsClient) {
 		identity.core = &Sidecar{}
 		identity.core.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{{registration: &sidecarComputeRegistration{name: agentsComponentName}, component: client}}})
