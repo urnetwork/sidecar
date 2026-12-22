@@ -436,7 +436,8 @@ type mcpRunCoverageRowOut struct {
 	Version string   `json:"version,omitempty"`
 	Sources []string `json:"sources"`
 	Gaps    []string `json:"gaps"`
-	// How the run found files and what became of those opened from it, in counts alone.
+	// How the run found files and what became of those opened from it, in counts alone. The row's private counts are the
+	// person's, and no agent is told them (DESIGN-COMPUTE §37.22).
 	Files    *sidecar.RunFileCounts `json:"files,omitempty"`
 	FirstSeq uint64                 `json:"first_seq"`
 	LastSeq  uint64                 `json:"last_seq"`
