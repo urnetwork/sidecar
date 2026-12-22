@@ -174,11 +174,7 @@ func (self *harnessAgent) closeMergedChildren(merged []harnessChildBranch) {
 		if slices.ContainsFunc(child.branches, func(branch harnessChildBranch) bool { _, waits := outstanding[branch]; return waits }) {
 			continue
 		}
-		child.stateLock.Lock()
-		settled := !child.running && child.paused == nil && len(child.lastBranches) == len(child.branches) &&
-			!slices.ContainsFunc(child.lastBranches, func(report harnessChildReport) bool { return report.Status != "pushed" })
-		child.stateLock.Unlock()
-		if settled {
+		if child.pushedWriter() {
 			child.Close()
 		}
 	}

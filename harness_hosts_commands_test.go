@@ -143,6 +143,101 @@ func TestHarnessHostsCopyCountedOnce(t *testing.T) {
 	}
 }
 
+// DUE-21. A first-pass command takes the core of the youngest later test
+// shard, which starts over, and never that of a later command with effects.
+func TestHarnessHostsLaterShardYields(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	sample.Physical, sample.Logical = 3, 3
+	h := testHarnessHostPool(t, clock, &sample)
+	if err := h.hosts.measure(sample.SidecarId, "bash make", 1<<20, .1, false); err != nil {
+		t.Fatal(err)
+	}
+	reserve := func(rank harnessHostRank, restartable bool) *harnessHostLease {
+		t.Helper()
+		work := testHarnessHostWork(sample.SidecarId, "bash make")
+		work.shell, work.threads, work.rank, work.restartable = true, 1, rank, restartable
+		lease, err := h.reserveHost(t.Context(), work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lease
+	}
+	older, younger, deploy := reserve(harnessHostLater, true), reserve(harnessHostLater, true), reserve(harnessHostLater, false)
+	defer older.close()
+	defer deploy.close()
+	stopped := context.AfterFunc(younger.ctx, younger.close)
+	defer stopped()
+	first := reserve(harnessHostFirst, false)
+	defer first.close()
+	if !younger.interrupted() || older.interrupted() || deploy.interrupted() {
+		t.Fatalf("stopped the older %t, the younger %t, the command with effects %t", older.interrupted(), younger.interrupted(), deploy.interrupted())
+	}
+}
+
+// DUE-22. Heavy work leaves a device on low battery for a host with room,
+// before anyone measured it. Light work stays with what it reads.
+func TestHarnessHostsHeavyLeavesBattery(t *testing.T) {
+	clock := newHarnessTestClock()
+	laptop, desktop := testHarnessHostSample(clock, Id{1}), testHarnessHostSample(clock, Id{2})
+	laptop.OnBattery, laptop.Battery = true, .25
+	h := testHarnessHostPool(t, clock, &laptop, &desktop)
+	for _, heavy := range []bool{false, true} {
+		work := testHarnessHostWork(laptop.SidecarId, "independent child")
+		work.heavy = heavy
+		work.targets = append(work.targets, harnessHostTarget{id: desktop.SidecarId, transfer: 100})
+		lease, err := h.reserveHost(t.Context(), work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if moved := lease.host.sample.SidecarId == desktop.SidecarId; moved != heavy {
+			t.Fatalf("heavy=%t moved=%t", heavy, moved)
+		}
+		lease.close()
+	}
+}
+
+// DUE-22. At critical heat the turn the person waits on still reads, while
+// its later work and its commands would wait for the device to cool.
+func TestHarnessHostsCriticalStep(t *testing.T) {
+	world, value := newHarnessWorkEventWorld(t, nil)
+	agent := value.(*harnessAgent)
+	sample := testHarnessHostSample(world.clock, Id{1})
+	sample.Thermal = "critical"
+	world.harness.hosts = testHarnessHostPool(t, world.clock, &sample).hosts
+	call := &HarnessCall{agent: agent, toolName: "read", toolCallId: "read-1"}
+	lease, err := call.toolLease(t.Context(), HarnessToolTierRead, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.completed(false)
+	if work := lease.request.work; !work.waiting || !work.bounded || work.rank != harnessHostFirst {
+		t.Fatalf("the person's own step is %+v", work)
+	}
+	pool := world.harness.hosts
+	other := lease.request.work
+	other.waiting = false
+	pool.stateLock.Lock()
+	fit := pool.fitWithLock(lease.host, other, other.targets[0], world.clock.Now())
+	pool.stateLock.Unlock()
+	if fit.resource != "thermal" {
+		t.Fatalf("work nobody waits on needs %q", fit.resource)
+	}
+	sample.Thermal = "nominal"
+	if _, err := pool.refresh(t.Context(), pool.sources[sample.SidecarId], false); err != nil {
+		t.Fatal(err)
+	}
+	call = &HarnessCall{agent: agent, toolName: "read", toolCallId: "read-2", job: &harnessJob{agent: agent, later: true}}
+	later, err := call.toolLease(t.Context(), HarnessToolTierRead, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer later.completed(false)
+	if work := later.request.work; work.waiting || work.rank != harnessHostLater {
+		t.Fatalf("later work is %+v", work)
+	}
+}
+
 // Writers with copies of their own stay fewer than three quarters of the
 // host's cores and fewer than 24, and one always runs.
 func TestHarnessHostsWriterCap(t *testing.T) {
@@ -346,5 +441,35 @@ func TestHarnessWriterMergedCopyRemoved(t *testing.T) {
 	parent.closeMergedChildren([]harnessChildBranch{branch})
 	if present() {
 		t.Fatal("the merged copy still holds its storage")
+	}
+}
+
+// The end of a run gives back every pushed writer's copy, merged or not. One
+// with work that only its own disk holds stays.
+func TestHarnessWriterCopyRunEnd(t *testing.T) {
+	world := newHarnessLaunchTestWorld(t, newHarnessScriptedRouter(t), nil)
+	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
+	writer := func(name, status string) *harnessAgent {
+		t.Helper()
+		launched, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: name, Model: harnessTestModel})
+		if err != nil {
+			t.Fatal(err)
+		}
+		child := launched.(*harnessAgent)
+		child.branches = []harnessChildBranch{{directory: "repo", name: harnessChildBranchName(parent.run.Id(), child.run.Id()), remote: "ur://network/repo"}}
+		child.stateLock.Lock()
+		defer child.stateLock.Unlock()
+		child.running = false
+		child.lastBranches = []harnessChildReport{{Directory: "repo", Status: status}}
+		return child
+	}
+	pushed, failed := writer("pushed", "pushed"), writer("failed", "push failed")
+	defer failed.Close()
+	parent.Close()
+	if _, err := os.Stat(pushed.workspace.hostPath); !pushed.isClosed() || !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a pushed writer's copy outlived its run: %v", err)
+	}
+	if _, err := os.Stat(failed.workspace.hostPath); failed.isClosed() || err != nil {
+		t.Fatalf("work that was never pushed went with its run: %v", err)
 	}
 }

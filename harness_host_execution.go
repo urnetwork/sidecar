@@ -180,7 +180,10 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 	if self.agent == nil || self.agent.harness.hostPool() == nil {
 		return nil, nil
 	}
-	work := harnessHostWork{kind: self.toolName, short: true, bounded: true, on: HarnessWait{CallId: self.toolCallId}}
+	// The person waits on the agent they asked, so what its turn does goes on
+	// where heat pauses everything else (§35.19).
+	work := harnessHostWork{kind: self.toolName, short: true, bounded: true, waiting: self.agent.parent == nil,
+		on: HarnessWait{CallId: self.toolCallId}}
 	switch self.toolName {
 	case "read", "ls", "grep", "find", "rg":
 		work.restartable = tier == HarnessToolTierRead
@@ -190,7 +193,7 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 	case harnessToolBash:
 		work.kind = harnessCommandKind(args)
 		work.shell = true
-		work.short, work.bounded = false, false
+		work.short, work.bounded, work.waiting = false, false, false
 		work.threads = 1
 		var named struct {
 			Command string `json:"command"`
@@ -206,7 +209,7 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 		return nil, nil
 	}
 	if self.job != nil && self.job.later {
-		work.rank = harnessHostLater
+		work.rank, work.waiting = harnessHostLater, false
 	}
 	return self.agent.localLease(ctx, work)
 }

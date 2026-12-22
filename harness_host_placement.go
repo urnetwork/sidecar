@@ -46,10 +46,12 @@ type harnessHostWork struct {
 	waiting     bool
 	model       bool
 	localEngine bool
-	bytes       int64
-	bandwidth   int64
-	threads     int
-	readAhead   int64
+	// Known to load its host's CPU before it was ever measured there.
+	heavy     bool
+	bytes     int64
+	bandwidth int64
+	threads   int
+	readAhead int64
 	// The daemon's own call, whose memory its caps bound, so it needs no
 	// measured peak to run beside other work.
 	bounded bool
@@ -324,7 +326,7 @@ func harnessPreferHost(a, b *harnessHostFit, work harnessHostWork) bool {
 	if b == nil {
 		return true
 	}
-	if a.lowered != b.lowered && (work.shell || work.writer || work.localEngine || a.cpu >= 1) {
+	if a.lowered != b.lowered && (work.shell || work.writer || work.localEngine || work.heavy || a.cpu >= 1) {
 		return !a.lowered
 	}
 	if work.critical && a.host.sample.Speed != b.host.sample.Speed {
