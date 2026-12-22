@@ -222,7 +222,8 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 				return nil, errAttachedStale
 			}
 			card.State, card.Result, card.Stopped, card.Reason = "finished", *run.Text, run.StopReason, run.Limit
-			if run.StopReason == "stopped" || run.StopReason == "withdrawn" || run.StopReason == attachedSessionClosed {
+			if run.StopReason == "stopped" || run.StopReason == "withdrawn" || run.StopReason == attachedSessionClosed ||
+				attachedPolicyStop(run.StopReason) {
 				card.State = "stopped"
 			}
 		case "refused":

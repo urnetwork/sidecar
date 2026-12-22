@@ -129,7 +129,7 @@ func (self *harnessThreadCheck) planAsks(work *agentWorkRun, settings *AgentWork
 // The next message from the person in this session answers only its prose questions.
 // The journal must have accepted the message first. Child prompts and automatic notes are never answers.
 func (self *harnessAgent) threadsNextMessage(ctx context.Context, origin *HarnessOrigin, text string) {
-	if self.harness.threads == nil || origin == nil || origin.Kind != HarnessOriginPerson {
+	if self.harness.threads == nil || origin == nil || origin.Kind != HarnessOriginPerson || !self.replied() {
 		return
 	}
 	store := self.harness.threads.store
@@ -149,6 +149,21 @@ func (self *harnessAgent) threadsNextMessage(ctx context.Context, origin *Harnes
 			self.harness.log.Warningf("[harness]the reply could not close an open question: %v", err)
 		}
 	}
+}
+
+// Whether the model has replied in this run, so that it can have asked something in prose. The first message to an agent
+// answers nothing, and its reply waits for no read of the vault, which takes minutes where the device is far behind.
+func (self *harnessAgent) replied() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.contextNodes, func(node *harnessContextNode) bool {
+		switch node.entry.Type() {
+		case HarnessPiEntryCompaction, HarnessPiEntryBranchSummary:
+			return true
+		}
+		message := node.entry.Message()
+		return message != nil && message.Role() == HarnessPiRoleAssistant
+	})
 }
 
 // The questions, the stopped asks and the scans one check reads.

@@ -15,7 +15,7 @@ else
 modules := . ../cli $(patsubst %/go.mod,%,$(wildcard ../smtpproof/v*/go.mod)) ../mlsinterop
 endif
 
-.PHONY: check leaktest size page-leg-spike ios-extension-leg index-vectors proto metadata stack-test
+.PHONY: check leaktest enclave-files size page-leg-spike ios-extension-leg index-vectors proto metadata stack-test
 
 # Every module's tests, then again under sidecar_testhooks, then §4.7's rules in check/. -count=1
 # throughout: go test caches on what a test opens, and not on what a go list it runs reads, so a
@@ -34,6 +34,7 @@ check:
 		(cd $$module && $(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_testhooks ./...); \
 	done
 	$(MAKE) leaktest GO="$(GO)"
+	$(MAKE) enclave-files GO="$(GO)"
 	cd check && $(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_check
 
 # §22.7's self-test, the leak leg: a sidecar_leaktest build leaks a canary into each capture class,
@@ -41,6 +42,15 @@ check:
 # sidecartest links leaks, and check/ fails a release leg built with the tag.
 leaktest:
 	$(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags sidecar_leaktest ./sidecartest/...
+
+# The release enclave's own file tools, which only a Linux host runs: the two legs above build the root without
+# ur_enclave, or with the hooks that let a test's container do without the measured role.
+enclave-files:
+ifeq ($(shell $(GO) env GOOS),linux)
+	$(GO) test -count=1 -timeout $(TEST_TIMEOUT) -tags ur_enclave -run '^TestHarnessEnclave(FileTools|Workspace)' .
+else
+	@echo "enclave-files: skipped, the release enclave's file tools run only on Linux"
+endif
 
 # §4.9's size gates, which build and link, so they are not part of make check. check/size_test.go
 # says what is measured: the ios_extension leg stripped, as sdk ships it, and the sidecar_http leg

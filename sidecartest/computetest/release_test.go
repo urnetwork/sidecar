@@ -620,6 +620,9 @@ func TestFakeFileSiteServesARealProgram(t *testing.T) {
 	if connects := site.Connects(); len(connects) != 1 || connects[0] != host+":443" {
 		t.Errorf("the proxy was asked for %v", connects)
 	}
+	if requests := site.Requests(); len(requests) != 2 || requests[0].Proxied == requests[1].Proxied {
+		t.Errorf("want one request by the proxy and one past it, got %+v", requests)
+	}
 	if _, err := site.Listen("192.0.2.1:443"); !errors.Is(err, computetest.ErrFakeFileArgs) {
 		t.Errorf("a listener off loopback: %v", err)
 	}

@@ -162,6 +162,27 @@ func urHarnessPickerLine(row *sidecar.InferPickerRow, columns int) string {
 	return prefix + tag + " · " + line
 }
 
+// What the picker says of the highlighted row under the list: its detail and what was measured, or why it can't be picked.
+func urHarnessPickerFoot(row *sidecar.InferPickerRow) string {
+	if row.Disabled != "" {
+		return row.Disabled
+	}
+	if row.Tag.Evidence == "" {
+		return row.Tag.Detail
+	}
+	return row.Tag.Detail + "\n" + row.Tag.Evidence
+}
+
+// The rows the longest of these needs at that width, one at least and most at most, so that a narrow window still says how
+// much a row finishes and the list keeps its height as the highlight moves.
+func (self *urHarnessConsolePicker) footRows(columns int, most int) int {
+	rows := 1
+	for _, row := range self.view.Rows {
+		rows = max(rows, len(urHarnessConsoleWrap(urHarnessPickerFoot(row), max(1, columns-1))))
+	}
+	return max(1, min(rows, most))
+}
+
 // Reserve space for the current row's check and strength. A clipped list
 // follows the highlight, with Show all as the last selectable row.
 func (self *urHarnessConsolePicker) layout(size urHarnessConsoleSize) urHarnessConsoleLayout {
@@ -186,6 +207,9 @@ func (self *urHarnessConsolePicker) layout(size urHarnessConsoleSize) urHarnessC
 		if view.Baseline != "" {
 			title += " · " + view.Baseline
 		}
+		if view.RemoteUnavailable != "" {
+			title += " · no remote model: " + view.RemoteUnavailable
+		}
 		write(1, title, false)
 	}
 	top := 1
@@ -194,7 +218,7 @@ func (self *urHarnessConsolePicker) layout(size urHarnessConsoleSize) urHarnessC
 	}
 	bottom := size.rows
 	if size.rows >= 5 {
-		bottom -= 2
+		bottom -= self.footRows(size.columns, (size.rows-top-1)/3) + 1
 	}
 	selected := min(max(self.index, 0), len(view.Rows))
 	offset := max(0, selected-(bottom-top)+1)
@@ -218,14 +242,14 @@ func (self *urHarnessConsolePicker) layout(size urHarnessConsoleSize) urHarnessC
 	}
 	if bottom < size.rows && selected < len(view.Rows) {
 		row := view.Rows[selected]
-		detail := row.Tag.Detail
-		if row.Disabled != "" {
-			detail = row.Disabled
-		}
+		detail := urHarnessPickerFoot(row)
 		if self.confirm != "" {
 			detail = "Enter again to accept · " + row.Privacy
 		}
-		write(bottom, detail, false)
+		foot := urHarnessConsoleWrap(detail, max(1, size.columns-1))
+		for i := range min(len(foot), size.rows-1-bottom) {
+			write(bottom+i, foot[i], false)
+		}
 		var sleeves []string
 		for _, member := range []*sidecar.InferModelsEntry{row.Worker, row.Mentor} {
 			if member == nil {
@@ -237,7 +261,7 @@ func (self *urHarnessConsolePicker) layout(size urHarnessConsoleSize) urHarnessC
 			}
 			sleeves = append(sleeves, string(member.HarnessStrength)+" harness · "+source)
 		}
-		write(bottom+1, strings.Join(sleeves, " | "), false)
+		write(size.rows-1, strings.Join(sleeves, " | "), false)
 	}
 	return result
 }

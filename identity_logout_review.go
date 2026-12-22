@@ -1,0 +1,181 @@
+//go:build !ios_extension && !sidecar_http
+
+// What a person reads before they sign this device out of its network, and the sign-out that act confirms (§5.6;
+// QD-1767). Signing out of the account only closes the Sidecar and keeps its state; this is the device's own row's
+// Sign out, which revokes the device and wipes what it holds of the network.
+//
+// The review names every repo whose only copy goes with the device: each one of a Community store this device holds,
+// and each one an earlier store of this device still waits to move out of. The config repo, the directory and the
+// listeners are the network's own bookkeeping, which a new store writes again, so the review leaves them out. It also
+// counts the changes this device has not sent yet. The act names the review it confirms and is refused where the
+// device would lose something else by then, so nobody confirms a loss they were not shown.
+
+package sidecar
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"slices"
+
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// What the device would lose has changed since the review the sign-out names: show it again.
+var ErrSidecarLogoutReviewStale = errors.New("what this device would lose has changed since it was shown: review the sign-out again")
+
+// One repo whose only copy this device holds. Its name is the directory's, which the app joins by the id.
+type SidecarLogoutRepo struct {
+	RepoId Id                `json:"repo_id"`
+	Kind   protocol.RepoKind `json:"kind"`
+}
+
+// What signing this device out loses.
+type SidecarLogoutReview struct {
+	NetworkId Id `json:"network_id"`
+	SidecarId Id `json:"sidecar_id"`
+	// By repo id. A person moves or exports them first, or loses them.
+	OnlyCopies []SidecarLogoutRepo `json:"only_copies"`
+	// Changes written here and not yet delivered to the network's store.
+	Queued int `json:"queued"`
+	// Names this review to LogoutReviewed.
+	ReviewSha256 string `json:"review_sha256"`
+}
+
+// The person's confirmation of one review.
+type SidecarLogoutArgs struct {
+	ReviewSha256 string
+	// A person confirmed it on /dev/tty or in an app's UI (D-CORE-13).
+	Origin SidecarActOrigin
+	// The caller has a harness process among its ancestors: refused.
+	HarnessAncestor bool
+}
+
+// What signing this device out of its network would lose now. It changes nothing. ErrSidecarDevicesPrecondition while
+// the Sidecar is locked or not enrolled, and ErrSidecarActNoAuthority before it has verified its network, since the
+// repos it holds are not known then.
+func (self *Sidecar) ReviewLogout() (*SidecarLogoutReview, error) {
+	identity, err := self.devicesReady()
+	if err != nil {
+		return nil, err
+	}
+	state, err := self.configState()
+	if err != nil {
+		return nil, ErrSidecarActNoAuthority
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return nil, err
+	}
+	kinds := map[Id]protocol.RepoKind{}
+	for _, repoId := range acl.RepoIds() {
+		if row := acl.Repo(repoId); row != nil {
+			kinds[repoId] = row.GetKind()
+		}
+	}
+	migrations := []*SidecarMigration{}
+	if engine := self.StorageMigrations(); engine != nil {
+		if migrations, err = engine.List(); err != nil {
+			return nil, err
+		}
+	}
+	status := self.StorageStatus()
+	review := &SidecarLogoutReview{
+		NetworkId: identity.NetworkId, SidecarId: identity.SidecarId, Queued: status.Queued,
+		OnlyCopies: logoutOnlyCopies(identity.SidecarId, status, kinds, migrations),
+	}
+	review.ReviewSha256 = review.digest(identity.Generation)
+	return review, nil
+}
+
+// Signs this device out as Logout does, once the person has confirmed the review args names. ErrSidecarActMode for any
+// other caller, ErrSidecarLogoutReviewStale where the device would lose something else now; Logout's own errors.
+func (self *Sidecar) LogoutReviewed(ctx context.Context, args *SidecarLogoutArgs) error {
+	if args == nil || args.Origin != SidecarActConfirmed || args.HarnessAncestor {
+		return ErrSidecarActMode
+	}
+	review, err := self.ReviewLogout()
+	if err != nil {
+		return err
+	}
+	if args.ReviewSha256 != review.ReviewSha256 {
+		return ErrSidecarLogoutReviewStale
+	}
+	return self.Logout(ctx)
+}
+
+// The repos whose only copy sidecarId holds: with the current store here, every repo of the network, and whatever the
+// current store is, each repo a store here has not moved out. migrations are oldest first, so a later move decides.
+func logoutOnlyCopies(sidecarId Id, status *SidecarStorageState, kinds map[Id]protocol.RepoKind, migrations []*SidecarMigration) []SidecarLogoutRepo {
+	only := map[Id]protocol.RepoKind{}
+	if status.HolderThis {
+		for repoId, kind := range kinds {
+			only[repoId] = kind
+		}
+	}
+	for _, migration := range migrations {
+		if migration == nil || !logoutHeldSource(sidecarId, migration.Source) {
+			continue
+		}
+		for _, repo := range migration.Repos {
+			switch {
+			case repo == nil:
+			case logoutRepoMoved(repo.Step):
+				delete(only, repo.RepoId)
+			default:
+				only[repo.RepoId] = cmp.Or(kinds[repo.RepoId], repo.Kind)
+			}
+		}
+	}
+	repos := []SidecarLogoutRepo{}
+	for repoId, kind := range only {
+		switch kind {
+		case protocol.RepoKind_REPO_KIND_CONFIG, protocol.RepoKind_REPO_KIND_DIRECTORY, protocol.RepoKind_REPO_KIND_LISTENERS:
+			continue
+		}
+		repos = append(repos, SidecarLogoutRepo{RepoId: repoId, Kind: kind})
+	}
+	slices.SortFunc(repos, func(a SidecarLogoutRepo, b SidecarLogoutRepo) int { return a.RepoId.Cmp(b.RepoId) })
+	return repos
+}
+
+// Whether a migration's source is a store on this device.
+func logoutHeldSource(sidecarId Id, source StorageStoreRef) bool {
+	switch source.Mode {
+	case StorageModeIsland, StorageModeNetwork:
+		return source.HolderId != nil && *source.HolderId == sidecarId
+	}
+	return false
+}
+
+// Whether the destination has verified its copy of a repo, so this device's is no longer the only one.
+func logoutRepoMoved(step SidecarMigrationStep) bool {
+	switch step {
+	case SidecarMigrationStepVerified, SidecarMigrationStepActivated, SidecarMigrationStepFreeing,
+		SidecarMigrationStepDelivering, SidecarMigrationStepFreed:
+		return true
+	}
+	return false
+}
+
+// Names what a person was shown: the enrollment, each repo and whether changes wait, not how many, since the count
+// moves on its own.
+func (self *SidecarLogoutReview) digest(generation int64) string {
+	digest := sha256.New()
+	digest.Write([]byte("urnetwork-sidecar-v1/logout-review\x00"))
+	digest.Write(self.NetworkId.Bytes())
+	digest.Write(self.SidecarId.Bytes())
+	digest.Write(binary.BigEndian.AppendUint64(nil, uint64(generation)))
+	waiting := byte(0)
+	if 0 < self.Queued {
+		waiting = 1
+	}
+	digest.Write([]byte{waiting})
+	for _, repo := range self.OnlyCopies {
+		digest.Write(repo.RepoId.Bytes())
+	}
+	return hex.EncodeToString(digest.Sum(nil))
+}
