@@ -976,9 +976,12 @@ type harnessQueued struct {
 	calendar *calendarParkedDelivery
 	job      string
 	step     *harnessStepReceipt
-	wake     bool
-	text     string
-	origin   *HarnessOrigin
+	// The child's prompt this item answers for, nil for anything else. A wait that returns the same prompt's answer
+	// takes the item back (harness_child_delivery.go).
+	answers *harnessAgentWaitTarget
+	wake    bool
+	text    string
+	origin  *HarnessOrigin
 }
 
 // The texts of queued, in order.

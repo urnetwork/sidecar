@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"slices"
 )
 
 // Install the origin's taint before the text becomes visible in any queue.
@@ -112,6 +113,40 @@ func (self *harnessAgent) tellParent() error {
 	if err != nil {
 		return err
 	}
-	origin := HarnessRunOrigin(self.run.Id(), self.id, trust == HarnessToolUntrusted)
-	return parent.deliverStepMessage(ctx, origin, fmt.Sprintf("Child answer\n%s", text), self.step.finish(AgentWorkDone))
+	self.stateLock.Lock()
+	answers := &harnessAgentWaitTarget{agent: self, idle: self.idle}
+	self.stateLock.Unlock()
+	return parent.deliverWake(ctx, &harnessQueued{wake: true, origin: HarnessRunOrigin(self.run.Id(), self.id, trust == HarnessToolUntrusted),
+		text: fmt.Sprintf("Child answer\n%s", text), step: self.step.finish(AgentWorkDone), answers: answers})
+}
+
+// A child tells its parent before it turns idle, so an answer agent_wait returns is already queued here as a message
+// too. Take that message back, or the answer reaches the context twice (D-PAR-6). A plan step's message stays without
+// the answer, since its receipt ends the step.
+func (self *harnessAgent) takeBackAnswers(returned []harnessAgentWaitTarget) {
+	taken := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		kept := make([]*harnessQueued, 0, len(self.steering))
+		changed := false
+		for _, item := range self.steering {
+			if item.answers == nil || !slices.Contains(returned, *item.answers) {
+				kept = append(kept, item)
+				continue
+			}
+			changed = true
+			if item.step != nil {
+				receipt := *item
+				receipt.answers = nil
+				receipt.text = fmt.Sprintf("Child %s finished its plan step. agent_wait returned its answer.", item.answers.agent.id)
+				kept = append(kept, &receipt)
+			}
+		}
+		self.steering = kept
+		return changed
+	}()
+	if taken {
+		steering, followUps := self.queues()
+		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
+	}
 }
