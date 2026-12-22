@@ -2,8 +2,14 @@
 
 package sidecar
 
-// Gives the Harness of a Sidecar built with these settings an agents' container, as an enclave's daemon does, so it
-// serves the enclave profile. Set it before the Sidecar is made.
-func (self *HarnessSettings) SetContainerForTest(container HarnessContainer) {
+// Gives a test device's Harness the enclave profile over container, as the measured boot of an enclave does with the
+// agents' own (HarnessSettings.ReserveEnclaveProfile): its agents run bash there, and its component, journal, record
+// and daemon methods are the release's. Set before the Sidecar opens. Only the sidecar_testhooks build has it, and a
+// release leg built with that tag fails make check.
+func (self *HarnessSettings) SetContainerForTest(container HarnessContainer) error {
+	if self == nil || self.container != nil || container == nil {
+		return ErrHarnessContainerUnavailable
+	}
 	self.container = container
+	return nil
 }
