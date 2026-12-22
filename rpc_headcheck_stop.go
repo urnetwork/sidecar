@@ -188,8 +188,10 @@ type HeadStopState struct {
 	// when the unwitnessed clock started on a device never witnessed: this state's first start
 	unwitnessedSince   time.Time
 	unwitnessedAlarmed bool
-	forks              []*headStopFork
-	revocations        []*headStopRevocation
+	// the alarm's deadline after an absence it came due in, zero for none (witnessTickWithLock)
+	unwitnessedWake time.Time
+	forks           []*headStopFork
+	revocations     []*headStopRevocation
 	// bumped at each change, so a slower write of an older one never lands over a newer
 	version uint64
 
