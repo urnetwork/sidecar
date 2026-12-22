@@ -11,7 +11,8 @@
 //	invoke     POST https://<invoke.host><invoke.path> once, the sealed envelope its application/octet-stream body,
 //	           unread, with X-Chute-Id, X-Instance-Id, X-E2E-Nonce and X-E2E-Stream from the call: no redirect
 //	           followed, no retry and no other route; the exclusive deadline checked at the send; a 200's body handed
-//	           back for the bounded relay, the provider's id for the call read from InvocationIdHeader
+//	           back for the bounded relay, the provider's id for the call read from InvocationIdHeader; any other
+//	           status answered as itself (computeTeeProviderStatus), its body unread
 //
 // What stays unconfirmed: each shape above is the provider's published source (research notes of 2026-11-23,
 // chutes-e2ee-transport 874061f0), and none has met the live API. Chutes documents no response header that names its
@@ -256,7 +257,7 @@ func (self *computeChutesTeeAdapter) invoke(ctx context.Context, dispatch comput
 	}
 	if response.StatusCode != http.StatusOK {
 		response.Body.Close()
-		return nil, dispatch, fmt.Errorf("chutes invoke answered %d", response.StatusCode)
+		return nil, dispatch, &computeTeeProviderStatus{status: response.StatusCode}
 	}
 	values := response.Header.Values(self.settings.InvocationIdHeader)
 	if len(values) != 1 || !computePrepareTokenValid(values[0], self.settings.InvocationIdMaxByteCount) {

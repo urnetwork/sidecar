@@ -427,6 +427,9 @@ type AclLocalPolicy struct {
 	// DESIGN-COMPUTE §16.4's compute block, the document's or a network with no document's record, as compiled under
 	// the compute_policy feature; nil with none. What ComputePolicyView reads; the caller must not change it.
 	Compute *AclComputeBlock
+	// The sidecar whose push last wrote the file Compute was read from (ConfigHead.fileSigner), zero where the head does
+	// not say. It proves who wrote the block's own bytes and nothing of that sidecar's standing.
+	computeSignerId Id
 	// True once the compiler can apply the network switch without widening an older document's authority.
 	approvalPolicyKnown bool
 	// The document's listeners block as compiled under the listeners feature (DESIGN-COMPUTE §26.6;

@@ -18,10 +18,11 @@ import (
 
 // The private fixture boundaries attached to an enrolled device.
 type EnrolledDirectInferTestArgs struct {
-	Device        *Sidecar
-	Policy        *ComputePolicyGate
-	PolicyStore   *ComputePolicyStore
-	BrokerHttp    *http.Client
+	Device      *Sidecar
+	Policy      *ComputePolicyGate
+	PolicyStore *ComputePolicyStore
+	BrokerHttp  *http.Client
+	// Nil takes the device's own route, where the person's choice and the network's policy pick the exit.
 	Egress        ServiceEgressDialer
 	ProviderRoots *x509.CertPool
 	Settlement    InferDirectSettlement
@@ -30,6 +31,11 @@ type EnrolledDirectInferTestArgs struct {
 	// A private scripted TEE path, where a scenario needs to exercise the
 	// consumers of its result through the enrolled router.
 	TeePath InferRemotePath
+	// A local engine and the manifest its models are listed from, as a desktop's
+	// daemon has them, so local and remote models share the one router. Nil reads
+	// this build's manifest and runs no local model.
+	Engine   InferLocalEngine
+	Manifest *InferManifest
 	// A test's own device halves, by provider slug, in place of the registered
 	// ones (NewInferFormHalfForTest).
 	Halves map[string]InferProviderHalf
@@ -122,11 +128,15 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		}
 		settlement = keeper
 	}
-	path, err := NewInferDirectPath(&InferDirectPathArgs{
+	direct := &InferDirectPathArgs{
 		Settings: settings, Broker: broker, Gate: args.Policy,
 		Salts: &inferSidecarDirectSalts{sidecar: device}, Egress: args.Egress, RootCAs: args.ProviderRoots,
 		Settlement: settlement, Reporter: args.Reporter, Clock: clock, Log: device.log,
-	})
+	}
+	if args.Egress == nil {
+		direct.ModelEgress = device.ModelEgressDialer()
+	}
+	path, err := NewInferDirectPath(direct)
 	if err != nil {
 		return nil, err
 	}
@@ -147,6 +157,11 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 	if args.DirectPath != nil {
 		paths[InferCatalogKindDirect] = args.DirectPath
 	}
+	// as the registered path is, so a plan's calls take the device's own store, renewal, exit and checks
+	if plans := device.planSettings(); plans.SignInOn {
+		paths[InferCatalogKindPlan] = &planPath{settings: plans, infer: settings, clock: clock, store: device.PlanStore,
+			tokens: device.PlanTokenSource, http: device.planHttpClient}
+	}
 	// the device's own book of cached shares, as the shipped router keeps it
 	shares := newInferCacheShareBook(settings.CacheShare, device.clock, func() (SidecarStore, error) {
 		return device.LocalStore().Directory(inferCacheShareDirectory, inferCacheShareClass)
@@ -156,12 +171,17 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		routerClock = clock
 	}
 	router, err := newInferRouter(&inferRouterArgs{
-		Settings: settings, Log: device.log, Clock: routerClock, RemoteCatalog: catalog, Usage: shares.count, CacheLonger: device.HarnessCacheLonger,
+		Settings: settings, Log: device.log, Clock: routerClock, Manifest: args.Manifest, RemoteCatalog: catalog, Usage: shares.count, CacheLonger: device.HarnessCacheLonger,
 		RemotePaths: &inferRemotePaths{paths: paths},
 		Checker:     newInferSourceChecker(settings, sources, nil),
+		// as newSidecarInfer's: a balance refusal raises compute_needed on the device
+		ComputeNeeded: sidecarComputeNeeded(device),
 	})
 	if err != nil {
 		return nil, err
+	}
+	if args.Engine != nil {
+		router.setLocalEngine(args.Engine)
 	}
 	return &EnrolledDirectInferTest{
 		Router: router, Broker: client, Disclosures: registry, Acks: acks,
@@ -197,6 +217,34 @@ func (self *EnrolledDirectInferTest) InstallOnDevice() error {
 		}
 	}
 	if !device.compute.CompareAndSwap(components, &sidecarComputeComponents{entries: entries}) {
+		return ErrComputeComponentUnavailable
+	}
+	return nil
+}
+
+// Makes this fixture's broker client the device's own, so what else reaches the
+// broker, an approved budget raise or a paid web search, takes the same
+// transport.
+func (self *EnrolledDirectInferTest) InstallBroker() error {
+	return self.device.installComputeComponentForTest(computeServiceComponentName, self.Broker)
+}
+
+// Replaces one built component of an enrolled test device.
+func (self *Sidecar) installComputeComponentForTest(name string, component any) error {
+	components, ok := self.compute.Load().(*sidecarComputeComponents)
+	if !ok {
+		return ErrComputeComponentUnavailable
+	}
+	if _, err := components.component(name); err != nil {
+		return err
+	}
+	entries := slices.Clone(components.entries)
+	for index, entry := range entries {
+		if entry.registration.name == name {
+			entries[index] = &sidecarComputeEntry{registration: entry.registration, component: component}
+		}
+	}
+	if !self.compute.CompareAndSwap(components, &sidecarComputeComponents{entries: entries}) {
 		return ErrComputeComponentUnavailable
 	}
 	return nil

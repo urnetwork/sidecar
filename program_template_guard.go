@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode"
@@ -106,18 +107,76 @@ func templateDirectiveKey(lines []string, index int) string {
 	return line
 }
 
-// Do not mistake a regular call such as profit() or exit() for fit() or xit().
-func templateDirectiveFound(text, marker string) bool {
-	for {
-		i := strings.Index(text, marker)
+// Where the marker starts in a line's folded text, or -1. Do not mistake a
+// regular call such as profit() or exit() for fit() or xit().
+func templateDirectiveIndex(text, marker string) int {
+	for start := 0; ; {
+		i := strings.Index(text[start:], marker)
 		if i < 0 {
-			return false
+			return -1
 		}
+		i += start
 		if i == 0 || !unicode.IsLetter(rune(marker[0])) || !(unicode.IsLetter(rune(text[i-1])) || unicode.IsDigit(rune(text[i-1])) || text[i-1] == '_') {
-			return true
+			return i
 		}
-		text = text[i+len(marker):]
+		start = i + len(marker)
 	}
+}
+
+// What a refusal may repeat after a suppression's marker: the rest of its
+// word and the names of its rules. A tool that takes its rules after a space
+// has its own pattern, so another tool's reason is never read as a rule.
+var (
+	templateDirectiveRules       = regexp.MustCompile(`^[\w-]{0,32}(?:(?::\s*|\[|\(\s*"?)@?[A-Za-z][\w:./-]{0,63}(?:"?\s*,\s*"?@?[A-Za-z][\w:./-]{0,63}){0,7}"?\)?\]?)?`)
+	templateDirectiveSpacedRules = regexp.MustCompile(`^[\w-]{0,32}(?:\s+@?[A-Za-z][\w:./-]{0,63}(?:\s*,\s*@?[A-Za-z][\w:./-]{0,63}){0,7})?`)
+)
+
+// The directive as the change wrote it, with its rules and without a reason,
+// a quoted message or anything else on the line.
+func templateDirectiveText(line, marker string, suppression bool) string {
+	needle := templateDirective(marker)
+	start := templateDirectiveIndex(templateDirective(line), needle)
+	if needle == "" || start < 0 {
+		return marker
+	}
+	first, last, folded := -1, 0, 0
+	for i, r := range line {
+		if unicode.IsSpace(r) {
+			continue
+		}
+		if folded == start {
+			first = i
+		}
+		folded += utf8.RuneLen(unicode.ToLower(r))
+		if folded == start+len(needle) {
+			last = i + utf8.RuneLen(r)
+			break
+		}
+	}
+	if first < 0 || last <= first {
+		return marker
+	}
+	text, rest := line[first:last], line[last:]
+	if !suppression {
+		text = strings.TrimRight(text, "(.:=")
+	} else {
+		if strings.HasSuffix(text, "(") {
+			text, rest = text[:len(text)-1], "("+rest
+		}
+		pattern := templateDirectiveRules
+		switch marker {
+		case "//lint:ignore", "//lint:file-ignore", "eslint-disable", "swiftlint:disable", "//strykerdisable", "biome-ignore":
+			pattern = templateDirectiveSpacedRules
+		}
+		text += strings.TrimRight(pattern.FindString(rest), ":./- ")
+	}
+	if strings.Count(text, "(") > strings.Count(text, ")") {
+		text += ")"
+	}
+	if strings.Count(text, "[") > strings.Count(text, "]") {
+		text += "]"
+	}
+	return text
 }
 
 // Distinguish a suppression from a skip, focus or retry. An answer to a
@@ -125,12 +184,12 @@ func templateDirectiveFound(text, marker string) bool {
 func (self *templateGuard) directive(line string) (string, bool) {
 	text := templateDirective(line)
 	for _, marker := range []string{"t.skip(", "t.skipf(", "t.skipnow(", "@pytest.mark.skip", "pytest.skip(", "xfail", ".only(", ".only.", ".skip(", ".skip.", "#[ignore", "@disabled", "xctskip", "xit(", "xdescribe(", "fit(", "fdescribe(", "@ignore", "@retry", "retries:", "retry:", "reruns=", ".retry(", ".retries("} {
-		if templateDirectiveFound(text, marker) {
+		if templateDirectiveIndex(text, marker) >= 0 {
 			return marker, false
 		}
 	}
 	for _, marker := range []string{"//nolint", "//lint:ignore", "//lint:file-ignore", "#noqa", "#type:ignore", "#pyright:ignore", "eslint-disable", "@ts-ignore", "@ts-expect-error", "#[allow(", "#![allow(", "#[expect(", "#![expect(", "swiftlint:disable", "@suppress", "//strykerdisable", "ast-grep-ignore", "biome-ignore", "istanbulignore", "pragma:nocover", "//nosec", "#nosec", "nosonar"} {
-		if templateDirectiveFound(text, marker) {
+		if templateDirectiveIndex(text, marker) >= 0 {
 			return marker, true
 		}
 	}
@@ -177,7 +236,7 @@ func (self *templateGuard) inspect(file, before, after string) error {
 		if suppression && i < len(original) && self.allowed(file, i+1, original[i], line) {
 			continue
 		}
-		return fmt.Errorf("Refused: your change adds %s at %s:%d. Fix the finding, or leave it and say why.", marker, file, i+1)
+		return fmt.Errorf("Refused: your change adds `%s` at %s:%d. Fix the finding, or leave it and say why.", templateDirectiveText(line, marker, suppression), file, i+1)
 	}
 	return nil
 }

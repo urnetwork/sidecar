@@ -85,6 +85,9 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				SshSigningKeyLifetime: 365 * 24 * time.Hour,
 				// I-7's matcher (record_secret_match.go)
 				SecretMatch: &SecretMatchSettings{CredentialMinByteCount: 16},
+				// the run tools' readings (mcp/tools_harness_run.go): a wait stays inside CallTimeout
+				HarnessRun: &SidecarMcpHarnessRunSettings{WaitTimeout: 20 * time.Second, WaitTimeoutMax: 25 * time.Second,
+					WaitCallMargin: 5 * time.Second, RunMaxCount: 256},
 			},
 		},
 		// §16.7

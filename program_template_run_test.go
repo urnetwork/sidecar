@@ -68,6 +68,12 @@ func (self *templateTestRunWork) Fix(ctx context.Context, request ProgramTemplat
 		tree["api/user.go"] = "parse() //nolint:errcheck"
 	case "policy":
 		tree[".golangci.yml"] = "errcheck: off"
+	case "two refusals":
+		if request.Attempt == 1 {
+			tree["api/user.go"] = "parse() //nolint:errcheck"
+		} else {
+			tree[".github/workflows/ur-guardrails.yml"] = "retry: 5"
+		}
 	case "broken-fix":
 		tree["api/user.go"] = "worse"
 	case "retry":
@@ -108,7 +114,7 @@ func testTemplateRepair(mode string) (*templateRun, *templateTestRunWork) {
 // A clean fix can be reviewed. No tampering, unproved authority, deletion,
 // unreadable output or repeated refusal can reach the delivery stage.
 func TestProgramTemplateRepair(t *testing.T) {
-	for _, mode := range []string{"clean", "retry", "broken-fix", "tampered", "broken", "suppression", "policy", "deleted", "revoke"} {
+	for _, mode := range []string{"clean", "retry", "broken-fix", "tampered", "broken", "suppression", "policy", "two refusals", "deleted", "revoke"} {
 		testProgramTemplateRepair(t, mode)
 	}
 }
@@ -145,13 +151,27 @@ func testProgramTemplateRepair(t *testing.T, mode string) {
 		if len(work.requests) != 0 || !errors.Is(err, errTemplateReport) {
 			t.Fatal(mode, "broken environment reached fixer")
 		}
-	case "suppression", "policy":
+		if err.Error() != "Check broken: lint's output can't be read" {
+			t.Fatal(mode, "the run doesn't say what is broken", err)
+		}
+	case "suppression", "policy", "two refusals", "deleted":
 		if result == nil || len(result.refusals) != 2 || len(work.requests) != 2 {
 			t.Fatal(mode, "wrong refusal count")
 		}
-	case "broken-fix", "deleted":
+		// The fixer reads the first refusal, and the run's end names both.
+		if work.requests[1].Failure != result.refusals[0] || err.Error() != strings.Join(result.refusals, "\n") {
+			t.Fatal(mode, "a refusal is missing from the run's end", err)
+		}
+		want := map[string]string{"suppression": "`//nolint:errcheck` at api/user.go:1", "policy": ".golangci.yml", "two refusals": ".github/workflows/ur-guardrails.yml", "deleted": "removes the test /parse"}[mode]
+		if !strings.Contains(result.refusals[1], want) {
+			t.Fatal(mode, "the refusal doesn't name what was refused", result.refusals)
+		}
+	case "broken-fix":
 		if len(work.requests) != 3 {
 			t.Fatal(mode, "wrong retry limit")
+		}
+		if !strings.HasPrefix(err.Error(), "Check failed: F841 1\n") {
+			t.Fatal(mode, "the run doesn't say what the checks counted", err)
 		}
 	case "revoke":
 		if !errors.Is(err, ErrProgramStandingNotCovered) {

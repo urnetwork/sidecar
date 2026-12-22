@@ -69,6 +69,10 @@ func TestComputeReadRouteGoldensParseAsTheDeviceReadsThem(t *testing.T) {
 		statement.Lots[1].LapsedNanoUsd == nil || *statement.Lots[1].LapsedNanoUsd != 400_000_000 || statement.Lots[1].ExpireTime == nil {
 		t.Errorf("the statement read %+v", statement)
 	}
+	if len(statement.Reserves) != 1 || statement.Reserves[0].EnclaveId == (Id{}) || statement.Reserves[0].AmountNanoUsd != 4_000_000_000 ||
+		statement.Reserves[0].DrawnNanoUsd != 1_500_000_000 || statement.Reserves[0].ReturnedNanoUsd != 2_500_000_000 || statement.Reserves[0].Open {
+		t.Errorf("the statement's reserved months read %+v", statement.Reserves)
+	}
 }
 
 // The spend view of every breakdown parses whole: 7 UTC days, each line a kind once with its total and days, each row

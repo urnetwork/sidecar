@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 )
@@ -34,9 +33,6 @@ func templateCheckName(check ProgramTemplateCheck) string {
 	return strings.Join(parts, "/")
 }
 
-// How golangci-lint names a linter in its report.
-var templateLinter = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,63}$`)
-
 // The check a finding counts for. golangci-lint runs many linters in one
 // command, and each is a check people mark, pause and resume by itself: three
 // poor gocritic findings must never silence errcheck. Any other tool is one check.
@@ -46,7 +42,7 @@ func templateFindingCheck(check ProgramTemplateCheck, finding string) string {
 		return name
 	}
 	var issue struct{ FromLinter string }
-	if json.Unmarshal([]byte(finding), &issue) != nil || issue.FromLinter == check.Tool || !templateLinter.MatchString(issue.FromLinter) {
+	if json.Unmarshal([]byte(finding), &issue) != nil || issue.FromLinter == check.Tool || !templateLinterName.MatchString(issue.FromLinter) {
 		return name
 	}
 	return name + "/" + issue.FromLinter
@@ -56,7 +52,7 @@ func templateFindingCheck(check ProgramTemplateCheck, finding string) string {
 // other check's rule.
 func templateCheckLinter(check ProgramTemplateCheck, rule string) string {
 	linter, found := strings.CutPrefix(rule, templateCheckName(check)+"/")
-	if !found || check.Reader != "golangci" || linter == check.Tool || !templateLinter.MatchString(linter) {
+	if !found || check.Reader != "golangci" || linter == check.Tool || !templateLinterName.MatchString(linter) {
 		return ""
 	}
 	return linter

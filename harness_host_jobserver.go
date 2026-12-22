@@ -31,8 +31,10 @@ type harnessJobPipe interface {
 type harnessJobTokens struct {
 	stateLock sync.Mutex
 	pipe      harnessJobPipe
-	held      int
-	closed    bool
+	// The tokens the pipe was opened with.
+	cores  int
+	held   int
+	closed bool
 }
 
 // First initialize the protocol on the already authorized local enclave.
@@ -48,7 +50,7 @@ func (self *harnessJobTokens) acquire(root harnessJobRoot, cores int) (string, b
 		if err != nil {
 			return "", false, err
 		}
-		self.pipe = pipe
+		self.pipe, self.cores = pipe, cores
 	}
 	if self.held >= cores {
 		return "", false, nil
@@ -72,7 +74,30 @@ func (self *harnessJobTokens) release() error {
 	if self.closed && self.held == 0 {
 		return self.pipe.close()
 	}
-	return self.pipe.give()
+	if err := self.pipe.give(); err != nil || self.held > 0 {
+		return err
+	}
+	return self.refillWithLock()
+}
+
+// A build that was killed can't return what it borrowed. While no shell
+// runs, every token belongs in the pipe, so put exactly that many back.
+func (self *harnessJobTokens) refillWithLock() error {
+	for {
+		ok, err := self.pipe.take()
+		if err != nil {
+			return err
+		}
+		if !ok {
+			break
+		}
+	}
+	for range self.cores {
+		if err := self.pipe.give(); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // A closing Harness never starts another build.
@@ -99,7 +124,7 @@ func harnessBuildEnvironment(path string) []string {
 // command when another tool returned tokens directly through the FIFO.
 func (self *HarnessCall) buildEnvironment(ctx context.Context, container HarnessContainer) ([]string, func(), error) {
 	noop := func() {}
-	if self == nil || self.agent == nil || self.agent.harness.hosts == nil {
+	if self == nil || self.agent == nil || self.agent.harness.hostPool() == nil {
 		return []string{harnessBashHome}, noop, nil
 	}
 	if self.profile != HarnessProfileEnclave || self.run == nil || container == nil {
@@ -110,7 +135,7 @@ func (self *HarnessCall) buildEnvironment(ctx context.Context, container Harness
 		return harnessBuildEnvironment(""), noop, nil
 	}
 	h := self.agent.harness
-	pool := h.hosts
+	pool := h.hostPool()
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, noop, err
@@ -120,15 +145,19 @@ func (self *HarnessCall) buildEnvironment(ctx context.Context, container Harness
 		cores := 0
 		var source HarnessHostSource
 		for _, host := range pool.hosts {
-			if host.source.Local && host.source.Enclave && host.reachable {
+			if host.source.Local && host.source.Enclave {
 				source = host.source
 				cores = host.sample.Logical
 				break
 			}
 		}
 		pool.stateLock.Unlock()
-		if cores < 1 || !source.Allowed(ctx) {
+		if source.Allowed == nil || !source.Allowed(ctx) {
 			return nil, noop, errors.New("enclave host unavailable")
+		}
+		if cores < 1 {
+			// Counters that never answered give no tokens to share.
+			return harnessBuildEnvironment(""), noop, nil
 		}
 		path, acquired, err := h.tokens.acquire(root, cores)
 		if err != nil {

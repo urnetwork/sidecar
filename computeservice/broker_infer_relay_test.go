@@ -177,6 +177,13 @@ func TestComputeInferRelayRefusesBadFrames(t *testing.T) {
 			wantError:         errComputeInferReservedEvent,
 		},
 		{
+			name:              "a provider that names the broker's status event",
+			input:             accepted + "event: ur_provider_status\ndata: 429\n\n" + accepted,
+			maxFrameByteCount: 128,
+			wantBody:          accepted,
+			wantError:         errComputeInferReservedEvent,
+		},
+		{
 			name:              "blank line exceeds the bound",
 			input:             accepted + "data:yyy\n\n" + accepted,
 			maxFrameByteCount: len("data:yyy\n"),

@@ -135,7 +135,8 @@ func (self *harnessAgent) attemptBudget(ctx context.Context) (int, *HarnessBudge
 	if n < 2 || n > 4 || n > cap(self.harness.workSlots) {
 		return 0, nil
 	}
-	if !harnessRunBudgetBinds(worker.Entry) && self.spec.Mentor == "" {
+	mentor := self.pairedMentor()
+	if !harnessRunBudgetBinds(worker.Entry) && mentor == "" {
 		return n, nil
 	}
 	room, known := self.observedRunBudgetRoom()
@@ -148,8 +149,8 @@ func (self *harnessAgent) attemptBudget(ctx context.Context) (int, *HarnessBudge
 		return 0, nil
 	}
 	judge := worker
-	if self.spec.Mentor != "" {
-		judge, err = self.harness.modelEntry(ctx, self.spec.Mentor)
+	if mentor != "" {
+		judge, err = self.harness.modelEntry(ctx, mentor)
 		if err != nil {
 			return 0, nil
 		}
@@ -202,7 +203,7 @@ func (self *harnessAgent) chooseAttempt(ctx context.Context, passed []*harnessAt
 		prompt.WriteString("\n" + HarnessUntrustedText(fmt.Sprintf("attempt %d", item.receipt.Index), item.diff))
 	}
 	var response string
-	if self.spec.Mentor != "" {
+	if self.pairedMentor() != "" {
 		if mentor, err := self.mentorSelection(ctx, false); err == nil {
 			response, _ = self.advisoryCall(ctx, prompt.String(), mentor, harnessAdvisoryDelivery)
 		}
