@@ -26,8 +26,26 @@ import (
 // A goroutine the process keeps for good, and why it is not the case's.
 type CaseSharedGoroutine struct {
 	// In the goroutine's stack: a function of the pool or loop that owns it.
-	Frame  string
+	Frame string
+	// What it waits in between two jobs, as the runtime names it: "chan receive", "select". One found elsewhere is
+	// still at work for the case, so it counts as left. Empty takes any.
+	Rest   string
 	Reason string
+}
+
+func (self *CaseSharedGoroutine) owns(stack string) bool {
+	if !strings.Contains(stack, self.Frame) {
+		return false
+	}
+	if self.Rest == "" {
+		return true
+	}
+	header, _, _ := strings.Cut(stack, "\n")
+	_, state, _ := strings.Cut(header, "[")
+	state, _, _ = strings.Cut(state, "]")
+	// a goroutine that has waited for a minute says for how long after a comma
+	state, _, _ = strings.Cut(state, ",")
+	return state == self.Rest
 }
 
 type CaseLeftoversSettings struct {
@@ -190,7 +208,7 @@ func (self *CaseLeftovers) findGoroutines(reading *CaseReading) {
 		if _, ok := self.startGoroutineStacks[id]; ok || id == caseGoroutineId() {
 			continue
 		}
-		if slices.ContainsFunc(self.settings.SharedGoroutines, func(owner *CaseSharedGoroutine) bool { return strings.Contains(stack, owner.Frame) }) {
+		if slices.ContainsFunc(self.settings.SharedGoroutines, func(owner *CaseSharedGoroutine) bool { return owner.owns(stack) }) {
 			shared += 1
 			continue
 		}
