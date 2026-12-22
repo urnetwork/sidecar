@@ -1,0 +1,280 @@
+// The mirror host end to end (§11.13; evs_mirror_host.go) on the epoch world: a planned repo is mirrored and hashed with
+// nobody asking, kept current by its interval and sooner by a change its lease brings, an ERASE taken out at the next
+// round; a mirror the plan left stays while its fate is unknown or evs is away, and goes once its designation ended and
+// evs holds what it held, or at once when this device reads the repo no longer, a restart in between included.
+
+package sidecartest
+
+import (
+	"bytes"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/protocol"
+)
+
+// A mirror host of one device on the epoch world, its plan the test's to change.
+type mirrorHostWorld struct {
+	t      *testing.T
+	world  *epochWorld
+	device *epochDevice
+	host   *sidecar.EvsMirrorHost
+
+	stateLock sync.Mutex
+	repoIds   []sidecar.Id
+	fate      sidecar.EvsMirrorFate
+}
+
+func newMirrorHostWorld(t *testing.T, world *epochWorld, device *epochDevice) *mirrorHostWorld {
+	t.Helper()
+	self := &mirrorHostWorld{t: t, world: world, device: device, repoIds: []sidecar.Id{world.repoId}}
+	host, err := sidecar.NewEvsMirrorHost(world.ctx, &sidecar.EvsMirrorHostArgs{
+		Client: func() (*sidecar.EvsClient, error) { return device.client, nil },
+		Plan: func() *sidecar.EvsMirrorHostPlan {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			fate := self.fate
+			return &sidecar.EvsMirrorHostPlan{RepoIds: self.repoIds, Fate: func(repoId sidecar.Id) sidecar.EvsMirrorFate { return fate }}
+		},
+		Clock: world.clock,
+		Log:   sidecar.NewNoopLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(host.Close)
+	self.host = host
+	return self
+}
+
+// Takes the repo out of the plan with fate for the mirror kept of it.
+func (self *mirrorHostWorld) leavePlan(fate sidecar.EvsMirrorFate) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.repoIds, self.fate = nil, fate
+}
+
+// Waits until the host has ended more rounds than past.
+func (self *mirrorHostWorld) awaitRound(past int) {
+	self.t.Helper()
+	for {
+		count, changed := self.host.Rounds()
+		if past < count {
+			return
+		}
+		select {
+		case <-changed:
+		case <-self.world.ctx.Done():
+			self.t.Fatal("the test ended before the host's round")
+		}
+	}
+}
+
+// Moves the world's clock on and waits for the round it brings.
+func (self *mirrorHostWorld) advance(timeout time.Duration) {
+	self.t.Helper()
+	count, _ := self.host.Rounds()
+	self.world.clock.Advance(timeout)
+	self.awaitRound(count)
+}
+
+// The version the device's sealed store holds of the repo's main ref, 0 for none.
+func (self *mirrorHostWorld) heldVersion() uint64 {
+	self.t.Helper()
+	store, err := self.device.client.Mirror(self.world.repoId)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	ref, ok, err := store.Ref(self.world.mainRefId(self.device))
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	if !ok {
+		return 0
+	}
+	return ref.Version
+}
+
+// How many objects of every family the device's sealed store holds of the repo.
+func (self *mirrorHostWorld) heldCount() int {
+	self.t.Helper()
+	store, err := self.device.client.Mirror(self.world.repoId)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	count := 0
+	for _, family := range []sidecar.EvsMirrorFamily{sidecar.EvsMirrorStatements, sidecar.EvsMirrorRecords, sidecar.EvsMirrorSegments, sidecar.EvsMirrorSlots} {
+		keys, err := store.List(family, nil)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		count += len(keys)
+	}
+	return count
+}
+
+func TestEvsMirrorHostKeepsAPlannedRepoFull(t *testing.T) {
+	world, writer, _ := newMirrorWorld(t)
+	reader := world.device("r", nil)
+	hosted := newMirrorHostWorld(t, world, reader)
+	if hosted.host.Mirror(world.repoId) != nil {
+		t.Fatal("a mirror before the first round")
+	}
+	hosted.host.Start()
+	hosted.awaitRound(0)
+	mirror := hosted.host.Mirror(world.repoId)
+	if mirror == nil {
+		t.Fatal("the planned repo has no mirror")
+	}
+	coverage, err := mirror.Coverage(world.ctx)
+	if err != nil || !coverage.Full {
+		t.Fatalf("after the first round: %+v %v", coverage, err)
+	}
+	// a push nothing hinted is held by the interval, inside §11.13's hour
+	if _, err := writer.write("ledger/c", []byte("one more entry")); err != nil {
+		t.Fatal(err)
+	}
+	refId := world.mainRefId(reader)
+	head := world.head(refId).GetVersion()
+	if held := hosted.heldVersion(); held != head-1 {
+		t.Fatalf("held at %d before the interval, the head at %d", held, head)
+	}
+	hosted.advance(sidecar.DefaultEvsMirrorHostSettings().SyncInterval)
+	if held := hosted.heldVersion(); held != head {
+		t.Fatalf("held at %d after the interval, the head at %d", held, head)
+	}
+	// and what is held is hashed again before §11.13's 7 days are out
+	hosted.advance(sidecar.DefaultEvsMirrorHostSettings().CheckInterval)
+	coverage, err = mirror.Coverage(world.ctx)
+	if err != nil || !coverage.Full || !coverage.CheckedAt.Equal(world.clock.Now().Truncate(time.Millisecond)) {
+		t.Fatalf("after the check interval: %+v %v", coverage, err)
+	}
+}
+
+func TestEvsMirrorHostTakesAHintedErasureOut(t *testing.T) {
+	world, writer, smallSlot := newMirrorWorld(t)
+	mirrorWorldAdmin(world, "w")
+	world.deviceClock = world.clock
+	reader := world.device("r", nil)
+	hosted := newMirrorHostWorld(t, world, reader)
+	leased := make(chan struct{})
+	var once sync.Once
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if device == reader && request.Method == http.MethodPost && strings.HasSuffix(request.URL.Path, "/subscriptions") {
+			once.Do(func() { close(leased) })
+		}
+		return nil
+	})
+	hosted.host.Start()
+	hosted.awaitRound(0)
+	<-leased
+	key := sidecar.EvsMirrorSlotKey(smallSlot.Bytes())
+	store := hosted.host.Mirror(world.repoId).Store()
+	if held, err := store.Has(key); err != nil || !held {
+		t.Fatalf("the slot before its erasure: %v %v", held, err)
+	}
+	erased := []*sidecar.EvsErasedKey{{SlotId: smallSlot, KeyIndex: 0}}
+	erasureId := sidecar.NewId()
+	if _, err := writer.repo.Closure(world.ctx, &sidecar.EvsClosureArgs{
+		ErasureId: erasureId, Writes: []*sidecar.EvsPathWrite{{Path: "ledger/a", Content: bytes.NewReader([]byte("the ledger with the entry gone"))}}, Erased: erased,
+	}); err != nil {
+		t.Fatalf("the CLOSURE: %v", err)
+	}
+	if _, err := writer.repo.Erase(world.ctx, &sidecar.EvsEraseArgs{ErasureId: erasureId, Keys: erased, Complete: true}); err != nil {
+		t.Fatalf("the ERASE: %v", err)
+	}
+	erasureRefId := sidecar.EvsErasureRefId(world.repoId)
+	delta, err := proto.Marshal(&protocol.EvsHeadChanged{RefId: erasureRefId.Bytes(), Version: world.head(erasureRefId).GetVersion()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	count, _ := hosted.host.Rounds()
+	reader.client.ReceiveHint(world.repoId, 1, delta)
+	// the change wakes the host, which waits HintWait for those that follow it
+	hosted.awaitRound(count)
+	hosted.advance(sidecar.DefaultEvsMirrorHostSettings().HintWait)
+	if held, err := store.Has(key); err != nil || held {
+		t.Fatalf("the erased slot %s after its hint: %v %v", world.clock.Now(), held, err)
+	}
+	if at, ok := hosted.host.SeenAt(world.signers["w"].SidecarId); !ok || at.IsZero() {
+		t.Error("the change's signer has no newest sign")
+	}
+}
+
+func TestEvsMirrorHostJudgesAMirrorItsPlanLeft(t *testing.T) {
+	world, writer, _ := newMirrorWorld(t)
+	reader := world.device("r", nil)
+	hosted := newMirrorHostWorld(t, world, reader)
+	hosted.host.Start()
+	hosted.awaitRound(0)
+	held := hosted.heldCount()
+	if held == 0 {
+		t.Fatal("nothing mirrored")
+	}
+	settings := sidecar.DefaultEvsMirrorHostSettings()
+
+	// a fate nothing says keeps it as it is, synced no longer and named by no status
+	hosted.leavePlan(sidecar.EvsMirrorPaused)
+	if _, err := writer.write("ledger/c", []byte("one more entry")); err != nil {
+		t.Fatal(err)
+	}
+	hosted.advance(settings.SyncInterval)
+	hosted.advance(settings.SyncInterval)
+	if now := hosted.heldCount(); now != held {
+		t.Fatalf("a paused mirror holds %d objects, had %d", now, held)
+	}
+	if hosted.host.Mirror(world.repoId) != nil {
+		t.Error("a paused mirror counts as kept")
+	}
+
+	// a restarted host still knows it, and an ended one stays while evs cannot be asked
+	hosted.host.Close()
+	restarted := newMirrorHostWorld(t, world, reader)
+	restarted.leavePlan(sidecar.EvsMirrorEnded)
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if device == reader {
+			return errors.New("evs is away")
+		}
+		return nil
+	})
+	restarted.host.Start()
+	restarted.awaitRound(0)
+	if now := restarted.heldCount(); now != held {
+		t.Fatalf("an ended mirror holds %d objects with evs away, had %d", now, held)
+	}
+	world.setIntercept(nil)
+	restarted.advance(settings.RetryMinWait)
+	if now := restarted.heldCount(); now != 0 || restarted.heldVersion() != 0 {
+		t.Fatalf("an ended mirror still holds %d objects at version %d", now, restarted.heldVersion())
+	}
+}
+
+func TestEvsMirrorHostDropsAMirrorItMayNotRead(t *testing.T) {
+	world, _, _ := newMirrorWorld(t)
+	reader := world.device("r", nil)
+	hosted := newMirrorHostWorld(t, world, reader)
+	hosted.host.Start()
+	hosted.awaitRound(0)
+	if hosted.heldCount() == 0 {
+		t.Fatal("nothing mirrored")
+	}
+	// it asks evs for nothing first, which would refuse this device
+	world.setIntercept(func(device *epochDevice, request *http.Request) error {
+		if device == reader {
+			t.Errorf("a gone mirror asked %s", request.URL.Path)
+		}
+		return nil
+	})
+	hosted.leavePlan(sidecar.EvsMirrorGone)
+	hosted.advance(sidecar.DefaultEvsMirrorHostSettings().PlanInterval)
+	if held := hosted.heldCount(); held != 0 || hosted.heldVersion() != 0 {
+		t.Fatalf("a gone mirror still holds %d objects", held)
+	}
+}

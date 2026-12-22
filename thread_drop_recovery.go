@@ -126,13 +126,17 @@ func (self *threadDrops) reconcileOne(ctx context.Context, j *threadDropJournal)
 	if err != nil {
 		return err
 	}
+	files := self.filesOf(ctx, place, t)
+	container, held := files.(*threadContainerFiles)
+	// an enclave that stopped left no work to look at: what was archived is dropped
+	gone := held && container.gone
 	if !restoring && dropped {
 		// A backup from before this upload was acknowledged may have the same source revision.
 		// Attach the receipt only if its own removal had begun and no restored destination exists.
 		if j.Phase != "removed" && j.Phase != "removing" {
 			return ErrThreadReviewChanged
 		}
-		if err := self.files.restorable(ctx, t, snapshot); err != nil {
+		if err := files.restorable(ctx, t, snapshot); err != nil && !gone {
 			return err
 		}
 		j.Phase = "dropped"
@@ -143,14 +147,18 @@ func (self *threadDrops) reconcileOne(ctx context.Context, j *threadDropJournal)
 	case "writing", "verified":
 		return self.retire(j)
 	case "restoring", "reopening":
-		if err := self.files.restorable(ctx, t, snapshot); err == nil {
+		err := files.restorable(ctx, t, snapshot)
+		if errors.Is(err, errThreadContainerUnreachable) && !gone {
+			return err
+		}
+		if err == nil || gone {
 			// The holder was interrupted before restoring anything. A new preview is required.
 			j.Phase = "dropped"
 			return self.save(j)
 		}
 		original := t.Clone()
 		original.Where.Fingerprint = nil
-		current, err := self.files.inspect(ctx, original)
+		current, err := files.inspect(ctx, original)
 		if err != nil {
 			return err
 		}
@@ -161,8 +169,8 @@ func (self *threadDrops) reconcileOne(ctx context.Context, j *threadDropJournal)
 		// A crash between the last check and the filesystem operation conveys no right to try again.
 		target := t.Clone()
 		target.State = ThreadStateDropped
-		if err := self.files.restorable(ctx, target, snapshot); err != nil {
-			current, err := self.files.inspect(ctx, t)
+		if err := files.restorable(ctx, target, snapshot); err != nil && !gone {
+			current, err := files.inspect(ctx, t)
 			if err != nil {
 				return err
 			}
