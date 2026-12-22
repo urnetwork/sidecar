@@ -137,8 +137,8 @@ func (self *RecordedFloorSession) Picker(ctx context.Context, all bool) (*InferP
 
 // Publish the recorded session's offer from its host, as its start hook does.
 func (self *RecordedFloorSession) Offer(ctx context.Context) error {
-	// A floor can retire the recording while a request waits. Only a
-	// new synthetic turn may reopen it. Never reuse a prior reservation.
+	// A withdrawn binding ends the recording while the request waits. Only
+	// a new synthetic turn may reopen it. Never reuse a prior reservation.
 	row := self.session
 	model := row.Models[0]
 	hook := &AttachedHarnessHook{
