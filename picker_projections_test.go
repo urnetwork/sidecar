@@ -151,8 +151,8 @@ func TestPickerTrialIntegrity(t *testing.T) {
 // surface. A plan's list price never implies a per-task bill.
 func TestPickerRecommendationDetail(t *testing.T) {
 	tag := PickerTag{
-		Worker:    PickerMetrics{Behavioral: 2, Success: 0.85, NanoUsdPerPass: 2, MinutesPerPass: 1.5},
-		Reference: PickerMetrics{Behavioral: 1, Success: 0.9, NanoUsdPerPass: 4, MinutesPerPass: 1},
+		Worker:    PickerMetrics{Behavioral: 2, Success: 0.85, NanoUsdPerPass: 2, MinutesPerPass: 1.5, nanoUsdPerToken: 1},
+		Reference: PickerMetrics{Behavioral: 1, Success: 0.9, NanoUsdPerPass: 4, MinutesPerPass: 1, nanoUsdPerToken: 2},
 	}
 	line := pickerDetail(tag, PickerModel{Route: "local"}, PickerModel{Id: "large", Route: "plan", Provider: "chatgpt"})
 	check := func(line, want string) {
@@ -172,6 +172,28 @@ func TestPickerRecommendationDetail(t *testing.T) {
 	check(pickerDetail(tag, PickerModel{Route: "tee"}, PickerModel{}), "More done for what it spends: about 1/2 the cost per finished task; finishes more, 97% against 90%.")
 	tag.Worker.NanoUsdPerPass = 3
 	check(pickerDetail(tag, PickerModel{Route: "tee"}, PickerModel{}), "More done for what it spends; finishes more, 97% against 90%.")
+}
+
+// A task that costs a fifth because a quarter of the tokens went into it, each at four fifths of the price, is mostly less
+// waste. The same fifth from the price of the tokens alone is mostly price.
+func TestPickerDetailSplitsPriceFromWaste(t *testing.T) {
+	check := func(baselineTokens int64, workerPrice int64, want string) {
+		t.Helper()
+		release, results := pickerTestRelease()
+		release.Models[1].Price.NanoUsd = PickerClasses{Fresh: workerPrice, Output: workerPrice}
+		for i := range results.Cells[0].Trials {
+			results.Cells[0].Trials[i].Counts.Worker.Tokens.Fresh = baselineTokens
+		}
+		table, err := NewPickerTable(release, results)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tag := table.Lookup(PickerFiles, "worker"); tag.Projected || tag.Detail != want {
+			t.Errorf("the detail reads\n%s\nwant\n%s", tag.Detail, want)
+		}
+	}
+	check(4000, 80, "More done for what it spends: about 1/5 the cost per finished task, similar success.")
+	check(1000, 20, "Mostly price: about 1/5 the cost per finished task, similar success.")
 }
 
 // What a measurement says under its detail: its day, tasks and rounds; below the gate its multiple and success too; and

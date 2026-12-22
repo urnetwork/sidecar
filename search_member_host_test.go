@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -196,6 +197,11 @@ func TestMemberSearchTeamRecordShowsOnlyRegisteredRunCards(t *testing.T) {
 func TestMemberSearchFollowsSharedRecordWithBoundReceipts(t *testing.T) {
 	world := newTestSyncWorld(t, true)
 	member := &memberSearchSource{evs: &EvsClient{}, syncer: world.sync, record: &SidecarRecord{receipts: newRecordReceipts(&recordWriter{})}}
+	leased := []Id{}
+	member.lease = func(repoId Id, ref *SearchScopeRef) *memberSearchLease {
+		leased = append(leased, repoId, ref.indexId())
+		return &memberSearchLease{}
+	}
 	scope := &SearchScopeRepo{RepoId: world.repoId, Kind: protocol.RepoKind_REPO_KIND_VAULT, Readable: true}
 	ref := &SearchScopeRef{RefId: evsTestId("content"), indexRef: world.refId, Companion: true, Unbuilt: true}
 	for _, protected := range []bool{true, false, true} {
@@ -212,6 +218,9 @@ func TestMemberSearchFollowsSharedRecordWithBoundReceipts(t *testing.T) {
 			world.sync.refs[[2]Id{world.repoId, ref.RefId}] != nil {
 			t.Fatal("a stream was bound to the wrong index or read mode")
 		}
+	}
+	if !slices.Equal(leased, []Id{world.repoId, world.refId}) {
+		t.Fatalf("an index followed three times is leased as %v", leased)
 	}
 	scope.receiptSkipped = true
 	_, excluded := searchResolveScope([]*SearchScopeRepo{scope}, &SearchRequest{Repos: []Id{scope.RepoId}})

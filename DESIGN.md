@@ -24556,7 +24556,9 @@ S5 mint     S mints its forwarding client F: POST /network/auth-client {source_c
             confines their tokens (§7.4, §7.8)
 S6 hand off S returns ForwardingHandOff: Pending {network_id, genesis_sha256, sidecar_id, identity public key,
             forward_delegation_id}, the key_set_id, F's id and token with its strict_exp, the config repo's
-            and group's ids, the Signed Delegation as filed and the AuthPin that carried it; no key of S
+            and group's ids, the Signed Delegation as filed, the AuthPin that carried it, and the zones C's
+            names answer under (§12.9), the network's label's and its alias's, none before the label is known;
+            no key of S
 C7 check    C requires the Delegation's pubkey, reader key and, where set, host client to equal slot next's
             and this device's, its forward to name Pending's sidecar_id and its signature to verify under
             Pending's identity key, else refuses and keeps current; then it stores the token and the hand-off,
@@ -24601,6 +24603,12 @@ witness     while the sidecar role runs, it sends its witnessed AuthPin (§6.4) 
             a fork the sidecar role finds, a full reader that re-compiles each base's rows, forces the
             forwarding role pending until a later witness clears it; between the app's runs its view is
             unwitnessed (§17.17)
+names       beside each witness, and at once when the network's label lands or its alias is chosen, changed or
+            released (§12.5), the sidecar role sends the zones the names answer under (§12.9) where they differ
+            from those the component took last, on a paired desktop from the daemon's witness: the forwarding
+            role keeps them with its hand-off, across its restarts, and compiles again under them, so an alias
+            that retires stops answering; zones over its bound or of another form are refused, and none, or a
+            hand-off that names none, leaves the ones held
 community   a Community network's log and config live only in its local store, which api neither holds nor
             projects (owner decision 816), so its VPN component follows that store through its sidecar role:
             whenever the role runs (the app while open, a desktop app relaying its ur daemon's), it sends the

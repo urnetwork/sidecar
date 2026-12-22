@@ -383,7 +383,7 @@ func (self *harnessAgent) runSerialCall(ctx context.Context, call *HarnessPiTool
 		release()
 		return nil
 	}
-	return self.runClaimedCall(ctx, self.run, call, release)
+	return self.runClaimedCall(harnessKeyClaimContext(ctx, claim), self.run, call, release)
 }
 
 // Runs a turn's tool calls as the file header says, answering their results in call order. A pause keeps both
@@ -554,7 +554,7 @@ func (self *harnessAgent) runTools(ctx context.Context, message *HarnessPiMessag
 				}
 				settle := self.workspaceRef.keyQueue.releaseShown(claim)
 				defer settle()
-				results[i] = self.runClaimedCall(ctx, self.run, toolCall, settle)
+				results[i] = self.runClaimedCall(harnessKeyClaimContext(ctx, claim), self.run, toolCall, settle)
 			} else {
 				release()
 			}

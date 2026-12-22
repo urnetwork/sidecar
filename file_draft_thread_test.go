@@ -1,20 +1,22 @@
 //go:build !ios_extension && !sidecar_http
 
-// The review's Drop and Restore of an editor's draft, over the draft's own sealed copy.
+// The review's Finish, Drop and Restore of an editor's draft, over the draft's own sealed copy.
 package sidecar
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// Drop discards the draft and keeps it for its window, Restore brings the same edit back, and neither touches another
+// Finish saves the thread's own draft. Drop discards the draft and keeps it for its window, Restore brings the same edit back, and neither touches another
 // file's draft. A drop that ended before its thread closed is finished by the next one.
-func TestFileDraftReviewDropAndRestore(t *testing.T) {
+func TestFileDraftReviewFinishDropAndRestore(t *testing.T) {
 	ctx := t.Context()
 	vault := &testFileDraftVault{now: time.Unix(1700000000, 0)}
 	forgotten := 0
@@ -31,11 +33,28 @@ func TestFileDraftReviewDropAndRestore(t *testing.T) {
 	thread := &Thread{Id: draft.id, Kind: ThreadKindWork, What: ThreadWhatEditorDraft, Where: ThreadWhere{Paths: []string{base.path}}}
 	other := thread.Clone()
 	other.Where.Paths = []string{"ur://dana.example/plans/notes/124.md"}
+	finished := []string{}
+	review.save = func(_ context.Context, id Id, path string) error {
+		if id != draft.id {
+			t.Errorf("Finish saves the draft %s, want %s", id, draft.id)
+		}
+		finished = append(finished, path)
+		return nil
+	}
+	if err := review.finish(ctx, other); !errors.Is(err, ErrFileDraftChanged) || len(finished) != 0 {
+		t.Fatalf("a thread of another file finished the draft: %v", err)
+	}
+	if err := review.finish(ctx, thread); err != nil || !slices.Equal(finished, []string{base.path}) {
+		t.Fatalf("finish saved %q: %v", finished, err)
+	}
 	if err := review.drop(ctx, other); !errors.Is(err, ErrFileDraftChanged) || !vault.filed {
 		t.Fatalf("a thread of another file dropped the draft: %v", err)
 	}
 	if err := review.drop(ctx, thread); err != nil || vault.filed || forgotten != 1 {
 		t.Fatalf("drop left the thread open %t and forgot %d saves: %v", vault.filed, forgotten, err)
+	}
+	if err := review.finish(ctx, thread); !errors.Is(err, ErrFileDraftChanged) || len(finished) != 1 {
+		t.Fatalf("finished a dropped draft: %v", err)
 	}
 	vault.filed = true
 	if err := review.drop(ctx, thread); err != nil || vault.filed {

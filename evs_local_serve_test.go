@@ -10,11 +10,16 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The environment variable that turns this test binary into git-remote-ur (the helper process below).
@@ -122,6 +127,88 @@ func TestEvsLocalServeCloneWithNoPriorMount(t *testing.T) {
 	}
 	if head := strings.TrimSpace(evsTestGit(t, other, "rev-parse", "main")); head != c2 {
 		t.Fatalf("the second clone's main %s", head)
+	}
+}
+
+// A repo that keeps files has no commit for git: a clone is refused rather than left empty, and a push to its main says
+// what to use instead of naming a race no pull ends. Neither writes anything.
+func TestEvsLocalServeSaysAFileRepoKeepsNoCommits(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	publisher.writer.world.mode = protocol.EvsRefMode_EVS_REF_FILE
+	if _, err := publisher.writer.write(t, "guide.md", []byte("the handout\n")); err != nil {
+		t.Fatal(err)
+	}
+	_, env := newEvsTestRemote(t, publisher)
+	repoId := publisher.writer.world.repoId.String()
+	url := "ur://team.test/id:" + repoId
+	dir := filepath.Join(t.TempDir(), "clone")
+	out, ok := evsTestGitWith(t, env, "clone", "-q", url, dir)
+	if ok || !strings.Contains(out, "keeps files, not Git commits") || !strings.Contains(out, "evs_write") || !strings.Contains(out, "ur evs ls "+repoId) {
+		t.Fatalf("a clone of a file repo: %v %s", ok, out)
+	}
+	source := t.TempDir()
+	evsTestGit(t, source, "init", "-q", "-b", "main")
+	evsTestGit(t, source, "config", "user.name", "agent one")
+	evsTestGit(t, source, "config", "user.email", publisher.email)
+	if err := os.WriteFile(filepath.Join(source, "guide.md"), []byte("the handout, by git\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	evsTestGit(t, source, "add", "guide.md")
+	evsTestGit(t, source, "commit", "-q", "-m", "by git")
+	posted := publisher.posted()
+	out, ok = evsTestGitWith(t, env, "-C", source, "push", url, "HEAD:refs/heads/main")
+	if ok || !strings.Contains(out, "the ref keeps files, not commits") || !strings.Contains(out, "evs_write") || strings.Contains(out, "non-fast-forward") {
+		t.Fatalf("a push to a file repo's main: %v %s", ok, out)
+	}
+	if publisher.posted() != posted {
+		t.Error("the refused push sent a statement")
+	}
+	if content, _, err := publisher.writer.read(t, "guide.md"); err != nil || string(content) != "the handout\n" {
+		t.Errorf("the file after the push: %q %v", content, err)
+	}
+}
+
+// An evs that shows another history than the one the daemon read: git's fetch and clone are refused in words that say so,
+// where one that cannot be read at all may be tried again.
+func TestEvsLocalServeNamesAnotherHistory(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	commit := publisher.commit(map[string]string{"README": "hello\n"})
+	if _, err := publisher.publish("main", &commit); err != nil {
+		t.Fatal(err)
+	}
+	world := publisher.writer.world
+	_, env := newEvsTestRemote(t, publisher)
+	url, dir := "ur://team.test/id:"+world.repoId.String(), filepath.Join(t.TempDir(), "clone")
+	if out, ok := evsTestGitWith(t, env, "clone", "-q", url, dir); !ok {
+		t.Fatalf("the clone: %s", out)
+	}
+	func() {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.headOverride = world.headSummaryWithLock()
+		world.headOverride.Chain = evsTestBytes("another history", 32)
+	}()
+	const words = "ur: evs shows another history of the repo"
+	if out, ok := evsTestGitWith(t, env, "-C", dir, "fetch", "origin"); ok || !strings.Contains(out, words) {
+		t.Errorf("a fetch of another history: %s", out)
+	}
+	if out, ok := evsTestGitWith(t, env, "clone", url, filepath.Join(t.TempDir(), "other")); ok || !strings.Contains(out, words) {
+		t.Errorf("a clone of another history: %s", out)
+	}
+}
+
+// A computer whose own disk is full says so to git, whichever program could not write, and anything else may pass.
+func TestEvsLocalServeNamesAFullDisk(t *testing.T) {
+	for _, err := range []error{
+		fmt.Errorf("evs: the pin: %w", &os.PathError{Op: "write", Path: "pins", Err: syscall.ENOSPC}),
+		errors.New("git index-pack: exit status 128: fatal: write error: No space left on device"),
+	} {
+		if words := evsGitReadRefusal(err); !strings.Contains(words, "disk is full") {
+			t.Errorf("%v reads as %q", err, words)
+		}
+	}
+	if words := evsGitReadRefusal(context.DeadlineExceeded); words != "the repo cannot be read from evs now" {
+		t.Errorf("a timeout reads as %q", words)
 	}
 }
 

@@ -107,6 +107,9 @@ message ForwardingHandOff {              // sidecar role -> VPN component; never
   bytes  config_group_id = 7;
   bytes  signed_delegation = 8;          // the Signed Delegation as filed
   AuthPin delegation_at = 9;             // the log position that carried it
+  repeated string name_zones = 10;       // <net>.<root>, and the alias zone where one is chosen, which the names its
+                                         //   own compile gives answer under (§12.9); none before the label is known,
+                                         //   and a later change comes by the witness's channel (§18.6)
 }
 
 // BridgeState.rules, marshalled (plan-BRIDGE-small-readings #2): what a sidecar role compiled from verified config
