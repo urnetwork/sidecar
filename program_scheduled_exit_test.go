@@ -325,8 +325,16 @@ func TestScheduledChildDisclosureStopLeavesTheRunGoing(t *testing.T) {
 		Model: harnessTestModel, DisclosureId: "inference:none", DisclosureVersion: 2, Message: "acknowledge first"}}
 	world := newHarnessTestWorld(t, nil, nil, nil)
 	run, entry := testScheduledExitAgent(t, world, 10*harnessRunBudgetTestWorstCase)
-	run.models["helper"] = harnessTestModel
-	run.reviewers["helper"] = ProgramStandingReviewer{Choice: "none"}
+	// the approval names the entry's model and disclosure for the child as well: a run whose terms are not its
+	// approval's is refused whole
+	start, err := run.refresh(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper := start.Approval.Agents[1]
+	*helper = *start.Approval.Agents[0]
+	helper.Name = "helper"
+	run.models[helper.Name], run.reviewers[helper.Name], run.disclosures[helper.Name] = helper.Model, helper.Reviewer, *helper
 	log := harnessCollect(t, entry)
 	// the idle entry hears the child's end and answers from it
 	world.router.script(refused, harnessTextCall("The helper stopped. Its half is left undone."), refused)

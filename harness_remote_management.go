@@ -141,6 +141,9 @@ func (self *harnessManagementHost) acquire(ctx context.Context) (*HarnessManagem
 			}
 			return nil, ErrHarnessRpcClosed
 		}
+	} else if err := self.redialWithLock(); err != nil {
+		// a view the link left behind still holds the host, and its person attaches again
+		return nil, err
 	}
 	if self.link == nil || !self.link.allowed(ctx) {
 		if len(self.owners) == 0 {
@@ -333,16 +336,25 @@ func (self *HarnessManagement) currentWithLock(ctx context.Context) (*HarnessRem
 	return host.link, nil
 }
 
-// The link for an act of this view's person. Where it is down, dial now
-// instead of refusing them until the next scheduled dial. The act was never
-// sent, so nothing is replayed.
+// Where the shared link is down, dial it now for a person who acts, instead
+// of refusing them until the next scheduled dial.
+func (self *harnessManagementHost) redialWithLock() error {
+	if self.grant == nil || self.link != nil && !self.link.down() {
+		return nil
+	}
+	self.disconnectWithLock()
+	err := self.connectWithLock()
+	if err != nil {
+		self.retryWithLock()
+	}
+	return err
+}
+
+// The link for an act of this view's person, dialed now where it is down.
+// The act was never sent, so nothing is replayed.
 func (self *HarnessManagement) dialedWithLock(ctx context.Context) (*HarnessRemoteSession, error) {
-	host := self.host
-	down := host.link == nil || host.link.down()
-	if _, run := HarnessCallFromContext(ctx); down && !run && ctx.Err() == nil && host.owners[self] && self.life.Err() == nil && host.grant != nil {
-		host.disconnectWithLock()
-		if err := host.connectWithLock(); err != nil {
-			host.retryWithLock()
+	if _, run := HarnessCallFromContext(ctx); !run && ctx.Err() == nil && self.host.owners[self] && self.life.Err() == nil {
+		if err := self.host.redialWithLock(); err != nil {
 			return nil, err
 		}
 	}

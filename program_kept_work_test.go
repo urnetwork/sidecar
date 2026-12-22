@@ -50,7 +50,9 @@ func TestProgramRunStartsFromDeclaredWork(t *testing.T) {
 		program.DeclaredWork = testProgramReleaseWork(t)
 		program.DeclaredWork.Steps[0].State, program.DeclaredWork.Steps[0].Note = AgentWorkDone, "an earlier run's"
 		program.Agents[0].Spec.PlanFirst = planFirst
-		world := newTestProgramRunWorld(t, program, nil)
+		world := newTestProgramRunWorldWithTools(t, program, nil, harnessAgentTestSpecs())
+		// the harness closes once the plan's last update is out, which waits on this clock
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
 		for range 24 {
 			world.router.script(harnessTextCall("Complete."))
 		}
@@ -89,7 +91,11 @@ func TestProgramRunStartsFromDeclaredWork(t *testing.T) {
 			select {
 			case <-world.events:
 			case <-guard:
-				t.Fatalf("plan first %t: the graph stopped at %+v", planFirst, view)
+				heard := []string{}
+				for _, request := range world.router.made() {
+					heard = append(heard, request.Messages[len(request.Messages)-1].Text())
+				}
+				t.Fatalf("plan first %t: the graph stopped at %+v, each request ending in %.400q", planFirst, view, heard)
 			}
 		}
 		world.idle(t, result.Agent)

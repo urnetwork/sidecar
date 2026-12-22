@@ -56,10 +56,14 @@ var testCloudEnvironmentReaders = []string{
 	"daemon_socket_unix.go",
 	// the enclave's seccomp shim, which passes its whole environment on to the program it execs, reading no variable
 	"enclave_container_linux.go",
+	// a test binary's stand-in for the agents' container, which reads PATH alone for the commands it starts
+	"harness_container_process_testhooks.go",
 	"identity_host_stores.go",
 	// the ur-engine helper's main, which reads what to confine itself to, three directories, and passes its whole
 	// environment on to its exec into the confined image (INFER-M11-05)
 	"infer_engine_litert.go",
+	// a test binary serving as ur-engine, which confines itself by the same three directories and exec
+	"infer_engine_testhooks.go",
 	"mcp/restore_point.go",
 	// The Antigravity desktop passes only the fixed session names checked below.
 	"plan_google_process_unix.go",

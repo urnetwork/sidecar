@@ -802,6 +802,10 @@ func (self *SocketComponent) dialStore(ctx context.Context, holder *StorageHolde
 	if err != nil {
 		return nil, err
 	}
+	// a device's first dial is often its store's, before any other named the network's label
+	if err := self.prepareSocketNetwork(ctx, ""); err != nil {
+		return nil, err
+	}
 	dialer, err := self.dialer()
 	if err != nil {
 		return nil, err

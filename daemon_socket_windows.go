@@ -25,6 +25,11 @@ func daemonUserSid() (string, error) {
 	return user.User.Sid.String(), nil
 }
 
+// None: the pipe's name needs nothing of the environment.
+func DaemonSocketEnvironment() []string {
+	return nil
+}
+
 // §5.9's pipe path for the instance.
 func DaemonSocketPath(instance string) (string, error) {
 	if !isSidecarInstanceName(instance) {

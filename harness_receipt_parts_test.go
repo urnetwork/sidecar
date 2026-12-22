@@ -253,6 +253,19 @@ func TestHarnessStrongReceiptRecordsCallsWithParts(t *testing.T) {
 	}
 }
 
+// A mentor's consult, a judge's grade and a summary are calls of the run: each signs a model_call beside the turn's, its
+// request recomputed by a reader and its answer kept whole, and the run's cost counts it. The consult and the grade are
+// sent without the run's tools.
+func TestHarnessStrongReceiptRecordsAdvisoryCalls(t *testing.T) {
+	testHarnessStrongParts(t, "advisory calls")
+}
+
+// A step review the run's end cuts was sent and wrote nothing: its call is signed with its context and no output, and
+// counts in the run's cost, with no gap. A gap would leave every run a mentor was still reading unmeasured (D-PAR-12).
+func TestHarnessStrongReceiptRecordsACutConsult(t *testing.T) {
+	testHarnessStrongParts(t, "cut consult")
+}
+
 // Runs the scenario's prompts through a native Harness on the signed record and checks its model_call entries.
 func testHarnessStrongParts(t *testing.T, scenario string) {
 	t.Helper()
@@ -312,9 +325,15 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	}
 	settings := DefaultHarnessSettings()
 	settings.RetryCount = 0
+	tools := map[string]*HarnessToolSpec{}
+	if scenario == "advisory calls" {
+		tools["count"] = harnessLoopTool("count", "", HarnessToolTierRead, nil)
+		// a weak model's turn is offered the small set only
+		settings.SmallToolNames = []string{"count"}
+	}
 	harness, err := NewHarness(&HarnessArgs{Settings: settings, Router: &harnessSidecarRouter{sidecar: host}, Journal: journal,
 		Observer: observe, Runs: runs, Skill: &harnessTestSkill{text: "Answer briefly."}, Clock: clock,
-		WorkspaceParent: t.TempDir(), Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{}})
+		WorkspaceParent: t.TempDir(), Tools: tools, TurnHooks: map[string]HarnessTurnHook{}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,10 +353,23 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		// a short prompt, so the context holds no part and only the output's part is omitted
 		prompts, answers = []string{"List the deliveries."}, []string{longAnswer}
 	}
+	if scenario == "advisory calls" {
+		prompts, answers = []string{"List the deliveries."}, []string{"Two deliveries came.", "PASS", "[]", "The run listed two deliveries."}
+	}
+	consulted, cut := context.WithCancel(ctx)
+	defer cut()
+	if scenario == "cut consult" {
+		prompts, answers = []string{"List the deliveries."}, []string{"Two deliveries came.", ""}
+	}
 	var turn atomic.Int32
 	infer.direct.script = func(ctx context.Context, _ *InferCall, emit InferEmit) error {
 		answer := answers[turn.Add(1)-1]
 		emit(&InferEvent{Kind: InferEventStart})
+		if answer == "" {
+			cut()
+			<-ctx.Done()
+			return ctx.Err()
+		}
 		emit(&InferEvent{Kind: InferEventUsage, Usage: &InferUsage{InputTokens: 12, OutputTokens: 7, ChargeNanoUsd: 4250}})
 		emit(&InferEvent{Kind: InferEventText, Text: answer})
 		return nil
@@ -350,8 +382,17 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 			t.Fatal(err)
 		}
 	}
+	if scenario == "advisory calls" {
+		testHarnessAdvisoryCalls(t, ctx, agent, testInferHarnessStrengthResolution(t, infer, testHarnessResponseModel), answers[1:])
+	}
+	if scenario == "cut consult" {
+		model := testInferHarnessStrengthResolution(t, infer, testHarnessResponseModel)
+		if answer, err := agent.advisoryCall(consulted, "Review the list.", model, harnessAdvisoryMentor); err == nil || answer != "" {
+			t.Fatalf("a cut consult answered %q: %v", answer, err)
+		}
+	}
 	calls := infer.direct.called()
-	if len(calls) != len(answers) || len(receipts) != len(answers) {
+	if len(calls) != len(answers) || len(receipts) != len(prompts) {
 		t.Fatalf("%d calls dispatched and %d receipts for %d answers", len(calls), len(receipts), len(answers))
 	}
 
@@ -375,6 +416,45 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 		}
 		if run := recorder.runs[runId]; run == nil || len(run.cost.Usage) != 1 || run.cost.Usage[0].Calls != 1 {
 			t.Fatal("the gap's call was not counted toward the run's cost")
+		}
+		return
+	}
+	if scenario == "advisory calls" {
+		if len(modelCalls) != len(answers) || missed != 0 {
+			t.Fatalf("a turn and three advisory calls signed %d model calls with %d missed events", len(modelCalls), missed)
+		}
+		for i, body := range modelCalls {
+			call := body.GetContext()
+			recorded := testHarnessReceiptRecordedSha256(t, nodes, call)
+			sent, err := SessionRequestSha256Of(calls[i].Request)
+			if err != nil || !call.GetExact() || !bytes.Equal(recorded[:], call.GetRequestSha256()) || recorded != sent {
+				t.Fatalf("call %d: a reader does not recompute the request sent: %v", i, err)
+			}
+			if noTools := i == 1 || i == 2; noTools != (len(calls[i].Request.Tools) == 0) || noTools != (calls[i].Request.ToolChoice == "none") {
+				t.Fatalf("call %d offers %d tools under %q", i, len(calls[i].Request.Tools), calls[i].Request.ToolChoice)
+			}
+			if len(call.GetOutputNodeIds()) != 1 || !bytes.Contains(nodes[Id(call.GetOutputNodeIds()[0])].GetItem(), []byte(answers[i])) ||
+				body.GetReportedMicroUsd() == 0 {
+				t.Fatalf("call %d: its entry lacks the answer or the charge", i)
+			}
+		}
+		if run := recorder.runs[runId]; run == nil || len(run.cost.Usage) != 1 || run.cost.Usage[0].Calls != uint64(len(answers)) {
+			t.Fatal("the run's cost does not count every advisory call")
+		}
+		return
+	}
+	if scenario == "cut consult" {
+		if len(modelCalls) != 2 || missed != 0 {
+			t.Fatalf("a turn and a cut consult signed %d model calls with %d missed events", len(modelCalls), missed)
+		}
+		call := modelCalls[1].GetContext()
+		recorded := testHarnessReceiptRecordedSha256(t, nodes, call)
+		sent, err := SessionRequestSha256Of(calls[1].Request)
+		if err != nil || !call.GetExact() || !bytes.Equal(recorded[:], call.GetRequestSha256()) || recorded != sent || len(call.GetOutputNodeIds()) != 0 {
+			t.Fatalf("a reader does not recompute the cut consult's request, or it names %d outputs: %v", len(call.GetOutputNodeIds()), err)
+		}
+		if run := recorder.runs[runId]; run == nil || len(run.cost.Usage) != 1 || run.cost.Usage[0].Calls != 2 {
+			t.Fatal("the run's cost does not count the cut consult")
 		}
 		return
 	}
@@ -424,6 +504,16 @@ func testHarnessStrongParts(t *testing.T, scenario string) {
 	if modelCalls[1].GetContext().GetInputNodeId() == nil ||
 		bytes.Equal(modelCalls[0].GetContext().GetInputNodeId(), modelCalls[1].GetContext().GetInputNodeId()) {
 		t.Fatal("the second call did not continue from its own prompt")
+	}
+}
+
+// Asks for a consult, a grade and a summary of the settled run, each on the turn's own model.
+func testHarnessAdvisoryCalls(t *testing.T, ctx context.Context, agent *harnessAgent, model *InferCatalogResolution, answers []string) {
+	t.Helper()
+	for i, mode := range []harnessAdvisoryMode{harnessAdvisoryMentor, harnessAdvisoryJudge, harnessAdvisorySummary} {
+		if answer, err := agent.advisoryCall(ctx, "Review the list.", model, mode); err != nil || answer != answers[i] {
+			t.Fatalf("advisory call %d answered %q: %v", i, answer, err)
+		}
 	}
 }
 

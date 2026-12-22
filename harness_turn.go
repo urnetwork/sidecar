@@ -956,6 +956,30 @@ type harnessTurnCall struct {
 	receipt   *harnessTurnReceipt
 }
 
+// The native journal whose calls keep receipts, nil where the journal or the router is not the native one.
+func (self *harnessAgent) receiptJournal() *harnessSessionJournal {
+	journal, nativeJournal := self.harness.journal.(*harnessSessionJournal)
+	router, nativeRouter := self.harness.router.(*harnessSidecarRouter)
+	if runtime.GOARCH == "wasm" || !nativeRouter || router == nil || !nativeJournal || journal.recorder == nil ||
+		journal.recorder.harness.Load() != self.harness || self.harness.observer == nil {
+		return nil
+	}
+	return journal
+}
+
+// Renders one of the agent's own calls, with the receipt its signed model_call is written from, nil where the run keeps
+// none.
+func (self *harnessAgent) renderReceipted(ctx context.Context, args *HarnessRenderArgs, advisory bool) (*InferRequest, *harnessTurnReceipt, error) {
+	journal := self.receiptJournal()
+	if journal == nil {
+		request, err := self.harness.journal.Render(ctx, args)
+		return request, nil, err
+	}
+	receipt := &harnessTurnReceipt{journal: journal, runId: args.RunId, agentId: self.id, advisory: advisory}
+	request, err := journal.renderTurn(args, receipt)
+	return request, receipt, err
+}
+
 // Resolves the current model and renders one request from the turn's journaled context.
 func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall, *InferError, error) {
 	if err := self.deliverFileNotices(ctx); err != nil {
@@ -982,17 +1006,8 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	}
 	args := &HarnessRenderArgs{RunId: runId, InputNodeId: leafNodeId,
 		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget}
-	journal, nativeJournal := self.harness.journal.(*harnessSessionJournal)
-	router, nativeRouter := self.harness.router.(*harnessSidecarRouter)
-	var receipt *harnessTurnReceipt
-	var request *InferRequest
-	if runtime.GOARCH != "wasm" && nativeRouter && router != nil && nativeJournal && journal.recorder != nil &&
-		journal.recorder.harness.Load() == self.harness && self.harness.observer != nil {
-		receipt = &harnessTurnReceipt{journal: journal, runId: runId, agentId: agentId}
-		request, err = journal.renderTurn(args, receipt)
-	} else {
-		request, err = self.harness.journal.Render(ctx, args)
-	}
+	_, nativeJournal := self.harness.journal.(*harnessSessionJournal)
+	request, receipt, err := self.renderReceipted(ctx, args, false)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the context did not render, so nothing was sent: %w", err)
 	}
@@ -1057,19 +1072,11 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	self.stateLock.Lock()
 	self.clearCacheHeadWithLock()
 	self.stateLock.Unlock()
-	var engine *harnessHostLease
-	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hostPool() != nil {
-		var err error
-		engine, err = self.localLease(ctx, harnessHostWork{kind: "model/" + resolution.Name, model: true, localEngine: true, waiting: self.parent == nil,
-			on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "local model host"}})
-		if err != nil {
-			return nil, nil, err
-		}
-		defer engine.completed(false)
-		if harnessHostLater <= engine.request.work.rank {
-			ctx = withInferLaterCall(ctx)
-		}
+	ctx, engine, err := self.engineLease(ctx, resolution)
+	if err != nil {
+		return nil, nil, err
 	}
+	defer engine.completed(false)
 	var lastToken time.Time
 	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(resolution)

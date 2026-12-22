@@ -244,8 +244,8 @@ func TestHarnessRemoteSharedManagement(t *testing.T) {
 }
 
 // A link that ends is dialed again: at once for a person who acts on the
-// host, and else at the next interval, also where the configuration was on
-// its way when the link ended.
+// host or attaches to it again, and else at the next interval, also where
+// the configuration was on its way when the link ended.
 func TestHarnessRemoteManagementDialsAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		world := newTestSshDevices(t)
@@ -319,6 +319,14 @@ func TestHarnessRemoteManagementDialsAgain(t *testing.T) {
 		if err := <-done; err != nil || opens != 4 {
 			t.Fatalf("an act while the configuration moves: %v after %d dials", err, opens)
 		}
+
+		// the person attaches again while the view the link left behind still holds the host
+		end()
+		again, err := host.acquire(t.Context())
+		if err != nil || opens != 5 {
+			t.Fatalf("attach again to a host whose link had ended: %v after %d dials", err, opens)
+		}
+		again.Close()
 		view.Close()
 		synctest.Wait()
 	})

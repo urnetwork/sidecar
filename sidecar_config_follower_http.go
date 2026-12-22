@@ -32,6 +32,11 @@ func (self *Sidecar) firstUseMakesGenesis() bool {
 	return !self.Paired()
 }
 
+// This leg holds no island.
+func (self *Sidecar) holdsOwnIsland() bool {
+	return false
+}
+
 // Browser children read the signed genesis their network serves. Only the native
 // standalone owner's follower can publish a candidate when the log is empty.
 func (self *SidecarConfigFollower) trustFirstOwnerGenesis(_ context.Context, source *storageFirstUse, served []byte, readErr error) error {

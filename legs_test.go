@@ -224,11 +224,11 @@ var workerHarnessMemoryPattern = regexp.MustCompile(`worker harness: wasm memory
 // Runs a js/wasm binary in the harness, with these arguments after its path.
 func runInWorkerHarness(t *testing.T, wasmPath string, args ...string) ([]byte, error) {
 	t.Helper()
-	return runInHarness(t, workerHarness, wasmPath, nil, args...)
+	return runInHarness(t, workerHarness, wasmPath, nil, nil, args...)
 }
 
-// Runs a js/wasm binary in harness, which is workerHarness or a test's variant of it.
-func runInHarness(t *testing.T, harness string, wasmPath string, extraEnv []string, args ...string) ([]byte, error) {
+// Runs a js/wasm binary in harness, which is workerHarness or a test's variant of it, in a node started with nodeArgs.
+func runInHarness(t *testing.T, harness string, wasmPath string, nodeArgs []string, extraEnv []string, args ...string) ([]byte, error) {
 	t.Helper()
 	// a failure and not a skip: a leg that did not run has not passed
 	node, err := exec.LookPath("node")
@@ -244,7 +244,7 @@ func runInHarness(t *testing.T, harness string, wasmPath string, extraEnv []stri
 		t.Fatal(err)
 	}
 	wasmExecPath := filepath.Join(strings.TrimSpace(string(goroot)), "lib", "wasm", "wasm_exec.js")
-	command := exec.Command(node, append([]string{harnessPath, wasmPath, wasmExecPath}, args...)...)
+	command := exec.Command(node, slices.Concat(nodeArgs, []string{harnessPath, wasmPath, wasmExecPath}, args)...)
 	command.Env = append(os.Environ(), extraEnv...)
 	return command.CombinedOutput()
 }
@@ -363,7 +363,7 @@ func main() {
 	fmt.Println(os.Getenv("`+testTimeFactorVariable+`"))
 }
 `)
-	output, err := runInHarness(t, workerHarness, wasmPath, []string{testTimeFactorVariable + "=2.5"})
+	output, err := runInHarness(t, workerHarness, wasmPath, nil, []string{testTimeFactorVariable + "=2.5"})
 	if err != nil || !slices.Contains(strings.Split(string(output), "\n"), "2.5") {
 		t.Fatalf("the Worker did not receive the guard factor: %v\n%s", err, output)
 	}
@@ -401,7 +401,7 @@ func TestWorkerHarnessFinishesEachGcCycleBeforeItsProgramGoesOn(t *testing.T) {
 	wasmPath := buildWorkerProgram(t, workerGcProgram)
 	memoryByteCount := func(harness string) int64 {
 		t.Helper()
-		output, err := runInHarness(t, harness, wasmPath, nil)
+		output, err := runInHarness(t, harness, wasmPath, nil, nil)
 		if err != nil {
 			t.Fatalf("the program failed: %v\n%s", err, output)
 		}

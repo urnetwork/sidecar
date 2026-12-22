@@ -112,6 +112,9 @@ type HarnessRunArgs struct {
 	harness *Harness
 	RunId   Id
 	AgentId Id
+	// The program the run is of and its agent's name in the definition, which its run file keeps. Nil for none.
+	Program   *Id
+	AgentName string
 	// The signed registration this run spends against, when the skill holds one.
 	billingAgentId *Id
 	// Required: the network's run store.
@@ -141,7 +144,7 @@ type HarnessRunArgs struct {
 type HarnessRun struct {
 	readerTargets harnessReaderTargets
 	// Serialize the private and container transitions on a measured guest.
-	crossingLock sync.Mutex
+	crossingLock harnessCrossingLock
 	harness      *Harness
 	// Set only from the local scheduler after a durable claim.
 	schedule *programScheduledRun
@@ -195,7 +198,8 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	}
 	run.schedule, _ = ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
 	scheduled := ctx.Value(approvalScheduleContextKey{}) != nil
-	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true, Scheduled: scheduled, Asker: args.Asker})
+	err := args.Runs.Create(ctx, &RunFile{RunId: args.RunId, Harness: HarnessRunHarnessName, NativeHarness: true, Program: harnessProgramCopy(args.Program),
+		AgentName: args.AgentName, Scheduled: scheduled, Asker: args.Asker})
 	run.scheduleRestricted = scheduled
 	if errors.Is(err, ErrRunExists) {
 		previous, readErr := args.Runs.Get(args.RunId)
@@ -354,10 +358,11 @@ func (self *HarnessRun) TaintReasons() []RunTaintReason {
 // data that gave them leave only after. An error fails the caller's call.
 func (self *HarnessRun) Mark(ctx context.Context, marks HarnessMark) error {
 	if role := self.crossingRole(); role != nil && marks&HarnessMarkPrivate != 0 {
-		if !self.crossingLock.TryLock() {
-			return ErrConnectionPrivateContainer
+		release, err := self.crossingLock.take(ctx)
+		if err != nil {
+			return err
 		}
-		defer self.crossingLock.Unlock()
+		defer release()
 		if err := self.crossing(ctx, role, true); err != nil {
 			return err
 		}

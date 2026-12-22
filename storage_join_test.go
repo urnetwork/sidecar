@@ -1749,8 +1749,9 @@ func testStorageJoinAdvertisesHolder(t *testing.T, capabilities uint32) {
 		put(ConfigEntryKey(store.networkId, uint64(i)+1), entry)
 	}
 
+	waits := []time.Duration{}
 	listen := func() bool {
-		sidecar.storageJoinPass(ctx)
+		waits = append(waits, sidecar.storageJoinPass(ctx))
 		return sidecar.storageJoin().networkListener != nil
 	}
 	if listen() {
@@ -1769,6 +1770,10 @@ func testStorageJoinAdvertisesHolder(t *testing.T, capabilities uint32) {
 	gate.install(t, other.log.State())
 	if listen() {
 		t.Fatal("a gate from another Genesis advertised")
+	}
+	// no other device finds the store until it listens, so it tries again soon
+	if want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}; !slices.Equal(waits, want) {
+		t.Fatalf("a store that does not listen yet tries again after %v, not %v", waits, want)
 	}
 
 	gate.install(t, store.log.State())

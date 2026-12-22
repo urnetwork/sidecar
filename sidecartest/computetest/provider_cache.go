@@ -463,13 +463,15 @@ type fakePrefixCacheMessage struct {
 const fakePrefixCacheMarkerMember = "cache_control"
 
 // object's bytes as sent without its top-level members names, the rest byte for byte; anything not an object, or that
-// does not read, as it is. Only a prefix's hash reads the result, so a comma left before the next member does no harm.
+// does not read, as it is. The first member kept loses the comma before it, so an object reads the same whether a
+// member before it was left out or never sent: a marker goes from one request to the next, and may come first.
 func fakeWithoutMember(object []byte, names ...string) []byte {
 	decoder := json.NewDecoder(bytes.NewReader(object))
 	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
 		return object
 	}
 	out := slices.Clone(object[:decoder.InputOffset()])
+	kept := false
 	for decoder.More() {
 		start := decoder.InputOffset()
 		key, err := decoder.Token()
@@ -481,7 +483,12 @@ func fakeWithoutMember(object []byte, names ...string) []byte {
 			return object
 		}
 		if name, ok := key.(string); !ok || !slices.Contains(names, name) {
-			out = append(out, object[start:decoder.InputOffset()]...)
+			member := object[start:decoder.InputOffset()]
+			if !kept {
+				member = bytes.TrimLeft(member, ", \t\r\n")
+				kept = true
+			}
+			out = append(out, member...)
 		}
 	}
 	return append(out, object[decoder.InputOffset():]...)
