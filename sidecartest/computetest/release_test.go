@@ -440,26 +440,26 @@ func TestFakeFileSiteFaultsCountWhereTheyAct(t *testing.T) {
 		return response.StatusCode, string(body) + response.Header.Get("Location")
 	}
 	for _, test := range []struct {
-		fault  computetest.FakeFileFault
+		fault  *computetest.FakeFileFault
 		method string
 		name   string
 	}{
-		{computetest.FakeFileFault{Kind: computetest.FakeFileWithheld}, http.MethodGet, "none"},
-		{computetest.FakeFileFault{Kind: computetest.FakeFileStatus, Status: http.StatusNotFound}, http.MethodGet, "none"},
-		{computetest.FakeFileFault{Kind: computetest.FakeFileBroken}, http.MethodGet, "none"},
-		{computetest.FakeFileFault{Kind: computetest.FakeFileBroken}, http.MethodGet, "empty"},
-		{computetest.FakeFileFault{Kind: computetest.FakeFileBroken}, http.MethodGet, "moved"},
-		{computetest.FakeFileFault{Kind: computetest.FakeFileBroken}, http.MethodHead, "file"},
-		{computetest.FakeFileFault{Kind: computetest.FakeFileSwapped, Body: []byte("the file\n")}, http.MethodGet, "file"},
-		{computetest.FakeFileFault{Kind: computetest.FakeFileCut, At: 9}, http.MethodGet, "file"},
-		{computetest.FakeFileFault{Kind: computetest.FakeFileShort, At: 9}, http.MethodGet, "file"},
-		{computetest.FakeFileFault{Kind: computetest.FakeFileShort}, http.MethodGet, "none"},
-		{computetest.FakeFileFault{Kind: computetest.FakeFileEndless}, http.MethodHead, "file"},
-		{computetest.FakeFileFault{Kind: computetest.FakeFileRedirected, Location: host + "/a/file"}, http.MethodGet, "moved"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileWithheld}, http.MethodGet, "none"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileStatus, Status: http.StatusNotFound}, http.MethodGet, "none"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileBroken}, http.MethodGet, "none"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileBroken}, http.MethodGet, "empty"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileBroken}, http.MethodGet, "moved"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileBroken}, http.MethodHead, "file"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileSwapped, Body: []byte("the file\n")}, http.MethodGet, "file"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileCut, At: 9}, http.MethodGet, "file"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileShort, At: 9}, http.MethodGet, "file"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileShort}, http.MethodGet, "none"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileEndless}, http.MethodHead, "file"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileRedirected, Location: host + "/a/file"}, http.MethodGet, "moved"},
 	} {
 		wantStatus, want := answer(test.method, test.name)
 		test.fault.Address = host + "/a/" + test.name
-		fault, err := site.AddFault(&test.fault)
+		fault, err := site.AddFault(test.fault)
 		if err != nil {
 			t.Fatal(err)
 		}
