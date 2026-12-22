@@ -4,6 +4,8 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -101,5 +103,78 @@ func TestAttachedOfferLifecycle(t *testing.T) {
 	read(0)
 	if err := host.Observe(ctx, relay, hook); err == nil {
 		t.Fatal("admission survived revocation")
+	}
+}
+
+// One session's pipe can close while the device still writes the file its end
+// changed. That end is no other session's: the ones still open stay offered,
+// and the closed one leaves the file at once (BOT-6).
+func TestAttachedOfferOutlivesClosingSession(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	writer, reader := testAttachedVault(t, env.laptop), testAttachedVault(t, env.phone)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	networkId := testConfigId("network")
+	checked := make(chan struct{}, 1)
+	host := &AttachedHarnessHost{sessions: map[string]*attachedHostSession{}, clock: newHarnessTestClock(),
+		vault: func() (*attachedVault, error) { return writer, nil },
+		register: func(context.Context, *attachedVault, *AttachedHarnessRelay, *AttachedHarnessHook) (AgentName, error) {
+			return env.fix.Name, nil
+		},
+		eligible: func(ctx context.Context, _ *attachedVault, _ *AttachedHarnessRelay) error {
+			if ctx.Err() == nil {
+				select {
+				case checked <- struct{}{}:
+				default:
+				}
+			}
+			return ctx.Err()
+		},
+	}
+	open := func(session string, pid int) (*AttachedHarnessRelay, *AttachedHarnessHook) {
+		process := ProcessIdentity{Pid: pid, StartMillis: 5}
+		relay := &AttachedHarnessRelay{NetworkId: networkId, Binary: "claude", Agent: "base", Client: "claude-code", Version: "2.1.334", Process: process}
+		hook := &AttachedHarnessHook{NetworkId: networkId, Binary: relay.Binary, Session: session, Version: relay.Version, Process: process,
+			Project: "project", Model: "opus", Effort: "max", Permission: "ask", Paths: []string{"hook"}, Start: true, Idle: true}
+		if err := host.Observe(ctx, relay, hook); err != nil {
+			t.Fatal(err)
+		}
+		return relay, hook
+	}
+	read := func() []string {
+		offers, err := reader.offers(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, offer := range offers {
+			names = append(names, offer.session.Session)
+		}
+		return names
+	}
+	open("stays", 13)
+	relay, hook := open("closes", 14)
+	if names := read(); !slices.Equal(names, []string{"closes", "stays"}) {
+		t.Fatalf("the device offers %v", names)
+	}
+	<-checked
+	end := *hook
+	end.Start, end.End = false, true
+	pipe, closePipe := context.WithCancel(ctx)
+	closePipe()
+	if err := host.Observe(pipe, relay, &end); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a write its pipe cut short answers %v", err)
+	}
+	select {
+	case <-checked:
+	case <-ctx.Done():
+		t.Fatal("the device never wrote its open sessions again")
+	}
+	// the write goes on under the host's lock
+	host.stateLock.Lock()
+	count := len(host.sessions)
+	host.stateLock.Unlock()
+	if names := read(); count != 1 || !slices.Equal(names, []string{"stays"}) {
+		t.Fatalf("after one of two sessions closed the device holds %d and offers %v", count, names)
 	}
 }

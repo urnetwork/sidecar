@@ -362,6 +362,10 @@ func (self *AttachedHarnessHost) CloseRelay(ctx context.Context, relay *Attached
 
 // Recheck ownership and path conformance while preparing every refresh.
 // Retry only the advertisement. A refresh never resubmits a task.
+// The file names every open session of the device, and ctx belongs to one of
+// them, a hook or a pipe that may end meanwhile. Checks cut short by that end
+// say nothing about the other sessions, so none is withdrawn on their word,
+// and the device writes the file itself at once.
 func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 	if self.stop != nil {
 		self.stop()
@@ -377,7 +381,7 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 	sessions := []*attachedSession{}
 	var refused error
 	for key, row := range self.sessions {
-		if !self.holdsRegistration(ctx, vault, row) || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path) {
+		if self.lostRegistration(ctx, vault, row) || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path) {
 			self.forget(key)
 			continue
 		}
@@ -396,7 +400,16 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 			device = name
 		}
 	}
-	err = vault.publish(ctx, device, sessions)
+	if err = ctx.Err(); err == nil {
+		err = vault.publish(ctx, device, sessions)
+	}
+	if err != nil && ctx.Err() != nil {
+		next := self.clock.Now()
+		self.next = next
+		self.stop = func() bool { return false }
+		go self.refreshModels(next)
+		return errors.Join(refused, err)
+	}
 	if len(sessions) > 0 || err != nil {
 		wait := vault.agents.settings.Attached.OfferRefresh
 		if err != nil {

@@ -169,6 +169,23 @@ func TestAttachedDispatchReceipt(t *testing.T) {
 	}
 }
 
+// A hook that gives up while its session is checked loses only its own answer:
+// the session stays open and its next turn takes the task (BOT-6).
+func TestAttachedDispatchAfterDeadline(t *testing.T) {
+	d := newTestAttachedDispatch(t)
+	hook, giveUp := context.WithCancel(t.Context())
+	giveUp()
+	if task, err := d.host.Next(hook, d.relay, "session", "hook", true); task != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("a hook that gave up was handed %v: %v", task, err)
+	}
+	if d.host.sessions["session"] != d.session {
+		t.Fatal("a hook that gave up closed its session")
+	}
+	if d.next(t, true) == nil {
+		t.Fatal("the session's next turn takes no task")
+	}
+}
+
 // A later permission supersedes the previous one. Only the live original
 // message may authorize one answer, and only before its exact deadline.
 func TestAttachedRelayPromptOnce(t *testing.T) {

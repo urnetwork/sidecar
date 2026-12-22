@@ -411,6 +411,9 @@ func (self *AttachedHarnessHost) nextWithLock(ctx context.Context, relay *Attach
 		return nil, err
 	}
 	if !self.holdsRegistration(ctx, vault, session) {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Join(errAttachedStale, err)
+		}
 		self.forget(name)
 		return nil, errors.Join(errAttachedStale, self.publish(ctx))
 	}
