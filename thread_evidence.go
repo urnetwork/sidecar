@@ -34,6 +34,9 @@ type ThreadReconcileArgs struct {
 	Found func(key string) bool
 	// False defers filing a new observation without withholding it from the evidence check.
 	FileIf func(thread *Thread) bool
+	// Says of one finding where it came from and why it was left, where that is not Source's to say (§36.10's children);
+	// nil for none.
+	Attribute func(thread *Thread)
 }
 
 // What one reconcile came to.
@@ -102,6 +105,9 @@ func ThreadReconcile(ctx context.Context, args *ThreadReconcileArgs) (*ThreadRec
 	for _, finding := range scan.Findings {
 		thread := finding.Clone()
 		thread.Source = args.Source
+		if args.Attribute != nil {
+			args.Attribute(thread)
+		}
 		if args.FileIf != nil && !args.FileIf(thread) {
 			continue
 		}

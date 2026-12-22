@@ -85,7 +85,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 			return
 		}
 	}
-	self.threadCheck = harnessThreadCheck{}
+	self.startThreadCheck()
 	if self.workEntryAgent().workActivity.openProgress(self.id) {
 		self.workProgressChanged()
 	}
@@ -743,7 +743,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			self.pinReviewCheckout(ctx, before)
 		}
 		self.progress = harnessProgress{}
-		self.threadCheck = harnessThreadCheck{}
+		self.startThreadCheck()
 		followUp = true
 		turnCount = 0
 	}
