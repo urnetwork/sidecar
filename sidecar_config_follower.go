@@ -145,7 +145,8 @@ func DefaultSidecarConfigFollowerSettings() *SidecarConfigFollowerSettings {
 
 // What a follower runs on beyond its Sidecar.
 type SidecarConfigFollowerArgs struct {
-	// A standalone top-level CLI device may propose Genesis on an empty log. The API checks its owner's membership.
+	// This host's device may propose Genesis on an empty log (§7.9's Bootstrap). At api only a top-level client may,
+	// and api checks its owner's membership; a device client's child, as an app's sidecar is, makes its own island's.
 	BootstrapFirstOwner bool
 	// The config repo's head reader through evs: each base's head is checked by it, and the acl follower's local
 	// policy and the bridge's compile read heads through it. Nil holds every base withheld.
@@ -831,7 +832,7 @@ func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 		return err
 	}
 	projection, err := logClient.ReadConfigProjection(ctx, 0)
-	bootstrap := self.args.BootstrapFirstOwner && !self.sidecar.Paired()
+	bootstrap := self.args.BootstrapFirstOwner && self.sidecar.firstUseMakesGenesis()
 	if err != nil && !bootstrap {
 		return err
 	}
