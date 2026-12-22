@@ -13936,16 +13936,13 @@ thinking  spare time goes to later work, or to competing attempts picked by chec
           57% of the cost (Danger of Overthinking)
 helpers   helping work writes only its own scratch, holds no key a pass-1 call holds, runs at the lowest
           priority (35.19), and its results are kept only if used
-on        in an enclave it warms the build cache beside a build; on the person's device, while an agent waits
-devices   for a model that runs elsewhere, it reads that agent's own workspace files into memory for the next
-          search, each file once, within the caps on bytes and entries; the bytes go nowhere, so the read adds
-          no taint or mark, and it runs no command; it takes only room that is free, never waits or displaces
-          other work, and is joined before the turn goes on
 help      while the first pass is open and on time, the Harness helps the run's own agent over its pinned
           repository: once another pass-1 step is done and one is still open, and once a pass-1 call has waited
           IdleWait, 15 s, for a key, the agent's or a child's, it looks for a host with room no other work
           waits for, and looks again each 15 s of the wait until there was some; it never waits for room
-          itself, and a pass-1 call that needs the room stops it at once
+          itself, and a pass-1 call that needs the room stops it at once; none starts before the agent itself
+          used the enclave's container, since a command there closes private reads to the run (§7.8), and none
+          runs in a run that read something private where §7.8 refuses the Harness's own commands
 wider     the run's whole test, configured or the repository's, runs on a copy of the files as they stand, made
           with nothing written in their repository; each state is tested once, at most IdleTestCount, 4, times
           in a first pass; a failure goes to the agent as untrusted evidence at the next turn; a pass is not
@@ -13960,6 +13957,11 @@ kept      once all of a step's attempts have ended, the first in the order they 
           changed, the agent's own work stands and the agent is shown the change as untrusted text; when the
           step is done, or the first pass is delivered or out of time, attempts left over end unused; every
           attempt's cost shows on the meter and the run's result
+on        in an enclave it warms the build cache beside a build; on the person's device, while an agent waits
+devices   for a model that runs elsewhere, it reads that agent's own workspace files into memory for the next
+          search, each file once, within the caps on bytes and entries; the bytes go nowhere, so the read adds
+          no taint or mark, and it runs no command; it takes only room that is free, never waits or displaces
+          other work, and is joined before the turn goes on
 idle      idle cores with ready work show on the meter as a bottleneck: "CPU 61% on 3 hosts · 5 cores idle
           with work ready"
 ```
@@ -17983,7 +17985,7 @@ Id `mutation`. **Goal:** show where tests don't check what changed, and add test
 
 Statement deletion and relational and conditional replacement are on; other operators earn their place as their not-useful marks allow. An equivalent mutant meets a text filter before a model judges it, and gets no test: a "Changes checks:" pull request proposes it ignored, with the reason. The agent leaves such a mutant and says that it is equivalent, and only that word with a reason makes a proposal; any other explanation leaves it a survivor. The list is `.ur/mutation/ignored.json`, a row a mutant: its file, its mutator, the SHA-256 of its line, and the reason. A row covers that mutator on that line's exact text, another mutant on the line is still reported, and an ignored one still counts in the score, so ignoring never raises it. The CI job's notes list it as ever. The order: survivors in code merged since the last run first.
 
-**The score's ratchet (TMPL-12).** The template's file is `.ur/mutation/score.json` in the repository: the killed and the covered mutants of the last delivered full run, as counts. The Harness counts both from its own reports over the languages it read, and takes no score from the worker or the agent. A run whose finished work scores below the file fails and says both scores; with no file it is held to its own base. The new counts go into the same pull request as the tests that earned them, written by the Harness after the guard has read the agent's work, so an agent's own edit of the file is refused like any other of the checks' files. A file that doesn't read stops the run as a broken check: read as nothing, it would let every score pass.
+**The score's ratchet (TMPL-12).** The template's file is `.ur/mutation/score.json` in the repository: the killed and the covered mutants of the last delivered full run, as counts. The Harness counts both from its own reports over the languages it read, and takes no score from the worker or the agent. A mutant the repository's list ignores still counts as covered and not caught, so ignoring one never raises the score. A run whose finished work scores below the file fails and says both scores; with no file it is held to its own base. The new counts go into the same pull request as the tests that earned them, written by the Harness after the guard has read the agent's work, so an agent's own edit of the file is refused like any other of the checks' files. A file that doesn't read stops the run as a broken check: read as nothing, it would let every score pass.
 
 **Cosmic Ray's session (TMPL-12).** Its run is three commands on one session file: `init`, `exec`, and `dump`, whose lines the template's own reader takes. A row names the first two as its `setup`, which the sandbox runs in order before the row's command, in the same tree and under the same pins and egress. A mutant with no result means the session never ended, and is a broken check. A row may also name a `report`, the file its command writes the output to, where the tool prints another form to its output. Both are in the release's signed row, so nobody's repository or agent can name one.
 
