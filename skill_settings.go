@@ -96,6 +96,9 @@ type SkillSettings struct {
 	StatusActivityCharCount int
 	// The longest task a status carries, in characters (§20.6): 120. A format limit. Positive.
 	StatusTaskCharCount int
+	// The longest detail of a run's check a status carries, in characters: 200, as an activity's. A format limit.
+	// Positive.
+	StatusCheckCharCount int
 	// The largest status file a reader opens: 2 KiB, the fields' bounds in UTF-8 with room for the names. A format
 	// limit. Positive.
 	StatusMaxByteCount int
@@ -285,6 +288,7 @@ func DefaultSkillSettings() *SkillSettings {
 		OfflineAfter:            15 * time.Minute,
 		StatusActivityCharCount: 200,
 		StatusTaskCharCount:     120,
+		StatusCheckCharCount:    200,
 		StatusMaxByteCount:      2 * 1024,
 		SummaryByteCount:        8 * 1024,
 		SummaryMinutes:          15,

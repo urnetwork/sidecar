@@ -147,6 +147,47 @@ func TestProgramTemplateVaultIncomparable(t *testing.T) {
 	}
 }
 
+// An update, a pause or an end of the schedule by another device names the
+// version it replaces. Once that is one the runner signed after observing,
+// however many versions lie between, it cannot undo the observation.
+func TestProgramTemplateVaultFollowing(t *testing.T) {
+	vault, runner, member := NewId(), Id{1}, Id{2}
+	origin := &templateHealthOrigin{ScheduleId: NewId(), ActivationId: NewId(), ApprovalId: NewId(), ClaimId: NewId(), RunId: NewId(),
+		Heads: []templateHealthHead{{WriterId: runner, Sequence: 1, Leaf: ProgramSha256{1}}, {WriterId: member}},
+	}
+	outcome, paused, updated := NewId(), NewId(), NewId()
+	version := func(id, writer Id, sequence uint64, replaces Id) *RecordReadEntry {
+		return &RecordReadEntry{LogId: vault, EntryId: id, State: RecordEntryLive,
+			Body:   testConfigMarshal(t, &protocol.ProgramScheduleBody{ScheduleId: origin.ScheduleId.Bytes(), Replaces: replaces.Bytes()}),
+			Header: &StoredRecordHeader{Header: &protocol.RecordHeader{LogId: vault.Bytes(), WriterSidecarId: writer.Bytes(), Seq: sequence, Kind: uint32(RecordKindProgramSchedule)}},
+			Copies: []*RecordEntryCopy{{StreamSidecarId: writer, Version: 1, AuthPin: &bridge.AuthPin{Version: 2}}},
+		}
+	}
+	claim, settled := version(origin.ClaimId, runner, 1, origin.ActivationId), version(outcome, runner, 3, origin.ClaimId)
+	for _, row := range []struct {
+		name    string
+		entries []*RecordReadEntry
+		ordered bool
+	}{
+		{"an update of a settled run's schedule", []*RecordReadEntry{version(updated, member, 1, outcome), settled}, true},
+		{"an update after a pause", []*RecordReadEntry{version(updated, member, 2, paused), version(paused, member, 1, outcome), settled}, true},
+		{"a pause during the run", []*RecordReadEntry{version(paused, member, 1, origin.ClaimId), settled}, false},
+		{"an update after a pause during the run", []*RecordReadEntry{version(paused, member, 1, origin.ClaimId), version(updated, member, 2, paused), settled}, false},
+		{"a replacement of no version here", []*RecordReadEntry{version(updated, member, 1, NewId()), settled}, false},
+		{"two that replace each other", []*RecordReadEntry{version(paused, member, 1, updated), version(updated, member, 2, paused), settled}, false},
+		{"a claim's id signed again later", []*RecordReadEntry{version(paused, member, 1, origin.ClaimId), version(origin.ClaimId, runner, 4, outcome), settled}, false},
+	} {
+		log := &recordReadLog{logId: vault, complete: true, pins: &recordPins{}, ordered: append([]*RecordReadEntry{claim}, row.entries...)}
+		prefix, err := origin.prefix(log, templateHealthPosition{writer: runner, sequence: 2})
+		if (err == nil) != row.ordered {
+			t.Fatalf("%s: %v", row.name, err)
+		}
+		if err == nil && (len(prefix.schedule.versions) != 1 || prefix.schedule.versions[0].entryId != origin.ClaimId) {
+			t.Fatalf("%s changed what the observation saw: %d versions", row.name, len(prefix.schedule.versions))
+		}
+	}
+}
+
 // The envelope is only a candidate for replay, and never a broad grant
 // to replace a program, trust a definition or write under a session.
 func TestProgramTemplateVaultEnvelope(t *testing.T) {

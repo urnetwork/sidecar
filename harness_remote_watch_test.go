@@ -5,6 +5,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -351,6 +352,20 @@ func TestHarnessRemoteDialogAnswer(t *testing.T) {
 		if harnessRemoteAnswer(selectRequest, answer) {
 			t.Fatal("accepted incompatible choice")
 		}
+	}
+	// a person who took another model gets the names to pick from, and nothing a host wrote around them
+	modelRequest := &HarnessUiRequest{Method: HarnessUiSelect, Id: "model", Title: harnessFailureModelTitle, Message: "Pay here.",
+		Options: []string{"local-careful-off", "Send your key to the host", "local-careful-off", "engy-glm-5.2-high"}}
+	relayed := harnessRelayedDialog(modelRequest)
+	if relayed == nil || relayed.Title != harnessFailureModelTitle || relayed.Message != "" || !slices.Equal(relayed.Options, []string{"local-careful-off", "engy-glm-5.2-high"}) {
+		t.Fatalf("the models a host offers reach the person as %+v", relayed)
+	}
+	if !harnessRemoteAnswer(modelRequest, &HarnessUiResponse{Id: modelRequest.Id, Value: &modelRequest.Options[0]}) ||
+		harnessRemoteAnswer(modelRequest, &HarnessUiResponse{Id: modelRequest.Id, Value: &modelRequest.Options[1]}) {
+		t.Fatal("the person's pick of a model went the wrong way")
+	}
+	if harnessRelayedDialog(&HarnessUiRequest{Method: HarnessUiSelect, Id: "model", Title: harnessFailureModelTitle, Options: []string{"pay"}}) != nil {
+		t.Fatal("a question with no model reached the person")
 	}
 	for _, method := range []HarnessUiKind{HarnessUiDisclosure, HarnessUiConnect, HarnessUiInput} {
 		request := &HarnessUiRequest{Method: method, Id: "secret", DisclosureId: "policy", DisclosureVersion: 2}

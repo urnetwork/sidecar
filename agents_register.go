@@ -31,7 +31,6 @@ package sidecar
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -242,7 +241,7 @@ func (self *AgentsClient) ensureAgentRepo(ctx context.Context, place *agentsPlac
 	}
 	memberId := place.memberId
 	repoId, err := self.args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENT, OwnerMemberId: &memberId, LabelMac: labelMac})
-	if errors.Is(err, ErrConfigRefused) && !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
+	if configStatementRefused(err) && !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
 		// the network's log takes no agent repo from an enclave yet (AclState.checkRepoCreate), so its agent works
 		// without one, as any other tagged sidecar's does, and asks again at its next registration or send
 		return nil

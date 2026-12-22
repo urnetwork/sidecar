@@ -92,7 +92,7 @@ func attachedChoicesWithDefault(vault *attachedVault, networkId Id, generation i
 				if notice != nil {
 					shown = notice.shown
 				}
-				binding, err := json.Marshal([]any{networkId, generation, vault.place.memberId, vault.place.sidecarId, offer.hostId, offer.agentId, session, choice, shown})
+				binding, err := json.Marshal([]any{networkId, generation, vault.place.memberId, vault.place.sidecarId, offer.hostId, offer.agentId, session.reviewed(), choice.reviewed(), shown})
 				if err != nil {
 					return nil, err
 				}
@@ -103,6 +103,14 @@ func attachedChoicesWithDefault(vault *attachedVault, networkId Id, generation i
 		}
 	}
 	return choices, nil
+}
+
+// The choice as the person agrees to it, without what its session's turns
+// and its device's refreshes change. A closed choice is refused by itself.
+func (self *AttachedModelChoice) reviewed() *AttachedModelChoice {
+	reviewed := *self
+	reviewed.Busy, reviewed.Closed, reviewed.UpdatedMs = false, false, 0
+	return &reviewed
 }
 
 // No listing is a substitute for reading current policy and the member's

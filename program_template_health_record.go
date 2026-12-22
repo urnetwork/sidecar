@@ -60,7 +60,7 @@ func templateCheckLinter(check ProgramTemplateCheck, rule string) string {
 
 // The report without what paused checks found, and those findings by themselves.
 func (self *templateMachineReport) withoutPaused(check ProgramTemplateCheck, paused map[string]bool) (*templateMachineReport, *templateMachineReport) {
-	active, held := &templateMachineReport{tests: self.tests}, &templateMachineReport{}
+	active, held := &templateMachineReport{tests: self.tests, skips: self.skips}, &templateMachineReport{}
 	for _, finding := range self.findings {
 		if paused[templateCheckName(check)] || paused[templateFindingCheck(check, finding)] {
 			held.findings = append(held.findings, finding)

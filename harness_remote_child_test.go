@@ -8,6 +8,9 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // One exact launch, no field selecting a program, credentials or workspace.
@@ -133,5 +136,40 @@ func TestHarnessRemoteChildSettlement(t *testing.T) {
 			t.Fatal("incorrect settlement")
 		}
 		cancel()
+	}
+}
+
+// A tainted run's launch into the member's own enclave, held to the daemon's credentials: an ordinary one names no rule
+// that asks, and one that carries a credential, or whose credentials do not read, is the person's.
+func TestHarnessRemoteChildSendReadsTheDaemonsCredentials(t *testing.T) {
+	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	run, err := NewHarnessRun(t.Context(), &HarnessRunArgs{harness: &Harness{}, RunId: NewId(), AgentId: NewId(), Runs: runs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run.Taint(t.Context(), RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	view := &harnessCrossingView{owner: &Sidecar{}, guest: NewId(), sponsor: NewId(), mode: EnclaveEgressAuto,
+		pin: &bridge.AuthPin{}, enclave: &protocol.EnclaveFields{EnclaveId: NewId().Bytes(), Name: "studio", Provider: "ur", Shape: "cpu-1", Incarnation: 2}}
+	held := &testSafetySecrets{credential: "fixture credential"}
+	for _, check := range []struct {
+		instructions string
+		secrets      SafetySecretMatcher
+		rules        []uint32
+	}{
+		{"Read the plan.", held, nil},
+		{"Use fixture credential.", held, []uint32{uint32(SafetyRuleSecret)}},
+		{"Read the plan.", nil, []uint32{uint32(SafetyRuleSecret)}},
+	} {
+		offer := &harnessChildOffer{Parent: NewId(), Card: NewId(), ParentName: "parent", Leaf: NewHarnessPiEntryId(), Depth: 2,
+			Name: "child", Model: "fixture", Instructions: check.instructions, Tools: []string{AgentToolList}, Turns: 1, Deadline: time.Now().Add(time.Hour)}
+		action, err := offer.sendAction(run, view, check.secrets)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rules := action.Action.GetAuto().GetRules(); !slices.Equal(rules, check.rules) {
+			t.Fatalf("a launch told %q names the rules %v, want %v", check.instructions, rules, check.rules)
+		}
 	}
 }
