@@ -191,7 +191,7 @@ func (self *ProgramSettings) getProgramImport(ctx context.Context, gate ProgramI
 		if err != nil || !proto.Equal(actual, detail) || CheckCanonicalActionDetail5(approved.Action, actual) != nil {
 			return ErrProgramImportChanged
 		}
-		return self.setupImport(ctx, enclave, policy, &ProgramImportReference{Name: actual.Name, Task: "build", Fields: actual.Import}, id, state)
+		return self.waitSetup(ctx, enclave, policy, &ProgramImportReference{Name: actual.Name, Task: "build", Fields: actual.Import}, id, state)
 	})
 	if err == nil && state.Phase != "ready" {
 		err = ErrProgramImportChanged
@@ -245,25 +245,21 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 		}
 	}
 	state.Phase = "setup"
-	setup := func(ctx context.Context) error { return enclave.Setup(ctx, request) }
+	setupCtx, cancel := context.WithTimeout(ctx, DefaultProgramImportSettings().SetupTimeout)
 	if fields.Featured != nil {
-		entry, err := featuredImportReview(policy, reference)
-		setup = func(ctx context.Context) error {
-			if err != nil {
-				return err
-			}
-			return entry.installTools(ctx, enclave, request)
+		var entry *featuredReview
+		entry, err = featuredImportReview(policy, reference)
+		if err == nil {
+			err = entry.installTools(setupCtx, enclave, request)
 		}
+	} else {
+		err = enclave.Setup(setupCtx, request)
 	}
-	wait := &HarnessWait{Row: "K-122", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: "the import's setup",
-		Deadline: time.Now().Add(DefaultProgramImportSettings().SetupTimeout), Default: "the import fails"}
-	_, err = waitForWork(ctx, nil, wait, func(ctx context.Context) (struct{}, error) {
-		if err := setup(ctx); err != nil {
-			return struct{}{}, err
-		}
-		return struct{}{}, ctx.Err()
-	})
 	state.Usage = network.close()
+	if err == nil {
+		err = setupCtx.Err()
+	}
+	cancel()
 	if err != nil {
 		return err
 	}
@@ -419,4 +415,15 @@ func (self *ProgramImportProgress) CheckInstall(ctx context.Context, enclave Pro
 		return errors.New("changed since import")
 	}
 	return nil
+}
+
+// The import's first message waits for its four phases (K-122), within the setup's budget; past it the import fails and
+// its page names the phase it was in.
+func (self *ProgramSettings) waitSetup(ctx context.Context, enclave ProgramImportEnclave, policy ProgramImportPolicy, reference *ProgramImportReference, id Id, state *ProgramImportProgress) error {
+	wait := &HarnessWait{Row: "K-122", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: "the import's setup",
+		Deadline: time.Now().Add(DefaultProgramImportSettings().SetupTimeout), Default: "the import fails"}
+	_, err := waitForWork(ctx, nil, wait, func(ctx context.Context) (struct{}, error) {
+		return struct{}{}, self.setupImport(ctx, enclave, policy, reference, id, state)
+	})
+	return err
 }
