@@ -1,9 +1,10 @@
 // ur storage (§5.8's storage methods; D-CORE-22; owner decision 816; FS-128's, FS-131's and FS-141's CLI cases):
 //
 //	ur storage status          where the network's content lives, as this device sees it: the owner's sentence and
-//	                           which device holds it, or, for a hosted store on credits, what it holds and what is
-//	                           set aside for it and why (DESIGN-COMPUTE.md §48.11), then the mode, its holder, the holder's disk figures, this
-//	                           device's cache, the queue and the migrations waiting (storage.status)
+//	                           which device holds it, then the mode, its holder, the holder's disk figures, this
+//	                           device's cache, the queue and the migrations waiting (storage.status); then, for a
+//	                           hosted store on credits, what it holds, what is set aside for it and why
+//	                           (DESIGN-COMPUTE.md §48.11)
 //	ur storage cap <size>|none the held store's cap, which refuses the network's writes that add payload once
 //	                           reached: asked y/N on /dev/tty, then sent confirmed (storage.cap, a Confirm method)
 //	ur storage cache <size>|none|default
