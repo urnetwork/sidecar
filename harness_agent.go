@@ -348,6 +348,8 @@ type HarnessContinuation struct {
 	Nodes        []*HarnessPiEntry
 	TaintReasons []RunTaintReason
 	Marks        HarnessMark
+	// Automatic approvals ended in the continued run, so they start ended in this one (§27.8's run_flagged).
+	AutoFlagged bool
 	// The continued run's model where the new run takes another: its first model_change names it as the one it
 	// replaced (§24.7, CTXH-M11-05). Empty where the model is the same.
 	PreviousModel string
@@ -566,6 +568,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if continuation != nil {
 		runArgs.TaintReasons = append(runArgs.TaintReasons, continuation.TaintReasons...)
 		runArgs.Marks |= continuation.Marks
+		runArgs.AutoFlagged = continuation.AutoFlagged
 	}
 	run, err := NewHarnessRun(ctx, runArgs)
 	if err != nil {

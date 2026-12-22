@@ -100,6 +100,8 @@ type HarnessRunStore interface {
 	TaintReasons(runId Id) []RunTaintReason
 	Mark(ctx context.Context, runId Id, mark string) error
 	Marks(runId Id) ([]string, error)
+	FlagAuto(ctx context.Context, runId Id) error
+	AutoFlagged(runId Id) (bool, error)
 }
 
 var _ HarnessRunStore = (*RunStore)(nil)
@@ -125,6 +127,8 @@ type HarnessRunArgs struct {
 	TaintReasons []RunTaintReason
 	// Marks a run starts with (§7.9, §24.7).
 	Marks HarnessMark
+	// The run starts with automatic approvals ended (§27.8's run_flagged): a continuation or fork of a flagged run.
+	AutoFlagged bool
 	// The root run whose calls the run's share a prefix with (DESIGN-SECOND-PASS.md entry 25 §50.6, D-CACHE-8,
 	// D-CACHE-9): a launched child's root, a continuation's continued run; zero for the run's own.
 	AffinityRunId Id
@@ -205,6 +209,11 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	}
 	if args.Marks != 0 {
 		if err := run.Mark(ctx, args.Marks); err != nil {
+			return nil, err
+		}
+	}
+	if args.AutoFlagged {
+		if err := args.Runs.FlagAuto(ctx, args.RunId); err != nil {
 			return nil, err
 		}
 	}
