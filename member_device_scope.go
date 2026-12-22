@@ -300,6 +300,7 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 		return nil, err
 	}
 	state, actingSidecarId := source.state, self.ActingSidecarId()
+	names := source.client.clientNames(state)
 	inventory := &MemberDeviceInventory{
 		scope: self, source: source, offers: make(map[Id]memberDeviceAdmission),
 	}
@@ -315,6 +316,7 @@ func (self *MemberDeviceScope) Devices(ctx context.Context) (*MemberDeviceInvent
 		}
 		device := MemberDevice{
 			SidecarId: id,
+			Name:      names[id],
 			This:      id == actingSidecarId,
 			ReadOnly:  configRowReadOnly(row),
 			Ephemeral: row.GetEphemeral(),

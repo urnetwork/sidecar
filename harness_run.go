@@ -246,6 +246,14 @@ func (self *HarnessRun) AgentId() Id {
 	return self.agentId
 }
 
+// The signed agent that owns the run's charges, or live, the Harness's own id for the agent, where it has none.
+func (self *HarnessRun) agentForBilling(live Id) Id {
+	if self != nil && self.billingAgentId != nil && *self.billingAgentId != (Id{}) {
+		return *self.billingAgentId
+	}
+	return live
+}
+
 // The root run the run's calls share a prefix with: its own where it has no root (entry 25 §50.6).
 func (self *HarnessRun) AffinityRunId() Id {
 	return self.affinityRunId
