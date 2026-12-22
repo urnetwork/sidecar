@@ -236,8 +236,13 @@ func (self *urDoctor) updates(ctx context.Context) []urDoctorFinding {
 		}
 		disabled = disabled || off
 	}
-	if !disabled && !state.CheckedAt.IsZero() && now.Sub(state.CheckedAt) > self.settings.updateAge {
-		found = append(found, urDoctorFailure(fmt.Sprintf("Updates: the last good check was %d days ago. Run ur update --check.", int(now.Sub(state.CheckedAt).Hours()/24))))
+	// a check that fails, as each one does while ur.io is out of reach, is no good check, however recent it is
+	if !disabled && !state.CheckedAt.IsZero() {
+		if state.GoodAt.IsZero() {
+			found = append(found, urDoctorFailure("Updates: no check has passed yet. Run ur update --check."))
+		} else if age := now.Sub(state.GoodAt); age > self.settings.updateAge {
+			found = append(found, urDoctorFailure(fmt.Sprintf("Updates: the last good check was %d days ago. Run ur update --check.", int(age.Hours()/24))))
+		}
 	}
 	clock := u.releaseClock(ctx, state.Signed)
 	if !state.Expires.IsZero() && !clock.now.Before(state.Expires) {

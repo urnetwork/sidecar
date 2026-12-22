@@ -127,7 +127,7 @@ func TestDoctorLinksAndUpdates(t *testing.T) {
 	testInstallFile(t, u.settings.PackageBinPath, "other", 0700)
 	testInstallFile(t, filepath.Join(u.settings.ScriptLibDirectory, ".incoming", "archive"), "partial", 0600)
 	stale := u.host.now().Add(-8 * 24 * time.Hour)
-	if err := u.writeState(&urUpdateState{CheckedAt: stale, Expires: stale, Signed: u.host.now().Add(time.Hour)}); err != nil {
+	if err := u.writeState(&urUpdateState{CheckedAt: stale, GoodAt: stale, Expires: stale, Signed: u.host.now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	checks := []urDoctorCheck{{name: "binary", read: doctor.binary}, {name: "updates", read: doctor.updates}}
@@ -153,6 +153,43 @@ func TestDoctorLinksAndUpdates(t *testing.T) {
 	_ = doctor.report(t.Context(), checks, true, false)
 	if strings.Contains(output.String(), "8 days ago") {
 		t.Fatal("ignored administrator's switch")
+	}
+}
+
+// Checks that failed since do not make the last good one newer, and a check that never passed is named as that.
+func TestDoctorNamesTheLastGoodCheck(t *testing.T) {
+	const never = "no check has passed yet"
+	for _, test := range []struct {
+		what    string
+		good    time.Duration
+		checked time.Duration
+		says    string
+	}{
+		{what: "failing for eight days", good: 8*24*time.Hour + time.Hour, checked: time.Hour, says: "the last good check was 8 days ago. Run ur update --check."},
+		{what: "failing since yesterday", good: 24 * time.Hour, checked: time.Hour},
+		{what: "passed an hour ago", good: time.Hour, checked: time.Hour},
+		{what: "never passed", checked: time.Hour, says: never + ". Run ur update --check."},
+		{what: "never checked"},
+	} {
+		doctor, output, _ := testUrDoctor(t)
+		now := doctor.updater.host.now()
+		state := &urUpdateState{}
+		if test.good != 0 {
+			state.GoodAt = now.Add(-test.good)
+		}
+		if test.checked != 0 {
+			state.CheckedAt = now.Add(-test.checked)
+		}
+		if err := doctor.updater.writeState(state); err != nil {
+			t.Fatal(err)
+		}
+		err := doctor.report(t.Context(), []urDoctorCheck{{name: "updates", read: doctor.updates}}, true, false)
+		if (err == nil) != (test.says == "") || !strings.Contains(output.String(), test.says) {
+			t.Errorf("%s: %v\n%s", test.what, err, output)
+		}
+		if test.says == "" && (strings.Contains(output.String(), "days ago") || strings.Contains(output.String(), never)) {
+			t.Errorf("%s:\n%s", test.what, output)
+		}
 	}
 }
 
