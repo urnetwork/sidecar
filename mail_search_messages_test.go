@@ -124,7 +124,7 @@ func TestMailRemoteSearchesAtTheReceiverAndWhatWasKept(t *testing.T) {
 	engine := testMailSearchBind(t, pair.receiver.client, SearchHit{
 		Repo: pair.mailboxId, Path: MailMessagePath(pair.message.Month, pair.message.Id), DocKind: int(IndexDocMail), State: SearchVerified,
 	})
-	since := time.UnixMilli(testMailIngestReceiveMillis).Add(-time.Hour)
+	since := time.UnixMilli(int64(testMailIngestReceiveMillis)).Add(-time.Hour)
 	page, err := device.SearchMessages(ctx, &MailSearchArgs{Text: "code", IncludeTrash: true, Since: since, PageSize: 9})
 	if err != nil || len(page.Messages) != 1 || page.Messages[0].Subject != "Welcome" || page.Messages[0].Match != MailSearchMatchConfirmed || !page.Complete || page.Kept {
 		t.Fatalf("E's search %+v: %v", page, err)
@@ -161,7 +161,7 @@ func TestMailRemoteSearchesAtTheReceiverAndWhatWasKept(t *testing.T) {
 	if page := kept(&MailSearchArgs{Text: "482913 welcome"}); len(page.Messages) != 1 {
 		t.Fatalf("E finds %d messages by a page's word and a text's", len(page.Messages))
 	}
-	received := time.UnixMilli(testMailIngestReceiveMillis)
+	received := time.UnixMilli(int64(testMailIngestReceiveMillis))
 	for _, args := range []*MailSearchArgs{{Text: "482913 goodbye"}, {Text: "482913", Since: received.Add(time.Hour)}, {Text: "482913", Until: received.Add(-time.Hour)}} {
 		if page := kept(args); len(page.Messages) != 0 {
 			t.Errorf("E's search of %+v finds %d messages", args, len(page.Messages))

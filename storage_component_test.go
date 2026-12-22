@@ -281,11 +281,67 @@ func TestStorageComponentHoldsTheNetworkStoreOnlyOnADaemon(t *testing.T) {
 	if daemon.Service() != nil {
 		t.Fatal("a device that does not hold the network store opened it")
 	}
-	// Pro: hosted, nothing opens
-	sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
-	daemon.Opened(&SidecarStoreEnv{NetworkId: testNetworkId})
-	if daemon.Service() != nil {
-		t.Fatal("a Pro network opened a store")
+	// a network hosted from its start: nothing opens
+	hostedInstance, _, _ := enrolledInstance(t)
+	hosted := newTestStorageSidecar(t, hostedInstance, thisId)
+	hosted.setStorageLimits(&QuotaLimits{Tier: "pro"})
+	hosted.RefreshCurrentStore()
+	hostedDaemon := newTestStorageComponent(t, hosted, false)
+	hostedDaemon.Opened(&SidecarStoreEnv{NetworkId: testNetworkId})
+	if hostedDaemon.Service() != nil {
+		t.Fatal("a network hosted from its start opened a store")
+	}
+}
+
+// An upgrade names the hosted store at once, but the store this device holds serves its clients until its move completes
+// (D-EVS-80), over a restart too.
+func TestStorageComponentKeepsItsStoreFromAnUpgradeUntilItsMove(t *testing.T) {
+	for _, mode := range []StorageMode{StorageModeIsland, StorageModeNetwork} {
+		func() {
+			instance, _, _ := enrolledInstance(t)
+			thisId := NewId()
+			sidecar := newTestStorageSidecar(t, instance, thisId)
+			sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+			if mode == StorageModeNetwork {
+				sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &thisId, "nas", true })
+			}
+			component := newTestStorageComponent(t, sidecar, false)
+			sidecar.leg = &sidecarConnectLeg{sidecar: sidecar, components: []SidecarComponent{component}}
+			component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+			service := component.Service()
+			if service == nil {
+				t.Fatalf("%s: the store did not open", mode)
+			}
+
+			sidecar.setStorageLimits(&QuotaLimits{Tier: "pro"})
+			component.reconcile()
+			if component.Service() != service {
+				t.Fatalf("%s: the upgrade closed the store its clients use", mode)
+			}
+			current, inUse := sidecar.StorageStoreRefs()
+			if !storageCurrentTestIs(current, StorageModeHosted, nil) || !storageCurrentTestIs(inUse, mode, &thisId) {
+				t.Fatalf("%s: after the upgrade: Current %+v, InUse %+v", mode, current, inUse)
+			}
+			if err := sidecar.CurrentStore().Err(); err != nil {
+				t.Fatalf("%s: the clients' store after the upgrade: %v", mode, err)
+			}
+
+			component.Close()
+			restarted := newTestStorageSidecar(t, instance, thisId)
+			again := newTestStorageComponent(t, restarted, false)
+			restarted.leg = &sidecarConnectLeg{sidecar: restarted, components: []SidecarComponent{again}}
+			again.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: restarted.log})
+			if again.Service() == nil {
+				t.Fatalf("%s: the store did not open again after a restart", mode)
+			}
+			if inUse := restarted.CompleteStoreMove(); !storageCurrentTestIs(inUse, StorageModeHosted, nil) {
+				t.Fatalf("%s: after the move: InUse %+v", mode, inUse)
+			}
+			again.reconcile()
+			if again.Service() != nil {
+				t.Fatalf("%s: the store stayed open after its move", mode)
+			}
+		}()
 	}
 }
 

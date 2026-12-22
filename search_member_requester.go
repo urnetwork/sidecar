@@ -75,7 +75,8 @@ func (self *MemberReplica) bindSearchRequester() error {
 		},
 		ConfigWatch: self.watchRequesterConfig, DeviceName: self.searchDeviceName,
 		MemberName: func(memberId Id) string { return running.configMemberEmails()[memberId] },
-		OwnIndex:   local.ownIndex, Masked: local.masked, Events: running.emitEvent, Clock: running.clock, Log: running.log,
+		OwnIndex:   local.ownIndex, Masked: local.masked, DocKey: local.docKey, Keep: local.keep,
+		Events: running.emitEvent, Clock: running.clock, Log: running.log,
 	})
 	if err != nil {
 		return err
@@ -93,7 +94,10 @@ func (self *MemberReplica) bindSearchRequester() error {
 	}
 	search.requester = client
 	search.stateLock.Unlock()
+	opened := client.openedCheck()
+	self.evs.openedCheck.Store(opened)
 	self.removeSearchRequester = func() {
+		self.evs.openedCheck.CompareAndSwap(opened, nil)
 		search.stateLock.Lock()
 		if search.requester == client {
 			search.requester = nil
@@ -171,6 +175,34 @@ func (self memberRequesterLocal) ownIndex(repo, ref Id) (SearchSyncPin, bool, []
 		return SearchSyncPin{}, false, nil, false
 	}
 	return held.manifest.Pin, searchRootCompanion(held.manifest.Root), slices.Clone(held.manifest.Pins), true
+}
+
+// A document's key on a ref, under the K_ref this device derives from the generation it holds.
+func (self memberRequesterLocal) docKey(repo, ref Id, name []byte, chunk uint32) ([16]byte, error) {
+	key := self.member.running.GkmHeldKey(repo, 1)
+	if key == nil {
+		return [16]byte{}, ErrEvsKeyMissing
+	}
+	refKey, err := NewEvsRefKey(key)
+	if err != nil {
+		return [16]byte{}, err
+	}
+	return indexDocKey(refKey.key, ref, name, chunk)
+}
+
+// Registers drop among what a lock of the instance ends, and answers nil while it is locked. The lock's state moves
+// before it ends anything, so one that ran before the registration is seen here.
+func (self memberRequesterLocal) keep(drop func()) func() {
+	cache, err := self.member.running.SearchCache()
+	if err != nil {
+		return nil
+	}
+	remove := cache.AddCursor(drop)
+	if cache.instanceError() != nil {
+		remove()
+		return nil
+	}
+	return remove
 }
 
 // An indexer's claim must survive our own ERASE, CUT and ref tombstones even if the remote cursor predates them.

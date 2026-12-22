@@ -232,6 +232,11 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 		}
 	}
 	state.Holder = holderName
+	if holderId != nil {
+		if name := self.storageHolderConfigName(*holderId); name != "" {
+			state.Holder = name
+		}
+	}
 	if record, err := self.storageStateRecord(); err == nil {
 		state.CacheCapBytes = record.cacheByteCount(self.storageSettings())
 	}
@@ -243,6 +248,15 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 		state.Clearable = true
 	}
 	return state
+}
+
+// The device name the network's config gives the holder, "" while this device does not hold the config's head. The mode
+// names a holder by its id alone, since a route is chosen while the config is still read.
+func (self *Sidecar) storageHolderConfigName(holderId Id) string {
+	if authority, ok := self.authority().(SidecarClientNameAuthority); ok {
+		return authority.ClientNames()[holderId]
+	}
+	return ""
 }
 
 // Whether this host is a phone, whose island may go into its OS backup.

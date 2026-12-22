@@ -40,6 +40,8 @@ func OpenAttachedLaunchReleaseForTest(t testing.TB, commit string, open ...Attac
 	openAttachedReleaseForTest(t, commit, false, open)
 }
 
+// Opens each path in open at commit until the test ends; with later, a harness version 1 does not launch with is launched
+// too.
 func openAttachedReleaseForTest(t testing.TB, commit string, later bool, open []AttachedReleasePathForTest) {
 	t.Helper()
 	if !testing.Testing() {

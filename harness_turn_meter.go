@@ -560,7 +560,7 @@ func (self *harnessAgent) settleMeter(ctx context.Context, response *harnessResp
 		settled.ElapsedMs = max(0, at.Sub(meter.started).Milliseconds())
 	}
 	if response.Billing == harnessMeterCompute {
-		settled.BudgetLeft = harnessMeterBudget(self.spec.Budget, settled.RunNanoUsd, left)
+		settled.BudgetLeft = harnessMeterBudget(self.currentBudget(), settled.RunNanoUsd, left)
 		settled.CostLimitNanoUsd = self.costStop(response.Billing)
 		if cap := settled.CostLimitNanoUsd; cap > 0 {
 			room := cap - min(cap, settled.RunNanoUsd)
