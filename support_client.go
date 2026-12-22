@@ -674,7 +674,7 @@ func (self *SupportClient) Send(ctx context.Context, args *SupportSendArgs) (*Su
 		tier = SupportTierHuman
 		sender.Person = true
 	} else {
-		sender.Agent, sender.Where = args.Sender.AgentName, args.Sender.Where
+		sender.Agent, sender.Where = args.Sender.AgentName, owner.where(args.Sender.Where)
 		sender.Tainted = outward && args.Surface != SupportSurfaceHarness || (run != nil && run.Tainted)
 		sender.Approved = SupportApprovedNone
 		if outward {

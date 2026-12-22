@@ -445,6 +445,15 @@ type supportWriteOwner struct {
 	store   SidecarStore
 }
 
+// Where a sender runs as support reads it (DESIGN-COMPUTE §28.5): what its surface names, but a tagged sidecar, whose
+// messages are in its sponsor's conversation, is told from the devices of theirs.
+func (self supportWriteOwner) where(named string) string {
+	if named == supportWhereDevice && self.reading != nil && self.reading.tagged {
+		return supportWhereTagged
+	}
+	return named
+}
+
 // A Core-hosted writer takes its verified member, or a tagged writer its verified sidecar identity. Where no verified
 // config judges the device, or one has not admitted it yet, it writes as its enrollment instead, so support still works
 // when nothing else does (DESIGN-COMPUTE §28.10, QD-1803, support_reading.go's captureSupportScope): its items and an
