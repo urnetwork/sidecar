@@ -320,6 +320,12 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 	return nil
 }
 
+// Whether this event ends a session's own turn, when a waiting task may start
+// the next one. A subagent's end and a turn that failed take none.
+func HookTakesTask(event *HookEvent) bool {
+	return event != nil && event.Kind == HookEventStop && event.HarnessEvent != "SubagentStop" && event.StopError == ""
+}
+
 // What the asking device is told of an event the harness takes no answer to
 // goes on after `ur hook` has left, within a bound of its own.
 func (self *McpServer) toldAfterHook(ctx context.Context) (context.Context, context.CancelFunc) {
