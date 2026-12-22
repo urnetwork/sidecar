@@ -23,6 +23,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"sync"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -124,14 +125,7 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 		!bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) || state.Member(expectedMemberId) == nil {
 		return nil, ErrMemberTeamScopeRefused
 	}
-	admission := state.Sidecar(identity.SidecarId)
-	// A Team member device has no admission deadline in verified config.
-	if admission == nil || admission.Row == nil || admission.MemberId != expectedMemberId ||
-		admission.Row.GetRevokedAt() != 0 || admission.Row.GetNotAfter() != 0 {
-		return nil, ErrMemberTeamScopeRefused
-	}
-	acl, err := state.Acl()
-	if err != nil || !acl.ConsentedFor(identity.SidecarId, expectedMemberId) {
+	if !memberTeamAdmitted(state, identity.SidecarId, expectedMemberId) {
 		return nil, ErrMemberTeamScopeRefused
 	}
 
@@ -162,6 +156,18 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 		return nil, err
 	}
 	return scope, nil
+}
+
+// Whether state admits the sidecar as the member's own consented device. A Team member device has no admission
+// deadline in verified config.
+func memberTeamAdmitted(state *ConfigState, sidecarId Id, memberId Id) bool {
+	admission := state.Sidecar(sidecarId)
+	if admission == nil || admission.Row == nil || admission.MemberId != memberId ||
+		admission.Row.GetRevokedAt() != 0 || admission.Row.GetNotAfter() != 0 {
+		return false
+	}
+	acl, err := state.Acl()
+	return err == nil && acl.ConsentedFor(sidecarId, memberId)
 }
 
 // Waits on the captured keychain's persistence gate before taking any proof locks. Current checks the
@@ -268,6 +274,53 @@ func (self *MemberTeamScope) withCurrent(use func() error) error {
 		defer self.client.followLock.Unlock()
 	}
 	return self.withCurrentEnrollment(use)
+}
+
+// The newest configuration the captured enrollment stands under, nil where it ended. It is for a link the scope
+// opened, which stays up for hours and checks its own grant under the newest configuration as well. Current refuses a
+// later head and a busy owner, since what was read under a scope belongs to one configuration, so with it a key that
+// registers on a third device, or a keychain write, would end every link. Here each lock is taken alone, in its turn.
+func (self *MemberTeamScope) standing() *ConfigState {
+	if self == nil || self.host == nil {
+		return nil
+	}
+	host, identity := self.host, self.owner.identity
+	select {
+	case <-self.instanceChanged:
+		return nil
+	default:
+	}
+	if host.ctx == nil || host.ctx.Err() != nil || host.instance.ctx.Err() != nil || self.sourceCtx.Err() != nil ||
+		self.follower.ctx.Err() != nil || self.client.ctx.Err() != nil || self.generation != nil && self.generation.ctx.Err() != nil {
+		return nil
+	}
+	same := func(lock sync.Locker, check func() bool) bool {
+		lock.Lock()
+		defer lock.Unlock()
+		return check()
+	}
+	if !same(&self.keychain.stateLock, func() bool {
+		record, found := self.keychain.records[memberTeamIdentityRecord]
+		return !self.keychain.closed && found && sha256.Sum256(record) == self.identityHash
+	}) || !same(&host.stateLock, func() bool {
+		return !host.closed && host.networkId != nil && *host.networkId == identity.NetworkId &&
+			connectionStatusIdentityMatches(host.identity, identity) && host.endedGeneration < identity.Generation &&
+			host.generation == self.generation
+	}) || !same(&host.authorities.stateLock, func() bool {
+		return host.authorities.authority == self.authority && host.authorities.changes == self.authorityEpoch
+	}) || !same(&self.follower.stateLock, func() bool { return !self.follower.genesisRefused }) {
+		return nil
+	}
+	if host.configFollower.Load() != self.follower || self.follower.Client() != self.client || self.client.Fork() != nil {
+		return nil
+	}
+	state, before := self.client.State(), self.state.Sidecar(identity.SidecarId)
+	if state == nil || state.NetworkId() != identity.NetworkId || state.Member(before.MemberId) == nil ||
+		!bytes.Equal(state.IdentityKey(identity.SidecarId), identity.IdentityPublicKey) ||
+		!memberTeamAdmitted(state, identity.SidecarId, before.MemberId) {
+		return nil
+	}
+	return state
 }
 
 // Checks the scope with the owner's enrollment lock already held.

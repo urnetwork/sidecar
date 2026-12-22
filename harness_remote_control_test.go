@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -21,6 +22,7 @@ func testHarnessRemoteControl(t *testing.T) (*Sidecar, *testSshDevices, string, 
 	testHarnessManagementHost(t, devices, false)
 	core.settings = DefaultSidecarSettings()
 	core.networkId = &network.networkId
+	devices.roster = network
 	desktop := network.admitRemoteHarnessDevice("desktop")
 	network.registerRemoteHarnessKey(desktop, "desktop ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)
 	if devices.local.device != network.sponsorDevice.sidecarId || desktop.sidecarId != devices.desktop.sidecarId {
@@ -154,6 +156,32 @@ func TestHarnessRemoteControlLaunchWatched(t *testing.T) {
 	rows, err := view.Agents(t.Context())
 	if err != nil || len(rows) != 1 || rows[0].Id != id || count.Load() != 1 {
 		t.Fatalf("after the launch: %+v, %v, %d dials", rows, err, count.Load())
+	}
+}
+
+// DUE-19 to DUE-25. A link to a host stays up while another device joins, and
+// ends once the host is no longer one of the person's devices with a live key.
+func TestHarnessRemoteControlLinkFollowsConfig(t *testing.T) {
+	core, devices, name, count, _ := testHarnessRemoteControl(t)
+	view, err := core.OpenHarnessManagement(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	if err := view.Watch(t.Context(), &HarnessWatchOptions{Level: "all"}, func(*HarnessEvent) {}); err != nil {
+		t.Fatal(err)
+	}
+	link := view.host.link
+	devices.roster.admitRemoteHarnessDevice("tablet")
+	rows, err := view.Agents(t.Context())
+	if err != nil || len(rows) != 1 || view.host.link != link || link.down() || count.Load() != 1 {
+		t.Fatalf("while a tablet joined: %+v, %v, the link: %v, %d dials", rows, err, link.codec.endedErr(), count.Load())
+	}
+	devices.roster.mustPost(devices.desktop, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{
+		Header: devices.roster.header(), KeyId: testConfigId("desktop ssh").Bytes(),
+	})
+	if rows, err := view.Agents(t.Context()); err == nil {
+		t.Fatalf("a host with no live key answered %+v", rows)
 	}
 }
 
