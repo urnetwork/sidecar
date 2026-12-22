@@ -13,8 +13,7 @@
 //	short     where the balance, the returned rest counted, can't cover the period, nothing moves: the open month, or
 //	          the balance, keeps the enclave as §48.13 says, and the renewal job goes on asking
 //
-// A month the renewal job makes for that enclave within a tier's period ends with it too (compute_enclave_reserve.go),
-// and its warning counts the grant a tier that renews brings first.
+// A month the renewal job makes for that enclave within a tier's period ends with it too (compute_enclave_reserve.go).
 
 package controller
 
@@ -138,23 +137,4 @@ func computeTierMonthInTx(env operator.Env, ctx context.Context, tx operator.DbT
 		err = errors.New("compute tier reserve: the balance moved under the month")
 	}
 	return answer.Made, err
-}
-
-// The month's grant a tier brings networkId by periodEnd, which its renewal reserves the mail enclave's next month from
-// first: zero where no tier renews by then. Read before a month's warning, outside its transaction, since the grant
-// reads the catalog.
-func computeTierGrantBy(env operator.Env, ctx context.Context, settings *model.ComputeLedgerSettings, networkId operator.Id, periodEnd time.Time) (int64, error) {
-	tier, err := model.ComputeTierGet(env, ctx, networkId)
-	if err != nil || tier == nil || tier.State != model.ComputeTierStateActive || tier.PeriodEnd.After(periodEnd) {
-		return 0, err
-	}
-	product, ok := computeTierProduct(settings, ComputeTierOfLevel(tier.Tier))
-	if !ok {
-		return 0, nil
-	}
-	grant, err := ComputeTierGrant(env, ctx, settings, nil, nil, product)
-	if err != nil {
-		return 0, err
-	}
-	return grant.GrantNanoUsd, nil
 }

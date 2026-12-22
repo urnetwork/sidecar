@@ -516,22 +516,6 @@ func ComputeEnclaveReservesOfNetwork(env operator.Env, ctx context.Context, netw
 	return reserves, err
 }
 
-// The enclave's month that starts last in tx, open or ended, locked FOR UPDATE; nil where it never had one. The caller
-// already holds the network fence.
-func ComputeEnclaveReserveLatestInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, enclaveId operator.Id) (*ComputeReserve, error) {
-	reserves, err := computeReserveQuery(ctx, tx, `
-		SELECT `+computeReserveColumns+` FROM compute_reserve
-		WHERE network_id = $1 AND enclave_id = $2 AND kind = $3
-		ORDER BY period_start DESC
-		LIMIT 1
-		FOR UPDATE
-	`, networkId, enclaveId, int16(ComputeReserveKindEnclaveMonth))
-	if err != nil || len(reserves) == 0 {
-		return nil, err
-	}
-	return reserves[0], nil
-}
-
 // Only the latest month can wait for more credit. A newer month, even if it too has ended,
 // supersedes all earlier instructions. Explicit release clears renew under the same network fence.
 const computeEnclaveAwaitingRenewalSql = `r.renew AND r.end_time = r.period_end
@@ -637,6 +621,22 @@ func ComputeEnclaveReserveFactsInTx(env operator.Env, ctx context.Context, tx op
 		return nil, err
 	}
 	return facts, rows.Err()
+}
+
+// The enclave's month that starts last in tx, open or ended, locked FOR UPDATE; nil where it never had one. The caller
+// already holds the network fence.
+func ComputeEnclaveReserveLatestInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, enclaveId operator.Id) (*ComputeReserve, error) {
+	reserves, err := computeReserveQuery(ctx, tx, `
+		SELECT `+computeReserveColumns+` FROM compute_reserve
+		WHERE network_id = $1 AND enclave_id = $2 AND kind = $3
+		ORDER BY period_start DESC
+		LIMIT 1
+		FOR UPDATE
+	`, networkId, enclaveId, int16(ComputeReserveKindEnclaveMonth))
+	if err != nil || len(reserves) == 0 {
+		return nil, err
+	}
+	return reserves[0], nil
 }
 
 // The newest incarnation of each of networkId's indexer enclaves in tx, the newest enclave first: removed and stopped

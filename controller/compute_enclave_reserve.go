@@ -29,8 +29,8 @@
 //	renew     at the period's end the month ends, returning what it has left, and a month that renews begins the next
 //	          30 days from the balance where available covers them, else none: the enclave runs on the balance as one
 //	          with no month. On a tier each renewal reserves the indexer enclave's month from its grant for the tier's
-//	          own period (compute_tier_reserve.go), and a month this makes for it within that period ends with it. A
-//	          tier's grant counts toward the warning's next month. MonthReserveWarning (3 days) before, a month that renews and that available can't cover
+//	          own period (compute_tier_reserve.go), and a month this makes for it within that period ends with it.
+//	          MonthReserveWarning (3 days) before, a month that renews and that available can't cover
 //	          owes its notice to the billing contacts once, and a hint to the network's devices, which show "<name>'s
 //	          next month needs $4.32" with the upsell sheet behind it (ComputeEnclaveReserveRenewRun)
 //	defaults  on for the network's indexer enclave and an enclave with a keeper, off for an agents' enclave started for
@@ -654,10 +654,6 @@ func computeEnclaveReserveWarn(env operator.Env, ctx context.Context, settings *
 	if err != nil {
 		return false, err
 	}
-	grant, err := computeTierGrantBy(env, ctx, settings, reserve.NetworkId, *reserve.PeriodEnd)
-	if err != nil {
-		return false, err
-	}
 	owed := false
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		owed = false
@@ -673,15 +669,6 @@ func computeEnclaveReserveWarn(env operator.Env, ctx context.Context, settings *
 			return err
 		}
 		next := reserve.PeriodEnd.Add(settings.MonthReserveTime)
-		if facts.Indexer() {
-			tier, err := model.ComputeTierGetInTx(env, ctx, tx, reserve.NetworkId, false)
-			if err != nil {
-				return err
-			}
-			if end := computeTierMonthEnd(settings, tier, *reserve.PeriodEnd); end != nil {
-				next = *end
-			}
-		}
 		need, err := ComputeEnclaveReserveAmount(facts.PricePerHourNanoUsd, *reserve.PeriodEnd, next)
 		if err != nil {
 			return err
@@ -689,10 +676,6 @@ func computeEnclaveReserveWarn(env operator.Env, ctx context.Context, settings *
 		available, err := computeEnclaveReserveAvailableInTx(env, ctx, tx, settings, reserve.NetworkId)
 		if err != nil {
 			return err
-		}
-		if facts.Indexer() {
-			// a tier that renews by then brings its grant first, which the mail enclave's month is reserved from
-			available += grant
 		}
 		if need <= available {
 			return nil
