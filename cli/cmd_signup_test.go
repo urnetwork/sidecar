@@ -521,3 +521,22 @@ func TestUrAgentSignupNeedsAnOpenKeyStore(t *testing.T) {
 		t.Fatalf("unlocked again: exit %d, %d sign-ups: %s", code, len(api.creates), stderr)
 	}
 }
+
+// The sign-up's token, payment and key go to the host table's api, whatever UR_API_URL says.
+func TestUrAgentSignupAsksTheHostTablesApi(t *testing.T) {
+	api, stray := &urAgentSignupTestApi{t: t}, &urAgentSignupTestApi{t: t}
+	server, strayServer := httptest.NewServer(api), httptest.NewServer(stray)
+	defer server.Close()
+	defer strayServer.Close()
+	code, _, stderr := runTestAgentSignup(t, server.URL, filepath.Join(t.TempDir(), "state"), func(cli *urCli) {
+		cli.getenv = func(name string) string {
+			if name == "UR_API_URL" {
+				return strayServer.URL
+			}
+			return ""
+		}
+	})
+	if code != urExitOk || len(api.keys) != 1 || len(stray.paths) != 0 {
+		t.Fatalf("exit %d, the host table's api asked %v, the variable's %v: %s", code, api.paths, stray.paths, stderr)
+	}
+}

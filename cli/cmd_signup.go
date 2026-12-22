@@ -474,9 +474,6 @@ func runUrSignup(ctx context.Context, cli *urCli, options docopt.Opts) error {
 			return err
 		}
 	}
-	if override := cli.getenv("UR_API_URL"); override != "" {
-		settings.ApiUrl = override
-	}
 	if settings.ApiUrl == "" {
 		return errors.New("no api url: the host table names none")
 	}
