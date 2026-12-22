@@ -233,7 +233,7 @@ func TestAttachedSessionCloseEndsRuns(t *testing.T) {
 			t.Fatalf("the run its session closed under reads %+v", card)
 		}
 		d.sent = waiting
-		if card := d.card(t); card.State != "failed" || !card.finished() || card.Reason != "The session closed before it reached this task." {
+		if card := d.card(t); card.State != "failed" || !card.finished() || card.Reason != "session_closed: The session closed before it reached this task." {
 			t.Fatalf("the run that waited behind it reads %+v", card)
 		}
 		if len(d.session.tasks) != 0 {

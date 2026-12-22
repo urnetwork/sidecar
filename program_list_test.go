@@ -182,6 +182,41 @@ func TestProgramListStaleStatusNeverRuns(t *testing.T) {
 	}
 }
 
+// This device's Harness knows an agent by an id of its own, new each run, and its card by the one its name registered:
+// the page shows the two as one agent of one run, with the start the card holds and the plan the Harness does.
+func TestProgramPageMatchesThisDevicesCard(t *testing.T) {
+	world := newTestProgramListWorld()
+	program := world.program("Release", "release")
+	card := world.card("release", program.Id, world.self, "", AgentStateWaiting, time.Minute, time.Hour)
+	step := world.card("step-docs", program.Id, world.self, "", AgentStateWaiting, time.Minute, time.Hour)
+	step.Parent = "release"
+	entry, child, runId := NewId(), NewId(), NewId()
+	measured := func(agentId, run Id) *AgentWorkMember {
+		return &AgentWorkMember{AgentId: agentId, RunId: run, ScopeRunId: runId, DeviceId: world.self, Reachable: true, Busy: AgentStateIdle}
+	}
+	lead := measured(entry, runId)
+	lead.Progress = &AgentWorkProgress{Kind: "steps", Goal: "Cut release 2.4", Done: 3, Failed: 1, Total: 4}
+	world.local = []*ProgramLocalAgent{
+		{AgentId: entry, cardId: card.AgentId, Name: "release", Program: program.Id, RunId: runId, Measured: lead},
+		{AgentId: child, cardId: step.AgentId, Name: "step-docs", Program: program.Id, RunId: NewId(), Measured: measured(child, NewId())},
+	}
+	page, err := world.list(t).Show(t.Context(), program.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Runs) != 1 || page.Runs[0].RunId != runId || !page.Runs[0].Started.Equal(card.Started) || page.Runs[0].Running ||
+		!slices.Equal(page.Runs[0].Agents, []string{"release", "step-docs"}) {
+		t.Fatalf("one run of two agents shows as %+v", page.Runs)
+	}
+	if page.Runs[0].Progress == nil || page.Runs[0].Progress.Goal == nil || *page.Runs[0].Progress.Goal != lead.Progress.Goal {
+		t.Fatalf("the run lost its entry agent's plan: %+v", page.Runs[0].Progress)
+	}
+	view, err := world.list(t).List(t.Context(), &ProgramListArgs{Part: ProgramListPartRunning})
+	if err != nil || len(view.Running) != 0 {
+		t.Fatalf("a settled run still counts as running: %+v, %v", view, err)
+	}
+}
+
 // Scheduled lists a paused run first, with what it waits on, then by next run; schedules unbuilt are named.
 func TestProgramListScheduledPausedFirst(t *testing.T) {
 	world := newTestProgramListWorld()

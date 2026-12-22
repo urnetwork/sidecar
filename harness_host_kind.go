@@ -55,10 +55,12 @@ func harnessCommandKind(args []byte) string {
 	return harnessToolBash
 }
 
-// Commands are like work to each other. Any other kind is like itself only.
+// Commands are like work to each other, and so are calls to the device's own models, so a mentor's first advice need
+// not wait for the turn it is asked beside to end. Any other kind is like itself only.
 func harnessLikeWork(a, b string) bool {
 	command := func(kind string) bool { return kind == harnessToolBash || strings.HasPrefix(kind, harnessToolBash+" ") }
-	return a == b || command(a) && command(b)
+	model := func(kind string) bool { return strings.HasPrefix(kind, "model/") }
+	return a == b || command(a) && command(b) || model(a) && model(b)
 }
 
 // A kind no host has measured takes the largest peak measured for like work.

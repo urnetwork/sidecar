@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -20,18 +21,19 @@ type testEnclaveRemovalGate struct {
 	effectKey []byte
 }
 
-// No other review or risk level is accepted.
+// No other review or risk level is accepted. As the approval gate does, a use whose effect failed is uncertain and
+// carries why, and is no refusal.
 func (self *testEnclaveRemovalGate) Authorize(ctx context.Context, action *SidecarAction, decision *bridge.Signed) error {
 	if action.Kind != SidecarActionEnclaveDelete || !bytes.Equal(self.canonical, action.Canonical) ||
 		action.Risk != SidecarRiskHigh || action.Effect == nil {
 		return ErrSidecarGateDenied
 	}
 	spend := &ApprovalSpend{ApprovalId: testConfigId("removal decision"), Action: self.canonical, Decisions: [][]byte{[]byte("confirmed")}}
-	ref, err := action.Effect.Run(withApprovalSpend(ctx, spend), self.effectKey)
-	if err == nil {
-		action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: ref}
+	action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone}
+	if action.Outcome.EffectRef, action.Outcome.Err = action.Effect.Run(withApprovalSpend(ctx, spend), self.effectKey); action.Outcome.Err != nil {
+		action.Outcome.State = ApprovalOutcomeUncertain
 	}
-	return err
+	return nil
 }
 
 // The first attempt loses card retirement after the real settings removal.
@@ -114,7 +116,7 @@ func TestEnclaveRemoveFourEffects(t *testing.T) {
 	if result, err := lookup(ctx, plan.Bytes, key[:]); err != nil || result.State != ApprovalOutcomeUncertain {
 		t.Fatal("initial removal status", result, err)
 	}
-	if err := lifecycle.Remove(ctx, plan.Bytes, SidecarActConfirmed, nil); !errors.Is(err, offline) {
+	if err := lifecycle.Remove(ctx, plan.Bytes, SidecarActConfirmed, nil); !errors.Is(err, ErrEnclaveRemovalPending) || !strings.Contains(err.Error(), offline.Error()) {
 		t.Fatal("card retirement failure lost", err)
 	}
 	if result, err := lookup(ctx, plan.Bytes, key[:]); err != nil || result.State != ApprovalOutcomeUncertain {

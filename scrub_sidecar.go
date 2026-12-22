@@ -10,8 +10,10 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -93,8 +95,11 @@ func (self *Sidecar) activeRedactions() *RedactionList {
 	return list
 }
 
-// Counts only bodies already held here and readable by this device. The
-// list alone remains usable before a vault has been bound or unlocked.
+// Counts the bodies this device holds and may read, once it has read what the
+// vault took since its last sync, its own runs' entries among them (§37.10,
+// §37.12). A vault that does not answer in time leaves the bodies held already,
+// and a count that says it is not complete. The list alone remains usable
+// before a vault has been bound or unlocked.
 func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*RedactionPreview, error) {
 	if !self.RedactionsPersonal() {
 		return nil, ErrRedactionsTagged
@@ -116,12 +121,17 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 	if err != nil || !auth.Reads(route.logId, record.writer.sidecarId) {
 		return preview, ctx.Err()
 	}
+	readErr := record.readNewest(ctx, route.logId, list.Settings().HistorySyncTimeout)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	err = preview.scanHistory(ctx, value, list.Settings(), func(ctx context.Context, from int, limit int) ([]*RecordReadEntry, int, error) {
 		return record.reader.EntriesPage(ctx, route.logId, from, limit)
 	})
 	if err != nil {
 		return nil, err
 	}
+	preview.PlacesCounted = preview.PlacesCounted && readErr == nil
 	if len(preview.fileNames) != 0 {
 		current := record.writer.auth()
 		config, ok := current.(*configRecordAuth)
@@ -141,6 +151,17 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 		return nil, ErrRecordNotReader
 	}
 	return preview, nil
+}
+
+// Sends what this device's writer still holds, then reads what logId has past
+// the reader's last sync, both within timeout. An entry that could not be sent
+// does not keep the others from being read. An error leaves the reader what it
+// verified.
+func (self *SidecarRecord) readNewest(ctx context.Context, logId Id, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	sendErr := self.Flush(ctx)
+	return errors.Join(sendErr, self.reader.Sync(ctx, logId))
 }
 
 // The label comes from the owner's installed network, never from an

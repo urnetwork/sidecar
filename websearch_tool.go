@@ -468,10 +468,11 @@ func (self *WebSearchTool) Execute(ctx context.Context, callId string, args []by
 	// every payment the search makes, which its stub names (SRCH-M13-12's check)
 	payments := []*WebSearchPayment{}
 	answer, err := self.searcher.Search(ctx, &WebSearchQuery{
-		Objective: arguments.Objective,
-		Queries:   arguments.Queries,
-		Mode:      arguments.Mode,
-		AgentId:   &billingAgentId,
+		Objective:  arguments.Objective,
+		Queries:    arguments.Queries,
+		Mode:       arguments.Mode,
+		AgentId:    &billingAgentId,
+		RunBudgets: call.agent.searchBudgets(),
 		BeforePay: func(payment *WebSearchPayment) error {
 			payments = append(payments, payment)
 			details, err := json.Marshal(map[string]any{

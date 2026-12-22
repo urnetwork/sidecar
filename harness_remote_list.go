@@ -78,25 +78,7 @@ func (self *Sidecar) remoteHarnessDevices(ctx context.Context, expectedMemberId 
 	}
 
 	// Registration expiry advances between entries, even while the replica is offline.
-	nowMs := max(state.TimeMs(), self.clock.Now().UnixMilli())
-	devices := map[Id]bool{}
-	for _, key := range state.MemberKeys(expectedMemberId) {
-		if key.GetPurpose() != bridge.KeyPurpose_KEY_PURPOSE_SSH || key.GetAlg() != bridge.KeyAlg_KEY_ALG_SSH_ED25519 ||
-			len(key.GetPublicKey()) != ed25519.PublicKeySize || key.GetRevokedAt() != 0 || key.GetNotAfter() <= nowMs ||
-			state.CascadeVoids(key.GetSigner(), key.GetAt()) {
-			continue
-		}
-		sidecarId, err := IdFromBytes(key.GetSigner())
-		if err != nil || sidecarId == scope.owner.identity.SidecarId || devices[sidecarId] {
-			continue
-		}
-		row, standing := state.standingSidecar(sidecarId, nowMs)
-		memberId, untagged := configRowMember(row)
-		if !standing || !untagged || memberId != expectedMemberId || state.Suspended(sidecarId) {
-			continue
-		}
-		devices[sidecarId] = true
-	}
+	devices := remoteHarnessDeviceIds(state, scope.owner.identity.SidecarId, expectedMemberId, self.clock.Now().UnixMilli())
 
 	rows := make([]remoteHarnessDevice, 0, len(devices))
 	for _, id := range slices.SortedFunc(maps.Keys(devices), Id.Cmp) {
@@ -111,4 +93,28 @@ func (self *Sidecar) remoteHarnessDevices(ctx context.Context, expectedMemberId 
 		return nil, err
 	}
 	return rows, nil
+}
+
+// The member's other standing devices with a live SSH key under state, at nowMs or the state's own time past it.
+func remoteHarnessDeviceIds(state *ConfigState, callerId Id, memberId Id, nowMs int64) map[Id]bool {
+	nowMs = max(state.TimeMs(), nowMs)
+	devices := map[Id]bool{}
+	for _, key := range state.MemberKeys(memberId) {
+		if key.GetPurpose() != bridge.KeyPurpose_KEY_PURPOSE_SSH || key.GetAlg() != bridge.KeyAlg_KEY_ALG_SSH_ED25519 ||
+			len(key.GetPublicKey()) != ed25519.PublicKeySize || key.GetRevokedAt() != 0 || key.GetNotAfter() <= nowMs ||
+			state.CascadeVoids(key.GetSigner(), key.GetAt()) {
+			continue
+		}
+		sidecarId, err := IdFromBytes(key.GetSigner())
+		if err != nil || sidecarId == callerId || devices[sidecarId] {
+			continue
+		}
+		row, standing := state.standingSidecar(sidecarId, nowMs)
+		rowMemberId, untagged := configRowMember(row)
+		if !standing || !untagged || rowMemberId != memberId || state.Suspended(sidecarId) {
+			continue
+		}
+		devices[sidecarId] = true
+	}
+	return devices
 }

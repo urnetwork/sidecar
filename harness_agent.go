@@ -224,6 +224,8 @@ type harnessAgent struct {
 	model     string
 	// the strength the context was built for (harness_strength_dispatch.go)
 	strength HarnessStrength
+	// whether the model's calls spend the compute balance, as a local model's and a plan's don't
+	spends bool
 	// Immutable for the lifetime of this run.
 	controls         HarnessModelSettings
 	deadlineDefaults HarnessDeadlineDefaults
@@ -639,6 +641,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		lifeCancel:       lifeCancel,
 		model:            resolution.Name,
 		strength:         strength,
+		spends:           harnessRunBudgetBinds(resolution.Entry),
 		controls:         controls,
 		deadlineDefaults: deadlineDefaults,
 		idle:             make(chan struct{}),

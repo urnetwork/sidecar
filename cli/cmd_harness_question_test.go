@@ -119,7 +119,10 @@ func TestUrHarnessQuestionUsesTtyAndDedicatedResponse(t *testing.T) {
 	}
 }
 
-func TestUrHarnessQuestionLateTtyLineCannotAnswerAnotherDialog(t *testing.T) {
+// Opens a terminal whose next line is read under a question that has since
+// timed out, with another dialog now on show.
+func testUrHarnessEndedQuestion(t *testing.T) (*testUrHarnessDaemon, *syncBuffer, *testUrHarnessTty, func()) {
+	t.Helper()
 	fake := newTestUrHarnessDaemon()
 	stdout, tty, wait := testUrHarnessWorkCommand(t, fake, "--plain")
 	agentId, _ := sidecar.ParseId(fake.agent.Agent)
@@ -144,6 +147,22 @@ func TestUrHarnessQuestionLateTtyLineCannotAnswerAnotherDialog(t *testing.T) {
 		Id: "separate-dialog", Method: sidecar.HarnessUiSelect, Title: "Model recovery", Options: []string{"retry", "local"},
 	})))
 	stdout.awaitContains(t, "2. local")
+	return fake, stdout, tty, wait
+}
+
+// A command answers nothing, so the question it was typed under having ended
+// is no reason to drop it (DUE-26).
+func TestUrHarnessQuestionEndedLeavesCommands(t *testing.T) {
+	_, stdout, tty, wait := testUrHarnessEndedQuestion(t)
+	tty.lines <- "/quit"
+	wait()
+	if strings.Contains(stdout.String(), "That question already ended.") {
+		t.Fatal("a command was taken for an answer")
+	}
+}
+
+func TestUrHarnessQuestionLateTtyLineCannotAnswerAnotherDialog(t *testing.T) {
+	fake, stdout, tty, wait := testUrHarnessEndedQuestion(t)
 	tty.lines <- "1"
 	stdout.awaitContains(t, "That question already ended.")
 	if len(fake.callsOf(sidecar.HarnessDaemonMethodRespondUi)) != 0 || len(fake.callsOf(sidecar.HarnessDaemonMethodPrompt)) != 0 {
