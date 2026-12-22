@@ -346,6 +346,14 @@ func (self *harnessAgent) planCuts(before, after *AgentWorkPlan, at time.Time) {
 	}
 }
 
+// Whether any first-pass step has started, after which a new fit never holds work back.
+func (self *harnessAgent) firstPassBegun() bool {
+	plan, _ := self.run.work.deadlinePlan()
+	return plan != nil && slices.ContainsFunc(plan.Steps, func(step AgentWorkStep) bool {
+		return step.Pass != AgentWorkLater && step.State != AgentWorkTodo
+	})
+}
+
 // The next model request, once per quarter, step completion or overrun,
 // receives a fit reminder only where the corrected forecast actually fails.
 func (self *harnessAgent) reviewFit(at time.Time) string {

@@ -137,6 +137,7 @@ type harnessDeadlineState struct {
 	started      map[string]harnessDurationSample
 	cuts         []HarnessPlanCut
 	restored     []string
+	refitting    bool
 	overruns     map[string]bool
 	quarter      int
 	reviewNeeded bool

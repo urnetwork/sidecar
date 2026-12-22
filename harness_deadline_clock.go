@@ -225,7 +225,12 @@ func (self *harnessAgent) beforeDeadlineCall(ctx context.Context, messages *[]*H
 		return end
 	}
 	now := self.harness.clock.Now()
-	lines := slices.DeleteFunc([]string{self.deadlineSteer(now), self.restoredSteer(), self.reviewFit(now)}, func(line string) bool { return line == "" })
+	fit := self.reviewFit(now)
+	refitting := fit != "" && !self.firstPassBegun()
+	self.deadline.lock.Lock()
+	self.deadline.refitting = refitting
+	self.deadline.lock.Unlock()
+	lines := slices.DeleteFunc([]string{self.deadlineSteer(now), self.restoredSteer(), fit}, func(line string) bool { return line == "" })
 	if len(lines) == 0 {
 		return nil
 	}
