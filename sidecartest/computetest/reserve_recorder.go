@@ -3,8 +3,9 @@
 // reserve, which says what it holds now; a case also has to say that nothing moved between two hours, that a renewal
 // made one month and not two, and that a return happened once, which only the moves say.
 //
-//	Moves   each committed insert and update of compute_reserve, the row before and after, from a trigger on the table:
-//	        it sees whoever writes, api's block, taskworker's jobs and the test's own calls alike
+//	Moves   each committed insert and update of compute_reserve, a change of its renewal alone among them, the row before
+//	        and after, from a trigger on the table: it sees whoever writes, api's block, taskworker's jobs and the
+//	        test's own calls alike
 //	Draws   each booking's draw of an enclave's month beside the charge that drew it (controller's
 //	        SetComputeReserveDrawRecorder), which is one a process: a test installs one recorder at a time. A booking
 //	        calls it inside its transaction, so one that rolled back leaves a draw with no move
