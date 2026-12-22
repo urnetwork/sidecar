@@ -284,7 +284,9 @@ func computeCreditLotWithPeriod(env operator.Env, ctx context.Context, settings 
 	}
 	now := clock.Now()
 	var answer *ComputeCreditAnswer
+	reserved := false
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
+		reserved = false
 		if request.VerifyInTx != nil {
 			if err := request.VerifyInTx(tx); err != nil {
 				return err
@@ -306,7 +308,9 @@ func computeCreditLotWithPeriod(env operator.Env, ctx context.Context, settings 
 			// Another subscription owns the network's tier.
 			return nil
 		}
-		return computeTierChangeInTx(env, ctx, tx, settings, period, now)
+		// the mail enclave's month is reserved from the grant before anything else is admitted on it (§48.13)
+		reserved, err = computeTierPeriodInTx(env, ctx, tx, settings, period, now)
+		return err
 	}, operator.DbIsolationReadCommitted)
 	if err != nil {
 		return nil, err
@@ -315,7 +319,7 @@ func computeCreditLotWithPeriod(env operator.Env, ctx context.Context, settings 
 		computeAlarm(env)(ComputeAlarmPurchaseFlagged)
 	}
 	if answer.Credited {
-		answer.Projected = computeProjectionRefresh(env, ctx, settings, request.NetworkId, now, false)
+		answer.Projected = computeProjectionRefresh(env, ctx, settings, request.NetworkId, now, reserved)
 		// a balance lifted above zero returns the account to active or low at once (§9.9; BAL-M12-12)
 		computeStateReview(env, ctx, settings, request.NetworkId)
 	}
