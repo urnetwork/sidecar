@@ -143,6 +143,25 @@ func TestHarnessRunBudgetRefusesTurnAtAdmission(t *testing.T) {
 	}
 }
 
+// web_search names the budgets of the run that asks, its own and those of the run it was launched from, so the search
+// client holds the price there before anything leaves.
+func TestHarnessRunBudgetRidesASearch(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: testBudgetUsd(.30)}}).(*harnessAgent)
+	parent := &harnessAgent{run: &HarnessRun{runId: NewId()}, spec: &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: testBudgetUsd(1)}}}
+	agent.parent = parent
+	search := newTestWebSearchToolWorld(t)
+	call := agent.newLoopCall(search.run, &HarnessPiToolCall{Id: "search-1", Name: WebSearchToolName})
+	if _, err := search.tool.Execute(harnessCallContext(t.Context(), call), call.toolCallId, []byte(testWebSearchToolArgs), nil); err != nil {
+		t.Fatal(err)
+	}
+	budgets := search.searcher.queries[0].RunBudgets
+	if len(budgets) != 2 || budgets[0].SubjectId != agent.run.Id() || budgets[0].CapNanoUsd != testBudgetUsd(.30) ||
+		budgets[1].SubjectId != parent.run.Id() || budgets[1].CapNanoUsd != testBudgetUsd(1) {
+		t.Fatalf("the search named %+v", budgets)
+	}
+}
+
 // What a run spent stays in the ledger, not in the record: after a restart the reopened run, its record branches
 // past a compaction, is refused at admission with the same room left, and a ledger that lost the run's tally cannot
 // give room back below what the run's own record shows spent.

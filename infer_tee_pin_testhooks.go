@@ -3,8 +3,9 @@
 // The pairs a Sidecar's own TEE path keeps, and the first-token times it measured (infer_tee_pin.go, infer_tee_pair.go;
 // DESIGN-COMPUTE §6.6.1), read for a test outside the package. A provider sees the one instance a run is sent to and
 // never its second, and only the device knows the times it chose by, so a test that must hold every pair to distinct
-// machines and holders (TEE-2), or a choice to the times behind it (TEE-1), can read them nowhere else. It reads alone:
-// no draw, no use is counted, and nothing here can set a pair or a time.
+// machines and holders (TEE-2), or a choice to the times behind it (TEE-1), can read them nowhere else. Those read alone:
+// no draw, no use is counted, and nothing here can set a pair or a time. SetInferTeeClockForTest gives the path a clock
+// the test moves.
 
 package sidecar
 
@@ -81,6 +82,36 @@ func InferTeeFirstTokensForTest(device *Sidecar) ([]*InferTeeFirstTokenForTest, 
 		})
 	}
 	return firstTokens, nil
+}
+
+// Ages the evidence, passes, nonces and first-token times of device's TEE path by clock, for a case that moves the time
+// between a run's calls. Everything else of the device keeps its own clock, since the platform judges a device's proofs
+// at real time. Before the path's first call.
+func SetInferTeeClockForTest(device *Sidecar, clock Clock) error {
+	path, err := inferTeePathForTest(device)
+	if err != nil {
+		return err
+	}
+	broker, ok := path.broker.(*inferComputeTeeBroker)
+	if !ok || clock == nil {
+		return errors.New("a TEE path's clock for a test: a clock, and a path on the broker's own client")
+	}
+	verifier, err := path.verifier()
+	if err != nil {
+		return err
+	}
+	clocked, err := NewAttestVerifier(&AttestVerifierArgs{
+		Policy: verifier.policy, Collateral: verifier.collateral, Gpus: verifier.gpus, Dialer: verifier.dialer,
+		Name: verifier.name, Settings: verifier.settings, Clock: clock, Log: verifier.log,
+	})
+	if err != nil {
+		return err
+	}
+	clockedBroker := *broker
+	clockedBroker.clock = clock
+	path.verifier = func() (*AttestVerifier, error) { return clocked, nil }
+	path.broker = &clockedBroker
+	return nil
 }
 
 func inferTeePathForTest(device *Sidecar) (*inferTeePath, error) {

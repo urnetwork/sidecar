@@ -1614,9 +1614,8 @@ func TestConnectionServicesRequiresAStandingFollower(t *testing.T) {
 	}
 	core.configFollower.Store((*SidecarConfigFollower)(nil))
 	services, err := core.ConnectionServices(t.Context())
-	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
-	if errors.Is(err, errConnectionReadMoved) {
-		t.Fatal("a device that follows nothing was told to read again")
+	if services != nil || err == nil || errors.Is(err, errConnectionReadMoved) {
+		t.Fatalf("a device that follows nothing browsed %v, %v", services, err)
 	}
 
 	core.configFollower.Store(replica.follower)

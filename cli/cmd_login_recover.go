@@ -153,8 +153,7 @@ func readRecoveryCodeFromTty(cli *urCli) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
-	fmt.Fprint(tty, "recovery code (12 words): ")
-	words, err := tty.readSecretLine()
+	words, err := tty.readSecretLine("recovery code (12 words): ")
 	fmt.Fprint(tty, "\n")
 	if err != nil {
 		return nil, err

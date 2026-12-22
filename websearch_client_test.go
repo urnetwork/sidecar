@@ -382,7 +382,7 @@ type testWebSearchBudget struct {
 	agents    []*sidecar.Id
 }
 
-func (self *testWebSearchBudget) Hold(ctx context.Context, holdId sidecar.Id, agentId *sidecar.Id, priceNanoUsd int64) error {
+func (self *testWebSearchBudget) Hold(ctx context.Context, holdId sidecar.Id, agentId *sidecar.Id, runBudgets []*sidecar.ComputeBudget, priceNanoUsd int64) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.refuse != nil {
@@ -851,6 +851,26 @@ func TestWebSearchClientNamesWhatRanOut(t *testing.T) {
 		_, err := world.client.Search(context.Background(), testWebSearchQuery())
 		if err == nil || err.Error() != "web search: insufficient_quota: "+refused.message {
 			t.Errorf("a refusal for %q reads %v", refused.refusal.Reason, err)
+		}
+	}
+}
+
+// A search the broker refuses until the terms' clause is accepted names the clause and who accepts it with what, having
+// asked the gateway its price unpaid; another switch that is off keeps the broker's plain words.
+func TestWebSearchClientNamesTheClause(t *testing.T) {
+	for reason, message := range map[string]string{
+		sidecar.WebSearchOffReasonClause: "the network has not accepted the compute terms' web search clause; an Owner or Admin accepts it with ur compute terms accept",
+		"policy":                         "the broker refused the authorization",
+	} {
+		world := newTestWebSearchWorld(t, nil)
+		world.broker.refusal = &sidecar.ComputeServiceError{Route: "POST /v1/search/authorize", Status: http.StatusForbidden, Code: "search_off", Reason: reason}
+		_, err := world.client.Search(context.Background(), testWebSearchQuery())
+		var refusal *sidecar.ComputeServiceError
+		if err == nil || err.Error() != "web search: search_off: "+message || !errors.As(err, &refusal) || refusal.Reason != reason {
+			t.Errorf("a search off for %q reads %v", reason, err)
+		}
+		if requests := world.parallel.Requests(); len(requests) != 1 || len(testWebSearchPaid(requests)) != 0 {
+			t.Errorf("a search off for %q sent %d requests", reason, len(requests))
 		}
 	}
 }

@@ -141,7 +141,60 @@ func (self *Harness) SessionThreadOpening(ctx context.Context, source ThreadSour
 	return self.threadOpening(ctx, root, limit)
 }
 
-// Add one untrusted note after the trusted opening. Failed reads provide no model context.
+// What read finds for an agent's start, nil where it failed or took longer than OpeningWait: it reads the person's vault
+// up to now, which can be far behind or out of reach while they wait for their agent. A read past its wait goes on, so a
+// later start finds the vault read, and until it ends no other start waits.
+func (self *harnessThreads) openingInTime(ctx context.Context, read func(ctx context.Context) (*ThreadOpening, error)) *ThreadOpening {
+	found := make(chan *ThreadOpening, 1)
+	ended, late := false, false
+	// before the read, so its time counts from here
+	expired := make(chan struct{})
+	stop := self.harness.clock.AfterFunc(self.store.Settings().OpeningWait, func() { close(expired) })
+	defer stop()
+	started := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.closed || 0 < self.lateOpeningCount {
+			return false
+		}
+		if self.openingCtx == nil {
+			self.openingCtx, self.openingCancel = context.WithCancel(context.Background())
+		}
+		readCtx := self.openingCtx
+		self.openings.Go(func() {
+			opening, err := read(readCtx)
+			if err != nil {
+				opening = nil
+			}
+			found <- opening
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			ended = true
+			if late {
+				self.lateOpeningCount -= 1
+			}
+		})
+		return true
+	}()
+	if !started {
+		return nil
+	}
+	select {
+	case opening := <-found:
+		return opening
+	case <-expired:
+	case <-ctx.Done():
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if !ended {
+		late = true
+		self.lateOpeningCount += 1
+	}
+	return nil
+}
+
+// Add one untrusted note after the trusted opening. Failed and late reads provide no model context.
 // A failed taint or failed journal append aborts the delivery.
 func (self *harnessAgent) journalThreadOpening(ctx context.Context, resolution *InferCatalogResolution) error {
 	if self.run.scheduleRestricted || self.harness.threads == nil || self.workspace == nil || self.workspace.HostPath() == "" {
@@ -152,8 +205,10 @@ func (self *harnessAgent) journalThreadOpening(ctx context.Context, resolution *
 	if cap <= 0 {
 		return nil
 	}
-	opening, err := self.harness.threadOpening(ctx, self.workspace.HostPath(), cap)
-	if err != nil || opening.Context == "" {
+	opening := self.harness.threads.openingInTime(ctx, func(readCtx context.Context) (*ThreadOpening, error) {
+		return self.harness.threadOpening(readCtx, self.workspace.HostPath(), cap)
+	})
+	if opening == nil || opening.Context == "" {
 		return ctx.Err()
 	}
 	return self.journalThreadContext(ctx, opening.Context, budget)

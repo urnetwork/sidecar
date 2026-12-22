@@ -19,7 +19,7 @@ type webSearchSidecarBudget struct {
 }
 
 // See WebSearchBudget: refused, so nothing leaves.
-func (self *webSearchSidecarBudget) Hold(ctx context.Context, holdId Id, agentId *Id, priceNanoUsd int64) error {
+func (self *webSearchSidecarBudget) Hold(ctx context.Context, holdId Id, agentId *Id, runBudgets []*ComputeBudget, priceNanoUsd int64) error {
 	return errWebSearchNoBudgetLedger
 }
 

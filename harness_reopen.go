@@ -636,6 +636,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		lifeCancel:   lifeCancel,
 		model:        resolution.Name,
 		strength:     strength,
+		spends:       harnessRunBudgetBinds(resolution.Entry),
 		controls:     controls,
 		idle:         make(chan struct{}),
 		depth:        max(open.Depth, 1),

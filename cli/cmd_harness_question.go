@@ -167,12 +167,15 @@ func (self *urHarnessView) answerQuestionLine(ctx context.Context, input urHarne
 		return false, nil
 	}
 	request, response, next, command, err := self.questions.line(input)
+	if command {
+		return false, nil
+	}
 	if request == nil {
 		self.notice("That question already ended.")
 		return true, nil
 	}
-	if command || err != nil {
-		return !command, err
+	if err != nil {
+		return true, err
 	}
 	if response == nil {
 		self.notice(urHarnessQuestionPrompt(request, next))
@@ -192,14 +195,16 @@ func (self *urHarnessQuestionView) line(input urHarnessInputLine) (*sidecar.Harn
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	request := self.request
+	// A view command answers no question, so it stands even where the one it was read under has ended.
+	switch strings.TrimSpace(input.text) {
+	case "/quit", "/close", "/abort", "/help":
+		return request, nil, 0, true, nil
+	}
 	if request == nil || request.Id != input.question {
 		return nil, nil, 0, false, nil
 	}
 	index := len(self.answers)
-	switch strings.TrimSpace(input.text) {
-	case "/quit", "/close", "/abort", "/help":
-		return request, nil, index, true, nil
-	case "\x1b":
+	if strings.TrimSpace(input.text) == "\x1b" {
 		return request, nil, index, false, nil
 	}
 	answer, err := urHarnessQuestionAnswer(request.Questions[index], index, input.text)

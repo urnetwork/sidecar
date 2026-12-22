@@ -105,6 +105,21 @@ func TestHarnessBusyAdmission(t *testing.T) {
 	if decision := offer(HarnessSessionRequest{WhenBusy: HarnessWhenBusyNew}); !decision.Queued {
 		t.Fatal("started unsupported session")
 	}
+	// Auto says why the work itself waits before what the harness can't do (BOT-6)
+	facts.Session = "codex"
+	for _, check := range []struct {
+		request HarnessSessionRequest
+		reason  string
+	}{
+		{HarnessSessionRequest{Directory: facts.Directory}, "queued: it would write in the same folder"},
+		{HarnessSessionRequest{Program: facts.Program}, "queued: it continues the current work"},
+		{HarnessSessionRequest{Directory: other}, harnessQueuedNoStart},
+		{HarnessSessionRequest{Directory: facts.Directory, ReadOnly: true}, harnessQueuedNoStart},
+	} {
+		if decision := offer(check.request); !decision.Queued || decision.Reason != check.reason {
+			t.Fatalf("%+v reads %q, want %q", check.request, decision.Reason, check.reason)
+		}
+	}
 }
 
 // Refuse a full queue without dropping a reservation already accepted.

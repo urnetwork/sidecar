@@ -158,8 +158,13 @@ func (self *AttachedModelChoice) matchesModel(name string) bool {
 	return word == attachedWords(self.Model) || HarnessModelNamed(self.Name, name)
 }
 
+// What stands before a Claude model's family and version in its id, in
+// whichever harness runs it.
+const attachedClaudeModelPrefix = "claude-"
+
 // Whether said names the harness model harness/<binary>/<id>: whole, by its
-// id, or by its id past its binary's own prefix.
+// id, or by its family and version, the id past its binary's own prefix or its
+// vendor's (§6.4).
 func HarnessModelNamed(model string, said string) bool {
 	word := attachedWords(said)
 	if word == "" {
@@ -176,8 +181,15 @@ func HarnessModelNamed(model string, said string) bool {
 	if !ok {
 		return false
 	}
-	family, prefixed := strings.CutPrefix(id, binary+"-")
-	return word == attachedWords(id) || prefixed && word == attachedWords(family)
+	if word == attachedWords(id) {
+		return true
+	}
+	for _, prefix := range []string{binary + "-", attachedClaudeModelPrefix} {
+		if family, prefixed := strings.CutPrefix(id, prefix); prefixed && word == attachedWords(family) {
+			return true
+		}
+	}
+	return false
 }
 
 // The choices of one harness, or all of them where the caller names none.

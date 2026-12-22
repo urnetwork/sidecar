@@ -179,7 +179,7 @@ func (self *testUrHarnessTty) Write(p []byte) (int, error) {
 }
 
 // The next line, as a secret one.
-func (self *testUrHarnessTty) readSecretLine() ([]byte, error) {
+func (self *testUrHarnessTty) readSecretLine(prompt string) ([]byte, error) {
 	line, err := self.readLine()
 	return []byte(line), err
 }
