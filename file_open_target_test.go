@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"net"
@@ -30,6 +31,16 @@ func TestFileSaveWaitsOnlyForAStoreThatIsAway(t *testing.T) {
 	} {
 		if got := fileEvsEditError(c.err); got != c.want {
 			t.Errorf("%v became %v, want %v", c.err, got, c.want)
+		}
+	}
+}
+
+// A repo's address with no branch is of main, and the store takes no empty branch name.
+func TestFileTargetBranch(t *testing.T) {
+	for branch, want := range map[string][]byte{"": EvsMainRefName, "drafts": []byte("drafts")} {
+		target := &fileEvsTarget{ref: branch}
+		if got := newIndexEvsStore(nil, target.refName(), false).refName; !bytes.Equal(got, want) {
+			t.Errorf("the file editor reads the branch %q as %q, want %q", branch, got, want)
 		}
 	}
 }
