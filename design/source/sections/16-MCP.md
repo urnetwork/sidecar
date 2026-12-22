@@ -244,9 +244,9 @@ refused from MCP   every evs tool, search tool and ur://evs resource on repos of
                    request, so no RepoGrant, EvsShare or ApprovalDecision on another sidecar's request,
                    announcing, revoking or marking a repo private, changing the claims setting, a worker's
                    announcement or ServiceSettings.directory, and erasing directory items; DROP pushes and their
-                   cancels (§11.7; D-MCP-32); every evs tool, search tool and ur://evs resource on a mailbox's and
-                   a group inbox's mail families (m/, r/, i/, f/), so mail reaches an agent only through mail_list
-                   and mail_read (owner decision 756); writes and deletes under inbox/ in agent and agents
+                   cancels (§11.7; D-MCP-32); a file's erasure and its preview (§11.12's file row); every evs tool,
+                   search tool and ur://evs resource on a mailbox's and a group inbox's mail families (m/, r/, i/,
+                   f/), so mail reaches an agent only through mail_list and mail_read (owner decision 756); writes and deletes under inbox/ in agent and agents
                    repos and the Team inbox, by the evs tools and git at every entry point (owner decision 744);
                    every storage act, a cap, an import, an export, a migration with its clash answers, an
                    island's pairing or unpairing and a store indexer's designation, which only evs_repos' store
