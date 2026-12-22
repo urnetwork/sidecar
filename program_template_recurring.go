@@ -248,6 +248,8 @@ func (self *ProgramScheduler) startTemplateChecks(ctx context.Context, start *Pr
 	if err != nil {
 		return err
 	}
+	// the wait for the person's tap is the pause limit's and not the work's
+	asking := ctx
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	settings := &self.Standing.program
@@ -271,11 +273,18 @@ func (self *ProgramScheduler) startTemplateChecks(ctx context.Context, start *Pr
 	if err != nil {
 		return err
 	}
-	return settings.runTemplateWorkspace(ctx, start, repo, preview,
+	if start.delivery, err = self.templateDelivery(ctx, start, repo); err != nil {
+		return err
+	}
+	err = settings.runTemplateWorkspace(ctx, start, repo, preview,
 		func(ctx context.Context) error { return self.currentTemplate(ctx, start) },
 		func(ctx context.Context, changes []templateObservation) (Id, error) {
 			return self.observeTemplateChecks(ctx, start, changes)
 		})
+	if err != nil {
+		return err
+	}
+	return start.delivery.finish(asking, start.result)
 }
 
 // Only the scheduler supplies these two closures. No claims come from the
@@ -348,6 +357,16 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 	}
 	run.cell = base.Cell
 	run.evidence = run.cell.Measurement()
+	if start.delivery != nil {
+		held, err := start.delivery.begin(ctx, run, work)
+		if err != nil {
+			return err
+		}
+		if held != nil {
+			start.result = held
+			return nil
+		}
+	}
 	result, err := run.run(ctx)
 	outcome := templateRunOutcome(program.Name, result, err)
 	start.result = outcome
@@ -383,5 +402,12 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 	}
 	review.ObservedEntryId = observed
 	review.Result = *outcome
-	return work.Retain(ctx, scope, review)
+	if err := work.Retain(ctx, scope, review); err != nil {
+		return err
+	}
+	if start.delivery == nil {
+		return nil
+	}
+	start.delivery.observed = observed
+	return start.delivery.retained(ctx, run, result, outcome)
 }

@@ -160,26 +160,31 @@ func (self *ProgramStanding) TemplateChecks(ctx context.Context, id Id) (*Progra
 	if err != nil {
 		return nil, err
 	}
-	view.Last, err = self.templateLastResult(ctx, id)
+	last, delivered, err := self.templateLastResult(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	view.Last = last
+	if view.Open == nil {
+		view.Open = delivered.status()
 	}
 	return view, nil
 }
 
-// The last finished run's result, from the program's own schedule in the
-// person's vault. A schedule that can't be proved shows none.
-func (self *ProgramStanding) templateLastResult(ctx context.Context, id Id) (*ProgramTemplateRunResult, error) {
+// The last finished run's result and where the program's own pull request
+// stood last, from the program's own schedule in the person's vault. A
+// schedule that can't be proved shows neither.
+func (self *ProgramStanding) templateLastResult(ctx context.Context, id Id) (*ProgramTemplateRunResult, *ProgramTemplateRunDelivery, error) {
 	record, store, err := self.open()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	view, err := readProgramScheduleView(ctx, record, store)
 	if errors.Is(err, ErrProgramStandingHistoryUnproved) {
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var last *programScheduleVersion
 	for _, head := range view.history.heads {
@@ -187,7 +192,7 @@ func (self *ProgramStanding) templateLastResult(ctx context.Context, id Id) (*Pr
 			last = head
 		}
 	}
-	return view.history.templateResult(last, &self.program), nil
+	return view.history.templateResult(last, &self.program), view.history.templateDelivered(last, &self.program), nil
 }
 
 // Recheck the vault after loading the host's privately stored detail.

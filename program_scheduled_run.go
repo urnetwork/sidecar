@@ -73,6 +73,8 @@ type ProgramScheduledStart struct {
 	Approval   *ProgramStandingApproval
 	// What a template's run came to, which its end records (§41.8).
 	result *ProgramTemplateRunResult
+	// Its branch and pull request, nil until the scheduler checked the repository (§41.12).
+	delivery *templateDelivery
 }
 
 // A skipped or completed occurrence, and the next timer if the trigger
