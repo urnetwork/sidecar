@@ -481,3 +481,24 @@ func TestUrProgramShowsPlanGraph(t *testing.T) {
 		t.Fatal("a plan with no graph drew one")
 	}
 }
+
+// The list says of a scheduled program when it runs next, and what came of its last run where that didn't run to its end
+// (DESIGN-COMPUTE §29.10).
+func TestUrProgramListSaysWhatTheLastRunCameTo(t *testing.T) {
+	next := time.Date(2026, 3, 9, 7, 0, 0, 0, time.UTC)
+	for outcome, want := range map[string]string{
+		"":                                   "next 2026-03-09 07:00Z  untrusted",
+		sidecar.ProgramScheduleRunning:       "next 2026-03-09 07:00Z  untrusted",
+		sidecar.ProgramScheduleCompleted:     "next 2026-03-09 07:00Z  untrusted",
+		sidecar.ProgramScheduleSkippedLate:   "next 2026-03-09 07:00Z  last run skipped, its runner was off  untrusted",
+		sidecar.ProgramScheduleSkippedBusy:   "next 2026-03-09 07:00Z  last run skipped, the one before was still going  untrusted",
+		sidecar.ProgramScheduleSkippedLimit:  "next 2026-03-09 07:00Z  last run skipped, the day's limit was reached  untrusted",
+		sidecar.ProgramSchedulePausedTimeout: "next 2026-03-09 07:00Z  last run stopped, nobody answered in time  untrusted",
+		sidecar.ProgramScheduleStopped:       "next 2026-03-09 07:00Z  last run stopped before its end  untrusted",
+	} {
+		row := &sidecar.ProgramListRow{Name: "digest", Schedule: &sidecar.ProgramListSchedule{NextRun: next, LastOutcome: outcome}}
+		if text := urProgramRowText(row); !strings.HasSuffix(text, "0 of 0 running  "+want) {
+			t.Errorf("a schedule whose last run is %q reads %q", outcome, text)
+		}
+	}
+}
