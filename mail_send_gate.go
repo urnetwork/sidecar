@@ -154,6 +154,18 @@ func (self *MailClient) sendReserved(plan *mailSendPlan, content *mailSendConten
 // Every recipient of a send is outside the network, whose standing lets it send no internet mail now.
 var errMailSendStanding = errors.New("the network may not send internet mail")
 
+// Whether standing lets the network send internet mail (mail_outbox.go's header, the standing row).
+func mailOutboxStandingAllows(status *AbuseStatus) bool {
+	if status == nil || !status.Verified {
+		return false
+	}
+	switch status.Standing {
+	case AbuseStandingStandard, AbuseStandingTrusted, AbuseStandingRestricted:
+		return true
+	}
+	return false
+}
+
 // SidecarAction.mayAsk of plan's send over binding (the file header's standing row): errMailSendStanding while the
 // network may not send to any of its recipients. A standing that does not read asks as ever.
 func mailSendMayAsk(binding *MailBinding, plan *mailSendPlan) func(context.Context) error {
