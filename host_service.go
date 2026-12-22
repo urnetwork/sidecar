@@ -39,6 +39,10 @@ type ServiceHost struct {
 	Blobs BlobStore
 	// How far this process's clock may be from true time (§19.6).
 	ClockCheck ClockCheck
+	// The view of that clock evs's request paths read, where it is not ClockCheck's: a held store's, whose one process
+	// orders every fence and deadline by one clock and so serves a push whatever its clock's state, while ClockCheck
+	// still holds its deletions (storage_clock.go). Nil, as every hosted host leaves it, is ClockCheck.
+	RequestClockCheck ClockCheck
 	// Server to client (X8).
 	Push Push
 	// jwt and urls for the engine's connect client.
@@ -54,6 +58,14 @@ type ServiceHost struct {
 	// §21.7's standing and network_verified, from memory the host fills off the path (host_abuse.go).
 	// Nil has loaded no network, so a host that forgets it has every gate that reads it refuse.
 	Abuse AbuseGate
+}
+
+// The clock check a request path reads. Nothing that deletes may read it.
+func (self *ServiceHost) RequestClock() ClockCheck {
+	if self.RequestClockCheck != nil {
+		return self.RequestClockCheck
+	}
+	return self.ClockCheck
 }
 
 // The clock a host gave its engines: Clock, or real time when the host set none.
