@@ -80,7 +80,10 @@ type urDaemonClientsArgs struct {
 	// naming its instance. Empty writes hooks that refuse every push.
 	HookCommand     []string
 	HookEnvironment []string
-	Log             sidecar.Logger
+	// Hears each network's mounts once its records are read, which is when the daemon's git http serves them. Nil for
+	// none.
+	MountsLoaded func(running *sidecar.Sidecar, mounts *sidecar.EvsMounts)
+	Log          sidecar.Logger
 }
 
 // The hook command and environment ur daemon gives its mounts: executable git-hook, under instance, and where the
@@ -737,7 +740,13 @@ func (self *urNetworkClients) startLocalTier(client *sidecar.EvsClient, args *si
 			return err
 		}
 	}
-	return mounts.Load(self.ctx)
+	if err := mounts.Load(self.ctx); err != nil {
+		return err
+	}
+	if self.args.MountsLoaded != nil {
+		self.args.MountsLoaded(self.running, mounts)
+	}
+	return nil
 }
 
 // The head reader over the config repo genesis names, or, with nil, the one the follower's newest verified state's

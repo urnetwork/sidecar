@@ -21,6 +21,7 @@ type testUrMount struct {
 
 	created []urMountRepoParams
 	added   []urMountAddParams
+	shared  []urMountShareParams
 }
 
 func (self *testUrMount) start(t *testing.T) *urCli {
@@ -46,7 +47,15 @@ func (self *testUrMount) start(t *testing.T) *urCli {
 			if self.addErr != nil {
 				return nil, self.addErr
 			}
-			return &urMountAddReply{RepoId: params.RepoId, BareDir: "/state/" + params.RepoId}, nil
+			return &urMountAddReply{RepoId: params.RepoId, BareDir: "/state/" + params.RepoId, Http: &urMountHttpReply{Url: "http://127.0.0.1:17000/repo.git"}}, nil
+		}},
+		{Name: urMethodMountShare, Confirm: true, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+			params := urMountShareParams{}
+			if err := decodeUrParams(call, &params); err != nil {
+				return nil, err
+			}
+			self.shared = append(self.shared, params)
+			return &urMountShareReply{RepoId: self.mounted, Http: &urMountHttpReply{Url: "http://127.0.0.1:17000/repo.git", LanExposed: true, Pin: "sha256//pin"}}, nil
 		}},
 	}
 	daemon := startTestUrDaemon(t, shortTestDirectory(t), func(daemon *sidecar.Daemon) {
@@ -115,6 +124,42 @@ func TestUrMountAddRefusals(t *testing.T) {
 		if exit == urExitOk || !strings.Contains(output, c.words) {
 			t.Fatalf("%s: exit %d: %s", c.name, exit, output)
 		}
+	}
+}
+
+// ur mount share asks the person who may do what with which folder's repo, files on their yes alone, and says where
+// another computer reaches it and what pins that computer's connection. What names no member's id asks nothing.
+func TestUrMountShareAsksThenShares(t *testing.T) {
+	dir, member := "/home/dana/shared", sidecar.NewId().String()
+	for _, c := range []struct {
+		name      string
+		arguments []string
+		answer    string
+		asked     string
+		shared    []urMountShareParams
+		exit      int
+	}{
+		{name: "to read", arguments: []string{member}, answer: "yes", asked: "Let " + member + " read the repo mounted for " + dir, shared: []urMountShareParams{{Dir: dir, MemberId: member}}},
+		{name: "to write", arguments: []string{member, "--write"}, answer: "yes", asked: "Let " + member + " read and write the repo", shared: []urMountShareParams{{Dir: dir, MemberId: member, Write: true}}},
+		{name: "the person says no", arguments: []string{member}, answer: "n", asked: "Let " + member},
+		{name: "no id", arguments: []string{"erin"}, exit: urExitFailed},
+	} {
+		mount := &testUrMount{mounted: "the-repo"}
+		exit, screen, output := runTestUrStorageJoin(t, mount.start(t), c.answer, append([]string{"mount", "share", dir}, c.arguments...)...)
+		if exit != c.exit || !slices.Equal(mount.shared, c.shared) || !strings.Contains(screen, c.asked) || (c.asked == "") != (screen == "") {
+			t.Fatalf("%s: exit %d, shared %+v, the screen %q: %s", c.name, exit, mount.shared, screen, output)
+		}
+		if served := strings.Contains(output, "http://127.0.0.1:17000/repo.git") && strings.Contains(output, "pin is sha256//pin"); served != (len(c.shared) != 0) {
+			t.Fatalf("%s: %s", c.name, output)
+		}
+	}
+}
+
+// A daemon with no git http of its own, and one whose listener is closed, hand no host a mount's secret.
+func TestUrGitCredentialAnswersOnlyTheDaemonsListener(t *testing.T) {
+	var _ urGitHttpTarget = (*urDaemonNetwork)(nil)
+	if (&urDaemonNetwork{}).gitHttpAnswers("127.0.0.1:17000") {
+		t.Fatal("a daemon that serves no git http answers for a host")
 	}
 }
 
