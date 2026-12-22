@@ -28,6 +28,9 @@ type ProgramTemplateRunChecks interface {
 // Only the instructions selected by the measured cell, ordinary task evidence
 // and the real remaining limits go to the fixer. No credentials travel here.
 type ProgramTemplateFixRequest struct {
+	// The complete tree the agent starts from where the run takes up the program's own open branch (§41.12), nil for the
+	// base commit's.
+	Start            map[string]string
 	Goal             string
 	Why              string
 	Done             string
@@ -37,9 +40,6 @@ type ProgramTemplateFixRequest struct {
 	Deadline         time.Time
 	RemainingNanoUsd uint64
 	Turns            int
-	// The complete tree the agent starts from where the run takes up the program's own open branch (§41.12), nil for the
-	// base commit's.
-	Start map[string]string
 }
 
 // The schedule owner rechecks the active approval, runner, release, base,
