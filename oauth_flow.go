@@ -672,6 +672,11 @@ func (self *ConnectFlow) beginExisting(ctx context.Context, args *ConnectArgs, m
 		}
 		features = connectUnique(append(features, args.Features...))
 	case ConnectPurposeUseHere:
+		if connection.State == ConnectionStateRejected {
+			// the token this device's platform holds is ended, so the person's act here connects it again (§25.7)
+			self.purpose = ConnectPurposeReconnect
+			break
+		}
 		if connection.TokenFor(self.me.Platform) != nil {
 			return serviceRefusal(ServiceCodeRefused, nil, "the connection is usable on this device already")
 		}
