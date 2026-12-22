@@ -34,6 +34,9 @@ func (self *HarnessCall) rescanContainerFiles(HarnessContainer) error { return n
 // Nor its folders.
 func (self *harnessMemoryWorkspace) followFolder(string) error { return nil }
 
+// Nor a container to open again.
+func (self *harnessMemoryWorkspace) again() (*harnessMemoryWorkspace, error) { return nil, nil }
+
 // A page runs no agents' container.
 func (self *harnessMemoryWorkspace) onContainer() bool { return false }
 

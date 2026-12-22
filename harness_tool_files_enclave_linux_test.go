@@ -125,17 +125,32 @@ func TestHarnessEnclaveFileToolsFollowFolder(t *testing.T) {
 		}
 	}
 	first := sha256.Sum256([]byte("first"))
-	files.follow(later)
-	if _, err := files.write("src/a.txt", []byte("later"), first[:], false); err != nil {
+	files.follow(harnessAttemptSource)
+	// a later item has files of its own in its copy, and whoever shares the repository's stays there
+	held, err := files.again()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := files.write("new/b.txt", []byte("later"), nil, true); err != nil {
+	item := held.(*harnessEnclaveFiles)
+	item.follow(later)
+	if _, err := item.write("src/a.txt", []byte("later"), first[:], false); err != nil {
 		t.Fatal(err)
 	}
-	if entries, err := files.ReadDir("."); err != nil || len(entries) != 2 {
+	if _, err := item.write("new/b.txt", []byte("later"), nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := item.ReadDir("."); err != nil || len(entries) != 2 {
 		t.Fatalf("the later checkout lists %v, %v", entries, err)
 	}
-	files.follow(harnessAttemptSource)
+	if _, err := files.write("src/shared.txt", []byte("shared"), nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.remove("src/shared.txt"); err != nil {
+		t.Fatalf("a file of the repository's was not there to remove: %v", err)
+	}
+	if err := item.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := files.Stat("new"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the repository holds a later item's folder: %v", err)
 	}
