@@ -221,6 +221,10 @@ def main():
         return
     if "--no-block" in options:
         os.setsid()
+        # systemd does the job itself, so nobody who reads what systemctl says waits for the job's end: a daemon that has
+        # its own unit restarted would wait for itself
+        for number in range(3):
+            os.dup2(os.open(os.devnull, os.O_RDWR), number)
     command, units = words[0], [named(unit) for unit in words[1:]]
     if command == "daemon-reload":
         return
