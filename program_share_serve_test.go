@@ -359,6 +359,79 @@ func requireProgramShareHeaders(t *testing.T, label string, response *http.Respo
 	}
 }
 
+// A shared import's file is its reference alone (DESIGN-COMPUTE §43.5): its page has the name, the line it was shared with
+// and the one agent it runs, and a signed-in visitor gets the reference that their own review checks.
+func TestProgramShareServesAnImport(t *testing.T) {
+	program, settings := testProgramImportDefinition(t)
+	archive, err := settings.ExportImportReference(program.Import)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world := newTestProgramShareWorld(t)
+	id := world.source.add(world.host, archive, "Folds the example's sheets.", false, time.Date(2026, 12, 16, 9, 0, 0, 0, time.UTC).UnixMilli())
+	world.server.pass(t.Context())
+	client := world.client(world.host)
+	response, body := tlsFrontTestDo(t, client, world.request(world.host, "/"+id, "", true))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("an import's page: %d", response.StatusCode)
+	}
+	requireProgramShareHeaders(t, "/<id>", response)
+	for _, want := range []string{program.Name, "Folds the example&#39;s sheets.", "<dt>Agents</dt><dd>1</dd>", "Sign in with URnetwork"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("an import's page lacks %q", want)
+		}
+	}
+	session := world.memberSession(world.host)
+	response, body = tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/graph", session, true))
+	if response.StatusCode != http.StatusOK {
+		t.Fatalf("an import's graph: %d", response.StatusCode)
+	}
+	for _, want := range []string{program.Import.Fields.Harness, "Import", "Download"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("an import's graph lacks %q", want)
+		}
+	}
+	for _, private := range []string{program.Import.Enclave, program.Import.Snapshot} {
+		if private == "" || strings.Contains(body, private) {
+			t.Error("the graph names the sharer's enclave or its snapshot")
+		}
+	}
+	response, body = tlsFrontTestDo(t, client, world.request(world.host, "/"+id+"/program.agentx", session, true))
+	if response.StatusCode != http.StatusOK || body != string(archive) {
+		t.Fatalf("an import's file: %d, %d bytes of %d", response.StatusCode, len(body), len(archive))
+	}
+}
+
+// A featured skill's import is shared with the release's own line, a link's with none and any other program with its own.
+func TestProgramShareDescription(t *testing.T) {
+	review := testFeaturedReview()
+	shipped := programFeaturedRelease
+	t.Cleanup(func() { programFeaturedRelease = shipped })
+	var err error
+	if programFeaturedRelease, err = programCanonicalJson([]featuredReview{review}); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := review.reference()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := proto.Clone(ref).(*protocol.FeaturedRef)
+	other.Sha256[0] ^= 1
+	for _, test := range []struct {
+		program *Program
+		want    string
+	}{
+		{&Program{Kind: ProgramKindPrompt, Description: "Counts the shelf."}, "Counts the shelf."},
+		{&Program{Kind: ProgramKindImport, Import: &ProgramImportReference{Fields: &protocol.ImportFields{Featured: ref}}}, review.Pin.Summary},
+		{&Program{Kind: ProgramKindImport, Import: &ProgramImportReference{Fields: &protocol.ImportFields{Featured: other}}}, ""},
+		{&Program{Kind: ProgramKindImport, Import: &ProgramImportReference{Fields: &protocol.ImportFields{}}}, ""},
+	} {
+		if got := programShareDescription(test.program); got != test.want {
+			t.Errorf("%s is shared with %q, want %q", test.program.Kind, got, test.want)
+		}
+	}
+}
+
 // The recorded direct path (PROG-M13-16's first path): a member's active share in the vault registers its host as a
 // system publish, through the real front on the network's issued certificate, and the page answers as §29.11 says:
 // anyone with the link sees the description and Sign in, the graph and the file send a visitor with no session to edge
