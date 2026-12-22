@@ -59,7 +59,7 @@ type harnessSessionStore interface {
 	Node(runId Id, key string) (Id, [sha256.Size]byte, bool)
 	restoreRecordedWorkNode(runId Id, key string, recorded *sessionRecordedNode) error
 	TurnEnd(ctx context.Context, runId Id) error
-	checkItem(node *SessionNode) error
+	checkItem(runId Id, node *SessionNode) error
 }
 
 var _ harnessSessionStore = (*SessionJournal)(nil)
@@ -155,8 +155,8 @@ func harnessSessionRootEntry(entry *HarnessPiEntry) *HarnessPiEntry {
 	return root
 }
 
-// Checks a proposed system item's redacted format without consuming the run budget or writing anything.
-func (self *harnessSessionJournal) checkSystemItem(entry *HarnessPiEntry, continued bool) error {
+// Checks runId's proposed system item's redacted format without consuming the run budget or writing anything.
+func (self *harnessSessionJournal) checkSystemItem(runId Id, entry *HarnessPiEntry, continued bool) error {
 	store, err := self.store()
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrHarnessJournalUnwired, err)
@@ -168,7 +168,7 @@ func (self *harnessSessionJournal) checkSystemItem(entry *HarnessPiEntry, contin
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
 	}
-	return store.checkItem(&SessionNode{Item: item})
+	return store.checkItem(runId, &SessionNode{Item: item})
 }
 
 // Journals node through the session journal, durable when it returns, and tells the recorder.
