@@ -366,6 +366,10 @@ func (self *SshExecTool) invoke(ctx context.Context, key []byte) error {
 		return err
 	}
 	if invokeErr != nil && !begun.Load() {
+		// the run is told no more than that the enclave did not confirm it
+		if core.log != nil {
+			core.log.Infof("[ssh]enclave %s did not confirm a command: %v", self.route.target.EnclaveId, invokeErr)
+		}
 		return errSshCommandUnconfirmed
 	}
 	if invokeErr != nil || !client.current() {

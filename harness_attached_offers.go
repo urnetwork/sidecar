@@ -221,7 +221,8 @@ func (self *attachedVault) publish(ctx context.Context, device string, sessions 
 
 // Read the standing files of admitted devices, omitting malformed or expired offers.
 func (self *attachedVault) offers(ctx context.Context) ([]*attachedOffer, error) {
-	listing, err := self.repo.List(ctx, &EvsReadArgs{Path: "offers", NoWait: true})
+	repo := evsLooked(ctx, self.repo)
+	listing, err := repo.List(ctx, &EvsReadArgs{Path: "offers", NoWait: true})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return nil, nil
 	}
@@ -245,7 +246,7 @@ func (self *attachedVault) offers(ctx context.Context) ([]*attachedOffer, error)
 			continue
 		}
 		buffer := &harnessConfigBuffer{maxByteCount: self.agents.settings.Attached.OfferMaxByteCount}
-		info, err := self.repo.ReadHead(ctx, &EvsReadArgs{Path: attachedFilePath(hostId), Provenance: true, NoWait: true,
+		info, err := repo.ReadHead(ctx, &EvsReadArgs{Path: attachedFilePath(hostId), Provenance: true, NoWait: true,
 			MaxByteCount: int64(self.agents.settings.Attached.OfferMaxByteCount)}, buffer)
 		if errors.Is(err, ErrEvsPathAbsent) {
 			continue

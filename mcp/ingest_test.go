@@ -580,6 +580,38 @@ func TestMcpCallObserved(t *testing.T) {
 	}
 }
 
+// A session whose hooks nobody trusted is on the record all the same: its calls' coverage names the harness, with mcp
+// its one source, once it idles, and again after a later call. It is what ur doctor finds untrusted hooks by.
+func TestMcpCallWithoutHooks(t *testing.T) {
+	env := newIngestTestEnv(t)
+	harness := env.harnessIn(sidecartest.FakeHarnessCodex)
+	session := env.server.newSession(harness.RelayHello(""))
+	idle := sidecar.DefaultSidecarSettings().Record.CoverageIdleTimeout
+	var runId []byte
+	for count := 1; count <= 2; count += 1 {
+		env.ingest.RecordMcpCall(t.Context(), env.call(session), "evs_write", []byte(`{"repo":"notes"}`), nil, 1, 2, nil)
+		env.clock.Advance(idle / 2)
+		if coverages := env.writer.of(sidecar.RecordKindCoverage); len(coverages) != count-1 {
+			t.Fatalf("%d coverages before the session idled, want %d", len(coverages), count-1)
+		}
+		env.clock.Advance(idle/2 + time.Second)
+		coverages := env.writer.of(sidecar.RecordKindCoverage)
+		if len(coverages) != count {
+			t.Fatalf("%d coverages after the session idled, want %d", len(coverages), count)
+		}
+		coverage := coverages[count-1].Body.(*protocol.Coverage)
+		if coverage.Harness != "codex" || !slices.Equal(coverage.Sources, []string{sidecar.RecordCoverageSourceMcp}) {
+			t.Errorf("the coverage names harness %q and sources %q", coverage.Harness, coverage.Sources)
+		}
+		if count == 1 {
+			runId = coverage.RunId
+		}
+		if !bytes.Equal(coverage.RunId, runId) {
+			t.Errorf("a later call of the session is another run's: %x, not %x", coverage.RunId, runId)
+		}
+	}
+}
+
 // A hook's scan of the restore point writes a change entry with hashes and attribution, and a blob of the after
 // bytes, once per hash.
 func TestScanWritesChangeAndBlob(t *testing.T) {

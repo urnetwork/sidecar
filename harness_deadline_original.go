@@ -44,9 +44,10 @@ trap 'rm -rf -- "$tmp"' EXIT`
 
 // Ask the checkout what one git command answers by its exit status, 0 for yes
 // and 1 for no. A command that ended any other way has answered nothing, and
-// neither has one that could not run.
+// neither has one that could not run or that git reports an error of: its grep
+// passes over a file it can't read and still ends with 1.
 func (self *harnessAgent) checkoutAnswer(ctx context.Context, command string) (bool, error) {
-	raw, err := self.checkoutCommand(ctx, "status=0\n"+command+" || status=$?\nprintf '%s\\n' \"$status\"")
+	raw, err := self.checkoutCommand(ctx, "status=0\nerrors=$(export LC_ALL=C; "+command+" 2>&1 >/dev/null) || status=$?\n[[ $errors != *error:* ]] || exit 1\nprintf '%s\\n' \"$status\"")
 	if err != nil {
 		return false, err
 	}

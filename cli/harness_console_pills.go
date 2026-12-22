@@ -103,6 +103,9 @@ func (self *urHarnessLiveScreen) rows(ctx context.Context, pill urHarnessConsole
 		}
 		dialog := view.renderer.Dialog()
 		if dialog == nil {
+			if provider, subject := self.overrunPending(); provider != nil && subject == pill.subject {
+				return self.overrunRows(pill, provider), nil
+			}
 			return nil, nil
 		}
 		self.title = strings.TrimSpace(dialog.Title + " " + dialog.Message)
@@ -157,6 +160,9 @@ func (self *urHarnessLiveScreen) choose(ctx context.Context, target urHarnessCon
 	case "Needs you":
 		if strings.HasPrefix(target.subject, urHarnessApprovalSubject) {
 			return self.decideApproval(ctx, target)
+		}
+		if strings.HasPrefix(target.subject, urHarnessOverrunSubject) {
+			return self.overrunChoose(ctx, pill, target.choice)
 		}
 		if self.pending != target.subject {
 			return nil

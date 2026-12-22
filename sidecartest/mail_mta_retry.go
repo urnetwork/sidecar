@@ -37,6 +37,7 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+// How an attempt ended, short of delivery.
 var (
 	// Tried again later: a lookup, a connection, a 4xx or a policy no MX meets.
 	ErrRetryingMtaDeferred = errors.New("sidecartest: the sender will try again")
@@ -50,6 +51,7 @@ var (
 	ErrRetryingMtaUnscripted = errors.New("sidecartest: the retrying MTA has no way there")
 )
 
+// The sender's name, its way out, what it checks and its schedule. Start from DefaultRetryingMtaSettings.
 type RetryingMtaSettings struct {
 	// its EHLO name
 	Name string
@@ -102,6 +104,7 @@ func DefaultRetryingMtaSettings() *RetryingMtaSettings {
 // Where a message stands.
 type RetryingMtaState string
 
+// Where a message stands. The last two are final.
 const (
 	RetryingMtaQueued    RetryingMtaState = "queued"
 	RetryingMtaDelivered RetryingMtaState = "delivered"
@@ -191,6 +194,7 @@ type RetryingMta struct {
 	changed chan struct{}
 }
 
+// A sender with an empty queue. Nothing runs until RunDue or a clock calls it.
 func NewRetryingMta(settings *RetryingMtaSettings) *RetryingMta {
 	self := &RetryingMta{
 		settings:       settings,
@@ -226,6 +230,7 @@ func (self *RetryingMta) Submit(from string, recipients []string, message []byte
 	return ids
 }
 
+// Wakes whoever waits for the queue to change.
 func (self *RetryingMta) changedWithLock() {
 	close(self.changed)
 	self.changed = make(chan struct{})
@@ -640,6 +645,7 @@ func (self *RetryingMta) policy(ctx context.Context, domain string) *RetryingMta
 	return policy
 }
 
+// Fetches a domain's policy file over HTTPS, following no redirect and reading a bounded body (RFC 8461 section 3.3).
 func (self *RetryingMta) fetchPolicy(ctx context.Context, domain string) (*RetryingMtaPolicy, error) {
 	ctx, cancel := context.WithTimeout(ctx, self.settings.PolicyTimeout)
 	defer cancel()

@@ -162,6 +162,7 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 	self.input.lifetime = decoder.lifetime
 	self.refreshPills(ctx)
 	threadFeed := self.view.threadFeed(ctx)
+	overrunFeed := self.view.overrunFeed(ctx)
 	var escape <-chan time.Time
 	var decision *urHarnessConsoleEscapeDecision
 	resizes := terminal.resizes
@@ -199,6 +200,12 @@ func (self *urHarnessLiveScreen) attach(ctx context.Context, client *sidecar.Dae
 				continue
 			}
 			self.threadSnapshot(review)
+		case overruns, ok := <-overrunFeed:
+			if !ok {
+				overrunFeed = nil
+				continue
+			}
+			self.overrunSnapshot(ctx, overruns)
 		case poll, ok := <-polls:
 			if !ok {
 				return ctx.Err()
