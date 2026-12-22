@@ -115,26 +115,35 @@ func (self *ProgramScheduler) currentTemplate(ctx context.Context, start *Progra
 }
 
 // Every run finishes on the repository's whole test suite (§41.8), and only
-// the CI gate lists it among its own checks. Any other template's run takes the
-// gate's from the same release, for the languages found, by the same pins.
+// the CI gate lists one for each of its languages. A template's run takes the
+// gate's from the same release, by the same pins, for each language found that
+// the template has no suite of its own for.
 func (preview *ProgramTemplatePreview) addSuite(repo *ProgramTemplateRepository) {
-	if slices.ContainsFunc(preview.Checks, func(check ProgramTemplateCheck) bool { return check.Whole }) {
-		return
-	}
 	gate := releaseTemplate("ci-gate")
 	if gate == nil {
 		return
 	}
+	own := func(language string) bool {
+		return slices.ContainsFunc(preview.Checks, func(check ProgramTemplateCheck) bool {
+			return check.Whole && check.Language == language
+		})
+	}
+	template := *gate.Template
+	template.Checks = slices.DeleteFunc(slices.Clone(template.Checks), func(check ProgramTemplateCheck) bool {
+		return !check.Whole || own(check.Language)
+	})
 	suite := &ProgramTemplatePreview{}
-	suite.detectChecks(gate.Template, repo)
-	preview.suites = map[string]bool{}
-	for _, check := range suite.Checks {
-		if check.Whole {
-			preview.Checks = append(preview.Checks, check)
-			preview.suites[templateCheckName(check)] = true
+	suite.detectChecks(&template, repo)
+	for _, language := range suite.Unsupported {
+		if !own(language) && !slices.Contains(preview.Unsupported, language) {
+			preview.Unsupported = append(preview.Unsupported, language)
 		}
 	}
-	preview.Unsupported = append(preview.Unsupported, suite.Unsupported...)
+	preview.suites = map[string]bool{}
+	for _, check := range suite.Checks {
+		preview.suites[templateCheckName(check)] = true
+	}
+	preview.Checks = append(preview.Checks, suite.Checks...)
 	preview.MissingPins = append(preview.MissingPins, suite.MissingPins...)
 	if preview.ToolPins == nil {
 		preview.ToolPins = map[string]ProgramSha256{}
