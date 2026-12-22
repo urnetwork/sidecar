@@ -177,6 +177,12 @@ func (self *MailClient) inboxPreferenceAddress(ctx context.Context, mailbox *mai
 		if lookup.MailboxRepoId == mailbox.mailboxId {
 			return lookup.Address, nil
 		}
+		// a Team's admin@ delivers to a repo of its own, an inbox of every Owner and Admin (mail_repos_admin.go)
+		if lookup.Kind == protocol.MailAddressKind_MAIL_ADDRESS_ADMIN &&
+			mailbox.state.Repo(lookup.MailboxRepoId).GetInbox() == protocol.RepoInbox_REPO_INBOX_ADMIN && mailbox.state.memberAdmin(mailbox.memberId) &&
+			mailbox.state.EvsAccess(AclSidecarSubject(self.sidecarId), lookup.MailboxRepoId, AclTokenAudienceEvs, self.clock.Now()).Rights.Has(AclEvsRead) {
+			return lookup.Address, nil
+		}
 	case protocol.MailAddressKind_MAIL_ADDRESS_GROUP:
 		if slices.Contains(lookup.MemberIds, mailbox.memberId) &&
 			mailbox.state.EvsAccess(AclSidecarSubject(self.sidecarId), lookup.MailboxRepoId, AclTokenAudienceEvs, self.clock.Now()).Rights.Has(AclEvsRead) {
