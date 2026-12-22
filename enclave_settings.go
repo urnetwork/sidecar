@@ -43,6 +43,10 @@ type EnclaveSettings struct {
 	Scratch *EnclaveScratchSettings
 	// The egress modes' application on the incarnation's daemon (enclave_egress.go; ENC-M14-12).
 	Egress *EnclaveEgressSettings
+	// The daemon's resolver, which the agents' container resolves through (enclave_resolver.go).
+	Resolver *EnclaveResolverSettings
+	// Where root's own sessions on the enclave reach the daemon, in a directory of its own (cli's enclave_control.go).
+	ControlSocketPath string
 	// The device's client of the broker's enclave routes (enclave_client.go; ENC-M14-07).
 	Client *EnclaveClientSettings
 	// Step 6's verifier on the device (enclave_verify.go; ENC-M14-07).
@@ -59,6 +63,9 @@ type EnclaveSettings struct {
 	TryMaxCount int
 	// §11.11: silence before a running incarnation shows unreachable, still running and charged. 5 minutes.
 	UnreachableAfter time.Duration
+	// §11.11: how far a stop's time at the broker may stand outside a suspension of the account as the device read it,
+	// whose clock and reads differ from the broker's, and still be the balance's. 10 minutes.
+	BalanceStopSlack time.Duration
 	// §11.11: how long before the image profile's expires an incarnation's card says so and its keeper replaces it. 7
 	// days.
 	ProfileExpiryNotice time.Duration
@@ -160,6 +167,8 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		Firewall:                    DefaultEnclaveFirewallSettings(),
 		Scratch:                     DefaultEnclaveScratchSettings(),
 		Egress:                      DefaultEnclaveEgressSettings(),
+		Resolver:                    DefaultEnclaveResolverSettings(),
+		ControlSocketPath:           "/run/ur-enclave-control/ur.sock",
 		Client:                      DefaultEnclaveClientSettings(),
 		Verify:                      DefaultEnclaveVerifySettings(),
 		RequestedTimeout:            15 * time.Minute,
@@ -169,6 +178,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		JoiningTimeout:              10 * time.Minute,
 		TryMaxCount:                 3,
 		UnreachableAfter:            5 * time.Minute,
+		BalanceStopSlack:            10 * time.Minute,
 		ProfileExpiryNotice:         7 * 24 * time.Hour,
 		IndexerReceiveTimeout:       30 * time.Minute,
 		IndexerTeamReceptionDelay:   24 * time.Hour,

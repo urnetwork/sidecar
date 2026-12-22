@@ -60,6 +60,23 @@ func TestEnrollRefusalsAreTyped(t *testing.T) {
 	}
 }
 
+// A key api takes no more names its cause and the next step, beside api's own answer, and no other refusal does
+// (START-3).
+func TestEnrollRefusalOfAKeySaysWhatToDo(t *testing.T) {
+	refusal := func(status int, code string) string {
+		return newSidecarEnrollError(&SidecarApiError{Route: "POST /network/enroll", Status: status, Code: code}).Error()
+	}
+	words := refusal(http.StatusUnauthorized, "auth_key_invalid")
+	for _, part := range []string{"the auth key is not valid", "Make a new key", "401 auth_key_invalid"} {
+		if !strings.Contains(words, part) {
+			t.Errorf("a key that enrolls nobody does not say %q: %q", part, words)
+		}
+	}
+	if words := refusal(http.StatusForbidden, "no_genesis"); strings.Contains(words, "auth key") {
+		t.Errorf("another refusal blames the key: %q", words)
+	}
+}
+
 // The token's network and client are read as its claims hold them, and a token missing either names none.
 func TestEnrollReadsTheTokensClient(t *testing.T) {
 	networkId := NewId()

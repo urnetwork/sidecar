@@ -1357,11 +1357,16 @@ func agentsAddressedTo(place *agentsPlace, card *AgentCard, repoId Id, message *
 // The repos a member's threads live in: the agents repo, the network's Team inbox, then each card's agent repo, me's
 // among them, at most ThreadRepoSearchCount.
 func agentsMemberRepos(ctx context.Context, client *AgentsClient, place *agentsPlace) ([]Id, error) {
+	return agentsMemberReposRead(ctx, client, place, client.cardReader(ctx, place))
+}
+
+// agentsMemberRepos, each card as the pass's cardReader answers it.
+func agentsMemberReposRead(ctx context.Context, client *AgentsClient, place *agentsPlace, readCard func(name AgentName) (*AgentCardRead, error)) ([]Id, error) {
 	repoIds := []Id{place.agentsRepoId}
 	if place.teamInboxId != (Id{}) {
 		repoIds = append(repoIds, place.teamInboxId)
 	}
-	views, err := client.Cards(ctx, true)
+	views, err := client.cardsRead(ctx, place, true, readCard)
 	if err != nil {
 		return nil, err
 	}
@@ -1941,7 +1946,9 @@ func newHarnessWorkTool(harness *Harness, name string) (HarnessTool, error) {
 	switch name {
 	case AgentToolWorkPlan:
 		tool.description = fmt.Sprintf("Replace your run's work plan with its goal and every step. Keep step ids stable. "+
-			"Set after to the ids a step needs, makes to its outputs and estimate to minutes. A step may request a child agent. "+
+			"Set after to the ids a step needs, makes to its outputs and estimate to minutes. "+
+			"Set width to the cores a build or test keeps busy at once, and shards to true where that many tests can run on different hosts. "+
+			"A step may request a child agent. "+
 			"Omit steps only for a goal with no steps. Use open_ended for ongoing work and a note for any blocked step. "+
 			"Describe ask, done, first_pass, deadline and estimate before writing. Rank later items by value per minute and say why each is a do or offer. "+
 			"A goal with intent is at most %d characters. Set goal to null and omit intent fields to clear the plan.", settings.IntentGoalCharCount)

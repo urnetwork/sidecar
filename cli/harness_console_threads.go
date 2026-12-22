@@ -356,8 +356,9 @@ func (self *urHarnessLiveScreen) threadQuestion(choice *sidecar.ThreadChoice, re
 	if request != nil {
 		q := request.Questions[len(choice.Answers)]
 		self.threadDetail(q.Question)
-		for i, option := range q.Options {
-			self.threadDetail(fmt.Sprintf("%d. %s", i+1, option.Label), option.Description, option.Preview)
+		for _, i := range q.ListedOptions() {
+			option := q.Options[i]
+			self.threadDetail(fmt.Sprintf("%d. %s", i+1, q.ListedLabel(i)), option.Description, option.Preview)
 		}
 		self.threadDetail("Enter a number, or type Other: followed by your answer.")
 		if q.MultiSelect {
