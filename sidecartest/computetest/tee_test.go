@@ -367,6 +367,7 @@ func TestFakeEvidenceNegativeCasesAreRefused(t *testing.T) {
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultReplayedNonce, check: sidecar.AttestTeeCheckBinding},
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultConfigurationAndSwHardening, check: sidecar.AttestTeeCheckTcb},
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultOutOfDateConfiguration, check: sidecar.AttestTeeCheckTcb},
+		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultSwHardening, check: sidecar.AttestTeeCheckTcb},
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultTdRelaunchAdvised, check: sidecar.AttestTeeCheckTcb},
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultTdProfiling, check: sidecar.AttestTeeCheckTdAttributes},
 		{cpu: sidecar.ComputePolicyCpuTdx, fault: FakeTeeFaultTdMigratable, check: sidecar.AttestTeeCheckTdAttributes},

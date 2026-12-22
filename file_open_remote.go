@@ -331,7 +331,7 @@ func (self *Sidecar) fileSessionHandler(agentId Id, settings *FileEditorSettings
 			if hasPath == hasQuery || len(command.fields) != count {
 				return refuse(ErrHarnessRpcMalformed)
 			}
-			cards, err := self.FileCards(ctx, FileOpenArgs{AgentId: agentId.String(), Path: name, Query: query, NamesOnly: list == "yes"})
+			cards, err := self.fileCards(ctx, FileOpenArgs{AgentId: agentId.String(), Path: name, Query: query, NamesOnly: list == "yes"}, true)
 			if err != nil {
 				return refuse(err)
 			}

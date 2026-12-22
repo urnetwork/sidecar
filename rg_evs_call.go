@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -111,6 +113,9 @@ func (self *harnessRgTool) boundAccess(ctx context.Context) (context.Context, *R
 		if err != nil {
 			return ctx, nil, err
 		}
+		if host := self.harness.appHost(); host != nil {
+			access.Mobile = host.Mobile()
+		}
 		access.Taint = func(ctx context.Context) error { return call.Run().Taint(ctx, RunTaintUntrustedData) }
 		access.Mark = call.Run().Mark
 		run := call.Run().Id()
@@ -126,10 +131,12 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 	if err != nil {
 		return nil, err
 	}
-	budget, err := rgEvsReadBudget(args)
+	budget, err := access.readBudget(args)
 	if err != nil {
 		return nil, err
 	}
+	// room for the notice of the files a spent budget leaves unsearched
+	output.remaining = max(0, output.remaining-harnessRgUnsearchedByteCount)
 	normalizer, err := indexNewNormalizer(indexLinkedTables())
 	if err != nil {
 		return nil, err
@@ -162,19 +169,78 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 	return out, nil
 }
 
+// A search over refs that spends its read budget counts what it leaves: the walk goes on, reading no more file, and
+// asks the index which of the files left it rules out, since those are searched.
+type rgUnsearchedFiles struct {
+	// The budget is spent.
+	counting bool
+	// Files the walk offered, and those of them neither read nor ruled out.
+	fileCount       int
+	unsearchedCount int
+}
+
+// The notice of §32.4: how many files the budget left, and how to ask for less or read more.
+func (self *rgUnsearchedFiles) notice(budget int64) string {
+	return "[sidecar] rg stopped at its " + rgByteCountText(budget) + " read limit on this device: " +
+		rgCountText(self.unsearchedCount) + " of " + rgCountText(self.fileCount) +
+		" files not searched. Narrow the paths, -g or -t, use a longer literal, or raise --ur-max-read.\n"
+}
+
+// The most bytes the notice takes, whatever its three numbers.
+const harnessRgUnsearchedByteCount = 256
+
+// A whole number of the largest binary unit a byte count divides by, as --ur-max-read takes one.
+func rgByteCountText(byteCount int64) string {
+	units := []string{"B", "KiB", "MiB", "GiB"}
+	unit := 0
+	for unit+1 < len(units) && 0 < byteCount && byteCount%1024 == 0 {
+		byteCount /= 1024
+		unit += 1
+	}
+	return rgCountText(int(byteCount)) + " " + units[unit]
+}
+
+// A count with a comma between its thousands.
+func rgCountText(count int) string {
+	digits := strconv.Itoa(count)
+	for index := len(digits) - 3; 0 < index; index -= 3 {
+		digits = digits[:index] + "," + digits[index:]
+	}
+	return digits
+}
+
+// How long ago, in the largest whole unit, as a person says it.
+func rgAgoText(age time.Duration) string {
+	for _, unit := range []struct {
+		name   string
+		length time.Duration
+	}{{name: "day", length: 24 * time.Hour}, {name: "hour", length: time.Hour}, {name: "minute", length: time.Minute}} {
+		if unit.length <= age {
+			count := int(age / unit.length)
+			if count == 1 {
+				return "1 " + unit.name + " ago"
+			}
+			return rgCountText(count) + " " + unit.name + "s ago"
+		}
+	}
+	return "less than a minute ago"
+}
+
 // Coverage and withheld counts are trusted notices outside any writer's text.
 func (self *harnessRgOutput) refNotices(plan rgWalkPlan) {
 	withheld := 0
 	for _, root := range plan.roots {
 		if dir, ok := root.(*rgEvsDirectory); ok {
 			withheld += dir.ref.withheld
-			if dir.ref.coverage != "" {
+			if dir.ref.offline {
+				self.diagnostic(false, "[sidecar] searched ", dir.ref.repo.Remote.Url, " ", dir.ref.coverage, ": this device can't reach its store.\n")
+			} else if dir.ref.coverage != "" {
 				self.diagnostic(false, "[sidecar] ", dir.ref.repo.Remote.Url, " ", dir.ref.coverage, "\n")
 			}
 		}
 	}
 	if withheld > 0 {
-		self.diagnostic(false, fmt.Sprintf("[sidecar] %d files from untrusted writers matched and are withheld. --ur-untrusted=include shows them after tainting this run.\n", withheld))
+		self.diagnostic(false, fmt.Sprintf("[sidecar] %d files from untrusted writers matched and are withheld; --ur-untrusted=include shows them, after tainting this run.\n", withheld))
 	}
 }
 

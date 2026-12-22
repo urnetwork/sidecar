@@ -443,6 +443,18 @@ func TestHarnessDeadlineAddedTestsSteer(t *testing.T) {
 	if len(results) != 1 || results[0].Stage != "delivered" || !strings.Contains(results[0].Detail, "the original tests pass") {
 		t.Fatalf("delivered %+v", results)
 	}
+	// git's search passes over a test it can't read and says that it found none, which is no answer
+	agent, checkout := run.agent, run.agent.delivery.checkout
+	if steered, err := agent.addedTestsSteer(t.Context(), checkout.original, checkout.first); err != nil || !steered {
+		t.Fatalf("the added file answers for the tests: %t, %v", steered, err)
+	}
+	object := strings.TrimSpace(run.git(t, "rev-parse", checkout.original+":test_login.py"))
+	if err := os.Remove(filepath.Join(run.container.Workspace(), ".git", "objects", object[:2], object[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if steered, err := agent.addedTestsSteer(t.Context(), checkout.original, checkout.first); err == nil {
+		t.Fatalf("the tests can't be read, and the added file answers for them: %t", steered)
+	}
 }
 
 // DUE-27. A repository with no test yet has no originals to run, and a runner
