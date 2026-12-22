@@ -37,6 +37,8 @@ type threadWorkHost struct {
 	policy  threadFinishPolicies
 	drops   *threadDrops
 	approve func(ctx context.Context, action *SidecarAction) error
+	// cancels a request the person withdrew here, by their own signed cancel; nil where this device takes no approval
+	cancel func(ctx context.Context, approvalId Id) error
 }
 
 // The exact versions that produced this preview. A device never accepts this map over a wire.

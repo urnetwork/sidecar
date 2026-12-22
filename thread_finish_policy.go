@@ -47,6 +47,13 @@ func (self *harnessThreads) installWorkHost() {
 		self.work.policy.writer = host.practiceWriter
 		self.work.drops = &threadDrops{store: host.opened, resolve: host.archivePlace, local: host, clock: self.harness.clock, settings: host.settings,
 			files: &threadDropLocal{local: host, settings: host.settings, member: self.dropMemberAccess}, wake: make(chan struct{}, 1)}
+		self.work.cancel = func(ctx context.Context, approvalId Id) error {
+			approver, err := host.sidecar.ApprovalApprover()
+			if err != nil {
+				return err
+			}
+			return approver.Cancel(ctx, approvalId, SidecarActConfirmed)
+		}
 		self.work.approve = func(ctx context.Context, action *SidecarAction) error {
 			return host.sidecar.Authorize(ctx, action, nil)
 		}

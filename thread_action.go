@@ -280,6 +280,11 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 		}
 		return decision, host.previewPullClose(ctx, decision, choice, place)
 	}
+	if threadLeftover(t) && choice.Verb != ThreadFinish {
+		// the Harness's own leftover: no repository holds it, so there is nothing to archive
+		decision.preview.Lines = append(decision.preview.Lines, threadLeftoverLines(t, choice.Verb)...)
+		return decision, nil
+	}
 	if t.Kind == ThreadKindWork {
 		return decision, self.threadPreviewWork(ctx, choice, decision, []*ThreadVersion{v})
 	}
@@ -303,9 +308,33 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 	return decision, nil
 }
 
-// The interval is half open. A clock that jumped backwards cannot bring a future close into the review.
+// Whether a thread is what a run of the Harness left, a call, a result or a list, rather than work in a repository
+// (§36.13's leftovers).
+func threadLeftover(t *Thread) bool {
+	switch t.What {
+	case ThreadWhatLaterList, ThreadWhatParkedCall, ThreadWhatJobResult:
+		return t.Kind == ThreadKindWork
+	}
+	return false
+}
+
+// What dropping or restoring a leftover does, in the sheet's words.
+func threadLeftoverLines(t *Thread, verb string) []string {
+	switch {
+	case verb == ThreadRestore:
+		return []string{"Reopen this thread"}
+	case t.What == ThreadWhatParkedCall:
+		return []string{"Withdraw this action and cancel its request. It can't be restored."}
+	case t.What == ThreadWhatJobResult:
+		return []string{"Discard this result. Restore within 30 days."}
+	}
+	return []string{"Discard this list. Restore within 30 days."}
+}
+
+// The interval is half open. A clock that jumped backwards cannot bring a future close into the review. A dropped call
+// was withdrawn, and nothing of it is left to bring back.
 func threadRestorable(t *Thread, now time.Time, settings *ThreadSettings) bool {
-	if t.State != ThreadStateDropped || t.Close == nil {
+	if t.State != ThreadStateDropped || t.Close == nil || t.What == ThreadWhatParkedCall {
 		return false
 	}
 	closed := time.UnixMilli(t.Close.AtMillis)
@@ -380,8 +409,15 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 	case ThreadRestore:
 		_, err = decision.mark(ctx, ThreadStateOpen, 0, "")
 	case ThreadDrop:
+		request, waits := self.parked.requestOf(decision.version)
 		var dropped *ThreadVersion
 		dropped, err = decision.mark(ctx, ThreadStateDropped, ThreadEvidenceDropped, "Dropped")
+		if cancel := self.threads.work.cancel; err == nil && waits && cancel != nil {
+			// the call is withdrawn already; this takes its request off the person's other devices (§36.13's leftovers)
+			if cancelErr := cancel(ctx, request); cancelErr != nil {
+				self.log.Warningf("[harness]the request of a dropped call was not canceled: %v", cancelErr)
+			}
+		}
 		if err == nil && decision.pull != nil {
 			return decision.pull.request(ctx, dropped.EntryId)
 		}
