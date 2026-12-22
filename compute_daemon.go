@@ -21,7 +21,6 @@
 //	compute.statement        a month's statement, named on the device
 //	compute.spend            §9.13's recent UTC spend and all-time totals by one dimension, named on the device
 //	compute.refund           a Stripe lot's unspent part: Confirm, an act on money only a person takes
-//	compute.budgets          the device's and its agents' budgets and what is left of them (compute_budget_view.go)
 //	compute.budget.raise     kind 21 through the gate, approval_pending until a person decides
 //
 // Provider decisions, redemption, subscriptions, requests, reserve changes and refunds run only from a control call whose ur confirmed on /dev/tty or in an
@@ -60,7 +59,6 @@ const (
 	DaemonMethodComputeStatement     = "compute.statement"
 	DaemonMethodComputeSpend         = "compute.spend"
 	DaemonMethodComputeRefund        = "compute.refund"
-	DaemonMethodComputeBudgets       = "compute.budgets"
 	DaemonMethodComputeBudgetRaise   = "compute.budget.raise"
 	DaemonMethodComputeOverruns      = "compute.overruns"
 	DaemonMethodComputeAnswerOverrun = "compute.overruns.answer"
@@ -155,11 +153,6 @@ type DaemonComputeRefundParams struct {
 type DaemonComputeBudgetRaiseParams struct {
 	Network string `json:"network,omitempty"`
 	ComputeBudgetRaiseArgs
-}
-
-// compute.budgets's reply: each budget this device counts (ComputeBudgets).
-type DaemonComputeBudgetsReply struct {
-	Budgets []*ComputeBudgetView `json:"budgets"`
 }
 
 // A refusal api answered: its code and retry hint, never its text.
@@ -527,23 +520,6 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 					return nil, fmt.Errorf("%w: a refund names its lot", errDaemonComputeParams)
 				}
 				return answer(client.Refund(ctx, *params.LotId))
-			},
-		},
-		{
-			Name:    DaemonMethodComputeBudgets,
-			Network: true,
-			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
-				if err := decodeDaemonSocketParams(call, &DaemonComputeParams{}); err != nil {
-					return nil, fmt.Errorf("%w: %w", errDaemonComputeParams, err)
-				}
-				if call.Sidecar == nil {
-					return nil, fmt.Errorf("%w: no network's sidecar", errDaemonComputeParams)
-				}
-				budgets, err := call.Sidecar.ComputeBudgets(ctx)
-				if err != nil {
-					return nil, err
-				}
-				return &DaemonComputeBudgetsReply{Budgets: budgets}, nil
 			},
 		},
 		{
