@@ -63,3 +63,35 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 	}
 	return failed
 }
+
+// The session is over, so nothing later can answer for what it still holds: a
+// run it worked on ends here without a result, and one that waited behind it is
+// refused. The thread is this device's own answer even as the hook that brought
+// the end gives up, and a session another registration took over keeps its runs.
+func (self *AttachedHarnessHost) endTasks(ctx context.Context, row *attachedHostSession) {
+	if len(row.tasks) == 0 || row.claim != nil && !row.claim.lease.verify(ctx) {
+		return
+	}
+	vault, err := self.vault()
+	if err != nil {
+		return
+	}
+	ctx = context.WithoutCancel(ctx)
+	for id, held := range row.tasks {
+		card, _, err := held.latest(ctx, vault)
+		if err != nil || card.finished() {
+			continue
+		}
+		if card.withdrawing && !card.started {
+			self.withdraw(ctx, vault, row, card)
+			continue
+		}
+		over := &AgentAttachedRun{Op: "refused", Code: attachedSessionClosed, Reason: "The session closed before it reached this task."}
+		if card.started {
+			text := ""
+			over = &AgentAttachedRun{Op: "result", Text: &text, StopReason: attachedSessionClosed}
+		}
+		vault.reply(ctx, card, over, AgentMessageId{})
+		self.release(row, id)
+	}
+}

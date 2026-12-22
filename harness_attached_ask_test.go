@@ -5,6 +5,7 @@ package sidecar
 import (
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -131,5 +132,35 @@ func TestAttachedAnswerStaysWithPrompt(t *testing.T) {
 	}
 	if _, err := reader.postPerson(ctx, "", card, answer); !errors.Is(err, errAttachedStale) {
 		t.Fatal("expired prompt", err)
+	}
+}
+
+// With every session closed the refusal still names who offered the model
+// before, from the person's own agents alone (Q-HARN-20, BOT-6).
+func TestAttachedOfferedBefore(t *testing.T) {
+	agents := []*AgentListEntry{
+		{Name: "docs", Harness: "copilot", Model: "claude-opus-5-5", Trusted: true},
+		{Name: "fix", Harness: "claude", Model: "claude-opus-5-5", Trusted: true},
+		{Name: "again", Harness: "claude", Model: "claude-opus-5-5", Trusted: true},
+		{Name: "other", Harness: "codex", Model: "gpt-5.6-terra", Trusted: true},
+		{Name: "stranger", Harness: "gemini", Model: "claude-opus-5-5"},
+		{Name: "native", Harness: "ur", Model: "claude-opus-5-5", Trusted: true},
+		{Name: "unnamed", Harness: "agy", Trusted: true},
+	}
+	all := func(string) bool { return true }
+	for _, check := range []struct {
+		model, binary string
+		admits        func(string) bool
+		want          []string
+	}{
+		{"Opus 5.5", "", all, []string{"Claude Code", "GitHub Copilot CLI"}},
+		{"harness/claude/claude-opus-5-5", "", all, []string{"Claude Code"}},
+		{"Opus 5.5", "copilot", all, []string{"GitHub Copilot CLI"}},
+		{"Opus 5.5", "", func(harness string) bool { return harness != "claude" }, []string{"GitHub Copilot CLI"}},
+		{"Opus 4", "", all, []string{}},
+	} {
+		if names := attachedOfferedBefore(agents, check.model, check.binary, check.admits); !slices.Equal(names, check.want) {
+			t.Fatalf("%q of %q was offered by %q, want %q", check.model, check.binary, names, check.want)
+		}
 	}
 }

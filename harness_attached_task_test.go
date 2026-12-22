@@ -162,6 +162,15 @@ func TestHarnessModelNamedAsSaid(t *testing.T) {
 			t.Error("named by", said)
 		}
 	}
+	// another company's harness runs the same model under the same id
+	for _, said := range []string{"claude-opus-5-5", "Opus 5.5"} {
+		if !HarnessModelNamed("harness/copilot/claude-opus-5-5", said) {
+			t.Error("Copilot's not named by", said)
+		}
+	}
+	if HarnessModelNamed("harness/copilot/claude-opus-5-5", "opus 5") {
+		t.Error("Copilot's named by another version")
+	}
 	if HarnessModelNamed("server:granted", "granted") {
 		t.Error("a model server's model named as a harness's")
 	}

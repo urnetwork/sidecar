@@ -293,7 +293,7 @@ func inferEngineConversationKey(request *InferRequest) string {
 		hash.Write([]byte("run"))
 		hash.Write(request.RunId[:])
 	default:
-		hash.Write([]byte(inferEngineToolCallId()))
+		hash.Write([]byte(inferFreshToolCallId()))
 	}
 	return hex.EncodeToString(hash.Sum(nil)[:16])
 }

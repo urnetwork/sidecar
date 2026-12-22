@@ -122,7 +122,7 @@ func (self *AgentsTools) attachedWrite(ctx context.Context, caller *AgentsToolCa
 		start.Offer = caller.attachedOffer
 		matches, err := start.match(choices)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, source.attachedNoSession(ctx, vault, request.Model, caller.AttachedHarness, err)
 		}
 		if len(matches) != 1 {
 			return nil, matches, nil

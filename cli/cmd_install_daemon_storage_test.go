@@ -314,12 +314,16 @@ func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
 		}
 		cli, tty, _ := newTestStoreUninstallCli(t, daemon.socketPath, runner, c.lines...)
 		state := filepath.Join(t.TempDir(), "state")
-		object := filepath.Join(state, "net", networkId.String(), "store", "synthetic", "object")
-		if err := os.MkdirAll(filepath.Dir(object), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(object, make([]byte, 3<<20), 0o600); err != nil {
-			t.Fatal(err)
+		// its store, the second one a move makes beside it, and another network's, which is not in the size
+		object := filepath.Join(state, "store", networkId.String(), "log", "object")
+		for name, byteCount := range map[string]int{object: 2 << 20, filepath.Join(state, "store", networkId.String()+"-0123456789abcdef", "log", "object"): 1 << 20,
+			filepath.Join(state, "store", sidecar.NewId().String(), "log", "object"): 5 << 20} {
+			if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(name, make([]byte, byteCount), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		cli.stateDirectory = func(string) (string, error) { return state, nil }
 		stdout, stderr := &strings.Builder{}, &strings.Builder{}

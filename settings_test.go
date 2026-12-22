@@ -113,6 +113,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 					ExactVariableSuffixes:      []string{"_TOKEN", "_KEY", "_SECRET", "_PASSWORD"},
 					KeepNewValuesUntilAnswered: false,
 					HistoryPageCount:           64,
+					HistorySyncTimeout:         10 * time.Second,
 					ListEntryCount:             65536,
 					ListByteCount:              32 * 1024 * 1024,
 					SeenAgainCount:             16,
@@ -127,6 +128,7 @@ func TestDefaultSidecarSettingsMatchDesign(t *testing.T) {
 				SpoolCursorRecordCount: 64,
 				TranscriptTailInterval: 30 * time.Second,
 				HookExitTimeout:        300 * time.Millisecond,
+				AttachedObserveTimeout: 30 * time.Second,
 				// plan-MCP-presence-hook-timing: the presence prompt's bound
 				PresencePromptTimeout: 60 * time.Second,
 				// MCP.md's MCP-M3-15 readings: a PreToolUse's wait for its paths, and the ancestry walk's bound

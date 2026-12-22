@@ -22,6 +22,8 @@ type attachedReservation struct {
 	queued  bool
 	last    time.Time
 	handled map[AgentMessageId]bool
+	// The session showed a permission prompt since its last tool call ended.
+	prompted bool
 }
 
 // What the adapter receives after the request was admitted. Text is
