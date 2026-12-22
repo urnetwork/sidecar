@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -81,6 +82,20 @@ func TestUrThreadsLinesNameAProblemAndItsReports(t *testing.T) {
 	}}}}
 	want := []string{"Waiting on you (3)", "  a  Problem: tests can't run", "    2 reports", "  b  [untrusted] Problem: the port is closed", "    1 report",
 		"  c  Which suite first?", "    "}
+	if lines := urThreadsLines(review); !slices.Equal(lines, want) {
+		t.Fatalf("ur threads prints %q, want %q", lines, want)
+	}
+}
+
+// THR-4. A row says that its worktree can vanish and how old the refs were that judged it, between where and age.
+func TestUrThreadsLinesSayWhatIsAtRiskAndHowOldTheRefsAre(t *testing.T) {
+	review := &sidecar.ThreadReview{Work: 1, Groups: []sidecar.ThreadReviewGroup{{Kind: "repository", Name: "/src/app", Rows: []*sidecar.ThreadReviewRow{
+		{HarnessThreadView: sidecar.HarnessThreadView{Id: "a", Kind: "work", Title: "worktree try: 1 file not committed", Next: "commit or discard the changes",
+			Repository: "/src/app", Worktree: "/tmp/try", AtRisk: true}, RefsAgeMillis: (72 * time.Hour).Milliseconds(), AgeMillis: time.Hour.Milliseconds(),
+			Source: "Claude Code on dana-laptop"},
+	}}}}
+	want := []string{"/src/app (1)", "  a  worktree try: 1 file not committed",
+		"    commit or discard the changes · /src/app /tmp/try · at risk in a temporary folder · remote refs read 3d ago · 1h0m0s · Claude Code on dana-laptop"}
 	if lines := urThreadsLines(review); !slices.Equal(lines, want) {
 		t.Fatalf("ur threads prints %q, want %q", lines, want)
 	}
