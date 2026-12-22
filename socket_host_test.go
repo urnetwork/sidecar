@@ -89,3 +89,49 @@ func TestStoreDialReadsTheNetworksLabelFirst(t *testing.T) {
 		t.Fatalf("the store's dial read the label %d times and holds %v", labels, current)
 	}
 }
+
+// A new device's first socket call may be ur share add, whose link names the network: its backend reads the label
+// itself, once, where the daemon's sockets hold none yet (WEB-5).
+func TestShareReadsTheNetworksLabelFirst(t *testing.T) {
+	signer := newTestSocketSigner("first share")
+	component, err := NewSocketComponent(t.Context(), &SocketComponentArgs{
+		NetworkId: testRegistrarNetworkId, Settings: DefaultSidecarSocketSettings(),
+		Sign: signer.sign, Clock: newTestSocketClock(), Log: NewNoopLogger(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer component.Close()
+	running := &Sidecar{}
+	running.leg = &sidecarConnectLeg{sidecar: running, components: []SidecarComponent{component}}
+	component.host = running
+	status := http.StatusServiceUnavailable
+	transport := &scriptedApiTransport{answer: func(r *http.Request, _ []byte) (*http.Response, error) {
+		if r.Method != http.MethodGet || r.URL.Path != "/sidecar/label" {
+			t.Errorf("the backend asked %s %s", r.Method, r.URL.Path)
+		}
+		body, err := json.Marshal(SidecarLabel{NetworkId: testRegistrarNetworkId, Label: "abcdefghij"})
+		return syntheticResponse(r, status, string(body), nil), err
+	}}
+	identity := &SidecarIdentity{NetworkId: testRegistrarNetworkId, IdentityPublicKey: signer.publicKey()}
+	if err := component.Attach(&SidecarEnv{Ctx: t.Context(), SidecarApi: newTestSidecarApi(t, transport), Identity: identity}); err != nil {
+		t.Fatal(err)
+	}
+	backend := &sidecarSocketBackend{sidecar: running}
+	if label, err := backend.readLabel(t.Context()); label != "" || !errors.Is(err, ErrSocketUnavailable) {
+		t.Fatalf("while api answers no label, the backend reads %q: %v", label, err)
+	}
+	status = http.StatusOK
+	if label := backend.label(); label != "" {
+		t.Fatalf("the sockets hold label %q before anything read it", label)
+	}
+	asked := transport.requestCount()
+	for range 2 {
+		if label, err := backend.readLabel(t.Context()); label != "abcdefghij" || err != nil {
+			t.Fatalf("the backend reads %q: %v", label, err)
+		}
+	}
+	if count := transport.requestCount() - asked; count != 1 || backend.label() != "abcdefghij" {
+		t.Fatalf("the label was read %d times and is %q", count, backend.label())
+	}
+}

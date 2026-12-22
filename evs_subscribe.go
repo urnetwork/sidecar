@@ -332,6 +332,25 @@ func (self *EvsRepo) Subscribe(ctx context.Context, args *EvsSubscribeArgs) (*Ev
 	return self.client.subscriber.subscribe(ctx, self, args)
 }
 
+// Subscribes as EvsRepo.Subscribe does, waiting where GKM does not know the repo or its first reader key yet: a device
+// sees a new repo in the config before evs can keep a subscription of it.
+func (self *EvsClient) subscribeOnceKeyed(ctx context.Context, repoId Id, args *EvsSubscribeArgs) (*EvsSubscription, error) {
+	maxWait := self.settings.SubscribeRetryMaxWait
+	wait := min(self.settings.SubscribeRetryMinWait, maxWait)
+	for ctx.Err() == nil {
+		subscription, err := self.Repo(repoId).Subscribe(ctx, args)
+		if !errors.Is(err, ErrGkmNoRepo) && !errors.Is(err, ErrGkmUnavailable) {
+			return subscription, err
+		}
+		select {
+		case <-ctx.Done():
+		case <-self.clock.After(wait):
+		}
+		wait += min(wait, maxWait-wait)
+	}
+	return nil, ctx.Err()
+}
+
 // Calls listener with every change of repoId's subscribed refs, or of every repo's with nil, until remove.
 func (self *EvsClient) AddRepoChangeListener(repoId *Id, listener EvsRepoChangeFunction) (remove func()) {
 	subscriber := self.subscriber

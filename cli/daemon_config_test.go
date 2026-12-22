@@ -13,6 +13,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"strings"
@@ -237,21 +238,7 @@ func TestUrDaemonFollowsVerifiedForwardApproval(t *testing.T) {
 	network.SaveAclPolicy([]byte(`{"requests":[{"src":["autogroup:member"],"dst":["autogroup:self"],"allow":["dial"]}]}`), nil)
 	world.standing(running, network)
 	now := network.Clock().Now()
-	key, _, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("forward config group"), &sidecar.GkmGenerationArgs{
-		Cause: sidecar.GkmCauseRequest, Auth: network.Tip(), Time: now, HoldersSha256: make([]byte, sha256.Size),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
-	header := network.Header()
-	addressKind := bridge.SignedType_SIGNED_BRIDGE_ADDRESS
-	sealed, err := sidecar.SealConfigBody(key, sidecar.NewConfigSealContext(addressKind, header), &bridge.BridgeAddressBody{Ipv4: 0x6450010e}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	network.MustLand(network.Sign(target, addressKind, &bridge.BridgeAddress{Header: header, SidecarId: target.SidecarId.Bytes(), SealedBody: sealed}))
-	world.standing(running, network)
+	world.saveSealedAddress(running, network, target, 0x6450010e)
 	control, err := newUrDaemonBridges(world.bridges, func(*sidecar.DaemonLocalListenArgs) (*sidecar.DaemonLocalListener, error) {
 		t.Fatal("a pending forward attempted to bind a listener")
 		return nil, nil
@@ -348,6 +335,7 @@ func TestUrDaemonGateAsksTheHarnessPrompts(t *testing.T) {
 	world.saveBlock(network, 80)
 	network.SaveAclPolicy([]byte(`{"requests":[{"src":["autogroup:member"],"dst":["autogroup:member"],"allow":["dial"],"approver":["autogroup:self"]}]}`), nil)
 	world.standing(running, network)
+	world.saveSealedAddress(running, network, network.Owner(), 0x6450010e)
 	settings := sidecar.DefaultSidecarSettings()
 	bridges := newUrBridgeDaemon(world.ctx, &urBridgeDaemonArgs{
 		Instance: "test",
@@ -357,7 +345,8 @@ func TestUrDaemonGateAsksTheHarnessPrompts(t *testing.T) {
 			StateDirectory: t.TempDir(),
 			Settings:       settings,
 			Log:            sidecar.NewNoopLogger(),
-			Harness:        mcp.NewHarnessEvidenceStore(settings.Ingest, settings.Clock),
+			// on the network's clock, as ur daemon gives its store and its Sidecars one
+			Harness: mcp.NewHarnessEvidenceStore(settings.Ingest, network.Clock()),
 		}),
 	})
 	defer bridges.close()
@@ -384,7 +373,18 @@ func TestUrDaemonGateAsksTheHarnessPrompts(t *testing.T) {
 	}
 	asked := 0
 	if err := spool.Drain(world.ctx, func(id sidecar.SpoolRecordId, record *sidecar.SpoolRecord) error {
-		if bytes.Contains(record.Bytes, confirmed[:]) {
+		// a draft waits as its prefix and then JSON, whose body is the entry's
+		_, encoded, found := bytes.Cut(record.Bytes, []byte("{"))
+		if !found {
+			return nil
+		}
+		var draft struct {
+			Body []byte `json:"body"`
+		}
+		if err := json.Unmarshal(append([]byte("{"), encoded...), &draft); err != nil {
+			return err
+		}
+		if bytes.Contains(draft.Body, confirmed[:]) {
 			asked++
 		}
 		return nil
@@ -423,6 +423,27 @@ func (self *testUrFollowWorld) saveBlock(network *sidecartest.AdmissionNet, seco
 	network.SaveHeadIfAny(func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
 		return head.WithFile(sidecar.ConfigHeadBridgeBlockPath, signed)
 	})
+}
+
+// Lands target's own bridge address, sealed to a first config key that running holds, so a request to dial the target
+// finds where it is without gkm.
+func (self *testUrFollowWorld) saveSealedAddress(running *sidecar.Sidecar, network *sidecartest.AdmissionNet, target *sidecartest.AdmissionDevice, ipv4 uint32) {
+	self.t.Helper()
+	key, _, err := sidecar.NewGkmFirstGeneration(network.ConfigRepoId(), network.Id("forward config group"), &sidecar.GkmGenerationArgs{
+		Cause: sidecar.GkmCauseRequest, Auth: network.Tip(), Time: network.Clock().Now(), HoldersSha256: make([]byte, sha256.Size),
+	})
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	self.t.Cleanup(running.InstallConfigKeys(testUrForwardKeys{key}))
+	header := network.Header()
+	kind := bridge.SignedType_SIGNED_BRIDGE_ADDRESS
+	sealed, err := sidecar.SealConfigBody(key, sidecar.NewConfigSealContext(kind, header), &bridge.BridgeAddressBody{Ipv4: ipv4}, nil)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	network.MustLand(network.Sign(target, kind, &bridge.BridgeAddress{Header: header, SidecarId: target.SidecarId.Bytes(), SealedBody: sealed}))
+	self.standing(running, network)
 }
 
 // Waits until built's device role enforces a verified state.
@@ -593,6 +614,53 @@ func TestDaemonBuildsAFollowedNetworksBridgeWithoutTun(t *testing.T) {
 	again, err := world.bridges.bridgeNetwork(good.NetworkId(), running)
 	if err != nil || again != built {
 		t.Fatalf("ur tun ip's bridge: %v, the one built %t", err, again == built)
+	}
+}
+
+// A device that joins its network's own store follows it with another follower, the first one closed with its clients
+// (NET-1 on a NAS's store). The bridge built over the first is then retired with its component, its tun and its filer,
+// and the network's next one is built over the follower that stands now, the tun up again over it.
+func TestDaemonRebuildsABridgeWhoseFollowerWasReplaced(t *testing.T) {
+	world := newTestUrFollowWorldFollowing(t, 1)
+	network := world.networks[0]
+	networkId := network.NetworkId()
+	running := world.host(network, nil)
+	world.saveBlock(network, 80)
+	first := world.awaitFollowBuilt(network)
+	world.awaitEnforcing(first)
+	if _, err := world.bridges.tunUp(networkId, running, nil); err != nil {
+		t.Fatal(err)
+	}
+	previous := running.ConfigFollower()
+	args := urConfigFollowerArgs(running, func(follower *sidecar.SidecarConfigFollower) { world.bridges.follow(running, follower) }, sidecar.NewNoopLogger())
+	previous.Close()
+	start, err := args.PrepareStoreJoin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// between the two the network has no bridge to file or to route with, and says so
+	if _, err := world.bridges.bridgeNetwork(networkId, running); !errors.Is(err, errUrBridgeUnwired) || world.bridges.tunStatus() != nil {
+		t.Fatalf("a bridge without a follower: %v, its tun %+v", err, world.bridges.tunStatus())
+	}
+	func() {
+		world.system.stateLock.Lock()
+		defer world.system.stateLock.Unlock()
+		// the first device closed with its tun
+		world.system.iface = newTestTunInterface()
+	}()
+	if err := start(); err != nil {
+		t.Fatal(err)
+	}
+	second := world.awaitFollowBuilt(network)
+	if second == first || second.follower == previous || second.follower != running.ConfigFollower() {
+		t.Fatal("the bridge still follows the closed follower")
+	}
+	world.awaitEnforcing(second)
+	if status := world.bridges.tunStatus(); status == nil || status.NetworkId != networkId {
+		t.Fatalf("the tun over the new bridge is %+v", status)
+	}
+	if held, err := world.bridges.bridgeNetwork(networkId, running); err != nil || held != second {
+		t.Fatalf("the bridge held: %v, the new one %t", err, held == second)
 	}
 }
 

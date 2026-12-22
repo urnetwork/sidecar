@@ -58,7 +58,17 @@ func (self *harnessRgTool) searchArgs(ctx context.Context, in *RgArgs) (*RgResul
 	if err := json.Unmarshal(result.Details, out); err != nil {
 		return nil, err
 	}
-	out.Text = strings.TrimSuffix(result.Text, harnessRgStatusText(out.ExitCode))
+	status := harnessRgStatusText(out.ExitCode)
+	settled := struct {
+		Quiet bool `json:"quiet"`
+	}{}
+	if err := json.Unmarshal(result.Details, &settled); err != nil {
+		return nil, err
+	}
+	if settled.Quiet && out.ExitCode == 0 {
+		status = harnessRgQuietMatch
+	}
+	out.Text = strings.TrimSuffix(result.Text, status)
 	out.Untrusted = result.Trust == HarnessToolUntrusted
 	return out, nil
 }
@@ -146,6 +156,9 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 	if err != nil {
 		return nil, err
 	}
+	if args.readsEveryFile() {
+		query.Groups = nil
+	}
 	var plan rgWalkPlan
 	defer func() { plan.close() }()
 	workspace, err := self.bindRoots(ctx, &plan, access, options, args, query, output)
@@ -153,6 +166,10 @@ func (self *harnessRgTool) evs(ctx context.Context, options rgWalkOptions, args 
 		return nil, err
 	}
 	if args.Mode != rgArgsModeFiles && args.MaxCount != nil && *args.MaxCount == 0 {
+		return output.result(self.settings.OutputByteCount)
+	}
+	if workspace != nil && args.sortsFiles() {
+		output.diagnostic(true, "rg: --sortr and --sort by a time order the files of ur:// paths. Search the workspace in a call of its own.\n")
 		return output.result(self.settings.OutputByteCount)
 	}
 	tool := *self

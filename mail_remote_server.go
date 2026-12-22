@@ -864,6 +864,16 @@ func (self *MailClient) serveRemoteSendCall(ctx context.Context, call string, bo
 			return nil, nil, err
 		}
 		return mailRemoteServeJson(result, nil)
+	case MailRemoteCallSends:
+		request := &mailRemoteSendsRequest{}
+		if err := mailRemoteUnjsonRequest(body, request); err != nil {
+			return nil, nil, ErrMailClientInvalid
+		}
+		page, err := self.ListSends(ctx, request.args())
+		if err != nil {
+			return nil, nil, err
+		}
+		return mailRemoteServeJson(page, nil)
 	case MailRemoteCallFileSent:
 		request := &mailRemoteSendRequest{}
 		if err := mailRemoteUnjsonRequest(body, request); err != nil || len(request.EffectKey) == 0 {

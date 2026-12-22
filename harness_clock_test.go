@@ -117,6 +117,13 @@ func (self *harnessTestClock) Advance(by time.Duration) {
 	}
 }
 
+// Moves the clock forward by with no timer fired: a device that slept, before its timers catch up.
+func (self *harnessTestClock) Sleep(by time.Duration) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.now = self.now.Add(by)
+}
+
 // Returns once count timers are armed, or ctx ends.
 func (self *harnessTestClock) AwaitTimers(ctx context.Context, count int) error {
 	for {

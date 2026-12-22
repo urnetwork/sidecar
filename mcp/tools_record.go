@@ -151,6 +151,15 @@ func mcpRecordId(text string) (*sidecar.Id, error) {
 	return &id, nil
 }
 
+// An approval's id argument, nil for "": as the outward tools answer the one they wait on (Id.String), which is how an
+// agent has it, or as approval_status's own rows write it.
+func mcpApprovalId(text string) (*sidecar.Id, error) {
+	if id, err := sidecar.ParseId(text); err == nil && id.String() == text {
+		return &id, nil
+	}
+	return mcpRecordId(text)
+}
+
 // An action id argument in 64 lowercase hex, nil for "".
 func mcpRecordActionId(text string) ([]byte, error) {
 	if text == "" {
@@ -698,7 +707,7 @@ func addRecordTools(catalog *McpCatalog, recordOf mcpRecordOfFunction) {
 			return nil, err
 		}
 		args := &sidecar.RecordApprovalArgs{Logs: logs, LedgerOnly: len(logs) == 0, Cursor: in.Cursor}
-		if args.ApprovalId, err = mcpRecordId(in.Approval); err != nil {
+		if args.ApprovalId, err = mcpApprovalId(in.Approval); err != nil {
 			return nil, err
 		}
 		if args.RunId, err = mcpRecordId(in.Run); err != nil {

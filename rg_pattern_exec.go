@@ -56,6 +56,8 @@ const (
 	rgPatternAssert
 	rgPatternByte
 	rgPatternAccept
+	// Notes where a capture group begins or ends, in a program made for -r alone.
+	rgPatternSave
 )
 
 // An inclusive byte range at one position in a consuming instruction.
@@ -71,6 +73,7 @@ type rgPatternInstruction struct {
 	alternative int
 	assertion   rgPatternAssertion
 	byteRange   rgPatternByteRange
+	slot        int
 }
 
 // The compiled byte NFA. Zero is the fail instruction.
@@ -167,6 +170,8 @@ func (self *rgPatternProgramBuilder) install(fragment *syntax.Prog, continuation
 				self.program.instructions[pc] = rgPatternInstruction{op: rgPatternJump, out: out}
 			case note.assertion != rgAssertNone:
 				self.program.instructions[pc] = rgPatternInstruction{op: rgPatternAssert, out: out, assertion: note.assertion}
+			case note.slot != 0:
+				self.program.instructions[pc] = rgPatternInstruction{op: rgPatternSave, out: out, slot: note.slot}
 			case note.repeat != nil:
 				begin := self.repeat(note.repeat, out)
 				self.program.instructions[pc] = rgPatternInstruction{op: rgPatternJump, out: begin}

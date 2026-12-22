@@ -137,6 +137,7 @@ func (self *PrivacyCapture) settleFrames() {
 		}
 		held := self.frames
 		self.frames, self.frameByteCount = nil, 0
+		self.frameReleaseCount += 1
 		return held
 	}()
 	if len(frames) == 0 {

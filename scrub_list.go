@@ -9,8 +9,9 @@
 //	          redact or kept by you; who decided, how and when; for a vendor token of at least 20 characters its last
 //	          4, for the person's Settings alone; the surroundings a card shows, every match in them masked; and
 //	          each model call it went to as written, for the card and the caveat
-//	key       K_r: 32 random bytes with an epoch; rotating starts a new epoch for new entries and keeps each old
-//	          epoch's key to match the entries made under it
+//	key       K_r: 32 random bytes with an epoch, numbered from the key itself; rotating starts a new epoch for new
+//	          entries and keeps each old epoch's key to match the entries made under it. A value two devices listed under
+//	          their own keys, before they shared one (scrub_key.go), stands under both, its strongest decision holding
 //	marker    [REDACTED:<rule>:<8 hex>], the 8 hex the first of HMAC(K_r, value) under the newest epoch: only a
 //	          pointer, the list matching by the whole HMAC
 //	ask       one open question a run (or, for text no run names, one loose question), listing every new value
@@ -21,11 +22,9 @@
 //	          reaches them
 //	never     the value itself: no entry, file or log holds it
 //
-// Where the list lives is narrower than §37.6 (D-SCRUB-2): RedactionListStore is its seam, and
-// NewRedactionListLocalStore keeps the list and K_r in this device's own sealed store, so a decision holds on the
-// device that made it, until record kind 62's body and the owner-bound `secret` repo for K_r carry it to every device
-// (question scrub-redactor-live-check-kind-62-body). The rewrite of history a Redact starts (§37.9) is
-// scrub-history-rewrite's: until then a Redact holds from then on, and what was sealed as written stays.
+// RedactionListStore is where a device keeps its own copy (D-SCRUB-2): NewRedactionListLocalStore keeps the list and K_r
+// in this device's sealed store. K_r reaches the person's other devices in their owner-bound `secret` repo
+// (scrub_key.go), and each decision in their vault, as record kind 62 (scrub_share.go).
 //
 // testHookSecret runs where K_r is drawn or read. Safe for concurrent use.
 
@@ -113,12 +112,17 @@ const (
 	RedactionSentToHarness = "harness"
 	// a git remote outside EVS
 	RedactionSentToPush = "push"
+	// a copy of a session a harness's vendor keeps in the person's account with it
+	RedactionSentToSync = "synced"
+	// what a harness's feedback command sent its vendor
+	RedactionSentToFeedback = "feedback"
 )
 
 // A model call or other place a value went as written, from the live check or an attached session's capture (§37.10's
 // reads row).
 type RedactionSentTo struct {
-	// model for a model call, harness for an attached harness's own model, push for a git remote outside EVS
+	// model for a model call, harness for an attached harness's own model, push for a git remote outside EVS, synced
+	// and feedback for what a harness's vendor holds of a session
 	Kind string `json:"kind"`
 	// the model's provider, the harness's company, or the remote as host and path
 	Provider string `json:"provider,omitempty"`
@@ -128,13 +132,15 @@ type RedactionSentTo struct {
 	Label string `json:"label,omitempty"`
 	RunId *Id    `json:"run_id,omitempty"`
 	AtMs  int64  `json:"at_ms"`
+	// it may not have gone: the harness does this by default, or at a command the person could still have left
+	Possible bool `json:"possible,omitempty"`
 }
 
 // One entry of the list (the file's comment). Never the value.
 type RedactionEntry struct {
 	// hex of HMAC-SHA256(K_r of Epoch, value), whole
 	Id    string     `json:"id"`
-	Epoch int        `json:"epoch"`
+	Epoch int64      `json:"epoch"`
 	Rule  string     `json:"rule"`
 	Class ScrubClass `json:"class"`
 	// for a value no rule finds again: its length and its keyed fingerprint, hex
@@ -174,6 +180,8 @@ type RedactionAsk struct {
 	RunId    *Id      `json:"run_id,omitempty"`
 	EntryIds []string `json:"entry_ids"`
 	OpenedMs int64    `json:"opened_ms"`
+	// opened on another of the person's devices, whose review holds its thread; answered on any (scrub_share.go)
+	Remote bool `json:"remote,omitempty"`
 	// 0 while open
 	ClosedMs int64  `json:"closed_ms,omitempty"`
 	Close    string `json:"close,omitempty"`
@@ -228,6 +236,9 @@ type RedactionDecided struct {
 	NeverLeft bool `json:"never_left,omitempty"`
 	// The exports and packets that may still hold it, from the record alone (§37.9).
 	Exports []RedactionExport `json:"exports,omitempty"`
+	// Each file an attached harness keeps itself that holds it, offered to the person (§37.13): none is changed by the
+	// redaction. Nil where every file known here was read and none holds it.
+	Stores *RedactionStoresView `json:"stores,omitempty"`
 }
 
 // What `redact` would do with a string, before the person confirms (§37.12): nothing of the string itself.
@@ -261,7 +272,8 @@ type RedactionListView struct {
 	RulesVersion int               `json:"rules_version"`
 	Entries      []*RedactionEntry `json:"entries"`
 	Asks         []*RedactionAsk   `json:"asks"`
-	// whether the list holds only on this device (NewRedactionListLocalStore), not every device's
+	// whether some of the list holds only on this device: an epoch it has entries under is not in the shared key record
+	// yet, so no other device of the person's could match them (scrub_key.go)
 	DeviceOnly bool `json:"device_only"`
 	// Reloading a list never implies other holders have purged their copies.
 	HistoryRewritePending bool `json:"history_rewrite_pending,omitempty"`
@@ -272,6 +284,8 @@ type RedactionListView struct {
 	// The name of the agent that ran each run the questions and entries name, by the run's id: none for a run this
 	// device no longer keeps, or whose name is a value the list redacts.
 	RunNames map[string]string `json:"run_names,omitempty"`
+	// The attached harnesses' own files the person had redacted there too, waiting or finished (§37.13).
+	Stores []*RedactionStore `json:"stores,omitempty"`
 }
 
 // A run as the person reads it: its agent's name, or its id where the view knows none.
@@ -337,8 +351,13 @@ func (self *redactionListLocalStore) DeviceOnly() bool {
 
 // One epoch of K_r.
 type redactionEpoch struct {
-	Epoch int    `json:"epoch"`
+	// the number its key gives it (redactionEpochNumber), so every device names one key alike
+	Epoch int64  `json:"epoch"`
 	Key   []byte `json:"key"`
+	// whether the member's shared key record holds it, so another device can match what is made under it (scrub_key.go)
+	Shared bool `json:"shared,omitempty"`
+	// started by Rotate and not yet the shared record's current one
+	Rotated bool `json:"rotated,omitempty"`
 	// derived at load, never kept
 	fingerprint *scrubFingerprint
 }
@@ -346,16 +365,18 @@ type redactionEpoch struct {
 // The list file.
 type redactionListFile struct {
 	// A new mandatory rule can mask history despite an earlier Keep.
-	MandatoryHistory bool              `json:"mandatory_history,omitempty"`
-	Version          int               `json:"version"`
-	RulesVersion     int               `json:"rules_version"`
-	Epochs           []*redactionEpoch `json:"epochs"`
-	Entries          []*RedactionEntry `json:"entries"`
-	Asks             []*RedactionAsk   `json:"asks"`
+	MandatoryHistory bool `json:"mandatory_history,omitempty"`
+	// The person has decided about a value on this device, which lets it make the repo the shared key lives in.
+	ShareConfirmed bool              `json:"share_confirmed,omitempty"`
+	Version        int               `json:"version"`
+	RulesVersion   int               `json:"rules_version"`
+	Epochs         []*redactionEpoch `json:"epochs"`
+	Entries        []*RedactionEntry `json:"entries"`
+	Asks           []*RedactionAsk   `json:"asks"`
 }
 
-// A secret-named variable's value, matched exactly for a session: its length, fingerprint and HMAC under the newest
-// epoch, never the value.
+// A secret-named variable's value, matched exactly for a session: its length, fingerprint and HMAC under the list's
+// variablesEpoch, never the value.
 type redactionVariable struct {
 	length      int
 	fingerprint uint64
@@ -386,22 +407,29 @@ type RedactionList struct {
 	// An answered question invalidates open history reads, including their counts.
 	historyRevision uint64
 	// A wake after a durable change. It carries no private list data.
-	historyWake         chan<- struct{}
+	historyWake chan<- struct{}
+	// the same for the pass that shares the list with the person's other devices (scrub_share.go)
+	shareWake           chan<- struct{}
 	teamDeliveryPending bool
 	historyRedacted     bool
 	file                *redactionListFile
 	// by id, every entry of every epoch
 	entries map[string]*RedactionEntry
 	// by epoch, length and fingerprint: the entries a window finds
-	windows map[int]map[int]map[uint64][]*RedactionEntry
+	windows map[int64]map[int]map[uint64][]*RedactionEntry
 	// by id: every ask
 	asks map[string]*RedactionAsk
 	// A successful change wakes the local monitor. No vault call under stateLock.
 	askChanged chan<- struct{}
 	asksDirty  bool
-	// the session's secret-named variables, by length and fingerprint
-	variables map[int]map[uint64][]*redactionVariable
-	dirty     bool
+	// told of each value the person redacts, by registration; called with no lock held
+	redactedCallbacks map[int]func()
+	redactedNext      int
+	// the session's secret-named variables, by length and fingerprint, all under variablesEpoch, the newest when the
+	// first was noted
+	variables      map[int]map[uint64][]*redactionVariable
+	variablesEpoch *redactionEpoch
+	dirty          bool
 }
 
 // A list over args, read from its store at first use.
@@ -459,18 +487,32 @@ func (self *RedactionList) loadWithLock() error {
 		if _, err := io.ReadFull(self.random, key); err != nil {
 			return fmt.Errorf("%w: no randomness for a redaction key", ErrRedactionListUnavailable)
 		}
-		file.Epochs = []*redactionEpoch{{Epoch: 1, Key: key}}
+		file.Epochs = []*redactionEpoch{{Epoch: redactionEpochNumber(key), Key: key}}
 	}
+	// the number a list kept its epoch under before epochs were shared, by the number its key gives it
+	numbers := map[int64]int64{}
 	for _, epoch := range file.Epochs {
 		if epoch == nil || epoch.Epoch <= 0 || len(epoch.Key) != redactionKeyByteCount {
 			return fmt.Errorf("%w: a redaction key is not %d bytes", ErrRedactionListUnavailable, redactionKeyByteCount)
 		}
 		testHookSecret("K_r", epoch.Key)
 		epoch.fingerprint = newScrubFingerprint(epoch.Key)
+		number := redactionEpochNumber(epoch.Key)
+		if _, twice := numbers[epoch.Epoch]; twice {
+			return ErrRedactionListUnavailable
+		}
+		numbers[epoch.Epoch], epoch.Epoch = number, number
+	}
+	for _, entry := range file.Entries {
+		if entry != nil {
+			if number, held := numbers[entry.Epoch]; held {
+				entry.Epoch = number
+			}
+		}
 	}
 	self.file = file
 	self.entries = map[string]*RedactionEntry{}
-	self.windows = map[int]map[int]map[uint64][]*RedactionEntry{}
+	self.windows = map[int64]map[int]map[uint64][]*RedactionEntry{}
 	self.asks = map[string]*RedactionAsk{}
 	for _, entry := range file.Entries {
 		if entry == nil || len(entry.Id) != 2*sha256.Size || self.entries[entry.Id] != nil ||
@@ -547,6 +589,19 @@ func (self *RedactionList) indexWithLock(entry *RedactionEntry) {
 	byFingerprint[fingerprint] = append(byFingerprint[fingerprint], entry)
 }
 
+// Has a window find entry's value from now on, whatever found it first: its length and fingerprint, which an entry from
+// another device leaves out where the value's own form finds it (scrub_share.go). Answers whether it was indexed.
+func (self *RedactionList) windowWithLock(entry *RedactionEntry, value []byte) bool {
+	for _, epoch := range self.file.Epochs {
+		if epoch.Epoch == entry.Epoch {
+			entry.Length, entry.Fingerprint = len(value), hex64(epoch.fingerprint.of(value))
+			self.indexWithLock(entry)
+			return true
+		}
+	}
+	return false
+}
+
 // Writes the list where it changed. An in-memory list keeps it in memory.
 func (self *RedactionList) flushWithLock() error {
 	if !self.dirty {
@@ -590,6 +645,10 @@ func (self *RedactionList) flushWithLock() error {
 	case self.historyWake <- struct{}{}:
 	default:
 	}
+	select {
+	case self.shareWake <- struct{}{}:
+	default:
+	}
 	if self.asksDirty {
 		self.asksDirty = false
 		select {
@@ -605,6 +664,12 @@ func (self *RedactionList) newestWithLock() *redactionEpoch {
 	return self.file.Epochs[len(self.file.Epochs)-1]
 }
 
+// The number of key's epoch: 53 bits of HMAC-SHA256(key, "epoch"), never 0. Taken from the key, it is the same on every
+// device that holds the key, two devices' own keys never share one, and it says nothing of the key.
+func redactionEpochNumber(key []byte) int64 {
+	return max(1, int64(binary.BigEndian.Uint64(redactionMac(key, []byte("epoch"))[:8])>>11))
+}
+
 // HMAC-SHA256(key, value).
 func redactionMac(key []byte, value []byte) []byte {
 	mac := hmac.New(sha256.New, key)
@@ -612,14 +677,72 @@ func redactionMac(key []byte, value []byte) []byte {
 	return mac.Sum(nil)
 }
 
-// The entry value has under any epoch, nil for none.
-func (self *RedactionList) lookupWithLock(value []byte) *RedactionEntry {
+// Every entry value has, one an epoch at most, the newest epoch's first.
+func (self *RedactionList) entriesOfWithLock(value []byte) []*RedactionEntry {
+	entries := []*RedactionEntry{}
 	for i := len(self.file.Epochs) - 1; 0 <= i; i -= 1 {
 		if entry := self.entries[hex.EncodeToString(redactionMac(self.file.Epochs[i].Key, value))]; entry != nil {
-			return entry
+			entries = append(entries, entry)
 		}
 	}
-	return nil
+	return entries
+}
+
+// A state's rank: a redaction holds over a value kept, and a decision over a question.
+func (self RedactionState) rank() int {
+	switch self {
+	case RedactionStateRedact:
+		return 3
+	case RedactionStateKept:
+		return 2
+	case RedactionStateAsked:
+		return 1
+	}
+	return 0
+}
+
+// The entry that decides value, nil for none: the highest rank's of its entries under any epoch, the newest epoch's
+// among equals. Two devices that listed a value before they shared a key hold it under two.
+func (self *RedactionList) lookupWithLock(value []byte) *RedactionEntry {
+	return redactionDeciding(self.entriesOfWithLock(value))
+}
+
+// The entry of one value's entries, the newest epoch's first, that decides it.
+func redactionDeciding(entries []*RedactionEntry) *RedactionEntry {
+	var found *RedactionEntry
+	for _, entry := range entries {
+		if found == nil || found.State.rank() < entry.State.rank() {
+			found = entry
+		}
+	}
+	return found
+}
+
+// The entry that decides value, its other entries still asked about taking its decision, so what the person answered on
+// one device is asked about on none.
+func (self *RedactionList) settleWithLock(value []byte, now time.Time) *RedactionEntry {
+	entries := self.entriesOfWithLock(value)
+	found := redactionDeciding(entries)
+	if found == nil || found.State == RedactionStateAsked {
+		return found
+	}
+	settled := false
+	for _, entry := range entries {
+		if entry.State == RedactionStateAsked && entry.Class != ScrubClassAlways {
+			entry.State, entry.DecidedBy, entry.DecidedHow, entry.DecidedMs = found.State, found.DecidedBy, found.DecidedHow, found.DecidedMs
+			settled = true
+		}
+	}
+	if settled {
+		self.historyRevision++
+		if found.State == RedactionStateRedact {
+			self.historyRedacted = true
+			self.redactSurroundingsWithLock()
+		}
+		self.closeAnsweredWithLock(now)
+		self.dirty = true
+	}
+	return found
 }
 
 // The marker for value under the newest epoch.
@@ -637,9 +760,10 @@ func (self *RedactionList) considerWithLock(candidate *scrubCandidate, where *Re
 		return !live, self.markerWithLock(candidate.rule, candidate.value), nil
 	}
 	marker := self.markerWithLock(candidate.rule, candidate.value)
-	entry := candidate.entry
+	// a value two devices listed under their own keys stands under both: the strongest decision holds
+	entry := self.settleWithLock(candidate.value, now)
 	if entry == nil {
-		entry = self.lookupWithLock(candidate.value)
+		entry = candidate.entry
 	}
 	if entry == nil {
 		if self.settings.ListEntryCount <= len(self.entries) {
@@ -649,6 +773,9 @@ func (self *RedactionList) considerWithLock(candidate *scrubCandidate, where *Re
 		entry = self.newEntryWithLock(candidate, where, now)
 	} else {
 		self.seenWithLock(entry, where)
+		if entry.Length == 0 && self.windowWithLock(entry, candidate.value) {
+			self.dirty = true
+		}
 	}
 	if candidate.class == ScrubClassAlways || entry.Class == ScrubClassAlways {
 		return true, marker, entry
@@ -706,18 +833,7 @@ func (self *RedactionList) askWithLock(entry *RedactionEntry, where *RedactWhere
 	if where != nil && where.RunId != nil {
 		askId, runId = "run:"+where.RunId.String(), where.RunId
 	}
-	// Reuse the open question even after an earlier one closed. Sequence
-	// numbers also distinguish new questions on the same clock tick.
-	base := askId
-	ask := self.asks[askId]
-	for sequence := 1; ask != nil && !ask.Open(); sequence++ {
-		askId = fmt.Sprintf("%s:%d", base, sequence)
-		ask = self.asks[askId]
-	}
-	if ask == nil {
-		ask = &RedactionAsk{Id: askId, RunId: runId, OpenedMs: now.UnixMilli()}
-		self.asks[askId] = ask
-	}
+	ask := self.openAskWithLock(askId, runId, now.UnixMilli())
 	if ask.ThreadId == nil && ask.RunId != nil {
 		id := NewId()
 		ask.ThreadId = &id
@@ -725,6 +841,23 @@ func (self *RedactionList) askWithLock(entry *RedactionEntry, where *RedactWhere
 	self.asksDirty = true
 	ask.EntryIds = append(ask.EntryIds, entry.Id)
 	entry.AskId = ask.Id
+}
+
+// The open question base names, opened at openedMs where there is none.
+func (self *RedactionList) openAskWithLock(base string, runId *Id, openedMs int64) *RedactionAsk {
+	// Reuse the open question even after an earlier one closed. Sequence
+	// numbers also distinguish new questions on the same clock tick.
+	askId := base
+	ask := self.asks[askId]
+	for sequence := 1; ask != nil && !ask.Open(); sequence++ {
+		askId = fmt.Sprintf("%s:%d", base, sequence)
+		ask = self.asks[askId]
+	}
+	if ask == nil {
+		ask = &RedactionAsk{Id: askId, RunId: runId, OpenedMs: openedMs}
+		self.asks[askId] = ask
+	}
+	return ask
 }
 
 // Notes that entry was met again where: a run other than its first joins its seen-again runs.
@@ -768,12 +901,12 @@ func (self *RedactionList) windowCandidatesWithLock(data []byte) []scrubCandidat
 			}
 		}
 	}
-	newest := self.newestWithLock()
+	noted := self.variablesEpoch
 	for length, byFingerprint := range self.variables {
-		for _, hit := range newest.fingerprint.scan(data, length, func(fingerprint uint64) bool { return byFingerprint[fingerprint] != nil }) {
+		for _, hit := range noted.fingerprint.scan(data, length, func(fingerprint uint64) bool { return byFingerprint[fingerprint] != nil }) {
 			window := data[hit : hit+length]
-			id := hex.EncodeToString(redactionMac(newest.Key, window))
-			for _, variable := range byFingerprint[newest.fingerprint.of(window)] {
+			id := hex.EncodeToString(redactionMac(noted.Key, window))
+			for _, variable := range byFingerprint[noted.fingerprint.of(window)] {
 				if variable.id == id {
 					candidates = append(candidates, scrubCandidate{start: hit, end: hit + length, rule: scrubRuleVariable,
 						class: ScrubClassExact, value: window})
@@ -801,7 +934,10 @@ func (self *RedactionList) NoteVariables(environment []string) error {
 	if err := self.loadWithLock(); err != nil {
 		return err
 	}
-	newest := self.newestWithLock()
+	if self.variablesEpoch == nil {
+		self.variablesEpoch = self.newestWithLock()
+	}
+	noted := self.variablesEpoch
 	for _, line := range environment {
 		name, value, ok := strings.Cut(line, "=")
 		if !ok || len(value) < max(self.settings.ExactMinByteCount, 1) {
@@ -812,8 +948,8 @@ func (self *RedactionList) NoteVariables(environment []string) error {
 			continue
 		}
 		valueBytes := []byte(value)
-		variable := &redactionVariable{length: len(valueBytes), fingerprint: newest.fingerprint.of(valueBytes),
-			id: hex.EncodeToString(redactionMac(newest.Key, valueBytes))}
+		variable := &redactionVariable{length: len(valueBytes), fingerprint: noted.fingerprint.of(valueBytes),
+			id: hex.EncodeToString(redactionMac(noted.Key, valueBytes))}
 		byFingerprint := self.variables[variable.length]
 		if byFingerprint == nil {
 			byFingerprint = map[uint64][]*redactionVariable{}
@@ -835,7 +971,7 @@ func (self *RedactionList) List() (*RedactionListView, error) {
 		return nil, err
 	}
 	view := &RedactionListView{RulesVersion: ScrubRulesVersion, Entries: []*RedactionEntry{}, Asks: []*RedactionAsk{},
-		DeviceOnly: self.store == nil || self.store.DeviceOnly(), RescanPending: self.file.RulesVersion < ScrubRulesVersion,
+		DeviceOnly: (self.store == nil || self.store.DeviceOnly()) && !self.sharedWithLock(), RescanPending: self.file.RulesVersion < ScrubRulesVersion,
 		HistoryRewritePending: self.historyRedacted, TeamDeliveryPending: self.teamDeliveryPending}
 	for _, entry := range self.entries {
 		copied := *entry
@@ -868,6 +1004,23 @@ func (self *RedactionList) List() (*RedactionListView, error) {
 	return view, nil
 }
 
+// Whether the shared key record holds every epoch the list has entries under, its newest among them.
+func (self *RedactionList) sharedWithLock() bool {
+	unshared := map[int64]bool{}
+	for _, epoch := range self.file.Epochs {
+		unshared[epoch.Epoch] = !epoch.Shared
+	}
+	if unshared[self.newestWithLock().Epoch] {
+		return false
+	}
+	for _, entry := range self.entries {
+		if unshared[entry.Epoch] {
+			return false
+		}
+	}
+	return true
+}
+
 // The entry whose id starts with prefix, at least 8 hex characters, where it is the only one.
 func (self *RedactionList) entryByPrefixWithLock(prefix string) (*RedactionEntry, error) {
 	prefix = strings.ToLower(strings.TrimSpace(prefix))
@@ -893,6 +1046,15 @@ func (self *RedactionList) entryByPrefixWithLock(prefix string) (*RedactionEntry
 // redact turns it to redact, keep to kept by you, the person's choice and never proof the value isn't secret. An ask
 // whose every value is decided closes, answered. The caller has checked that this is the person's own act.
 func (self *RedactionList) Decide(decisions []*RedactionDecision) (*RedactionDecided, error) {
+	decided, err := self.decide(decisions)
+	if err == nil && decided.HistoryRewritePending {
+		self.tellRedacted()
+	}
+	return decided, err
+}
+
+// Decide, before anyone is told.
+func (self *RedactionList) decide(decisions []*RedactionDecision) (*RedactionDecided, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
@@ -943,6 +1105,7 @@ func (self *RedactionList) Decide(decisions []*RedactionDecision) (*RedactionDec
 	}
 	decided.ClosedAskIds = self.closeAnsweredWithLock(now)
 	self.asksDirty = true
+	self.file.ShareConfirmed = true
 	self.dirty = true
 	if err := self.flushWithLock(); err != nil {
 		return nil, err
@@ -997,6 +1160,7 @@ func (self *RedactionList) Drop(askId string) (*RedactionDecided, error) {
 	}
 	self.asksDirty = true
 	ask.ClosedMs, ask.Close = now.UnixMilli(), RedactionCloseDropped
+	self.file.ShareConfirmed = true
 	self.dirty = true
 	if err := self.flushWithLock(); err != nil {
 		return nil, err
@@ -1030,6 +1194,48 @@ func (self *RedactionList) Preview(value []byte) (*RedactionPreview, error) {
 // so it is redacted wherever it is met from then on; an entry it already has turns to redact. The caller has checked
 // that this is the person's own act; value is neither kept nor logged.
 func (self *RedactionList) Redact(value []byte) (*RedactionDecided, error) {
+	decided, err := self.redact(value)
+	if err == nil {
+		self.tellRedacted()
+	}
+	return decided, err
+}
+
+// Has redacted called after each redaction the person makes, until the answer is called. The list is not locked then.
+func (self *RedactionList) onRedacted(redacted func()) (remove func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.redactedCallbacks == nil {
+		self.redactedCallbacks = map[int]func(){}
+	}
+	id := self.redactedNext
+	self.redactedNext += 1
+	self.redactedCallbacks[id] = redacted
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.redactedCallbacks, id)
+	}
+}
+
+// Tells every onRedacted callback.
+func (self *RedactionList) tellRedacted() {
+	callbacks := func() []func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		callbacks := []func(){}
+		for _, redacted := range self.redactedCallbacks {
+			callbacks = append(callbacks, redacted)
+		}
+		return callbacks
+	}()
+	for _, redacted := range callbacks {
+		redacted()
+	}
+}
+
+// Redact, before anyone is told.
+func (self *RedactionList) redact(value []byte) (*RedactionDecided, error) {
 	if len(value) == 0 {
 		return nil, errors.New("redaction: there is nothing to redact")
 	}
@@ -1040,7 +1246,8 @@ func (self *RedactionList) Redact(value []byte) (*RedactionDecided, error) {
 	}
 	now := self.clock.Now()
 	epoch := self.newestWithLock()
-	entry := self.lookupWithLock(value)
+	entries := self.entriesOfWithLock(value)
+	entry := redactionDeciding(entries)
 	if entry == nil {
 		if self.settings.ListEntryCount <= len(self.entries) {
 			return nil, fmt.Errorf("%w: the list is full", ErrRedactionListUnavailable)
@@ -1048,21 +1255,19 @@ func (self *RedactionList) Redact(value []byte) (*RedactionDecided, error) {
 		entry = &RedactionEntry{Id: hex.EncodeToString(redactionMac(epoch.Key, value)), Epoch: epoch.Epoch, Rule: scrubRuleRedact,
 			Class: ScrubClassRedact, FirstSeenMs: now.UnixMilli()}
 	}
-	needsIndex := entry.Length == 0
-	if needsIndex {
-		// whatever found it first, a window finds it from now on too
-		for _, other := range self.file.Epochs {
-			if other.Epoch == entry.Epoch {
-				entry.Length, entry.Fingerprint = len(value), hex64(other.fingerprint.of(value))
-			}
-		}
-	}
 	entry.State, entry.DecidedBy, entry.DecidedHow, entry.DecidedMs = RedactionStateRedact, RedactionDeciderYou,
 		RedactionDecidedRedact, now.UnixMilli()
-	if needsIndex {
-		self.indexWithLock(entry)
+	if entry.Length == 0 {
+		self.windowWithLock(entry, value)
 	}
 	entry.LastCharacters = ""
+	for _, other := range entries {
+		// the same value under another epoch takes the decision too
+		if other != entry {
+			other.State, other.DecidedBy, other.DecidedHow, other.DecidedMs = entry.State, entry.DecidedBy, entry.DecidedHow, entry.DecidedMs
+			other.LastCharacters = ""
+		}
+	}
 	decided := &RedactionDecided{EntryIds: []string{entry.Id}, HistoryRewritePending: true}
 	self.historyRevision++
 	if decided.HistoryRewritePending {
@@ -1071,6 +1276,7 @@ func (self *RedactionList) Redact(value []byte) (*RedactionDecided, error) {
 	}
 	self.asksDirty = entry.AskId != "" || self.asksDirty
 	decided.ClosedAskIds = self.closeAnsweredWithLock(now)
+	self.file.ShareConfirmed = true
 	self.dirty = true
 	if err := self.flushWithLock(); err != nil {
 		return nil, err
@@ -1109,9 +1315,12 @@ func (self *RedactionList) Rotate() error {
 		return fmt.Errorf("%w: no randomness for a redaction key", ErrRedactionListUnavailable)
 	}
 	testHookSecret("K_r", key)
-	epoch := &redactionEpoch{Epoch: self.newestWithLock().Epoch + 1, Key: key, fingerprint: newScrubFingerprint(key)}
+	epoch := &redactionEpoch{Epoch: redactionEpochNumber(key), Key: key, Rotated: true, fingerprint: newScrubFingerprint(key)}
+	for _, other := range self.file.Epochs {
+		other.Rotated = false
+	}
+	// the session's variables stay matched under the epoch they were noted in, which this device keeps
 	self.file.Epochs = append(self.file.Epochs, epoch)
-	self.variables = map[int]map[uint64][]*redactionVariable{}
 	self.dirty = true
 	return self.flushWithLock()
 }

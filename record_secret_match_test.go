@@ -283,7 +283,7 @@ func TestSecretMatcherSkipsShortCredentials(t *testing.T) {
 func TestSecretMatcherTellsCredentialsFromTokenForms(t *testing.T) {
 	credential := []byte("a synthetic credential of the daemon")
 	matcher := NewSecretMatcher([][]byte{credential}, nil)
-	token := "ghp_" + strings.Repeat("Ab3", 12)
+	token := testSecretMatchToken
 	for text, holds := range map[string]bool{
 		"nothing": false, "the token is " + token: false, token + " " + string(credential): true, "in hex " + hex.EncodeToString(credential): true,
 	} {

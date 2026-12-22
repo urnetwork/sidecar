@@ -206,7 +206,10 @@ func (self *pushAttempt) appendPart() *pushOutcome {
 	return &pushOutcome{committed: true, partPlace: place}
 }
 
-// The budget for the part's record: one create at P1, with its evacuation deferred as a push's is.
+// The budget for the part's record: one create at P1, with its evacuation deferred as a push's is, and the fold share of
+// its own entries. All of a push's folds priced at its seal made one admission grow with the push, and one priced past a
+// process's whole share of an interval is never admitted, so a push of a few thousand paths never committed; §11.13's
+// bound row holds each request to a part's operations.
 func (self *pushAttempt) admitPart() *pushOutcome {
 	if self.grant != nil {
 		return nil
@@ -218,6 +221,7 @@ func (self *pushAttempt) admitPart() *pushOutcome {
 	cost, err := PricePush(self.engine.priceTable, &PushOperations{
 		Immediate: []WriteOperation{{Kind: WriteOperationCreate, ObjectByteCount: recordByteCount, Count: 1}},
 		Deferred: []WriteOperation{
+			foldShare(len(self.part.checked.Changes)),
 			{Kind: WriteOperationDelete, Count: 1},
 			{Kind: WriteOperationCreate, ObjectByteCount: recordByteCount, Count: 1},
 		},

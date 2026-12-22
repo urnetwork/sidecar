@@ -26,11 +26,11 @@ func TestScrubHistorySaysWhereItWent(t *testing.T) {
 		return &protocol.SessionEntryBody{NodeId: node.Bytes(), Item: []byte(`{"type":"message","message":{"role":"` + role + `","content":` + content + `}}`)}
 	}
 	call := func(route string, context *protocol.CallContext) held {
-		return held{RecordKindModelCall, &protocol.ModelCallBody{Route: route, Provider: "synthetic", Model: "model", Context: context}}
+		return held{kind: RecordKindModelCall, body: &protocol.ModelCallBody{Route: route, Provider: "synthetic", Model: "model", Context: context}}
 	}
-	session := held{RecordKindContext, &protocol.ContextBody{Stage: 1, Harness: "claude"}}
-	transcript := held{RecordKindTranscript, &protocol.TranscriptBody{Lines: []byte(`{"text":"` + query + `"}` + "\n")}}
-	printed := held{RecordKindSessionEntry, item("toolResult", `[{"type":"text","text":"`+query+`"}]`)}
+	session := held{kind: RecordKindContext, body: &protocol.ContextBody{Stage: 1, Harness: "claude"}}
+	transcript := held{kind: RecordKindTranscript, body: &protocol.TranscriptBody{Lines: []byte(`{"text":"` + query + `"}` + "\n")}}
+	printed := held{kind: RecordKindSessionEntry, body: item("toolResult", `[{"type":"text","text":"`+query+`"}]`)}
 	reads := &protocol.CallContext{InputNodeId: node.Bytes(), Exact: true}
 	for _, test := range []struct {
 		name    string
@@ -42,23 +42,25 @@ func TestScrubHistorySaysWhereItWent(t *testing.T) {
 		{name: "attached", entries: []held{session, transcript}, sentTo: "Claude Code"},
 		{name: "attached before its context is read", entries: []held{transcript, session}, sentTo: "Claude Code"},
 		{name: "attached with no harness named", entries: []held{transcript}},
-		{name: "a prompt of an attached session", entries: []held{{RecordKindContext, &protocol.ContextBody{Stage: 2, Harness: "codex", Prompts: []string{query}}}}, sentTo: "Codex"},
+		{name: "a prompt of an attached session", entries: []held{{kind: RecordKindContext, body: &protocol.ContextBody{Stage: 2, Harness: "codex", Prompts: []string{query}}}}, sentTo: "Codex"},
 		{name: "behind the gateway", entries: []held{session, transcript, printed, call("direct", reads)}, sentTo: "model"},
 		{name: "a local model's", entries: []held{printed, call("local", reads)}, neverLeft: true},
 		{name: "a run of ur's own on a local model", entries: []held{
-			{RecordKindContext, &protocol.ContextBody{Stage: 2, Harness: HarnessRunHarnessName, Prompts: []string{query}}}, printed, call("local", reads)}, neverLeft: true},
+			{kind: RecordKindContext, body: &protocol.ContextBody{Stage: 2, Harness: HarnessRunHarnessName, Prompts: []string{query}}}, printed, call("local", reads)}, neverLeft: true},
 		{name: "a run of ur's own on another", entries: []held{
-			{RecordKindContext, &protocol.ContextBody{Stage: 2, Harness: HarnessRunHarnessName, Prompts: []string{query}}}, printed, call("direct", reads)}, sentTo: "model"},
-		{name: "a local model's words", entries: []held{{RecordKindSessionEntry, item("assistant", `[{"type":"text","text":"`+query+`"}]`)}, call("local", reads)}, neverLeft: true},
-		{name: "a tool call's arguments", entries: []held{{RecordKindSessionEntry, item("assistant", `[{"type":"toolCall","name":"bash","arguments":{"command":"echo `+query+`"}}]`)}, call("local", reads)}},
-		{name: "a local model's grade of its result", entries: []held{printed, {RecordKindSessionEntry, &protocol.SessionEntryBody{NodeId: NewId().Bytes(),
+			{kind: RecordKindContext, body: &protocol.ContextBody{Stage: 2, Harness: HarnessRunHarnessName, Prompts: []string{query}}}, printed, call("direct", reads)}, sentTo: "model"},
+		{name: "a local model's words", entries: []held{{kind: RecordKindSessionEntry, body: item("assistant", `[{"type":"text","text":"`+query+`"}]`)}, call("local", reads)}, neverLeft: true},
+		{name: "a tool call's arguments", entries: []held{{kind: RecordKindSessionEntry, body: item("assistant", `[{"type":"toolCall","name":"bash","arguments":{"command":"echo `+query+`"}}]`)}, call("local", reads)}},
+		{name: "a local model's grade of its result", entries: []held{printed, {kind: RecordKindSessionEntry, body: &protocol.SessionEntryBody{NodeId: NewId().Bytes(),
 			Item: []byte(`{"type":"custom_message","customType":"` + harnessCompactionCustomType + `","content":"` + query + `","display":false}`)}}, call("local", reads)}, neverLeft: true},
-		{name: "a file the person saved", entries: []held{{RecordKindSessionEntry, &protocol.SessionEntryBody{NodeId: node.Bytes(),
+		{name: "a file the person saved", entries: []held{{kind: RecordKindSessionEntry, body: &protocol.SessionEntryBody{NodeId: node.Bytes(),
 			Item: []byte(`{"type":"custom_message","customType":"file_edit","content":"` + query + `","display":false}`)}}, call("local", reads)}},
-		{name: "a run whose record misses a call", entries: []held{printed, call("local", reads), {RecordKindCoverage, &protocol.Coverage{Gaps: []string{RecordCoverageGapMissedEvent}}}}},
-		{name: "a run whose record is whole", entries: []held{printed, call("local", reads), {RecordKindCoverage, &protocol.Coverage{}}}, neverLeft: true},
+		{name: "a run whose record misses a call", entries: []held{printed, call("local", reads), {kind: RecordKindCoverage, body: &protocol.Coverage{Gaps: []string{RecordCoverageGapMissedEvent}}}}},
+		{name: "a run that kept other values back", entries: []held{printed, call("local", reads), {kind: RecordKindCoverage, body: &protocol.Coverage{Gaps: []string{RecordCoverageGapRedaction + ":3"}}}}, neverLeft: true},
+		{name: "a run that kept values back and misses calls", entries: []held{printed, call("local", reads), {kind: RecordKindCoverage, body: &protocol.Coverage{Gaps: []string{RecordCoverageGapRedaction, RecordCoverageGapMissedEvent + ":2"}}}}},
+		{name: "a run whose record is whole", entries: []held{printed, call("local", reads), {kind: RecordKindCoverage, body: &protocol.Coverage{}}}, neverLeft: true},
 		{name: "a call whose context is not recorded", entries: []held{printed, call("direct", nil)}},
-		{name: "a file a run wrote", entries: []held{{RecordKindBlob, &protocol.BlobBody{Content: []byte(query)}}}},
+		{name: "a file a run wrote", entries: []held{{kind: RecordKindBlob, body: &protocol.BlobBody{Content: []byte(query)}}}},
 		{name: "nowhere", entries: []held{session, call("local", reads)}},
 	} {
 		run := NewId()

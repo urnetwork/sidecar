@@ -183,7 +183,7 @@ func (self *ThreadMonitor) run() {
 			}
 			ctx, cancel := context.WithTimeout(self.ctx, self.store.Settings().EndCheckTimeout)
 			if err := self.observeSession(ctx, report); err != nil && self.ctx.Err() == nil {
-				self.log.Warningf("[harness]an attached session check could not finish")
+				self.log.Warningf("[harness]a connected harness check could not finish")
 			}
 			cancel()
 		case request := <-self.requests:

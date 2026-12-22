@@ -323,7 +323,7 @@ func (self *harnessStoreOpenRuns) List() ([]*harnessOpenRun, error) {
 // Registers agent's run as open, where a registry is wired; a registry that does not write is logged, the run going on
 // with a later reopen unable to take it.
 func (self *Harness) openRunStarted(agent *harnessAgent) {
-	if agent.spec.attemptDir != "" {
+	if agent.spec.attemptDir != "" || agent.spec.itemDir != "" {
 		return
 	}
 	if self.openRuns == nil {
@@ -675,6 +675,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		strength:     strength,
 		spends:       harnessRunBudgetBinds(resolution.Entry),
 		controls:     controls,
+		summaryFacts: harnessSummaryFacts{count: self.skillSettings.SummaryFactCount},
 		idle:         make(chan struct{}),
 		depth:        max(open.Depth, 1),
 		systemNodeId: systemKey,
@@ -730,6 +731,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		return nil, fmt.Errorf("%w: the questions did not read: %w", ErrHarnessReopenUnread, err)
 	}
 	agent.restoreWorkPlanReminder(path, open.WorkPlanReminderCount)
+	agent.summaryFacts.restore(originals, open.RunId)
 	systemSeen := false
 	saltSeen := false
 	for i, node := range path {
