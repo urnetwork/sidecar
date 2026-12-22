@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -352,6 +353,169 @@ func TestHumanInputSavedElsewhere(t *testing.T) {
 	request.Destination = home
 	if values, err := input.resolve(t.Context(), request, []HumanInputField{named}); values != nil || !errors.Is(err, ErrHumanInputUnavailable) || host.calls != 3 {
 		t.Fatalf("an erased name filled a call or opened a dialog: %v", err)
+	}
+}
+
+// A vault of several names, as the device's own store keeps them: a name
+// opens at exactly the destination it was saved for, and is saved once.
+type testHumanNamesVault struct {
+	saved  map[string]HumanSecret
+	values map[string]string
+}
+
+// Refuses a taken name.
+func (self *testHumanNamesVault) Save(ctx context.Context, destination HumanDestination, field HumanInputField, value []byte) error {
+	if _, taken := self.saved[field.Label]; taken {
+		return ErrHumanInputUnavailable
+	}
+	self.saved[field.Label] = HumanSecret{Name: field.Label, Kind: field.Kind, Destination: destination, SavedAtMs: 1}
+	self.values[field.Label] = string(value)
+	return nil
+}
+
+// Compares the whole destination.
+func (self *testHumanNamesVault) Open(ctx context.Context, destination HumanDestination, name string) ([]byte, error) {
+	if saved, ok := self.saved[name]; !ok || saved.Destination != destination {
+		return nil, ErrHumanInputUnavailable
+	}
+	return []byte(self.values[name]), nil
+}
+
+// Reads the binding and never the value.
+func (self *testHumanNamesVault) Binding(ctx context.Context, name string) (*HumanSecret, error) {
+	saved, ok := self.saved[name]
+	if !ok {
+		return nil, ErrHumanInputUnavailable
+	}
+	return &saved, nil
+}
+
+// A person who picks Save wherever the dialog offers it.
+type testHumanSavingHost struct {
+	testHumanHost
+}
+
+// Signs the choices it made.
+func (self *testHumanSavingHost) Prompt(ctx context.Context, request *HumanInputRequest) (*HumanInputAnswer, error) {
+	answer, err := self.testHumanHost.Prompt(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	for i, field := range request.Fields {
+		if request.CanSave(field) {
+			answer.Uses[i] = HumanInputSave
+		}
+	}
+	answer.Proof, err = request.Approval(answer.Uses)
+	return answer, err
+}
+
+// A name saved for another destination changes nothing for the rest of its
+// call: the other saved name opens, a new value is saved for the call's own
+// destination, and Save is not offered for the taken name. The dialog's
+// warning once became part of all three bindings, and a Save over the taken
+// name failed the call after the person had answered.
+func TestHumanInputSavedElsewhereBesideOthers(t *testing.T) {
+	away := HumanDestination{Origin: "https://mirror.example:443", ConnectionId: NewId()}
+	here := HumanDestination{Origin: "https://demo.example:443", ConnectionId: NewId()}
+	const elsewhere = "Your saved Away is for https://mirror.example:443 and is not used here."
+	vault := &testHumanNamesVault{
+		saved: map[string]HumanSecret{
+			"Away": {Name: "Away", Kind: "token", Destination: away, SavedAtMs: 1},
+			"Here": {Name: "Here", Kind: "token", Destination: here, SavedAtMs: 1},
+		},
+		values: map[string]string{"Away": "synthetic violet", "Here": "synthetic plum"},
+	}
+	host := &testHumanSavingHost{testHumanHost: testHumanHost{text: "synthetic heather"}}
+	settings := DefaultHumanInputSettings()
+	settings.DeviceId = NewId()
+	settings.Host = host
+	settings.Vault = vault
+	input, err := NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedAway := HumanInputField{Label: "Away", Saved: true}
+	savedHere := HumanInputField{Label: "Here", Saved: true}
+	fresh := HumanInputField{Kind: "token", Label: "Fresh"}
+	savedFresh := HumanInputField{Label: "Fresh", Saved: true}
+	for _, step := range []struct {
+		name    string
+		fields  []HumanInputField
+		want    []string
+		asked   []HumanInputField
+		warning string
+	}{
+		{
+			name: "a saved name of this destination beside it", fields: []HumanInputField{savedAway, savedHere},
+			want:  []string{"synthetic heather", "synthetic plum"},
+			asked: []HumanInputField{{Kind: "token", Label: "Away"}, savedHere}, warning: elsewhere,
+		},
+		{
+			name: "a new value saved beside it", fields: []HumanInputField{savedAway, fresh},
+			want:  []string{"synthetic heather", "synthetic heather"},
+			asked: []HumanInputField{{Kind: "token", Label: "Away"}, fresh}, warning: elsewhere,
+		},
+		{
+			name: "that value in a later run", fields: []HumanInputField{savedFresh},
+			want: []string{"synthetic heather"}, asked: []HumanInputField{savedFresh},
+		},
+		{
+			name: "the taken name alone", fields: []HumanInputField{savedAway},
+			want: []string{"synthetic heather"}, asked: []HumanInputField{{Kind: "token", Label: "Away"}}, warning: elsewhere,
+		},
+	} {
+		request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: here}
+		values, err := input.resolve(t.Context(), request, step.fields)
+		if err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		for i, field := range step.fields {
+			if got := string(values.byField[field]); got != step.want[i] {
+				t.Errorf("%s: %s was filled with %q, want %q", step.name, field.Label, got, step.want[i])
+			}
+		}
+		if !slices.Equal(host.prompt.Fields, step.asked) || host.prompt.Destination.Warning != step.warning {
+			t.Errorf("%s: asked for %+v with the warning %q", step.name, host.prompt.Fields, host.prompt.Destination.Warning)
+		}
+		values.close()
+		input.EndRun(request.RunId)
+	}
+	if saved := vault.saved["Fresh"]; saved.Destination != here {
+		t.Errorf("the new value was saved for %+v", saved.Destination)
+	}
+	if saved := vault.saved["Away"]; saved.Destination != away || vault.values["Away"] != "synthetic violet" {
+		t.Errorf("the value saved elsewhere changed: %+v", saved)
+	}
+
+	// a value confirmed for the run fills without asking when the other name joins the call
+	request := HumanInputRequest{RunId: NewId(), Tool: "service_call", Destination: here}
+	defer input.EndRun(request.RunId)
+	for _, fields := range [][]HumanInputField{{savedHere}, {savedAway, savedHere}} {
+		values, err := input.resolve(t.Context(), request, fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		values.close()
+	}
+	if slices.Contains(host.prompt.Fields, savedHere) {
+		t.Error("the run's own value was asked for again")
+	}
+
+	// a dialog that saves over the taken name anyway is refused before anything is kept
+	forced := &testHumanHost{text: "synthetic heather", use: HumanInputSave}
+	settings.Host = forced
+	if input, err = NewHumanInput(settings); err != nil {
+		t.Fatal(err)
+	}
+	request.RunId = NewId()
+	defer input.EndRun(request.RunId)
+	other := HumanInputField{Kind: "token", Label: "Other"}
+	if values, err := input.resolve(t.Context(), request, []HumanInputField{other, savedAway}); values != nil || !errors.Is(err, ErrHumanInputField) {
+		t.Errorf("a save over a taken name: %v", err)
+	}
+	if _, kept := vault.saved["Other"]; kept {
+		t.Error("a refused answer saved its other value")
 	}
 }
 
