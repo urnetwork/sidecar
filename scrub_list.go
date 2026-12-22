@@ -373,6 +373,9 @@ type RedactionList struct {
 	// A successful change wakes the local monitor. No vault call under stateLock.
 	askChanged chan<- struct{}
 	asksDirty  bool
+	// told of each value the person redacts, by registration; called with no lock held
+	redactedCallbacks map[int]func()
+	redactedNext      int
 	// the session's secret-named variables, by length and fingerprint
 	variables map[int]map[uint64][]*redactionVariable
 	dirty     bool
@@ -867,6 +870,15 @@ func (self *RedactionList) entryByPrefixWithLock(prefix string) (*RedactionEntry
 // redact turns it to redact, keep to kept by you, the person's choice and never proof the value isn't secret. An ask
 // whose every value is decided closes, answered. The caller has checked that this is the person's own act.
 func (self *RedactionList) Decide(decisions []*RedactionDecision) (*RedactionDecided, error) {
+	decided, err := self.decide(decisions)
+	if err == nil && decided.HistoryRewritePending {
+		self.tellRedacted()
+	}
+	return decided, err
+}
+
+// Decide, before anyone is told.
+func (self *RedactionList) decide(decisions []*RedactionDecision) (*RedactionDecided, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
@@ -1003,6 +1015,48 @@ func (self *RedactionList) Preview(value []byte) (*RedactionPreview, error) {
 // so it is redacted wherever it is met from then on; an entry it already has turns to redact. The caller has checked
 // that this is the person's own act; value is neither kept nor logged.
 func (self *RedactionList) Redact(value []byte) (*RedactionDecided, error) {
+	decided, err := self.redact(value)
+	if err == nil {
+		self.tellRedacted()
+	}
+	return decided, err
+}
+
+// Has redacted called after each redaction the person makes, until the answer is called. The list is not locked then.
+func (self *RedactionList) onRedacted(redacted func()) (remove func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.redactedCallbacks == nil {
+		self.redactedCallbacks = map[int]func(){}
+	}
+	id := self.redactedNext
+	self.redactedNext += 1
+	self.redactedCallbacks[id] = redacted
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.redactedCallbacks, id)
+	}
+}
+
+// Tells every onRedacted callback.
+func (self *RedactionList) tellRedacted() {
+	callbacks := func() []func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		callbacks := []func(){}
+		for _, redacted := range self.redactedCallbacks {
+			callbacks = append(callbacks, redacted)
+		}
+		return callbacks
+	}()
+	for _, redacted := range callbacks {
+		redacted()
+	}
+}
+
+// Redact, before anyone is told.
+func (self *RedactionList) redact(value []byte) (*RedactionDecided, error) {
 	if len(value) == 0 {
 		return nil, errors.New("redaction: there is nothing to redact")
 	}
