@@ -273,7 +273,10 @@ func (self *Sidecar) NewCloudAwsAdapterOn(hardware CloudSigningKeyStore) (CloudA
 	if err != nil {
 		return nil, err
 	}
-	return NewCloudAwsAdapter(&CloudAwsAdapterArgs{Keyring: keyring, Credentials: NewCloudCredentialStore(secrets), Now: self.clock.Now, Settings: settings})
+	return NewCloudAwsAdapter(&CloudAwsAdapterArgs{
+		Keyring: keyring, Credentials: NewCloudCredentialStore(secrets), Client: cloudTestClient(settings.awsTransport),
+		Now: self.clock.Now, Settings: settings,
+	})
 }
 
 // A wizard's refusal for an AWS failure: its access removed, an offer AWS lacks, a Return to the app link refused, or

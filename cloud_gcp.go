@@ -861,6 +861,7 @@ func (self *Sidecar) NewCloudGcpAdapterOn(hardware CloudSigningKeyStore) (CloudA
 	}
 	adapter, err := NewCloudGcpAdapter(&CloudGcpAdapterArgs{
 		Keyring: keyring, Credentials: NewCloudCredentialStore(secrets), SidecarId: sidecarId, Clock: self.clock,
+		HttpClient: cloudTestClient(settings.gcpTransport), MtlsTransport: settings.gcpMtlsTransport,
 		Oauth: self.settings.Oauth, Settings: settings,
 	})
 	if err != nil {

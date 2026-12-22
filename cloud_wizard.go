@@ -1260,9 +1260,13 @@ func (self *Sidecar) newEnrolledCloudWizard(host *CloudWizardHostArgs) (*CloudWi
 	if minter == nil {
 		minter = &cloudDeviceInviteMinter{sidecar: self}
 	}
+	clock := self.clock
+	if settings != nil && settings.wizardClock != nil {
+		clock = settings.wizardClock
+	}
 	return NewCloudWizard(&CloudWizardArgs{
 		Sidecar: self, Adapters: host.Adapters, Stacks: stacks, Keyring: keyring, Credentials: NewCloudCredentialStore(secrets),
-		Minter: minter, Enclaves: enclaves, Clock: self.clock, Settings: settings,
+		Minter: minter, Enclaves: enclaves, Clock: clock, Settings: settings,
 	})
 }
 
