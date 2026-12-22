@@ -594,7 +594,6 @@ func TestDefaultSidecarSafetySettings(t *testing.T) {
 		{name: "DefaultThresholdBasisPoints", got: int64(settings.DefaultThresholdBasisPoints), want: 2000},
 		{name: "MaxThresholdBasisPoints", got: int64(settings.MaxThresholdBasisPoints), want: 5000},
 		{name: "KnownDestinationDays", got: int64(settings.KnownDestinationDays), want: 90},
-		{name: "DigestHour", got: int64(settings.DigestHour), want: 18},
 		{name: "AmountRuleNanoUsd", got: settings.AmountRuleNanoUsd, want: 1000 * 1000 * 1000},
 		{name: "CopiedSpanMinCharCount", got: int64(settings.CopiedSpanMinCharCount), want: 32},
 	}

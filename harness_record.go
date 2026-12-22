@@ -59,7 +59,7 @@ type harnessSessionStore interface {
 	Node(runId Id, key string) (Id, [sha256.Size]byte, bool)
 	restoreRecordedWorkNode(runId Id, key string, recorded *sessionRecordedNode) error
 	TurnEnd(ctx context.Context, runId Id) error
-	checkItem(node *SessionNode) error
+	checkItem(runId Id, node *SessionNode) error
 }
 
 var _ harnessSessionStore = (*SessionJournal)(nil)
@@ -155,8 +155,8 @@ func harnessSessionRootEntry(entry *HarnessPiEntry) *HarnessPiEntry {
 	return root
 }
 
-// Checks a proposed system item's redacted format without consuming the run budget or writing anything.
-func (self *harnessSessionJournal) checkSystemItem(entry *HarnessPiEntry, continued bool) error {
+// Checks runId's proposed system item's redacted format without consuming the run budget or writing anything.
+func (self *harnessSessionJournal) checkSystemItem(runId Id, entry *HarnessPiEntry, continued bool) error {
 	store, err := self.store()
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrHarnessJournalUnwired, err)
@@ -168,7 +168,7 @@ func (self *harnessSessionJournal) checkSystemItem(entry *HarnessPiEntry, contin
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrSessionNodeRefused, err)
 	}
-	return store.checkItem(&SessionNode{Item: item})
+	return store.checkItem(runId, &SessionNode{Item: item})
 }
 
 // Journals node through the session journal, durable when it returns, and tells the recorder.
@@ -773,6 +773,8 @@ type harnessRecordRun struct {
 	agentId Id
 	// a stage-1 context written
 	started bool
+	// a prompt is being worked on
+	running bool
 	model   string
 	prompts []string
 	// the run's entries' chain positions, for its coverage
@@ -1044,8 +1046,15 @@ func (self *harnessRecorder) observe(agentId Id, event *HarnessEvent, receipt *h
 		} else if message := event.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
 			self.writeModelCallWithLock(ctx, runId, run, message, event.localModelCall, now)
 		}
+	case HarnessEventAgentStart:
+		run.running = true
 	case HarnessEventAgentSettled:
+		run.running = false
 		self.writeIdleWithLock(ctx, runId, run)
+	case HarnessEventFile:
+		if file := event.File(); file != nil {
+			self.countFileWithLock(ctx, runId, run, file.Action)
+		}
 	}
 }
 
@@ -1208,9 +1217,20 @@ func (self *harnessRecorder) writeTurnReceiptWithLock(ctx context.Context, runId
 
 // At an idle: the run's coverage, source harness, and its cost.
 func (self *harnessRecorder) writeIdleWithLock(ctx context.Context, runId Id, run *harnessRecordRun) {
+	gaps := self.writeCoverageWithLock(ctx, runId, run)
+	if body, ok := run.cost.Body(gaps); ok {
+		draft := RecordRunCostDraft(runId, body)
+		self.append(ctx, runId, run, draft)
+	}
+}
+
+// The run's coverage, answering the gaps it names.
+func (self *harnessRecorder) writeCoverageWithLock(ctx context.Context, runId Id, run *harnessRecordRun) []string {
 	gaps := []string{}
+	var files *protocol.FileCounts
 	if self.args.Runs != nil {
 		if file, err := self.args.Runs.Get(runId); err == nil && file != nil {
+			files = file.Files.Coverage()
 			for _, gap := range file.Gaps {
 				if _, _, ok := RecordCoverageGapParse(gap); ok {
 					gaps = append(gaps, gap)
@@ -1221,12 +1241,9 @@ func (self *harnessRecorder) writeIdleWithLock(ctx context.Context, runId Id, ru
 	firstSeq, lastSeq := run.firstSeq, run.lastSeq
 	self.append(ctx, runId, run, &RecordDraft{Kind: RecordKindCoverage, Body: &protocol.Coverage{
 		RunId: runId.Bytes(), Harness: harnessRecordHarness, Version: self.args.Version,
-		Sources: []string{RecordCoverageSourceHarness}, Gaps: gaps, FirstSeq: firstSeq, LastSeq: lastSeq,
+		Sources: []string{RecordCoverageSourceHarness}, Gaps: gaps, Files: files, FirstSeq: firstSeq, LastSeq: lastSeq,
 	}})
-	if body, ok := run.cost.Body(gaps); ok {
-		draft := RecordRunCostDraft(runId, body)
-		self.append(ctx, runId, run, draft)
-	}
+	return gaps
 }
 
 // Takes a reopened run's nodes back, as the record held them (harness_reopen.go): each one's id and chain as the session

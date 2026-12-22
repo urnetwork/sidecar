@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // Test commands whose runner reports lines. The arguments are plain words, so
@@ -95,7 +96,9 @@ END`
 type harnessLinesRun map[string]map[int]bool
 
 // A comment for a reader. Go and its tools take instructions from the others.
-var harnessGoRemark = regexp.MustCompile(`(?s)^(?://(?:[ \t]+[^+\s].*)?|/\*.*)$`)
+var harnessGoRemark = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?s)^(?://(?:[ \t]+[^+\s].*)?|/\*.*)$`)
+})
 
 // The lines of a Go file that do nothing by themselves: blank, a comment, closing brackets, or an import, which the build
 // itself checks. An import made for its side effects does more than name a package, and beside C's a comment is code.
@@ -129,7 +132,7 @@ func harnessGoIdleLines(source string) (map[int]bool, error) {
 		case token.RPAREN, token.RBRACK, token.RBRACE, token.COMMA, token.SEMICOLON:
 			continue
 		case token.COMMENT:
-			if !c && harnessGoRemark.MatchString(text) {
+			if !c && harnessGoRemark().MatchString(text) {
 				continue
 			}
 		}

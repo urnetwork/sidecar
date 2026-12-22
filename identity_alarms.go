@@ -176,6 +176,9 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 			}
 		}
 		self.notifySidecarEntryListeners(entry)
+		if sidecarRecoveryBindingMoved(entry) {
+			self.recoveryBindingChanged()
+		}
 	})
 	func() {
 		self.alarms.stateLock.Lock()
@@ -183,6 +186,21 @@ func (self *Sidecar) authorityInstalled(authority SidecarAuthority) {
 		self.alarms.removeCallback = remove
 	}()
 	self.notifySidecarEntryListeners(nil)
+	self.recoveryBindingChanged()
+}
+
+// Whether the entry bound, replaced or voided a member's recovery code.
+func sidecarRecoveryBindingMoved(entry *SidecarAuthorityEntry) bool {
+	return 0 < len(entry.VoidedBindings) || slices.ContainsFunc(entry.Effects, func(effect *SidecarAuthorityEffect) bool {
+		return effect.Type == bridge.SignedType_SIGNED_RECOVERY_BIND || effect.Type == bridge.SignedType_SIGNED_RECOVERY_REBIND
+	})
+}
+
+// A phone's storage screen says whether the member's code opens its island after a restore (BackupRecovery).
+func (self *Sidecar) recoveryBindingChanged() {
+	if self.storagePhone() {
+		self.StorageChanged()
+	}
 }
 
 // The record as persisted, or a fresh one.
