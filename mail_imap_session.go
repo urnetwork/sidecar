@@ -11,6 +11,8 @@
 //	flags     \Seen, \Flagged and \Deleted, as MailImapStore keeps them; a FETCH of BODY[] sets \Seen as RFC 9051
 //	          §6.4.5 says, BODY.PEEK[] and EXAMINE never
 //	erased    a message whose keys are gone answers no byte of its body (§2.18): FETCH leaves it out, never a copy
+//	replaced  a credential made anew ends the session of the one before: BYE at its next command, at once in IDLE, and
+//	          before the next body of a FETCH under way (MailLocalSignIn)
 //	fetch     a message's bytes come in a blob and every item is made from it at offsets (mail_imap_fetch.go), so no
 //	          FETCH holds a message whole (R-EVS-14, owner decision 815)
 //
@@ -38,6 +40,7 @@ var (
 	errMailImapUnavailable  = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeUnavailable, Text: "The mailbox cannot be read now"}
 	errMailImapFlagRefused  = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeCannot, Text: "Only \\Seen, \\Flagged and \\Deleted are kept, and nothing here erases"}
 	errMailImapReadOnly     = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeCannot, Text: "The folder was opened read-only"}
+	errMailImapReplaced     = &imap.Error{Type: imap.StatusResponseTypeNo, Code: imap.ResponseCodeAuthenticationFailed, Text: "The mail credential was replaced; sign in with the new one"}
 )
 
 // The flags every folder offers and keeps.
@@ -50,8 +53,9 @@ type mailImapSession struct {
 	// held across each command, and by IDLE's poll while it reads the session and applies what it read, so neither
 	// meets the other halfway; a lock of its own, never stateLock, since a command holds it across its store calls
 	commandLock sync.Mutex
-	// the account LOGIN matched, and its store once built; nil before
+	// the account LOGIN matched, what it keeps of the login, and its store once built; nil before
 	account *MailImapAccount
+	signIn  *MailLocalSignIn
 	store   *MailImapStore
 	// the selected folder's snapshot as the client last saw it; nil when none is selected
 	snapshot *MailImapSnapshot
@@ -93,11 +97,27 @@ func (self *mailImapSession) Login(username string, password string) error {
 		return imapserver.ErrAuthFailed
 	}
 	self.account = accounts[index]
+	self.signIn = newMailLocalSignIn(credentials[index], username, password)
 	return nil
 }
 
-// The account's store, built at its first use.
+// Nil while the credential LOGIN took stands. Once another replaced it the connection ends with BYE, and the command
+// that asked reads and changes nothing.
+func (self *mailImapSession) standsWithLock() error {
+	if self.signIn == nil || !self.signIn.Replaced() {
+		return nil
+	}
+	if self.conn != nil {
+		self.conn.Bye(errMailImapReplaced.Text)
+	}
+	return errMailImapReplaced
+}
+
+// The account's store, built at its first use, for a session whose credential stands.
 func (self *mailImapSession) mailboxWithLock() (*MailImapStore, error) {
+	if err := self.standsWithLock(); err != nil {
+		return nil, err
+	}
 	if self.store != nil {
 		return self.store, nil
 	}
@@ -240,17 +260,30 @@ func (self *mailImapSession) Status(mailbox string, options *imap.StatusOptions)
 	}
 	count := uint32(len(snapshot.Messages))
 	unseen := uint32(0)
+	deleted := uint32(0)
+	size := int64(0)
 	for _, message := range snapshot.Messages {
 		if message.Flags == nil || !message.Flags.Seen {
 			unseen += 1
 		}
+		if slices.Contains(message.ImapFlags(), MailImapFlagDeleted) {
+			deleted += 1
+		}
+		size += int64(message.Size())
 	}
+	// go-imap writes each item the client named without looking whether the session gave it, so every one it reads is
+	// given: Thunderbird names RECENT, and \Recent is a flag no folder here keeps
+	recent := uint32(0)
 	return &imap.StatusData{
-		Mailbox:     snapshot.Folder,
-		NumMessages: &count,
-		UIDNext:     imap.UID(snapshot.Next),
-		UIDValidity: snapshot.Validity,
-		NumUnseen:   &unseen,
+		Mailbox:        snapshot.Folder,
+		NumMessages:    &count,
+		NumRecent:      &recent,
+		UIDNext:        imap.UID(snapshot.Next),
+		UIDValidity:    snapshot.Validity,
+		NumUnseen:      &unseen,
+		NumDeleted:     &deleted,
+		Size:           &size,
+		DeletedStorage: new(int64),
 	}, nil
 }
 
@@ -266,6 +299,10 @@ func (self *mailImapSession) Append(mailbox string, r imap.LiteralReader, option
 func (self *mailImapSession) Poll(w *imapserver.UpdateWriter, allowExpunge bool) error {
 	self.commandLock.Lock()
 	defer self.commandLock.Unlock()
+	// a NOOP with no folder selected learns of it here
+	if err := self.standsWithLock(); err != nil {
+		return err
+	}
 	if self.snapshot == nil {
 		return nil
 	}
@@ -337,8 +374,8 @@ func (self *mailImapSession) applyWithLock(w *imapserver.UpdateWriter, next *Mai
 	return nil
 }
 
-// Polls, then waits for the mailbox's hint, a change through the store, or IdlePollInterval, and polls again, until
-// stop. Each wait subscribes just before the poll it follows, so a change between the two wakes it. No poll starts
+// Polls, then waits for the mailbox's hint, a change through the store, a credential made anew, or IdlePollInterval, and
+// polls again, until stop. Each wait subscribes just before the poll it follows, so a change between the two wakes it. No poll starts
 // once the server has ended, a hint, a change or a timer taken as it ended included, so nothing more is written to the
 // client past the end, and an ended server asks the clock for nothing.
 func (self *mailImapSession) Idle(w *imapserver.UpdateWriter, stop <-chan struct{}) error {
@@ -350,7 +387,7 @@ func (self *mailImapSession) Idle(w *imapserver.UpdateWriter, stop <-chan struct
 			return nil
 		default:
 		}
-		revised, hinted, err := self.idlePoll(w, stop)
+		revised, hinted, installed, err := self.idlePoll(w, stop)
 		if err != nil {
 			return err
 		}
@@ -364,6 +401,7 @@ func (self *mailImapSession) Idle(w *imapserver.UpdateWriter, stop <-chan struct
 		case <-self.server.ctx.Done():
 		case <-revised:
 		case <-hinted:
+		case <-installed:
 		case <-self.server.clock.After(self.server.settings.IdlePollInterval):
 		}
 	}
@@ -373,14 +411,27 @@ func (self *mailImapSession) Idle(w *imapserver.UpdateWriter, stop <-chan struct
 // One of IDLE's polls: the session read under commandLock, the folder read without it, and what moved applied under it
 // again only while stop is open and the snapshot is the one read against, so a command or Close that ran meanwhile
 // wins and the poll applies nothing. Answers the channels the next wait takes, subscribed before the read.
-func (self *mailImapSession) idlePoll(w *imapserver.UpdateWriter, stop <-chan struct{}) (chan struct{}, chan struct{}, error) {
+func (self *mailImapSession) idlePoll(w *imapserver.UpdateWriter, stop <-chan struct{}) (chan struct{}, chan struct{}, chan struct{}, error) {
 	var revised chan struct{}
 	var hinted chan struct{}
+	var installed chan struct{}
 	var snapshot *MailImapSnapshot
 	var store *MailImapStore
-	func() {
+	ended := func() error {
 		self.commandLock.Lock()
 		defer self.commandLock.Unlock()
+		select {
+		case <-stop:
+			// the next command, or Close, has the connection now
+			return nil
+		default:
+		}
+		if self.signIn != nil {
+			installed = self.signIn.Installed()
+		}
+		if err := self.standsWithLock(); err != nil {
+			return err
+		}
 		if self.store != nil {
 			_, revised = self.store.Revision()
 		}
@@ -391,9 +442,13 @@ func (self *mailImapSession) idlePoll(w *imapserver.UpdateWriter, stop <-chan st
 		if snapshot != nil {
 			store, _ = self.mailboxWithLock()
 		}
+		return nil
 	}()
+	if ended != nil {
+		return revised, hinted, installed, ended
+	}
 	if snapshot == nil || store == nil {
-		return revised, hinted, nil
+		return revised, hinted, installed, nil
 	}
 	ctx, done := self.server.commandContext()
 	next, err := store.Select(ctx, snapshot.Folder)
@@ -402,16 +457,16 @@ func (self *mailImapSession) idlePoll(w *imapserver.UpdateWriter, stop <-chan st
 	defer self.commandLock.Unlock()
 	select {
 	case <-stop:
-		return revised, hinted, nil
+		return revised, hinted, installed, nil
 	default:
 	}
 	if self.snapshot != snapshot {
-		return revised, hinted, nil
+		return revised, hinted, installed, nil
 	}
 	if err != nil {
-		return revised, hinted, mailImapError(err)
+		return revised, hinted, installed, mailImapError(err)
 	}
-	return revised, hinted, self.applyWithLock(w, next, true)
+	return revised, hinted, installed, self.applyWithLock(w, next, true)
 }
 
 // See imapserver.Session.
@@ -564,6 +619,9 @@ func (self *mailImapSession) markSeenWithLock(messages []*MailImapMessage, optio
 func (self *mailImapSession) Fetch(w *imapserver.FetchWriter, numSet imap.NumSet, options *imap.FetchOptions) error {
 	self.commandLock.Lock()
 	defer self.commandLock.Unlock()
+	if err := self.standsWithLock(); err != nil {
+		return err
+	}
 	seqNums, messages := self.selectedWithLock(numSet)
 	if len(messages) == 0 {
 		return nil

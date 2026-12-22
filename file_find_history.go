@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -72,8 +74,10 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 		run    Id
 	}
 	groups := map[streamRun][]*indexRecordEntry{}
+	// The name the person knows each run's session by.
+	sessions := map[Id]string{}
 	now := self.clock.Now()
-	entries, _ := reader.EntriesOfKinds(vault.logId, 0, RecordKindSessionEntry, RecordKindToolCall, RecordKindTranscript)
+	entries, _ := reader.EntriesOfKinds(vault.logId, 0, RecordKindSessionEntry, RecordKindToolCall, RecordKindTranscript, RecordKindContext)
 	for _, entry := range entries {
 		if ctx.Err() != nil {
 			return nil
@@ -82,16 +86,30 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 			continue
 		}
 		runId, err := IdFromBytes(entry.Header.Header.GetRunId())
-		if err != nil || runId == (Id{}) {
+		alone := err != nil || runId == (Id{})
+		if alone && entry.Kind() != RecordKindToolCall {
 			continue
 		}
 		body, err := projection.body(entry.Kind(), entry.Body)
 		if err != nil {
 			return nil
 		}
+		if entry.Kind() == RecordKindContext {
+			var held protocol.ContextBody
+			if proto.Unmarshal(body, &held) == nil && held.GetAgentLabel() != "" {
+				sessions[runId] = held.GetAgentLabel()
+			}
+			continue
+		}
 		for _, copy := range entry.Copies {
 			if !memberSearchCopyVisible(now, retention.settings.Day, policy[entry.Kind().Class()], copy) {
 				continue
+			}
+			if alone {
+				if turn := fileOpenedTurn(entry.Header.Header, body); turn != nil {
+					history.turns = append(history.turns, turn)
+				}
+				break
 			}
 			key := streamRun{writer: copy.StreamSidecarId, run: runId}
 			groups[key] = append(groups[key], &indexRecordEntry{entryId: entry.EntryId, header: entry.Header.Header, path: copy.Path, version: copy.Version, body: body})
@@ -100,11 +118,29 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 	for key, entries := range groups {
 		turns := indexFileTurns(&indexRunCardArgs{logKind: protocol.RepoKind_REPO_KIND_VAULT, runId: key.run, entries: entries, settings: DefaultIndexRecordSettings(), erasedAtEpoch: func(*indexRecordEntry) bool { return false }})
 		for _, turn := range turns {
-			turn.private = true
+			turn.private, turn.session = true, sessions[key.run]
 		}
 		history.turns = append(history.turns, turns...)
 	}
 	return history
+}
+
+// A file the person opened outside any session. It says when the file was last opened and holds no words.
+func fileOpenedTurn(header *protocol.RecordHeader, body []byte) *fileTurn {
+	var held protocol.ToolCallBody
+	if proto.Unmarshal(body, &held) != nil {
+		return nil
+	}
+	turn := &fileTurn{seconds: header.GetTimeMillis() / 1000, tainted: header.GetTainted(), private: true}
+	for _, link := range held.Links {
+		if link.GetWho() == 1 && link.GetKind() == 7 {
+			turn.links = append(turn.links, link)
+		}
+	}
+	if len(turn.links) == 0 {
+		return nil
+	}
+	return turn
 }
 
 // An external harness supplies its own target and permission guards. They
@@ -119,21 +155,21 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 	if args.Untrusted == "include" && !tainted {
 		return nil, errHarnessDesignNotAllowed
 	}
-	var candidates []*fileCandidate
+	var sets []*fileNameSet
 	var coverage []string
 	if !local || args.Path == "" || strings.HasPrefix(args.Path, "ur://") {
 		var err error
-		candidates, coverage, err = fileRepoCandidates(ctx, args, repos)
+		sets, coverage, err = fileRepoSets(ctx, args, repos)
 		if err != nil {
 			return nil, err
 		}
 	}
 	if local && !strings.HasPrefix(args.Path, "ur://") {
-		rows, partial, err := self.folderCandidates(ctx, args)
+		folders, partial, err := self.folderSets(ctx, args)
 		if err != nil {
 			return nil, err
 		}
-		candidates = append(candidates, rows...)
+		sets = append(sets, folders...)
 		coverage = append(coverage, partial...)
 	}
 	var history *fileHistory
@@ -146,7 +182,7 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 			turns = history.turns
 		}
 	}
-	out, err := findFileNames(ctx, args, DefaultFileFindSettings(), now, candidates, turns, tainted)
+	out, err := findFileNames(ctx, args, DefaultFileFindSettings(), now, sets, &fileFindAccess{turns: turns, untrusted: tainted, person: local})
 	if err != nil {
 		return nil, err
 	}

@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -29,6 +31,7 @@ func runUrFind(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	params := struct {
 		sidecar.FileFindArgs
 		Network string `json:"network,omitempty"`
+		From    string `json:"from,omitempty"`
 	}{Network: urOptionString(options, "--network")}
 	params.Query = strings.Join(urOptionStrings(options, "<words>"), " ")
 	params.Pattern = urOptionString(options, "--pattern")
@@ -46,19 +49,18 @@ func runUrFind(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		params.Limit = limit
 	}
+	// The folder the person is in is the one they most likely mean.
+	if folder, err := os.Getwd(); err == nil {
+		if folder, err = filepath.EvalSymlinks(folder); err == nil {
+			params.From = filepath.ToSlash(folder)
+		}
+	}
 	var out sidecar.FileFindResult
 	if err := cli.callDaemon(ctx, sidecar.DaemonMethodFind, &params, false, &out); err != nil {
 		return err
 	}
-	for _, file := range out.Files {
-		name := file.Path
-		if file.Kind == "folder" {
-			name += "/"
-		}
-		if file.Why != "" {
-			name += " — " + file.Why
-		}
-		fmt.Fprintln(cli.stdout, urSearchSafe(name))
+	for _, line := range out.Lines() {
+		fmt.Fprintln(cli.stdout, urSearchSafe(line))
 	}
 	if out.Remaining > 0 {
 		fmt.Fprintf(cli.stderr, "%d more. Narrow the search.\n", out.Remaining)

@@ -13,10 +13,17 @@ import (
 	"io/fs"
 	"math"
 	"path"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The limits of a find and the history it can project.
@@ -43,11 +50,21 @@ type FileFindSettings struct {
 	FolderRefreshDelay time.Duration
 	// Interval between full background rescans, also used if a watch failed.
 	FolderRescanInterval time.Duration
+	// Names a file had before that a find still knows, the newest first. Zero forgets a name once it changes.
+	FormerNameCount int
+	// Changed names a find lays out on their own before it lays out the whole folder again.
+	ChangedNameCount int
+	// Names one worker passes over before it takes the next. Zero passes over all of them on one.
+	PassNameCount int
+	// How long a message waits for the names of a repo it writes out. Zero links none that no tool has read.
+	MentionTimeout time.Duration
+	// Names a first scan indexes between two reports of how far it is. Zero reports none.
+	ProgressNameCount int
 }
 
 // The owner's limits for a new finder.
 func DefaultFileFindSettings() *FileFindSettings {
-	return &FileFindSettings{ResultCount: 20, MaxResultCount: 1000, IgnoredEntryCount: 10000, IgnoreFileByteCount: 64 * 1024, TurnByteCount: 16 * 1024, LinkCount: 256, TranscriptLinkCount: 1024, ExcerptByteCount: 120, RecencyPower: -0.68, FolderRefreshDelay: 250 * time.Millisecond, FolderRescanInterval: 10 * time.Minute}
+	return &FileFindSettings{ResultCount: 20, MaxResultCount: 1000, IgnoredEntryCount: 10000, IgnoreFileByteCount: 64 * 1024, TurnByteCount: 16 * 1024, LinkCount: 256, TranscriptLinkCount: 1024, ExcerptByteCount: 120, RecencyPower: -0.68, FolderRefreshDelay: 250 * time.Millisecond, FolderRescanInterval: 10 * time.Minute, FormerNameCount: 4, ChangedNameCount: 1024, PassNameCount: 16 * 1024, ProgressNameCount: 256, MentionTimeout: 5 * time.Second}
 }
 
 // Pattern narrows the query. Untrusted inclusion is only available after
@@ -62,6 +79,9 @@ type FileFindArgs struct {
 	Untrusted  string `json:"untrusted,omitempty"`
 	// Search more: also fetch the names this device put away. A device's own choice, never an agent's argument.
 	More bool `json:"-"`
+	// The folder a person searches from, whose own names come first within a
+	// tier. Only their terminal says so, never an agent or an external harness.
+	from string
 }
 
 // Only the authorized display path crosses the boundary.
@@ -70,25 +90,94 @@ type FileFindMatch struct {
 	Kind           string `json:"kind"`
 	Why            string `json:"why,omitempty"`
 	ChangedSeconds int64  `json:"changed_seconds,omitempty"`
+	// A hidden or an ignored file, which follows every other match.
+	Folded bool `json:"folded,omitempty"`
 }
 
 // Counts cover the whole query, not just the returned prefix.
 type FileFindResult struct {
 	Files     []*FileFindMatch `json:"files"`
 	Remaining int              `json:"remaining,omitempty"`
-	Withheld  int              `json:"withheld,omitempty"`
-	Coverage  []string         `json:"coverage,omitempty"`
-	Private   bool             `json:"private,omitempty"`
+	// Of all the matches, those that are hidden and those that an ignore file names.
+	Hidden   int      `json:"hidden,omitempty"`
+	Ignored  int      `json:"ignored,omitempty"`
+	Withheld int      `json:"withheld,omitempty"`
+	Coverage []string `json:"coverage,omitempty"`
+	Private  bool     `json:"private,omitempty"`
 }
+
+// The matches as a person or an agent reads them, one a line with why it matched. The hidden and ignored ones stand
+// last, below their count.
+func (self *FileFindResult) Lines() []string {
+	lines := []string{}
+	folded := false
+	for _, match := range self.Files {
+		line := match.Path
+		if match.Kind == "folder" {
+			line += "/"
+		}
+		if match.Why != "" {
+			line += " — " + match.Why
+		}
+		if match.Folded {
+			if !folded {
+				lines = append(lines, self.foldedCount())
+			}
+			folded = true
+			line = "  " + line
+		}
+		lines = append(lines, line)
+	}
+	return lines
+}
+
+// "1 hidden", "3 ignored" or both.
+func (self *FileFindResult) foldedCount() string {
+	counts := []string{}
+	if 0 < self.Hidden {
+		counts = append(counts, fileCount(self.Hidden)+" hidden")
+	}
+	if 0 < self.Ignored {
+		counts = append(counts, fileCount(self.Ignored)+" ignored")
+	}
+	return strings.Join(counts, ", ")
+}
+
+// A count as people read it, 40,000 for 40000.
+func fileCount(count int) string {
+	digits := strconv.Itoa(count)
+	for at := len(digits) - 3; 0 < at; at -= 3 {
+		digits = digits[:at] + "," + digits[at:]
+	}
+	return digits
+}
+
+// Where a match stands before any of its ranking counts: the visible files, then the large ignored folders, then the
+// hidden and ignored files.
+const (
+	fileFoldNone = iota
+	fileFoldFolder
+	fileFoldHidden
+)
+
+// The tier a history match ranks as beside the name tiers. Words the person used for a file are worth as much as the
+// same words in its name. An agent's words for it are worth a substring.
+const (
+	fileTierPerson = 3
+	fileTierAgent  = 2
+)
 
 // A scored candidate and the ordering evidence, private to the finder.
 type fileRank struct {
 	match    *FileFindMatch
+	fold     int
 	nameTier int
+	tier     int
 	score    int
 	link     int
 	history  bool
-	hidden   bool
+	own      bool
+	used     int64
 	recency  float64
 	private  bool
 }
@@ -111,11 +200,36 @@ func filePathOrder(left, right string) int {
 // Normalize once per query and once at insertion per path. The original case
 // remains available to give camel case starts their boundary bonus.
 func fileFold(text string) string {
+	if folded, ok := fileFoldAscii(text); ok {
+		return folded
+	}
 	normalized, err := indexNormalize([]byte(text))
 	if err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(normalized))
+}
+
+// Normalizer 1 on ASCII alone, where its steps come to lower case and one space for each run that is neither a letter
+// nor a digit. Nearly every path is ASCII, and a folder's first scan folds each of its names.
+func fileFoldAscii(text string) (string, bool) {
+	folded := make([]byte, 0, len(text))
+	for i := 0; i < len(text); i++ {
+		switch at := text[i]; {
+		case utf8.RuneSelf <= at:
+			return "", false
+		case 'A' <= at && at <= 'Z':
+			folded = append(folded, at+'a'-'A')
+		case 'a' <= at && at <= 'z' || '0' <= at && at <= '9':
+			folded = append(folded, at)
+		case 0 < len(folded) && folded[len(folded)-1] != ' ':
+			folded = append(folded, ' ')
+		}
+	}
+	if 0 < len(folded) && folded[len(folded)-1] == ' ' {
+		folded = folded[:len(folded)-1]
+	}
+	return string(folded), true
 }
 
 // Separators fold to spaces. Capture basename and stem boundaries before
@@ -139,53 +253,81 @@ func fileFoldName(name string) fileNameText {
 	if stem != "" && stem != base {
 		out.stem = fileFold(stem)
 	}
+	// One string holds all three where they are parts of each other, as they are in nearly every name.
+	if strings.HasSuffix(out.full, out.base) {
+		out.base = out.full[len(out.full)-len(out.base):]
+	}
+	if strings.HasPrefix(out.base, out.stem) {
+		out.stem = out.base[:len(out.stem)]
+	}
 	return out
 }
 
-// Exact path, basename or stem, prefix, word starts, substring and subsequence.
-func fileNameRank(name string, normalized fileNameText, query string, words []string) (int, int) {
-	if query == "" {
-		return 0, 0
+// The words of a query, folded once for every name it is compared with.
+type fileQuery struct {
+	text   string
+	words  []string
+	needle []rune
+	mask   uint64
+}
+
+// An empty text matches no name.
+func newFileQuery(text string) *fileQuery {
+	words := strings.Fields(text)
+	joined := strings.Join(words, "")
+	return &fileQuery{text: strings.Join(words, " "), words: words, needle: []rune(joined), mask: fileNameMask(joined)}
+}
+
+// A word people put around a description, which neither a name nor a turn is found by.
+func fileLittleWord(word string) bool {
+	switch word {
+	case "a", "an", "the", "my", "our", "your", "his", "her", "their", "its", "this", "that", "these", "those",
+		"of", "for", "from", "to", "in", "on", "at", "by", "with", "about", "and", "or", "i", "we", "me", "us":
+		return true
 	}
-	folded, base := normalized.full, normalized.base
-	tier := 0
-	switch {
-	case folded == query:
-		tier = 6
-	case base == query || normalized.stem == query:
-		tier = 5
-	case strings.HasPrefix(base, query):
-		tier = 4
-	default:
-		segments := strings.FieldsFunc(folded, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
-		matches := true
-		for _, word := range words {
-			if !slices.ContainsFunc(segments, func(segment string) bool { return strings.HasPrefix(segment, word) }) {
-				matches = false
-				break
-			}
+	return false
+}
+
+// The words that describe, or all of them where every one is little.
+func fileDescribingWords(words []string) []string {
+	kept := slices.DeleteFunc(slices.Clone(words), fileLittleWord)
+	if len(kept) == 0 {
+		return words
+	}
+	return kept
+}
+
+// Whether word starts folded or follows one of its spaces.
+func fileWordStarts(folded, word string) bool {
+	for at := 0; at < len(folded); {
+		next := strings.Index(folded[at:], word)
+		if next < 0 {
+			return false
 		}
-		if matches {
-			tier = 3
-		} else if strings.Contains(folded, query) {
-			tier = 2
+		next += at
+		before, _ := utf8.DecodeLastRuneInString(folded[:next])
+		if next == 0 || !unicode.IsLetter(before) && !unicode.IsDigit(before) {
+			return true
 		}
+		at = next + 1
 	}
-	needle := []rune(strings.Join(words, ""))
-	if len(needle) == 0 {
-		return 0, 0
-	}
+	return false
+}
+
+// fzf's path scheme over one folded name. False where the characters are not all there in order.
+func fileNameScore(name, folded string, needle []rune) (int, bool) {
 	at, score, previous := 0, 0, -1
+	aligned := len(name) == len(folded)
 	var last rune
 	for i, r := range folded {
 		if r == needle[at] {
 			score += 16
 			switch {
-			case i == 0 || last == '/' || i <= len(name) && name[i-1] == '/':
+			case i == 0 || aligned && name[i-1] == '/':
 				score += 10
-			case strings.ContainsRune("._- ", last):
+			case last == ' ':
 				score += 8
-			case i < len(name) && 'A' <= name[i] && name[i] <= 'Z':
+			case aligned && 'A' <= name[i] && name[i] <= 'Z':
 				score += 6
 			}
 			if previous == i {
@@ -194,31 +336,60 @@ func fileNameRank(name string, normalized fileNameText, query string, words []st
 				score -= i - previous
 			}
 			at++
-			previous = i + len(string(r))
+			previous = i + utf8.RuneLen(r)
 			if at == len(needle) {
-				tier = max(tier, 1)
-				break
+				return score, true
 			}
 		}
 		last = r
 	}
-	if tier == 0 {
+	return 0, false
+}
+
+// Exact path, basename or stem, prefix, word starts, substring and subsequence.
+// From a prefix up the folders say nothing more about the match, so the name alone
+// is scored, and equal names tie for what follows the score to decide.
+func fileNameRank(name string, normalized fileNameText, query *fileQuery) (int, int) {
+	if len(query.needle) == 0 {
 		return 0, 0
 	}
-	if strings.Contains(base, query) {
+	folded, base := normalized.full, normalized.base
+	tier := 0
+	switch {
+	case folded == query.text:
+		tier = 6
+	case base == query.text || normalized.stem == query.text:
+		tier = 5
+	case strings.HasPrefix(base, query.text):
+		tier = 4
+	case !slices.ContainsFunc(query.words, func(word string) bool { return !fileWordStarts(folded, word) }):
+		tier = 3
+	case strings.Contains(folded, query.text):
+		tier = 2
+	}
+	score, inBase := fileNameScore(path.Base(name), base, query.needle)
+	if inBase {
 		score += 20
+		tier = max(tier, 1)
+	}
+	if tier < 4 || !inBase {
+		if whole, ok := fileNameScore(name, folded, query.needle); ok {
+			tier = max(tier, 1)
+			if !inBase || score < whole {
+				score = whole
+			}
+		}
 	}
 	return tier, score
 }
 
-// One held path and its presentation. Identity is independent of spelling.
+// One held path. Identity is independent of spelling.
 type fileCandidate struct {
-	scope    fileScope
-	relative string
-	file     *FileName
-	folded   fileNameText
-	digest   []byte
-	info     fs.FileInfo
+	scope  fileScope
+	file   *FileName
+	folded fileNameText
+	digest []byte
+	info   fs.FileInfo
 }
 
 // A time phrase narrows history, never a ref's name listing.
@@ -254,156 +425,585 @@ func fileDateRange(query string, now time.Time) (string, int64, int64) {
 	return query, 0, 0
 }
 
-// Never retain or rank the link's old path. A denied, deleted or replaced file
-// is missing from candidates and so cannot affect the result or its counts.
-func findFileNames(ctx context.Context, args FileFindArgs, settings *FileFindSettings, now time.Time, candidates []*fileCandidate, turns []*fileTurn, allowUntrusted bool) (*FileFindResult, error) {
-	if settings == nil || settings.ResultCount <= 0 || settings.MaxResultCount <= 0 || args.Limit < 0 ||
-		(args.Sort != "" && args.Sort != "rank" && args.Sort != "time") ||
-		(args.Untrusted != "" && args.Untrusted != "include" && args.Untrusted != "exclude" && args.Untrusted != "withhold") ||
-		(args.Untrusted == "include" && !allowUntrusted) ||
-		(args.Pattern == "" && strings.TrimSpace(args.Query) == "") {
-		return nil, errors.New("find needs a pattern or query and valid search options")
+// What the caller of a find may use besides the names.
+type fileFindAccess struct {
+	turns []*fileTurn
+	// The run took the untrusted mark before the find, or the person asked.
+	untrusted bool
+	// The person's own search. Only then does private history order what it did not find.
+	person bool
+}
+
+// The last time a session or its person opened, read or wrote a file.
+type fileUse struct {
+	seconds int64
+	opened  int64
+}
+
+// One find in progress. The passes share it, and none of them changes it.
+type fileFinder struct {
+	args        FileFindArgs
+	settings    *FileFindSettings
+	now         time.Time
+	glob        string
+	patternOnly bool
+	limit       int
+	queries     []*fileQuery
+	words       []string
+	person      bool
+	history     map[fileIdentity]*fileRank
+	withheld    map[fileIdentity]bool
+	former      map[fileIdentity][]string
+	formerFrom  map[fileIdentity]bool
+	uses        map[fileIdentity]*fileUse
+	// One bit for each print of a file a turn linked.
+	tags [1024]uint64
+}
+
+// What one pass found. The counts cover every name it passed over, and the ranks only the best.
+type fileFindPart struct {
+	ranks    []*fileRank
+	count    int
+	withheld int
+	hidden   int
+	ignored  int
+	folders  map[*fileIgnoredFolder]*fileRank
+}
+
+// A stretch of one layout's rows for one worker.
+type fileFindPass struct {
+	set      *fileNameSet
+	queries  []*fileQuery
+	layout   *fileNamesLayout
+	from, to int
+}
+
+// The day a turn began, as a person says it.
+func fileDay(seconds int64, now time.Time) string {
+	at := time.Unix(seconds, 0).In(now.Location())
+	year, month, day := now.Date()
+	midnight := time.Date(year, month, day, 0, 0, 0, 0, now.Location())
+	switch {
+	case !at.Before(midnight):
+		return "today"
+	case !at.Before(midnight.AddDate(0, 0, -1)):
+		return "yesterday"
+	case at.Year() != year:
+		return "on " + at.Format("Jan 2, 2006")
 	}
-	limit := args.Limit
-	glob := args.Pattern
-	patternOnly := strings.TrimSpace(args.Query) == ""
-	if limit == 0 {
-		limit = settings.ResultCount
-		if patternOnly {
-			limit = settings.MaxResultCount
-		}
+	return "on " + at.Format("Jan 2")
+}
+
+// The shortest stretch of text that holds every word, in the text's own spelling, with the "the" or "my" before it.
+func filePhrase(text string, words []string, byteCount int) string {
+	if byteCount <= 0 {
+		return ""
 	}
-	limit = min(limit, settings.MaxResultCount)
-	if strings.Contains(glob, "/") && !strings.HasPrefix(glob, "/") && !strings.HasPrefix(glob, "**/") {
-		glob = "**/" + glob
+	tokens := strings.Fields(text)
+	if len(words) == 0 {
+		return indexCutUtf8(strings.Join(tokens, " "), byteCount)
 	}
-	query, start, end := fileDateRange(fileFold(args.Query), now)
-	words := strings.Fields(query)
-	byId := map[fileIdentity]*fileRank{}
-	withheld := map[fileIdentity]bool{}
-	for _, turn := range turns {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	folded := make([]string, len(tokens))
+	for i, token := range tokens {
+		folded[i] = fileFold(token)
+	}
+	from, to := 0, len(tokens)
+	last := map[string]int{}
+	for i, token := range folded {
+		for _, word := range words {
+			if strings.Contains(token, word) {
+				last[word] = i
+			}
 		}
-		if patternOnly || end != 0 && (turn.seconds < start || turn.seconds >= end) {
-			continue
-		}
-		user := fileFold(turn.user)
-		text := user + " " + fileFold(turn.agent)
-		if !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(text, word) }) {
-			for _, link := range turn.links {
-				id, ok := fileLinkIdentity(link)
-				if !ok {
-					continue
-				}
-				if turn.tainted && args.Untrusted != "include" {
-					withheld[id] = true
-					continue
-				}
-				strength := 1
-				if link.Kind == 3 || link.Kind == 4 {
-					strength = 2
-				}
-				if link.Who == 1 && (link.Kind == 1 || link.Kind == 7) {
-					strength = 3
-				}
-				excerpt := turn.agent
-				if !slices.ContainsFunc(words, func(word string) bool { return !strings.Contains(user, word) }) {
-					strength += 4
-					excerpt = turn.user
-				}
-				if held := byId[id]; held != nil && (held.link > strength || held.link == strength && held.match.ChangedSeconds >= turn.seconds) {
-					continue
-				}
-				line := indexCutUtf8(strings.Join(strings.Fields(excerpt), " "), max(0, settings.ExcerptByteCount))
-				date := time.Unix(turn.seconds, 0).In(now.Location()).Format("Jan 2")
-				why := fmt.Sprintf("mentioned in %q on %s", line, date)
-				switch {
-				case link.Who == 1 && link.Kind == 7:
-					why = fmt.Sprintf("you opened it on %s", date)
-				case link.Who == 1 && link.Kind == 1:
-					why = fmt.Sprintf("you called it %q on %s", line, date)
-				case link.Kind == 3 || link.Kind == 4:
-					why = fmt.Sprintf("written on %s during %q", date, line)
-				}
-				byId[id] = &fileRank{match: &FileFindMatch{Why: why, ChangedSeconds: turn.seconds}, link: strength, history: true, private: turn.private}
+		if len(last) == len(words) {
+			first := i
+			for _, at := range last {
+				first = min(first, at)
+			}
+			if i+1-first < to-from {
+				from, to = first, i+1
 			}
 		}
 	}
-	compare := func(a, b *fileRank) int {
-		if args.Sort == "time" {
+	if 0 < from && from < len(tokens) {
+		switch folded[from-1] {
+		case "a", "an", "the", "my", "our", "your", "his", "her", "their", "its", "this", "that", "these", "those":
+			from--
+		}
+	}
+	return indexCutUtf8(strings.Trim(strings.Join(tokens[from:to], " "), ".,;:!?\"'()[]{}"), byteCount)
+}
+
+// Why a turn's link gives a file, in one line.
+func (self *fileFinder) turnWhy(turn *fileTurn, link *protocol.FileLink, asked bool) string {
+	day := fileDay(turn.seconds, self.now)
+	in := ""
+	if turn.session != "" {
+		in = ", in " + turn.session
+	}
+	agent := turn.session
+	if agent == "" {
+		agent = "an agent"
+	}
+	limit := self.settings.ExcerptByteCount
+	if link.Who == 1 && link.Kind == 7 {
+		return "you opened it " + day + in
+	}
+	if asked && (link.Who == 1 || link.Kind == 3 || link.Kind == 4) {
+		return fmt.Sprintf("you called it %q %s%s", filePhrase(turn.user, self.words, limit), day, in)
+	}
+	act := ""
+	switch link.Kind {
+	case 2:
+		act = "read"
+	case 3, 4:
+		act = "wrote"
+	case 5:
+		act = "moved"
+	}
+	if act != "" && turn.user != "" {
+		words := self.words
+		if !asked {
+			// The words are the agent's own, so quote how the person's request began.
+			words = nil
+		}
+		return fmt.Sprintf("%s %s it %s when you asked for %q", agent, act, day, filePhrase(turn.user, words, limit))
+	}
+	if act != "" {
+		return fmt.Sprintf("%s %s it %s", agent, act, day)
+	}
+	return fmt.Sprintf("mentioned in %q %s%s", filePhrase(turn.agent, self.words, limit), day, in)
+}
+
+// Lets the passes stop at the files a turn linked.
+func (self *fileFinder) mark(id Id) {
+	tag := fileNameTag(id)
+	self.tags[tag>>6] |= 1 << (tag & 63)
+}
+
+// Whether a turn may have linked the file of this print.
+func (self *fileFinder) marked(tag uint16) bool {
+	return self.tags[tag>>6]&(1<<(tag&63)) != 0
+}
+
+// Folds the turns into what they say of each file: the ones whose words match, the names files had, and when each
+// was last used. A turn of a tainted run is counted and gives nothing else.
+func (self *fileFinder) take(ctx context.Context, turns []*fileTurn, start, end int64) error {
+	self.history, self.withheld = map[fileIdentity]*fileRank{}, map[fileIdentity]bool{}
+	self.former, self.formerFrom = map[fileIdentity][]string{}, map[fileIdentity]bool{}
+	self.uses = map[fileIdentity]*fileUse{}
+	if self.patternOnly {
+		return nil
+	}
+	missing := func(text string) bool {
+		return slices.ContainsFunc(self.words, func(word string) bool { return !strings.Contains(text, word) })
+	}
+	for _, turn := range turns {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if len(turn.links) == 0 {
+			continue
+		}
+		user := fileFold(turn.user)
+		asked := 0 < len(self.words) && !missing(user)
+		matched := (end == 0 || start <= turn.seconds && turn.seconds < end) &&
+			(asked || len(self.words) == 0 && end != 0 || 0 < len(self.words) && !missing(user+" "+fileFold(turn.agent)))
+		untrusted := turn.tainted && self.args.Untrusted != "include"
+		for _, link := range turn.links {
+			id, ok := fileLinkIdentity(link)
+			if !ok {
+				continue
+			}
+			if untrusted {
+				if matched {
+					self.withheld[id] = true
+					self.mark(id.id)
+				}
+				continue
+			}
+			self.mark(id.id)
+			names := []string{link.Path}
+			if link.Kind == 5 {
+				// A move's link points at the new name and is written as the old one.
+				names = append(names, link.Written)
+			}
+			for _, name := range names {
+				if !indexNameAllowed(name) || slices.Contains(self.former[id], name) {
+					continue
+				}
+				self.former[id] = append(self.former[id], name)
+				self.formerFrom[id] = self.formerFrom[id] || turn.private
+			}
+			if (self.person || !turn.private) && (link.Kind == 2 || link.Kind == 3 || link.Kind == 4 || link.Kind == 7) {
+				use := self.uses[id]
+				if use == nil {
+					use = &fileUse{}
+					self.uses[id] = use
+				}
+				use.seconds = max(use.seconds, turn.seconds)
+				if link.Who == 1 && link.Kind == 7 {
+					use.opened = max(use.opened, turn.seconds)
+				}
+			}
+			if !matched {
+				continue
+			}
+			strength := 1
+			if link.Kind == 3 || link.Kind == 4 {
+				strength = 2
+			}
+			if link.Who == 1 && (link.Kind == 1 || link.Kind == 7) {
+				strength = 3
+			}
+			tier := fileTierAgent
+			if asked {
+				strength += 4
+				tier = fileTierPerson
+			}
+			if held := self.history[id]; held != nil && (held.link > strength || held.link == strength && held.match.ChangedSeconds >= turn.seconds) {
+				continue
+			}
+			self.history[id] = &fileRank{match: &FileFindMatch{Why: self.turnWhy(turn, link, asked), ChangedSeconds: turn.seconds}, link: strength, tier: tier, history: true, private: turn.private}
+		}
+	}
+	return nil
+}
+
+// The order of two matches. A file found by its name and by history comes first. Then come the tier, the folder or
+// repo the search is made from, the score, the last use, the shorter path, the last change and the strongest link.
+// Nothing counts how often a file was used.
+func (self *fileFinder) order(a, b *fileRank) int {
+	if self.patternOnly {
+		if self.args.Sort == "time" {
 			if order := cmp.Compare(b.match.ChangedSeconds, a.match.ChangedSeconds); order != 0 {
 				return order
 			}
 		}
-		if patternOnly {
-			return filePathOrder(a.match.Path, b.match.Path)
+		return filePathOrder(a.match.Path, b.match.Path)
+	}
+	if order := cmp.Compare(a.fold, b.fold); order != 0 {
+		return order
+	}
+	if self.args.Sort == "time" {
+		if order := cmp.Compare(b.match.ChangedSeconds, a.match.ChangedSeconds); order != 0 {
+			return order
 		}
-		if a.hidden != b.hidden {
-			if a.hidden {
-				return 1
-			}
+	}
+	first := func(a, b bool) int {
+		switch {
+		case a == b:
+			return 0
+		case a:
 			return -1
 		}
-		bothA, bothB := a.history && a.nameTier != 0, b.history && b.nameTier != 0
-		if bothA != bothB {
-			if bothA {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Or(cmp.Compare(b.nameTier, a.nameTier), cmp.Compare(b.score, a.score), cmp.Compare(len(a.match.Path), len(b.match.Path)), cmp.Compare(b.recency, a.recency), cmp.Compare(b.link, a.link), cmp.Compare(a.match.Path, b.match.Path))
+		return 1
 	}
-	ranked := []*fileRank{}
-	out := &FileFindResult{Files: []*FileFindMatch{}}
-	count := 0
-	for _, candidate := range candidates {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		file := candidate.file
-		name := file.Path
-		relative := candidate.relative
-		if relative == "" {
-			relative = name
-		}
-		if glob != "" && !harnessGlobMatch(glob, relative) {
-			continue
-		}
-		tier, score := fileNameRank(name, candidate.folded, query, words)
-		key := fileIdentity{scope: candidate.scope, id: file.FileId}
-		history := byId[key]
-		if !patternOnly && tier == 0 && history == nil {
-			if withheld[key] {
-				out.Withheld++
-			}
-			continue
-		}
-		if (file.Tainted || file.Outside) && args.Untrusted != "include" {
-			out.Withheld++
-			continue
-		}
-		match := &FileFindMatch{Path: name, Kind: file.Kind, ChangedSeconds: file.ChangedSeconds}
-		rank := &fileRank{match: match, nameTier: tier, score: score, hidden: file.Hidden || file.Ignored}
-		if history != nil {
-			rank.history, rank.link, rank.private = true, history.link, history.private
-			match.Why = history.match.Why
-		} else if !patternOnly {
-			match.Why = "name: " + path.Base(name)
-		}
-		days := max(0, now.Sub(time.Unix(file.ChangedSeconds, 0)).Hours()/24)
-		rank.recency = math.Pow(1+days, settings.RecencyPower)
-		count++
-		at, _ := slices.BinarySearchFunc(ranked, rank, compare)
-		if at < limit {
-			ranked = slices.Insert(ranked, at, rank)
-			ranked = ranked[:min(limit, len(ranked))]
+	return cmp.Or(first(a.history && a.nameTier != 0, b.history && b.nameTier != 0), cmp.Compare(b.tier, a.tier), first(a.own, b.own),
+		cmp.Compare(b.score, a.score), cmp.Compare(b.used, a.used), cmp.Compare(len(a.match.Path), len(b.match.Path)),
+		cmp.Compare(b.recency, a.recency), cmp.Compare(b.link, a.link), cmp.Compare(a.match.Path, b.match.Path))
+}
+
+// Keeps rank where it is among the best the caller asked for.
+func (self *fileFinder) keep(ranks []*fileRank, rank *fileRank) []*fileRank {
+	if self.limit <= len(ranks) && self.order(ranks[len(ranks)-1], rank) <= 0 {
+		return ranks
+	}
+	at, _ := slices.BinarySearchFunc(ranks, rank, self.order)
+	ranks = slices.Insert(ranks, at, rank)
+	return ranks[:min(self.limit, len(ranks))]
+}
+
+// The best tier any form of the query gives a name.
+func fileQueryRank(name string, folded fileNameText, queries []*fileQuery) (int, int) {
+	tier, score := 0, 0
+	for _, query := range queries {
+		if nextTier, nextScore := fileNameRank(name, folded, query); tier < nextTier || tier == nextTier && score < nextScore {
+			tier, score = nextTier, nextScore
 		}
 	}
-	for _, rank := range ranked {
+	return tier, score
+}
+
+// A former name as a line shows it: the name alone where only that changed, else its path.
+func fileFormerName(former, name string) string {
+	if path.Dir(former) == path.Dir(name) {
+		return path.Base(former)
+	}
+	return former
+}
+
+// Passes over a stretch of rows. The masks alone decide for nearly every name.
+func (self *fileFinder) pass(ctx context.Context, pass *fileFindPass, part *fileFindPart) error {
+	layout := pass.layout
+	for at := pass.from; at < pass.to; at++ {
+		if at&4095 == 0 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
+		possible := self.patternOnly || self.marked(layout.tags[at])
+		for _, query := range pass.queries {
+			possible = possible || layout.masks[at]&query.mask == query.mask
+		}
+		if possible {
+			self.consider(pass, at, part)
+		}
+	}
+	return nil
+}
+
+// What a find knows of one name before it is a match.
+type fileEvidence struct {
+	tier    int
+	score   int
+	renamed string
+	history *fileRank
+	use     *fileUse
+	private bool
+}
+
+// The name now, the names it had, and what the sessions said of the file.
+func (self *fileFinder) evidence(pass *fileFindPass, at int, name string, folded fileNameText) fileEvidence {
+	file := pass.layout.rows[at].file
+	var out fileEvidence
+	out.tier, out.score = fileQueryRank(name, folded, pass.queries)
+	formers := file.Former
+	if self.marked(pass.layout.tags[at]) {
+		key := fileIdentity{scope: pass.set.scope, id: file.FileId}
+		out.history, out.use = self.history[key], self.uses[key]
+		formers = append(slices.Clone(formers), self.former[key]...)
+		out.private = out.history != nil && out.history.private
+	}
+	for place, former := range formers {
+		if former == file.Path {
+			continue
+		}
+		if tier, score := fileQueryRank(former, fileFoldName(former), pass.queries); out.tier < tier {
+			out.tier, out.score, out.renamed = tier, score, fileFormerName(former, file.Path)
+			if len(file.Former) <= place && self.formerFrom[fileIdentity{scope: pass.set.scope, id: file.FileId}] {
+				out.private = true
+			}
+		}
+	}
+	return out
+}
+
+// Ranks one name. A denied, deleted or replaced file is in no set, and so cannot affect the result or its counts.
+func (self *fileFinder) consider(pass *fileFindPass, at int, part *fileFindPart) {
+	set, row := pass.set, pass.layout.rows[at]
+	file, folded := row.file, row.folded
+	if pass.layout == set.layouts[0] && set.changed[file.Path] {
+		return
+	}
+	name, below := set.relative(file.Path)
+	if !below || self.glob != "" && !harnessGlobMatch(self.glob, name) {
+		return
+	}
+	if set.under != "" && !self.patternOnly {
+		folded = fileFoldName(name)
+	}
+	var folder *fileIgnoredFolder
+	if place := pass.layout.inside[at]; 0 <= place && !set.opens(pass.layout.folders[place].row.file.Path) {
+		folder = pass.layout.folders[place]
+	}
+	var found fileEvidence
+	if self.patternOnly {
+		if folder != nil && folder.row.file.Path != file.Path {
+			return
+		}
+	} else {
+		found = self.evidence(pass, at, name, folded)
+		if found.tier == 0 && found.history == nil {
+			if self.withheld[fileIdentity{scope: set.scope, id: file.FileId}] {
+				part.withheld++
+			}
+			return
+		}
+	}
+	if set.deny != nil && set.deny(set.prefix+name) {
+		return
+	}
+	if (file.Tainted || file.Outside) && self.args.Untrusted != "include" {
+		part.withheld++
+		return
+	}
+	rank := &fileRank{own: set.own, nameTier: found.tier, tier: found.tier, score: found.score, private: found.private,
+		match: &FileFindMatch{Path: set.prefix + name, Kind: file.Kind, ChangedSeconds: file.ChangedSeconds}}
+	last := file.ChangedSeconds
+	if found.use != nil {
+		rank.used = found.use.seconds
+		last = max(last, found.use.seconds)
+	}
+	days := max(0, self.now.Sub(time.Unix(last, 0)).Hours()/24)
+	rank.recency = math.Pow(1+days, self.settings.RecencyPower)
+	if history := found.history; history != nil {
+		rank.history, rank.link, rank.tier = true, history.link, max(rank.tier, history.tier)
+	}
+	switch {
+	case self.patternOnly:
+	case folder != nil && found.history == nil:
+		shown, ok := set.relative(folder.row.file.Path)
+		if !ok {
+			return
+		}
+		// Any match in the folder stands for the folder, once. Its own name is what is indexed.
+		rank.fold = fileFoldFolder
+		rank.match = &FileFindMatch{Path: set.prefix + shown, Kind: "folder", ChangedSeconds: folder.row.file.ChangedSeconds,
+			Why: "ignored folder, " + fileCount(folder.fileCount) + " files, its own name indexed"}
+		part.folder(self, folder, rank)
+		return
+	case found.renamed != "":
+		rank.match.Why = "renamed from " + found.renamed
+	case found.history != nil:
+		rank.match.Why = found.history.match.Why
+	default:
+		rank.match.Why = "name: " + path.Base(name)
+		if found.use != nil && found.use.opened != 0 {
+			rank.match.Why += ", you opened it " + fileDay(found.use.opened, self.now)
+		}
+	}
+	if !self.patternOnly && (file.Hidden || file.Ignored) {
+		rank.fold, rank.match.Folded = fileFoldHidden, true
+		if file.Hidden {
+			part.hidden++
+		} else {
+			part.ignored++
+		}
+	}
+	part.count++
+	part.ranks = self.keep(part.ranks, rank)
+}
+
+// Keeps the best match found in or as a large ignored folder, which is listed once however many there are.
+func (self *fileFindPart) folder(finder *fileFinder, folder *fileIgnoredFolder, rank *fileRank) {
+	if self.folders == nil {
+		self.folders = map[*fileIgnoredFolder]*fileRank{}
+	}
+	if held := self.folders[folder]; held == nil || finder.order(rank, held) < 0 {
+		self.folders[folder] = rank
+	}
+}
+
+// The queries for a set. A person can write out a file's whole path, which starts with the set's own.
+func (self *fileFinder) setQueries(set *fileNameSet) []*fileQuery {
+	prefix := fileFold(set.prefix)
+	if prefix == "" {
+		return self.queries
+	}
+	queries := []*fileQuery{}
+	for _, query := range self.queries {
+		if inside, ok := strings.CutPrefix(query.text, prefix+" "); ok {
+			query = newFileQuery(inside)
+		}
+		queries = append(queries, query)
+	}
+	return queries
+}
+
+// Passes over every set on as many workers as there are processors, and answers one list. The time follows the
+// matches: a name whose characters cannot make the query costs one comparison.
+func (self *fileFinder) run(ctx context.Context, sets []*fileNameSet) (*fileFindPart, error) {
+	passes := []*fileFindPass{}
+	for _, set := range sets {
+		queries := self.setQueries(set)
+		for _, layout := range set.layouts {
+			step := self.settings.PassNameCount
+			if step <= 0 {
+				step = max(1, len(layout.rows))
+			}
+			for from := 0; from < len(layout.rows); from += step {
+				passes = append(passes, &fileFindPass{set: set, queries: queries, layout: layout, from: from, to: min(from+step, len(layout.rows))})
+			}
+		}
+	}
+	workers := max(1, min(runtime.GOMAXPROCS(0), len(passes)))
+	parts, failures := make([]*fileFindPart, workers), make([]error, workers)
+	var next atomic.Int64
+	work := func(worker int) {
+		part := &fileFindPart{}
+		parts[worker] = part
+		for {
+			at := int(next.Add(1)) - 1
+			if len(passes) <= at || failures[worker] != nil {
+				return
+			}
+			failures[worker] = self.pass(ctx, passes[at], part)
+		}
+	}
+	var group sync.WaitGroup
+	for worker := 1; worker < workers; worker++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			work(worker)
+		}()
+	}
+	work(0)
+	group.Wait()
+	if err := errors.Join(failures...); err != nil {
+		return nil, err
+	}
+	all := parts[0]
+	for _, part := range parts[1:] {
+		all.count += part.count
+		all.withheld += part.withheld
+		all.hidden += part.hidden
+		all.ignored += part.ignored
+		for _, rank := range part.ranks {
+			all.ranks = self.keep(all.ranks, rank)
+		}
+		for folder, rank := range part.folders {
+			all.folder(self, folder, rank)
+		}
+	}
+	for _, rank := range all.folders {
+		all.count++
+		all.ranks = self.keep(all.ranks, rank)
+	}
+	return all, ctx.Err()
+}
+
+// One ranked list over every set of names and what the sessions said of them (§39.11).
+func findFileNames(ctx context.Context, args FileFindArgs, settings *FileFindSettings, now time.Time, sets []*fileNameSet, access *fileFindAccess) (*FileFindResult, error) {
+	if settings == nil || settings.ResultCount <= 0 || settings.MaxResultCount <= 0 || args.Limit < 0 ||
+		(args.Sort != "" && args.Sort != "rank" && args.Sort != "time") ||
+		(args.Untrusted != "" && args.Untrusted != "include" && args.Untrusted != "exclude" && args.Untrusted != "withhold") ||
+		(args.Untrusted == "include" && !access.untrusted) ||
+		(args.Pattern == "" && strings.TrimSpace(args.Query) == "") {
+		return nil, errors.New("find needs a pattern or query and valid search options")
+	}
+	finder := &fileFinder{args: args, settings: settings, now: now, glob: args.Pattern, limit: args.Limit,
+		patternOnly: strings.TrimSpace(args.Query) == "", person: access.person}
+	if finder.limit == 0 {
+		finder.limit = settings.ResultCount
+		if finder.patternOnly {
+			finder.limit = settings.MaxResultCount
+		}
+	}
+	finder.limit = min(finder.limit, settings.MaxResultCount)
+	if strings.Contains(finder.glob, "/") && !strings.HasPrefix(finder.glob, "/") && !strings.HasPrefix(finder.glob, "**/") {
+		finder.glob = "**/" + finder.glob
+	}
+	text, start, end := fileDateRange(fileFold(args.Query), now)
+	whole := newFileQuery(text)
+	finder.words = fileDescribingWords(whole.words)
+	finder.queries = []*fileQuery{whole}
+	if len(finder.words) != len(whole.words) {
+		finder.queries = append(finder.queries, newFileQuery(strings.Join(finder.words, " ")))
+	}
+	if err := finder.take(ctx, access.turns, start, end); err != nil {
+		return nil, err
+	}
+	found, err := finder.run(ctx, sets)
+	if err != nil {
+		return nil, err
+	}
+	out := &FileFindResult{Files: []*FileFindMatch{}, Hidden: found.hidden, Ignored: found.ignored, Withheld: found.withheld}
+	for _, rank := range found.ranks {
 		out.Files = append(out.Files, rank.match)
 		out.Private = out.Private || rank.private
 	}
-	out.Remaining = count - len(out.Files)
+	out.Remaining = found.count - len(out.Files)
 	return out, nil
 }

@@ -226,8 +226,8 @@ type FileFindRepo struct {
 
 // Select a path only under a supplied canonical remote. A missing or refused
 // remote never reveals which component of the address was recognized.
-func fileRepoCandidates(ctx context.Context, args FileFindArgs, repos []*FileFindRepo) ([]*fileCandidate, []string, error) {
-	candidates := []*fileCandidate{}
+func fileRepoSets(ctx context.Context, args FileFindArgs, repos []*FileFindRepo) ([]*fileNameSet, []string, error) {
+	sets := []*fileNameSet{}
 	coverage := []string{}
 	offline := []string{}
 	away, awayWhere := 0, ""
@@ -292,14 +292,23 @@ func fileRepoCandidates(ctx context.Context, args FileFindArgs, repos []*FileFin
 		} else if snapshot.Coverage != "" {
 			coverage = append(coverage, snapshot.Coverage)
 		}
+		under := prefix
+		rows := []*fileCandidate{}
 		for _, file := range snapshot.Files {
 			if !indexNameAllowed(file.Path) || prefix != "" && file.Path != prefix && !strings.HasPrefix(file.Path, prefix+"/") || !repo.Allow(file.Path) {
 				continue
 			}
-			display := *file
-			display.Path = remote + "/" + file.Path
-			candidates = append(candidates, &fileCandidate{scope: fileScope{where: 1, repoId: snapshot.RepoId, refId: snapshot.RefId}, file: &display, relative: strings.TrimPrefix(file.Path, prefix+"/"), folded: fileFoldName(file.Path)})
+			if file.Path == prefix && file.Kind != "folder" {
+				// The path names one file, which a find for it answers by its whole name.
+				under = ""
+			}
+			rows = append(rows, &fileCandidate{file: file, folded: fileFoldName(file.Path)})
 		}
+		set := newFileNameSet(fileScope{where: 1, repoId: snapshot.RepoId, refId: snapshot.RefId}, remote+"/", rows...)
+		if under != "" {
+			set.under, set.prefix = under, set.prefix+under+"/"
+		}
+		sets = append(sets, set)
 	}
 	if !selected && args.Path != "" {
 		return nil, nil, errHarnessDesignNotAllowed
@@ -311,7 +320,7 @@ func fileRepoCandidates(ctx context.Context, args FileFindArgs, repos []*FileFin
 		slices.Sort(offline)
 		coverage = append([]string{fileOfflinePrefix + strings.Join(offline, ", ")}, coverage...)
 	}
-	return candidates, coverage, nil
+	return sets, coverage, nil
 }
 
 // Shared terminal, device and external-harness entry point.
@@ -319,11 +328,11 @@ func FindRepoFiles(ctx context.Context, args FileFindArgs, repos []*FileFindRepo
 	if args.Untrusted == "include" && !tainted {
 		return nil, errHarnessDesignNotAllowed
 	}
-	candidates, coverage, err := fileRepoCandidates(ctx, args, repos)
+	sets, coverage, err := fileRepoSets(ctx, args, repos)
 	if err != nil {
 		return nil, err
 	}
-	out, err := findFileNames(ctx, args, DefaultFileFindSettings(), now, candidates, nil, tainted)
+	out, err := findFileNames(ctx, args, DefaultFileFindSettings(), now, sets, &fileFindAccess{untrusted: tainted})
 	if err != nil {
 		return nil, err
 	}
@@ -369,12 +378,12 @@ func harnessFindRepos(ctx context.Context, network harnessDesignNetwork, clock C
 }
 
 // The agent's file listing uses exactly the same network as its evs_read.
-func (self *harnessFindTool) repoNames(ctx context.Context, args FileFindArgs) ([]*fileCandidate, []string, error) {
+func (self *harnessFindTool) repoNames(ctx context.Context, args FileFindArgs) ([]*fileNameSet, []string, error) {
 	_, network, err := harnessDesignCall(ctx, self.harness)
 	if err != nil {
 		return nil, nil, err
 	}
-	return fileRepoCandidates(ctx, args, harnessFindRepos(ctx, network, self.harness.clock))
+	return fileRepoSets(ctx, args, harnessFindRepos(ctx, network, self.harness.clock))
 }
 
 // A person's search uses the same standing policy and credential filter as
@@ -394,7 +403,7 @@ func (self *Sidecar) FindFiles(ctx context.Context, args FileFindArgs, taint fun
 		return nil, err
 	}
 	repos := harnessFindRepos(ctx, network, self.clock)
-	out, err := self.findFiles(ctx, args, repos, self.clock.Now(), args.Untrusted == "include", true)
+	out, err := self.findFiles(ctx, args, repos, self.fileNow(), args.Untrusted == "include", true)
 	if err != nil {
 		return nil, err
 	}
@@ -404,6 +413,15 @@ func (self *Sidecar) FindFiles(ctx context.Context, args FileFindArgs, taint fun
 		}
 	}
 	return out, nil
+}
+
+// The time by which a find and a card tell days: the Harness's, whose sessions they tell of. It is the device's own
+// unless a test gave the Harness a clock (HarnessSettings.SetClockForTest).
+func (self *Sidecar) fileNow() time.Time {
+	if self.settings != nil && self.settings.Harness != nil && self.settings.Harness.clock != nil {
+		return self.settings.Harness.clock.Now()
+	}
+	return self.clock.Now()
 }
 
 // Supply the bundled rg walker without exposing any other ref or opening

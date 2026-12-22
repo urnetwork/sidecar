@@ -3,6 +3,7 @@
 package sidecar
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/tls"
@@ -357,6 +358,141 @@ func TestMailImapRefusesAWrongCredentialAtABoundedRate(t *testing.T) {
 	}
 	if err := client.Login(MailLocalCredentialUser, world.networks[0].secret).Wait(); err != nil {
 		t.Fatalf("the credential after two refusals: %v", err)
+	}
+}
+
+// A credential made anew ends every session of the one before at its next command, whatever that asks, and one in IDLE
+// at once, with BYE; the new one opens a session. Before, a mail app already signed in went on reading and changing
+// mail with a password its owner had replaced.
+func TestMailImapReplacedCredentialEndsItsSessions(t *testing.T) {
+	world := newTestMailImapWorld(t, nil)
+	network := world.networks[0]
+	signedIn := func(secret string) *imapclient.Client {
+		client := world.client(nil)
+		if err := client.Login(MailLocalCredentialUser, secret).Wait(); err != nil {
+			t.Fatal(err)
+		}
+		return client
+	}
+	commands := []struct {
+		name     string
+		selected bool
+		run      func(client *imapclient.Client) error
+	}{
+		{name: "NOOP", run: func(client *imapclient.Client) error { return client.Noop().Wait() }},
+		{name: "LIST", run: func(client *imapclient.Client) error { return client.List("", "*", nil).Close() }},
+		{name: "STATUS", run: func(client *imapclient.Client) error {
+			_, err := client.Status("INBOX", &imap.StatusOptions{NumMessages: true}).Wait()
+			return err
+		}},
+		{name: "SELECT", run: func(client *imapclient.Client) error {
+			_, err := client.Select("INBOX", nil).Wait()
+			return err
+		}},
+		{name: "NOOP with a folder", selected: true, run: func(client *imapclient.Client) error { return client.Noop().Wait() }},
+		{name: "FETCH FLAGS", selected: true, run: func(client *imapclient.Client) error {
+			messages, err := client.Fetch(imap.SeqSetNum(1, 2), &imap.FetchOptions{Flags: true}).Collect()
+			if 0 < len(messages) {
+				t.Errorf("a replaced credential fetched %d messages", len(messages))
+			}
+			return err
+		}},
+		{name: "FETCH BODY[]", selected: true, run: func(client *imapclient.Client) error {
+			messages, err := client.Fetch(imap.SeqSetNum(1, 2), &imap.FetchOptions{BodySection: []*imap.FetchItemBodySection{{}}}).Collect()
+			if 0 < len(messages) {
+				t.Errorf("a replaced credential read %d bodies", len(messages))
+			}
+			return err
+		}},
+		{name: "SEARCH", selected: true, run: func(client *imapclient.Client) error {
+			_, err := client.UIDSearch(&imap.SearchCriteria{}, nil).Wait()
+			return err
+		}},
+		{name: "STORE", selected: true, run: func(client *imapclient.Client) error {
+			return client.Store(imap.SeqSetNum(1), &imap.StoreFlags{Op: imap.StoreFlagsAdd, Flags: []imap.Flag{imap.FlagSeen}}, nil).Close()
+		}},
+		{name: "MOVE", selected: true, run: func(client *imapclient.Client) error {
+			_, err := client.Move(imap.SeqSetNum(1), "Trash").Wait()
+			return err
+		}},
+		{name: "EXPUNGE", selected: true, run: func(client *imapclient.Client) error { return client.Expunge().Close() }},
+	}
+	clients := []*imapclient.Client{}
+	for _, command := range commands {
+		client := signedIn(network.secret)
+		if command.selected {
+			if _, err := client.Select("INBOX", nil).Wait(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		clients = append(clients, client)
+	}
+	idles := []*imapclient.Client{signedIn(network.secret), signedIn(network.secret)}
+	if _, err := idles[1].Select("INBOX", nil).Wait(); err != nil {
+		t.Fatal(err)
+	}
+	for _, client := range idles {
+		if _, err := client.Idle(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	replacement, err := NewMailLocalCredentialSecret(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := network.account.Credential.Install(replacement.Verifier); err != nil {
+		t.Fatal(err)
+	}
+	// the test's clock never moves, so the install alone ends an IDLE
+	for index, client := range idles {
+		select {
+		case <-client.Closed():
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Fatalf("IDLE %d goes on with a replaced credential", index)
+		}
+	}
+	for index, command := range commands {
+		if err := command.run(clients[index]); err == nil {
+			t.Errorf("%s was answered with a replaced credential", command.name)
+		}
+		select {
+		case <-clients[index].Closed():
+		case <-time.After(testScaled(30 * time.Second)):
+			t.Errorf("%s left the session of a replaced credential open", command.name)
+		}
+	}
+	client := signedIn(replacement.Text)
+	if selected, err := client.Select("INBOX", nil).Wait(); err != nil || selected.NumMessages != 2 {
+		t.Fatalf("the new credential's inbox: %+v %v", selected, err)
+	}
+	unseen, err := client.UIDSearch(&imap.SearchCriteria{NotFlag: []imap.Flag{imap.FlagSeen}}, nil).Wait()
+	if err != nil || len(unseen.AllUIDs()) != 2 {
+		t.Fatalf("a refused STORE or FETCH changed the mailbox: %+v %v", unseen, err)
+	}
+}
+
+// STATUS answers every item go-imap reads, RECENT among them, which Thunderbird asks of each folder it is not in.
+// Before, an item the session left out was a nil pointer to go-imap, whose panic ended the client's connection.
+func TestMailImapStatusGivesEveryItemItIsAsked(t *testing.T) {
+	world := newTestMailImapWorld(t, nil)
+	conn, err := net.Dial("tcp", world.address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(testScaled(30 * time.Second)))
+	reader := bufio.NewReader(conn)
+	fmt.Fprintf(conn, "1 LOGIN %s %s\r\n2 STATUS \"INBOX\" (UIDNEXT MESSAGES UNSEEN RECENT)\r\n"+
+		"3 STATUS INBOX (DELETED SIZE DELETED-STORAGE APPENDLIMIT)\r\n4 LOGOUT\r\n", MailLocalCredentialUser, world.networks[0].secret)
+	answer, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"(MESSAGES 2 UIDNEXT 3 UNSEEN 2 RECENT 0)", "2 OK", "DELETED 0 SIZE ", "DELETED-STORAGE 0", "3 OK", "4 OK"} {
+		if !strings.Contains(string(answer), want) {
+			t.Errorf("the session says no %q: %q", want, answer)
+		}
 	}
 }
 

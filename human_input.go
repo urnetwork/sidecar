@@ -110,6 +110,13 @@ type HumanInputHost interface {
 	Verify(context.Context, Id, []byte, []byte) error
 }
 
+// A host that knows before anything is asked whether the person can answer
+// here now. One that cannot must refuse the call as unavailable, since a
+// refused prompt alone would tell the agent the person declined (§37.15).
+type HumanInputReadiness interface {
+	HumanInputReady() bool
+}
+
 // Save must seal the value to its owner's readers and add it to the
 // owner's permanent redactions. Open must check that same destination.
 type HumanInputVault interface {
@@ -580,6 +587,15 @@ func (self *HumanInput) echoesForRun(runId Id) *humanValues {
 		return &humanValues{echoes: run.echoes}
 	}
 	return nil
+}
+
+// Whether a call may ask the person here. A host that does not say is asked.
+func (self *HumanInput) ready() bool {
+	if self == nil {
+		return false
+	}
+	host, ok := self.settings.Host.(HumanInputReadiness)
+	return !ok || host.HumanInputReady()
 }
 
 // The relay releases all of its run grants before discarding its bindings.
