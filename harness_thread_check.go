@@ -244,6 +244,9 @@ func (self *harnessAgent) threadsGather(ctx context.Context, messages []*Harness
 	known, _ := threads.store.List(ctx)
 	for _, repository := range repositories {
 		if scan := self.threadsScan(ctx, repository, known); scan != nil {
+			if self.filesProgramBranches(ctx) {
+				scan.Findings = self.run.schedule.threads.others(scan.Findings)
+			}
 			gathered.scans = append(gathered.scans, scan)
 		}
 	}
