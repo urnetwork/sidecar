@@ -638,7 +638,7 @@ func (self *computeDisclosureComponent) list(ctx context.Context, locale string)
 		return nil, err
 	}
 	list := self.registry.listOf(snapshot, locale)
-	if gate, err := self.sidecar.ComputePolicyGate(); err == nil {
+	if gate, err := self.sidecar.ComputePolicyGate(); err == nil && gate != nil {
 		list.Staging = gate.Staging()
 	}
 	return self.withAcks(ctx, list, snapshot.disclosures), nil

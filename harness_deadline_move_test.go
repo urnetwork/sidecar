@@ -140,8 +140,9 @@ func testLaterOrderPlan(report string, done map[string]bool, items ...string) st
 }
 
 // Runs the agent through the first pass, planned with the later items of planned, and through those named in taken, in
-// that order. first is called as the first of them starts, and that one's report then lists the items as again does.
-func testRunLaterOrder(t *testing.T, planned, again, taken []string, first func(*testLaterOrder)) *testLaterOrder {
+// that order, each at its place among all of them. first is called as the first of them starts, and that one's report
+// then lists the items as again does.
+func testRunLaterOrder(t *testing.T, planned, again, taken []string, places []int, first func(*testLaterOrder)) *testLaterOrder {
 	t.Helper()
 	router := newHarnessScriptedRouter(t)
 	order := &testLaterOrder{}
@@ -192,8 +193,8 @@ func testRunLaterOrder(t *testing.T, planned, again, taken []string, first func(
 		if err != nil || !strings.Contains(string(asked), "Work on just this agreed later item") || !strings.Contains(string(asked), name) {
 			t.Fatalf("later item %d is %s, want %s: %v", i+1, asked, name, err)
 		}
-		if result := order.results[i]; result.Stage != "kept" || result.Index != i+1 {
-			t.Fatalf("%s came to %+v", name, result)
+		if result := order.results[i]; result.Stage != "kept" || result.Index != places[i] {
+			t.Fatalf("%s came to %+v, want it kept at place %d", name, result, places[i])
 		}
 	}
 	return order
@@ -225,7 +226,7 @@ func (self *testLaterOrder) shown(t *testing.T) []string {
 // its place, nothing goes back into the first pass, and the agent's next report in its old order undoes nothing.
 func TestHarnessDeadlineMoveLaterAfterDelivery(t *testing.T) {
 	planned := []string{"Index", "Archive", "Notes"}
-	order := testRunLaterOrder(t, planned, planned, []string{"Index", "Notes", "Archive"}, func(order *testLaterOrder) {
+	order := testRunLaterOrder(t, planned, planned, []string{"Index", "Notes", "Archive"}, []int{1, 2, 3}, func(order *testLaterOrder) {
 		card, err := order.world.harness.RunCard(t.Context(), order.agent.id, order.agent.run.Id())
 		if err != nil || card.Clock.FirstReady.IsZero() {
 			t.Fatalf("no first pass was delivered: %+v, %v", card, err)
@@ -262,10 +263,10 @@ func TestHarnessDeadlineMoveLaterAfterDelivery(t *testing.T) {
 }
 
 // DUE-5. The agent ranks what is left of its later work again in its next report, as its mentor may have it do. An offer
-// it now calls agreed work stays an offer.
+// it now calls agreed work stays an offer, passed over at the place it now has.
 func TestHarnessDeadlineRanksLaterAgain(t *testing.T) {
 	order := testRunLaterOrder(t, []string{"Index", "Archive", "Notes", "Backup:offer"}, []string{"Backup:do", "Notes", "Index", "Archive"},
-		[]string{"Index", "Notes", "Archive"}, func(*testLaterOrder) {})
+		[]string{"Index", "Notes", "Archive"}, []int{1, 3, 4}, func(*testLaterOrder) {})
 	order.agent.deadline.lock.Lock()
 	defer order.agent.deadline.lock.Unlock()
 	names := []string{}

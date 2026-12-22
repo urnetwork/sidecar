@@ -380,6 +380,34 @@ func TestInferPickerPricesAndRanks(t *testing.T) {
 	}
 }
 
+// Rows without a tag come last in their group and by the name the person reads. A session's id is a digest, which says
+// nothing to them.
+func TestInferPickerUntaggedByName(t *testing.T) {
+	const group = "In your harnesses"
+	desk, laptop := &InferPickerRow{Id: "attached+f0", Name: "Opus 5.5 · Claude Code · sidecar on desk", Group: group}, &InferPickerRow{Id: "attached+0f", Name: "Opus 5.5 · Claude Code · sidecar on laptop", Group: group}
+	tagged := &InferPickerRow{Id: "z", Name: "z", Group: group, Tag: PickerTag{Display: "0.46× · projected"}}
+	twin := &InferPickerRow{Id: "attached+ff", Name: laptop.Name, Group: group}
+	rows := []*InferPickerRow{twin, laptop, desk, tagged}
+	slices.SortFunc(rows, inferPickerCompare)
+	if !slices.Equal(rows, []*InferPickerRow{tagged, desk, laptop, twin}) {
+		t.Fatalf("ordered %q, %q, %q, %q", rows[0].Id, rows[1].Id, rows[2].Id, rows[3].Id)
+	}
+}
+
+// The line of why under On your plans names the plan, whether its model does the work or mentors it.
+func TestInferPickerPlanName(t *testing.T) {
+	private := &InferModelsEntry{Kind: InferCatalogKindTee, Provider: "chutes"}
+	chatGpt, grok := &InferModelsEntry{Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt}, &InferModelsEntry{Kind: InferCatalogKindPlan, Provider: PlanIdGrok}
+	for _, row := range []struct {
+		worker, mentor *InferModelsEntry
+		want           string
+	}{{worker: chatGpt, want: "ChatGPT"}, {worker: private, mentor: grok, want: "Grok"}, {worker: private}, {}} {
+		if got := (&InferPickerRow{Worker: row.worker, Mentor: row.mentor}).planName(); got != row.want {
+			t.Errorf("%+v beside %+v uses the plan %q, want %q", row.worker, row.mentor, got, row.want)
+		}
+	}
+}
+
 // A measured recommendation may describe both arms. A projection,
 // fallback or stale observation cannot be called a test result.
 func TestInferPickerMentorSuggestion(t *testing.T) {

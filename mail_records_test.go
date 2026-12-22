@@ -530,6 +530,36 @@ func TestMailRecordsCustomSelector(t *testing.T) {
 	}
 }
 
+// While a name server is down or behind the other, the device can say nothing of its own key: the page still opens
+// with what the servers found, and nothing is posted. Once both answer, a record that is gone shows.
+func TestMailRecordsReceiverNameServerDown(t *testing.T) {
+	world := newMailReceiverTestWorld(t, nil)
+	receiver := world.newReceiver(nil)
+	var failure error
+	receiver.recordLookup = func(context.Context, string, uint16) ([]string, error) { return nil, failure }
+	world.startServing()
+	client := newMailClientTestWorld(t).client
+	client.setNetworkRow(NetworkLabelRow{Label: "acme", Root: "root.example", NetworkId: testNetworkId})
+	client.componentRun = &mailComponentRun{receiver: receiver}
+	defer func() { client.componentRun = nil }()
+	initial := len(world.publisher.publishes())
+	for _, failure = range []error{ErrMailUnbound, ErrMailRecordsApproval, ErrSidecarApiReply} {
+		rows, err := client.mailRecordKeys(t.Context(), &mailRecordRepair{})
+		if err != nil || len(rows) != 0 || len(world.publisher.publishes()) != initial {
+			t.Errorf("a lookup that fails with %v reads as %d records and %v", failure, len(rows), err)
+		}
+	}
+	failure = nil
+	if rows, err := client.mailRecordKeys(t.Context(), nil); err != nil || len(rows) != 1 || rows[0].State != "missing" {
+		t.Errorf("a record that both name servers lack reads as %d records and %v", len(rows), err)
+	}
+	ended, end := context.WithCancel(t.Context())
+	end()
+	if _, err := client.mailRecordKeys(ended, nil); !errors.Is(err, context.Canceled) {
+		t.Errorf("a caller that gave up is answered %v", err)
+	}
+}
+
 // A receiver posts the served key alone. An untouched live key among other
 // device keys needs no repair. A changed RRset or rotation spends no approval.
 func TestMailRecordsReceiverRepair(t *testing.T) {

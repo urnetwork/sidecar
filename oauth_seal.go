@@ -93,6 +93,9 @@ var (
 // §25.6's settings for the seal and its keeper, which OauthSettings holds. Every value is a field with its default set
 // only in DefaultDeviceSealSettings (QD-702).
 type DeviceSealSettings struct {
+	// The platform this device says it is: empty, every build's, takes its GOOS's (DeviceSealPlatformOfGoos). Only a test
+	// sets it, where one system stands in for a person's several.
+	DevicePlatform DeviceSealPlatform
 	// How often a device's keeper syncs the member's secret repos: answers the asks it can, re-seals its own entries to
 	// its newest ReaderKey, drops what opens for no one, and asks where it holds no entry: 5 minutes, so an asker waits
 	// about one interval for a device that holds the value. Non-positive syncs only when poked.
@@ -752,6 +755,14 @@ func (self *deviceSealSidecarHost) state() (*ConfigState, error) {
 	return state, nil
 }
 
+// The platform this device says it is: its settings' where they name one, else its build's.
+func (self *deviceSealSidecarHost) platform() DeviceSealPlatform {
+	if settings := self.sidecar.settings; settings != nil && settings.Oauth != nil && settings.Oauth.Seal != nil && settings.Oauth.Seal.DevicePlatform != "" {
+		return settings.Oauth.Seal.DevicePlatform
+	}
+	return DeviceSealPlatformOfGoos(runtime.GOOS)
+}
+
 // See deviceSealHost.
 func (self *deviceSealSidecarHost) self() (*deviceSealSelf, error) {
 	identity := self.sidecar.currentIdentity()
@@ -769,7 +780,7 @@ func (self *deviceSealSidecarHost) self() (*deviceSealSelf, error) {
 	me := &deviceSealSelf{
 		SidecarId: identity.SidecarId,
 		ReadOnly:  configRowReadOnly(admission.Row),
-		Platform:  DeviceSealPlatformOfGoos(runtime.GOOS),
+		Platform:  self.platform(),
 	}
 	if admission.MemberId != (Id{}) {
 		memberId := admission.MemberId

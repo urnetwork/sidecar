@@ -48,3 +48,8 @@ func HarnessAgentReviewedForTest(t testing.TB, agent HarnessAgent) bool {
 	}
 	return choice != nil
 }
+
+// Whether session takes programId for a person's session, as a continuation asks it.
+func ProgramPromptSessionForTest(ctx context.Context, session *ProgramSession, programId Id) bool {
+	return session.promptSession(ctx, programId)
+}

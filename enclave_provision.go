@@ -331,7 +331,7 @@ func (self *enclaveAttempt) verify(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	answer, err := p.client.roomKeys(ctx, self.review.EnclaveId, nonce)
+	answer, err := p.client.roomKeys(ctx, self.review.EnclaveId, nonce, p.store.settings.AttestingTimeout)
 	if err != nil {
 		return err
 	}

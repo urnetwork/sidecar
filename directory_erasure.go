@@ -544,7 +544,7 @@ func (self *Sidecar) directoryErasureRunner(settings *DirectoryErasureSettings) 
 		return nil, err
 	}
 	var made error
-	runner, _ := client.part(directoryErasureRunnerPart, func() any {
+	runner, _ := client.composedPart(directoryErasureRunnerPart, func() any {
 		client.BindEraser(record.Eraser().Erase)
 		// format 2's half runs over the directory's own evs binding, which the client takes where none is bound
 		// (erasureFiles); any other cards binding leaves it unbound, and it waits

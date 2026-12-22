@@ -152,6 +152,9 @@ type CaseCloseSettings struct {
 	DumpCallCount int
 	// What counts as left. nil reads nothing, and the check cannot be turned on.
 	Leftovers *CaseLeftoversSettings
+	// Prints what a source has only begun to look for as a note on the receipt, in place of failing the case: while every
+	// case that shares the close is read for it. Off judges it as everything else.
+	TrialNotes bool
 }
 
 // A P0 case's settings.
@@ -172,8 +175,9 @@ type CaseReading struct {
 	// What had to be there, by name. A count of zero is a finding: the source read nothing.
 	counts map[string]int
 	// What is worth saying and may be zero.
-	notes    map[string]string
-	findings []string
+	notes      map[string]string
+	findings   []string
+	trialCount int
 }
 
 func NewCaseReading() *CaseReading {
@@ -188,6 +192,16 @@ func (self *CaseReading) Looked(name string, count int) {
 // Something the receipt carries that may be empty.
 func (self *CaseReading) Note(name string, value string) {
 	self.notes[name] = value
+}
+
+// Something wrong, or while settings are on trial a note of it.
+func (self *CaseReading) findTrial(settings *CaseCloseSettings, format string, args ...any) {
+	if settings.TrialNotes {
+		self.trialCount += 1
+		self.Note(fmt.Sprintf("on trial, %d", self.trialCount), fmt.Sprintf(format, args...))
+		return
+	}
+	self.Findf(format, args...)
 }
 
 // Something wrong.
@@ -288,7 +302,7 @@ func NewCaseClose(reporter CaseReporter, caseId string, settings *CaseCloseSetti
 		log:          log,
 		start:        time.Now(),
 		effects:      newCaseEffects(log),
-		ledgers:      newCaseLedgers(log),
+		ledgers:      newCaseLedgers(log, settings),
 		records:      newCaseRecords(log),
 		screens:      newCaseScreens(log),
 		surprises:    newCaseSurprises(log),
