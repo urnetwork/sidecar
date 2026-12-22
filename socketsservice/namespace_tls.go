@@ -233,6 +233,10 @@ type TlsListenFacts struct {
 	// grant activation and never read it here; 0, as facts from a source that does not read it hold, takes no new
 	// endpoint.
 	TlsEndpoints int64 `json:"tls_endpoints"`
+	// The hosts of the network's zone its custom hosts map to (§12.8), whose units TlsEndpoints has left out already.
+	// A custom host's unit pays for the port-443 endpoint it maps to, so a listener there takes none of its own: were
+	// it to, a Community network's one unit could map a custom host and never serve it (CO-130).
+	CustomHostOwners []string `json:"custom_host_owners,omitempty"`
 	// Whether the network has a mail_network row (§15.15), which §13.9's system publish needs.
 	MailNetwork bool `json:"mail_network"`
 	// The network's live certificates: its issued network_tls_cert rows not past not_after (cert-1), by what they
@@ -901,7 +905,7 @@ func (self *TlsNamespaceHooks) validateCommunityListen(ctx context.Context, chec
 	if acmeOnly && len(acmeNames) == 0 {
 		return tlsListenRefused("an acme-tls/1-only registration holding no claim")
 	}
-	if err := self.countEndpoints(ctx, check.NetworkId, check.Name, facts.TlsEndpoints, now); err != nil {
+	if err := self.countEndpoints(ctx, check.NetworkId, check.Name, facts, now); err != nil {
 		return err
 	}
 	check.Registration.CertifiedNames, check.Registration.AcmeNames = certifiedNames, acmeNames
@@ -932,9 +936,18 @@ func tlsCommunityTicketGrant(listener *SocketStoreListener) *socketTicketGrant {
 // none. A name that holds a live lease is a renewal and passes whatever the limit became. A new name is refused once
 // the network's other endpoints are at or past limit: its other live tls/ names in the listing, the system publish's
 // never counted, and the names this process passed as new within LiveNamesAdmitHold, whose page may not be written
-// yet; one that passes is held in turn. A store that does not answer answers unavailable.
-func (self *TlsNamespaceHooks) countEndpoints(ctx context.Context, networkId connect.Id, name string, limit int64, now time.Time) error {
+// yet; one that passes is held in turn. A name a custom host maps to is never counted and always passes, its unit
+// taken from the limit already (CustomHostOwners). A store that does not answer answers unavailable.
+func (self *TlsNamespaceHooks) countEndpoints(ctx context.Context, networkId connect.Id, name string, facts *TlsListenFacts, now time.Time) error {
+	limit := facts.TlsEndpoints
 	if limit < 0 {
+		return nil
+	}
+	paidNames := make([]string, len(facts.CustomHostOwners))
+	for i, host := range facts.CustomHostOwners {
+		paidNames[i] = sidecar.AclCustomHostEndpoint(host)
+	}
+	if slices.Contains(paidNames, name) {
 		return nil
 	}
 	liveNames := func() SocketLiveNames {
@@ -959,8 +972,10 @@ func (self *TlsNamespaceHooks) countEndpoints(ctx context.Context, networkId con
 	if 0 < len(listeners) {
 		return nil
 	}
+	// one held since before its custom host was mapped is paid for now
+	heldNames = slices.DeleteFunc(heldNames, func(heldName string) bool { return slices.Contains(paidNames, heldName) })
 	// the held names are counted from memory, whether the listing holds them yet or not
-	exclude := append([]string{name, sidecar.SocketSystemPublishName}, heldNames...)
+	exclude := slices.Concat([]string{name, sidecar.SocketSystemPublishName}, heldNames, paidNames)
 	others, err := liveNames.CountLiveNames(readCtx, networkId, tlsNamespaceNamePrefix, exclude)
 	if err != nil {
 		return fmt.Errorf("%w: the endpoint count: %w", ErrSocketListenUnavailable, err)
