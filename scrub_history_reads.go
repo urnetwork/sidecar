@@ -49,7 +49,7 @@ type scrubHistoryReads struct {
 	harnesses map[Id]string
 	captured  map[Id]int64
 	called    map[Id]bool
-	// Calls to a model that is not local, by run, whose context the record does not hold.
+	// Runs the record may lack a call of: one to a model that is not local has no context, or their coverage names a gap.
 	unread map[Id]bool
 	// Runs with a match, and whether a match stands where the text may have left with nothing naming where to.
 	matched  map[Id]bool
@@ -72,17 +72,27 @@ func newScrubHistoryReads() *scrubHistoryReads {
 	}
 }
 
-// Whether a recorded message only received its text: the person's line or a
-// tool's result. A tool call may have carried its arguments anywhere.
+// Whether a recorded message only received its text: the person's line, a
+// tool's result, or what the Harness asks a model of its own beside the run
+// and is answered, a summary, a consult or a grade, whose call names where it
+// went. A tool call may have carried its arguments anywhere.
 func scrubHistoryStays(item []byte) bool {
 	var entry struct {
-		Message struct {
+		Type       string `json:"type"`
+		CustomType string `json:"customType"`
+		Message    struct {
 			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
 		} `json:"message"`
 	}
 	if json.Unmarshal(item, &entry) != nil {
 		return false
+	}
+	switch entry.Type {
+	case "compaction", "branch_summary":
+		return true
+	case "custom_message":
+		return entry.CustomType == "ur-harness-compaction"
 	}
 	switch entry.Message.Role {
 	case "user", "toolResult":
@@ -116,7 +126,7 @@ func (self *scrubHistoryReads) capture(run Id, atMs int64) {
 func (self *scrubHistoryReads) attached() []Id {
 	runs := []Id{}
 	for run := range self.captured {
-		if self.harnesses[run] != HarnessRunHarnessName {
+		if !IsNativeHarnessRunName(self.harnesses[run]) {
 			runs = append(runs, run)
 		}
 	}
@@ -170,6 +180,11 @@ func (self *scrubHistoryReads) collect(entry *RecordReadEntry, projection scrubH
 		}
 	}
 	switch entry.Kind() {
+	case RecordKindCoverage:
+		body := &protocol.Coverage{}
+		if proto.Unmarshal(entry.Body, body) != nil || len(body.GetGaps()) != 0 {
+			self.unread[run] = true
+		}
 	case RecordKindContext:
 		body := &protocol.ContextBody{}
 		if proto.Unmarshal(entry.Body, body) == nil && body.GetHarness() != "" {
