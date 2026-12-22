@@ -36,6 +36,41 @@ func init() {
 	registerComputeComponent(sshKeysComponentName, func(sidecar *Sidecar) (*SshKeys, error) {
 		return &SshKeys{sidecar: sidecar}, nil
 	}, nil)
+	pairedSshOwnKeyFor = sshPairedOwnKey
+}
+
+// The key this device states to a device it is paired with (storage_pair_ssh.go): the bundled client key once its
+// person registered it in this device's own store, nil while none is made or registered. It never makes or registers
+// one. What cannot be told now, as while the config is held or behind, is an error, so nothing is stated of it.
+func sshPairedOwnKey(sidecar *Sidecar) ([]byte, error) {
+	authority, ok := sidecar.authority().(*ConfigAuthority)
+	if !ok || authority == nil || authority.client == nil {
+		return nil, ErrSshDeviceKeyRefused
+	}
+	keys, err := sidecar.SshDeviceKeys()
+	if err != nil {
+		return nil, err
+	}
+	identity, err := keys.activeIdentity()
+	if err != nil {
+		return nil, err
+	}
+	signer, err := keys.readSigner(false)
+	if errors.Is(err, ErrSidecarStoreAbsent) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	state := sshKeyConfigState(authority.client)
+	if state == nil || state.NetworkId() != identity.NetworkId || !sshSameOwner(signer.owner.identity, identity) {
+		return nil, ErrSshDeviceKeyRefused
+	}
+	owner, live := sshRegisteredOwner(state, signer.public, max(state.TimeMs(), authority.client.clock.Now().UnixMilli()))
+	if !live || owner != identity.SidecarId {
+		return nil, nil
+	}
+	return bytes.Clone(signer.public), nil
 }
 
 // One sidecar's bundled SSH client key. The key lives in the enrolled network's sealed keychain.
@@ -595,6 +630,9 @@ func (self *SshKeys) pendingRegistration(owner *SidecarIdentity, expected *proto
 // and the host key its attestation bound.
 type SshKeyRegistry struct {
 	client *ConfigClient
+	// The keys the devices this device is paired with stated for it (Sidecar.PairedSshKeys), nil for a registry that
+	// takes this store's own rows alone, as an enclave's does.
+	paired func() []*PairedSshKey
 }
 
 // Uses the verified config followed by client. A held or unavailable log supplies no key.
@@ -616,7 +654,7 @@ func sshPlainDeviceKey(key ssh.PublicKey) (ed25519.PublicKey, bool) {
 	return raw, true
 }
 
-// The unique standing sidecar that registered the offered Ed25519 public key.
+// The unique standing sidecar that registered the offered Ed25519 public key, or the paired device that stated it.
 func (self *SshKeyRegistry) Sidecar(key ssh.PublicKey) (Id, bool) {
 	raw, ok := sshPlainDeviceKey(key)
 	if !ok {
@@ -626,7 +664,7 @@ func (self *SshKeyRegistry) Sidecar(key ssh.PublicKey) (Id, bool) {
 	if state == nil {
 		return Id{}, false
 	}
-	owner, ok := sshRegisteredOwner(state, raw, at)
+	owner, ok := self.owner(state, raw, at)
 	if !ok || sshKeyConfigState(self.client) != state {
 		return Id{}, false
 	}
@@ -694,6 +732,46 @@ func sshKeyConfigState(client *ConfigClient) *ConfigState {
 		return nil
 	}
 	return state
+}
+
+// Whose key public is under state: the sidecar whose live row holds it, else the paired device that stated it. A key
+// any row of this store holds, live or ended, is that row's alone, so no statement takes a registered device's key or
+// brings back a revoked one.
+func (self *SshKeyRegistry) owner(state *ConfigState, public ed25519.PublicKey, at int64) (Id, bool) {
+	if owner, live := sshRegisteredOwner(state, public, at); live {
+		return owner, true
+	}
+	if self.paired == nil {
+		return Id{}, false
+	}
+	for _, key := range state.keys {
+		if bytes.Equal(key.GetPublicKey(), public) {
+			return Id{}, false
+		}
+	}
+	return sshPairedOwner(state, self.paired(), public, at)
+}
+
+// The one paired device that stated public for this device (storage_pair_ssh.go): its bit-5 admission stands under
+// state, unsuspended, and names the identity key the statement was checked under. A key two of them stated is
+// neither's.
+func sshPairedOwner(state *ConfigState, paired []*PairedSshKey, public ed25519.PublicKey, at int64) (Id, bool) {
+	var owner Id
+	for _, key := range paired {
+		if key == nil || len(key.PublicKey) != ed25519.PublicKeySize || !bytes.Equal(key.PublicKey, public) {
+			continue
+		}
+		row, standing := state.standingSidecar(key.SidecarId, at)
+		if !standing || !configRowPaired(row) || state.Suspended(key.SidecarId) ||
+			!bytes.Equal(row.GetIdentityKeySha256(), key.IdentityKeySha256[:]) {
+			continue
+		}
+		if owner != (Id{}) && owner != key.SidecarId {
+			return Id{}, false
+		}
+		owner = key.SidecarId
+	}
+	return owner, owner != (Id{})
 }
 
 // Reads the matching verified rows. An ambiguous key names no sidecar.
