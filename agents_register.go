@@ -56,6 +56,9 @@ type AgentRegisterArgs struct {
 	// The session's program (DESIGN-COMPUTE §29.5), which the card names; zero for none, as an external harness's
 	// agent through the gateway or MCP has.
 	Program Id
+	// Files the RepoCreates of the member's agents repo and the agent's own (EvsCreateRepoArgs.FileStatement): what a
+	// person's confirmed command brings. Nil leaves them to the evs client's poster, which a daemon's has none of.
+	FileStatement EvsFileStatementFunction
 }
 
 // What a registration got.
@@ -87,7 +90,7 @@ func (self *AgentsClient) registerBaseName(args *AgentRegisterArgs) (AgentName, 
 
 // The member's agents repo, created where none stands by this sidecar when it is an untagged consented device of the
 // member (§20.4), the state's first one in log order taken where another device's creation landed first.
-func (self *AgentsClient) ensureAgentsRepo(ctx context.Context, place *agentsPlace) error {
+func (self *AgentsClient) ensureAgentsRepo(ctx context.Context, place *agentsPlace, statements EvsFileStatementFunction) error {
 	if place.agentsRepo != nil {
 		return nil
 	}
@@ -95,7 +98,7 @@ func (self *AgentsClient) ensureAgentsRepo(ctx context.Context, place *agentsPla
 		return ErrAgentsRepoAbsent
 	}
 	memberId := place.memberId
-	createdId, err := self.args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENTS, OwnerMemberId: &memberId})
+	createdId, err := self.args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENTS, OwnerMemberId: &memberId, FileStatement: statements})
 	if err != nil {
 		return fmt.Errorf("agents: the member's agents repo: %w", err)
 	}
@@ -131,7 +134,7 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 			return nil, err
 		}
 	}
-	if err := self.ensureAgentsRepo(ctx, place); err != nil {
+	if err := self.ensureAgentsRepo(ctx, place, args.FileStatement); err != nil {
 		return nil, err
 	}
 	registration, err := self.claimName(ctx, place, base, func(name AgentName, agentId Id) *AgentCard {
@@ -144,7 +147,7 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 		return nil, err
 	}
 	if registration.Card.AgentRepo == (Id{}) && !args.ChildOfHarness {
-		if err := self.ensureAgentRepo(ctx, place, registration); err != nil {
+		if err := self.ensureAgentRepo(ctx, place, registration, args.FileStatement); err != nil {
 			return nil, err
 		}
 	}
@@ -230,7 +233,8 @@ func (self *AgentsClient) claimOne(ctx context.Context, place *agentsPlace, name
 // device of the member, or an incarnation of the member's own agents' enclave, which makes its agents' repos as the
 // member's device it is (§11.4, CO-43; agents_enclave.go), its agent left with none while the network's log refuses the
 // create. Any other tagged sidecar's agent is left with none.
-func (self *AgentsClient) ensureAgentRepo(ctx context.Context, place *agentsPlace, registration *AgentRegistration) error {
+func (self *AgentsClient) ensureAgentRepo(ctx context.Context, place *agentsPlace, registration *AgentRegistration,
+	statements EvsFileStatementFunction) error {
 	if self.args.CreateRepo == nil || (!place.authority.UntaggedConsented(place.sidecarId, place.memberId) &&
 		!agentsOwnEnclave(place.authority, place.memberId, place.sidecarId)) {
 		return nil
@@ -240,7 +244,7 @@ func (self *AgentsClient) ensureAgentRepo(ctx context.Context, place *agentsPlac
 		return fmt.Errorf("agents: %s's agent repo label: %w", registration.Name, err)
 	}
 	memberId := place.memberId
-	repoId, err := self.args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENT, OwnerMemberId: &memberId, LabelMac: labelMac})
+	repoId, err := self.args.CreateRepo(ctx, &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENT, OwnerMemberId: &memberId, LabelMac: labelMac, FileStatement: statements})
 	if configStatementRefused(err) && !place.authority.UntaggedConsented(place.sidecarId, place.memberId) {
 		// the network's log takes no agent repo from an enclave yet (AclState.checkRepoCreate), so its agent works
 		// without one, as any other tagged sidecar's does, and asks again at its next registration or send
