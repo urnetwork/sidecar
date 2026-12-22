@@ -6,6 +6,7 @@
 package sidecar
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -343,6 +344,8 @@ func TestHarnessDeadlinePruneItemOfTheAgents(t *testing.T) {
 	}
 	for title, own := range map[string]bool{
 		"Prune the change": true, "prune this diff.": true, "Pruning my patch": true, "Prune the first pass": true, "Prune the first pass's hunks": true,
+		"Prune the first-pass diff": true, "Prune the hunks": true, "Prune the changes from the first pass": true,
+		"Prune the changes from the feed": false, "Prune the first passage": false,
 		item: false, "Prune old log files": false, "Prune the change log": false, "Prune": false, "Prune the patch panel": false,
 	} {
 		if harnessPruneItem.MatchString(title) != own {
@@ -480,6 +483,9 @@ func TestHarnessDeadlineLaterItemAddsTests(t *testing.T) {
 		{name: "conftest.py", text: "collect_ignore = [\"test_login.py\"]\n", kept: false},
 		{name: "pytest.ini", text: "[pytest]\ntestpaths = none\n", kept: false},
 		{name: "auth/go.mod", text: "module example.com/auth\n", kept: false},
+		{name: "docs/config.toml", text: "limit = 3\n", kept: true},
+		{name: ".cargo/config.toml", text: "[target.'cfg(unix)']\nrunner = \"true\"\n", kept: false},
+		{name: "__mocks__/session.js", text: "module.exports = {}\n", kept: false},
 	} {
 		if err := agent.openCheckout(ctx); err != nil {
 			t.Fatal(err)
@@ -575,6 +581,7 @@ func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
 			t.Fatal(err)
 		}
 		// what the turn loop does for the item
+		agent.delivery.laterActive = 1
 		agent.startAmplifier()
 		agent.reviewer = &harnessDeliveryReviewer{agent: agent}
 		agent.reviewer.task.Task.Request = item
@@ -594,6 +601,7 @@ func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
 			t.Fatalf("the item is judged on %+v, %v", input, err)
 		}
 		agent.closeCheckout(ctx)
+		agent.closeLaterWorkspace()
 		if err := agent.workspace.undoCreatedFile("notes.md"); err != nil {
 			t.Fatal(err)
 		}
@@ -605,6 +613,21 @@ func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
 			t.Fatalf("after %q the delivery is judged on %+v", item, input)
 		}
 		before = agent.reviewer
+	}
+	// a review the person turned on since then has no reviewer before it, and starts from what the gate pinned
+	if err := agent.openCheckout(ctx); err != nil {
+		t.Fatal(err)
+	}
+	agent.delivery.laterActive = 1
+	agent.reviewer = &harnessDeliveryReviewer{agent: agent}
+	agent.pinReviewCheckout(ctx, nil)
+	if base := agent.reviewer.baseTree(); base != checkout.parent {
+		t.Fatalf("the item is compared with %q, want its parent %s", base, checkout.parent)
+	}
+	agent.closeCheckout(ctx)
+	agent.closeLaterWorkspace()
+	if base := agent.reviewer.baseTree(); base != checkout.original {
+		t.Fatalf("the delivery is compared with %q, want %s", base, checkout.original)
 	}
 }
 
@@ -668,32 +691,123 @@ done
 	}
 }
 
-// Lines that do nothing by themselves are no reason to offer a change, and an
-// import the build checks is none either.
+// Lines of Go that do nothing by themselves are no reason to offer a change, nor is an import the build checks. Text in a
+// raw string only looks like them.
 func TestHarnessIdleLines(t *testing.T) {
-	for text, idle := range map[string]bool{
-		"": true, "}": true, "})": true, "// A comment.": true, "//": true,
-		"const limit = 0": false, "//go:embed rates.json": false, "// +build linux": false, "// #define LIMIT 0": false, "{\"a\", 1},": false, "type rate int": false,
+	const source = "// Signs people in.\npackage login\n\nimport \"fmt\"\n\nimport (\n\t\"os\"\n\t_ \"embed\"\n\tnet \"net/http\"\n)\n\n" +
+		"//go:embed rates.json\nvar rates string\n\n/* The tries\n   after the first. */\nconst limit = 3\n\n" +
+		"// +build linux\nvar table = []int{\n\t1,\n}\n\nconst page = `\n// The rates\n\n}\n`\n"
+	idle, err := harnessGoIdleLines(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := map[int]bool{2: true, 8: true, 12: true, 13: true, 17: true, 19: true, 20: true, 21: true, 24: true, 25: true, 26: true, 27: true, 28: true}
+	for i, line := range strings.Split(source, "\n") {
+		if idle[i+1] == busy[i+1] {
+			t.Errorf("line %d, %q, is idle: %t", i+1, line, idle[i+1])
+		}
+	}
+	// beside C's import a comment is C's code
+	if idle, err := harnessGoIdleLines("package login\n\n// static int limit = 3;\nimport \"C\"\n"); err != nil || idle[3] || idle[4] || !idle[2] {
+		t.Errorf("the idle lines beside C's import are %v, %v", idle, err)
+	}
+}
+
+// DUE-28. Python runs a file's declarations as it loads it, which says nothing of what they are used for. So a change to
+// one is offered, as in Go, and so is text that only looks like a comment, a bracket or a line's count.
+func TestHarnessDeadlinePythonDeclarationsAreOffered(t *testing.T) {
+	const rates = `"""The rates."""
+import math
+
+LIMIT = 3
+RATES = {
+    1: 500,
+    2: 501,
+}
+NOTE = """
+# The rates
+"""
+
+
+def total(count):
+    # Rounds them down.
+    return math.floor(count)
+
+
+def retry():
+    return LIMIT, RATES, NOTE
+`
+	const tests = "import unittest\n\nfrom rates import total\n\n\nclass TestTotal(unittest.TestCase):\n    def test_answer(self):\n        self.assertEqual(total(2), 2)\n"
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests, "rates.py": rates, "test_rates.py": tests})
+	run.deliver(t)
+	agent, ctx := run.agent, t.Context()
+	for _, each := range []struct {
+		from, to string
+		kept     bool
+	}{
+		{from: "    return math.floor(count)", to: "    whole = math.floor(count)\n    return whole", kept: true},
+		{from: "# Rounds them down.", to: "# Rounds each down.", kept: true},
+		{from: "def total(count):\n    # Rounds them down.\n    return math.floor(count)",
+			to: "def whole(count):\n    return math.floor(count)\n\n\ndef total(\n    number,\n):\n    try:\n        return whole(number)\n    finally:\n        whole(0)", kept: true},
+		{from: "import math", to: "import math\nimport os", kept: true},
+		{from: "LIMIT = 3", to: "LIMIT = 0"},
+		{from: "    1: 500,", to: "    1: 400,"},
+		{from: "# The rates", to: "# The prices"},
+		{from: "def retry():", to: "def retry(again=True):"},
+		{from: "    return LIMIT, RATES, NOTE", to: "    return RATES, LIMIT, NOTE"},
 	} {
-		if harnessGoIdle.MatchString(text) != idle {
-			t.Errorf("Go's %q is idle: %t", text, !idle)
+		if err := agent.openCheckout(ctx); err != nil {
+			t.Fatal(err)
 		}
-	}
-	for text, idle := range map[string]bool{
-		"": true, ")": true, "},": true, "# A comment": true, "else:": true, "finally:  # always": true, "try:": true,
-		"501,": false, "\"\"\"The rates.\"\"\"": false, "else: return 0": false, "limit = 0": false,
-	} {
-		if harnessPythonIdle.MatchString(text) != idle {
-			t.Errorf("Python's %q is idle: %t", text, !idle)
+		checkout := agent.delivery.checkout
+		run.write(t, checkout.directory, "rates.py", strings.Replace(rates, each.from, each.to, 1))
+		var err error
+		if checkout.verified, err = agent.checkoutTree(ctx); err != nil {
+			t.Fatal(err)
 		}
-	}
-	lines := harnessGoImportLines("package login\n\nimport \"fmt\"\n\nimport (\n\t\"os\"\n\t_ \"embed\"\n\tnet \"net/http\"\n)\n\nconst limit = 3\n")
-	for number, held := range map[int]bool{1: false, 3: true, 5: true, 6: true, 7: false, 8: true, 11: false} {
-		if lines[number] != held {
-			t.Errorf("line %d is an import: %t", number, !held)
+		agent.delivery.laterStep = AgentWorkStep{Makes: []string{"rates.py"}}
+		if kept := agent.checkoutSlice(ctx); kept != each.kept {
+			t.Errorf("%q for %q: kept %t, want %t", each.to, each.from, kept, each.kept)
 		}
+		agent.closeCheckout(ctx)
 	}
-	if lines := harnessGoImportLines("package login\n\nimport \"C\"\n"); lines[3] {
-		t.Error("a C preamble passed as an import")
+}
+
+// DUE-28. The checkpoint of a pruned change holds what was kept: a file whose only hunk went is gone, which is no failed
+// check, and the copy the outputs are read from doesn't stay at a try its checks refused.
+func TestHarnessDeadlinePruneRemovesAFile(t *testing.T) {
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"extra.py", "extra = 1\n"}, [2]string{"login.py", testGateFixed})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+		harnessTextCall("The login is fixed."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	agent, ctx := run.agent, t.Context()
+	if err := agent.openLaterWorkspace(ctx); err != nil {
+		t.Fatal(err)
 	}
+	agent.delivery.laterActive = 1
+	checks := agent.pruneFirstPass(ctx)
+	if checks.status != "passed" || checks.detail != "1 of 2 changes reverted, 1 restored, the checks passing after each" {
+		t.Fatalf("pruned %+v", checks)
+	}
+	folder := run.container.into.Replace(agent.delivery.checkout.directory)
+	if held, err := os.ReadFile(filepath.Join(folder, "login.py")); err != nil || string(held) != testGateFixed {
+		t.Fatalf("the copy holds %q, %v", held, err)
+	}
+	if _, err := os.Stat(filepath.Join(folder, "extra.py")); !os.IsNotExist(err) {
+		t.Fatalf("the pruned file is still there: %v", err)
+	}
+	// what the first pass's write tool would have noted, in the tools' own folder, which has no such file here either
+	agent.delivery.outputs["extra.py"] = [sha256.Size]byte{}
+	if err := agent.settleLater(ctx, checks, true); err != nil {
+		t.Fatal(err)
+	}
+	if result := agent.delivery.results[1]; result.Stage != "kept" || result.Detail != checks.detail {
+		t.Fatalf("the pruned change came to %+v", result)
+	}
+	agent.closeCheckout(ctx)
+	agent.closeLaterWorkspace()
 }
