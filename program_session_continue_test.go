@@ -97,7 +97,7 @@ func (self testProgramRefusedCapture) CapturePromptProgram(string, string) (*sid
 	return nil, sidecar.ErrProgramVaultUnavailable
 }
 
-// A session whose first prompt could not be captured draws a program no version ever stands for. Continuing it is
+// A session whose prompts could not be recorded draws a program no version ever stands for. Continuing it is
 // still the person's own chat, with no reviewer (§49.10), until a definition they confirmed stands under that id.
 func TestSessionContinueReviewsNoSessionWithoutARecordedProgram(t *testing.T) {
 	host := newTestProgramHost(t)
