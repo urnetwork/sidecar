@@ -2,8 +2,9 @@
 // R-INFER-8, D-INFER-1, D-INFER-5; INFER-M12-01):
 //
 //	compute_provider_prices   hourly, on taskworker: each enabled provider's catalog read through its adapter and
-//	                          stored (PROV's computeProviderReadPrices); then a full rebuild where the current version
-//	                          is CatalogRebuildInterval old or none stands, else a prune that takes out at once a model
+//	                          stored (PROV's computeProviderReadPrices); then a full rebuild where the last one is
+//	                          CatalogRebuildInterval old or none stands, whatever was pruned since, a provider whose
+//	                          read failed keeping its standing models; else a prune that takes out at once a model
 //	                          whose cost passed its price or whose provider stopped offering it (§4.5), published as a
 //	                          new version where anything changed; each direct provider's costliest worst case
 //	                          recomputed and published (ComputeDirectExposure); and once a month, for each TEE seller
@@ -327,7 +328,9 @@ type computeCatalogBuildArgs struct {
 	Sections []*computeCatalogSection
 	// Each TEE model's cached price the seller's bill confirmed (D-CACHE-25, broker_cached_price_check.go), by seller
 	// and its own id: the current version's, with the month's check's new ones over them. nil confirms none.
-	CachedChecks  map[computeCatalogCachedKey]*computeCatalogCachedCheck
+	CachedChecks map[computeCatalogCachedKey]*computeCatalogCachedCheck
+	// The version standing before the build, whose models a provider's failed read keeps. nil keeps none.
+	Standing      *protocol.InferCatalogAnswer
 	Settings      *ComputeBrokerSettings
 	InferSettings *sidecar.InferSettings
 	Log           sidecar.Logger
@@ -675,9 +678,14 @@ func computeCatalogBuild(ctx context.Context, args *computeCatalogBuildArgs) (*p
 	}
 	faults := []string{}
 	catalogs := []*ComputeProviderCatalog{}
+	failed := []*computeProviderCatalogRead{}
 	view := args.view()
 	for _, read := range args.Reads {
-		if read == nil || read.Catalog == nil {
+		if read == nil {
+			continue
+		}
+		if read.Catalog == nil {
+			failed = append(failed, read)
 			continue
 		}
 		catalogs = append(catalogs, read.Catalog)
@@ -687,6 +695,11 @@ func computeCatalogBuild(ctx context.Context, args *computeCatalogBuildArgs) (*p
 		models, modelFaults := computeCatalogProviderModels(read, args, view)
 		answer.Models = append(answer.Models, models...)
 		faults = append(faults, modelFaults...)
+	}
+	if 0 < len(failed) && args.Standing != nil {
+		// a failed read's last one stands, for the models that still qualify, as at any other hour
+		kept, _, _ := computeCatalogPrune(args.Standing, failed, args)
+		answer.Models = append(answer.Models, kept.Models...)
 	}
 	sections := args.Sections
 	if sections == nil {
@@ -1101,6 +1114,58 @@ func NewComputeProviderPricesJob(args *ComputeProviderPricesJobArgs) (*ComputePr
 	return self, nil
 }
 
+// Whether version, pruned from the one before it, took models out or their claims away and did nothing else. A build
+// that only did the same reads as a prune too: the next hour builds again and publishes the same models, a build.
+func computeCatalogPruned(version *protocol.InferCatalogAnswer, before *protocol.InferCatalogAnswer) bool {
+	type modelKey struct{ provider, providerModelId string }
+	standing := map[modelKey]*protocol.InferCatalogModel{}
+	for _, catalogModel := range before.GetModels() {
+		standing[modelKey{catalogModel.GetProvider(), catalogModel.GetProviderModelId()}] = catalogModel
+	}
+	changed := len(version.GetModels()) != len(before.GetModels())
+	for _, catalogModel := range version.GetModels() {
+		stood := standing[modelKey{catalogModel.GetProvider(), catalogModel.GetProviderModelId()}]
+		if stood == nil || stood.GetInputNanoUsdPerMillion() != catalogModel.GetInputNanoUsdPerMillion() ||
+			stood.GetOutputNanoUsdPerMillion() != catalogModel.GetOutputNanoUsdPerMillion() ||
+			stood.GetCachedInputNanoUsdPerMillion() != catalogModel.GetCachedInputNanoUsdPerMillion() ||
+			!proto.Equal(stood.GetCache(), catalogModel.GetCache()) {
+			return false
+		}
+		changed = changed || !proto.Equal(stood, catalogModel)
+	}
+	return changed
+}
+
+// Whether the day's rebuild is due: the last full build is CatalogRebuildInterval old. A prune publishes a version of
+// its own, which must not put the rebuild off, or a provider's price rise would not reach users within a day (§9.6).
+func (self *ComputeProviderPricesJob) rebuildDue(ctx context.Context, current *ComputeCatalogVersion, now time.Time) (bool, error) {
+	due := func(version *ComputeCatalogVersion) bool {
+		return self.settings.CatalogRebuildInterval <= now.Sub(version.PublishedTime)
+	}
+	if current == nil || self.settings.CatalogRebuildInterval <= 0 || due(current) {
+		return true, nil
+	}
+	for count := 2; ; count *= 2 {
+		versions, err := self.store.Newest(ctx, count)
+		if err != nil {
+			return false, err
+		}
+		for i, version := range versions {
+			switch {
+			case due(version):
+				// whichever version was built, it is no newer than this one
+				return true, nil
+			case i+1 < len(versions) && !computeCatalogPruned(version.Answer, versions[i+1].Answer):
+				return false, nil
+			}
+		}
+		if len(versions) < count {
+			// the first version of all is a build
+			return false, nil
+		}
+	}
+}
+
 // One hourly run: the reads stored, the catalog rebuilt or pruned and published where it changed, and the direct
 // exposures recomputed, published and gauged. A run that cannot store the hour's reads publishes nothing, since a charge
 // prices from the read a version was admitted under.
@@ -1164,11 +1229,17 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 			return target
 		}
 	}
+	if current != nil {
+		buildArgs.Standing = current.Answer
+	}
+	due, err := self.rebuildDue(ctx, current, now)
+	if err != nil {
+		return err
+	}
 	var answer *protocol.InferCatalogAnswer
 	built := false
 	// a confirmation no version carries yet rebuilds at once, so the list follows the bill at its next read
-	if current == nil || self.settings.CatalogRebuildInterval <= 0 || self.settings.CatalogRebuildInterval <= now.Sub(current.PublishedTime) ||
-		0 < len(cachedConfirmed) {
+	if due || 0 < len(cachedConfirmed) {
 		buildArgs.Policy = computeCatalogReadPolicyView(ctx, self.args.Policy, self.args.TeeEligibility, self.clock.Now)
 		rebuilt, faults, err := computeCatalogBuild(ctx, buildArgs)
 		for _, fault := range faults {
