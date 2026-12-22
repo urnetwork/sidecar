@@ -253,16 +253,16 @@ func TestUrHarnessConsolePickerDeviceTask(t *testing.T) {
 		return d.Sidecar()
 	}
 	first, second := device("first"), device("second")
-	if urHarnessConsoleTask(first) != "" {
+	if first.HarnessConsoleTask() != "" {
 		t.Fatal("new device has a saved task")
 	}
-	if err := saveUrHarnessConsoleTask(first, sidecar.PickerResearch); err != nil {
+	if err := first.SaveHarnessConsoleTask(sidecar.PickerResearch); err != nil {
 		t.Fatal(err)
 	}
-	if err := saveUrHarnessConsoleTask(first, "prompt"); err == nil {
+	if err := first.SaveHarnessConsoleTask("prompt"); err == nil {
 		t.Fatal("accepted a value outside the task list")
 	}
-	if urHarnessConsoleTask(first) != sidecar.PickerResearch || urHarnessConsoleTask(second) != "" {
+	if first.HarnessConsoleTask() != sidecar.PickerResearch || second.HarnessConsoleTask() != "" {
 		t.Fatal("the choice did not stay on the device")
 	}
 	store, err := first.LocalStore().Directory("console", "console")
@@ -280,7 +280,7 @@ func TestUrHarnessConsolePickerDeviceTask(t *testing.T) {
 	if err := writer.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	if urHarnessConsoleTask(first) != "" {
+	if first.HarnessConsoleTask() != "" {
 		t.Fatal("a malformed task must use the default")
 	}
 }
