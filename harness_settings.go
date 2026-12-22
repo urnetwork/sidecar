@@ -96,6 +96,8 @@ type HarnessSettings struct {
 	// Reserved before the enclave's Sidecar starts. The profile never
 	// changes, even while its agents' container is unavailable.
 	container HarnessContainer
+	// This machine's counters, replaced only by a test's hook. Nil reads the platform.
+	hostMeter harnessHostMeter
 	// A test's clock for the Harness alone (SetClockForTest); nil for the device's.
 	clock Clock
 

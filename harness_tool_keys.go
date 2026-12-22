@@ -12,7 +12,8 @@
 //	          search hit, which names no path, reads every evs: key
 //	workspace workspace:<dir>: bash reads its workspace for a command on the read-only list and writes it otherwise;
 //	          a read-only pipeline whose only writes are > or >> to plain names, or tee's, writes those names as file:
-//	          keys and reads its workspace
+//	          keys and reads its workspace. A leading "cd <dir> &&" makes that directory the command's workspace, where
+//	          the rest names nothing outside it (harness_host_command.go)
 //	none      result_read, skill_read, web_search, web_fetch, compute_balance: nothing the run shares
 //	unknown   any other tool, unless it names its keys (HarnessToolKeyed), writes every key
 //
@@ -26,6 +27,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -270,9 +272,17 @@ var harnessReadOnlyCommands = map[string]bool{
 	"find": true, "git": true,
 }
 
-// A bash command's keys (§34.6's read-only and writes rows): workspace:. read for a read-only pipeline, with the plain
-// names it redirects to or tees written as file: keys; workspace:. written for anything else.
+// A bash command's keys (§34.6's read-only and writes rows): its directory read for a read-only pipeline, with the plain
+// names it redirects to or tees written as file: keys; its directory written for anything else. The directory is
+// workspace:. unless a leading cd names one, so test shards that each run in their own directory run at once.
 func harnessBashKeys(command string) []HarnessToolKey {
+	if directory, rest, ok := harnessCommandDirectory(command); ok {
+		keys := harnessBashKeys(rest)
+		for i := range keys {
+			keys[i].Name = strings.ToLower(path.Join(directory, keys[i].Name))
+		}
+		return keys
+	}
 	write := []HarnessToolKey{harnessWorkspaceKey(".", true)}
 	if strings.ContainsAny(command, ";&`$(){}<\n\\'\"") {
 		return write
