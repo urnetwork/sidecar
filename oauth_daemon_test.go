@@ -1619,3 +1619,72 @@ func TestConnectionServicesRequiresStandingReplica(t *testing.T) {
 	services, err = core.ConnectionServices(t.Context())
 	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
 }
+
+// A person's read is made again where the catalogue moved under it, and answers what stands then.
+func TestSettledConnectionReadReadsAgainAfterTheStateMoved(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	entry := fixture.extend(`{"services":["alpha"]}`)
+	reads := 0
+	services, err := SettledConnectionRead(t.Context(), fixture.core, func(ctx context.Context) ([]*ServiceListedService, error) {
+		reads += 1
+		if reads == 1 {
+			return fixture.readAfterProjection(ctx, func() {
+				fixture.apply(fixture.member, entry)
+				fixture.apply(fixture.admission, entry)
+			})
+		}
+		if reads == 2 {
+			// the log stands at the new entry, and the device has not compiled its policy yet
+			services, err := fixture.core.ConnectionServices(ctx)
+			requireTestConnectionServiceRefusal(t, services, err, ErrComputePolicyUnread)
+			fixture.compileACL()
+			return services, err
+		}
+		return fixture.core.ConnectionServices(ctx)
+	})
+	if err != nil || reads != 3 || len(services) != 1 || services[0].Id != "alpha" {
+		t.Fatalf("after %d reads the person got %+v, %v", reads, services, err)
+	}
+}
+
+// A device the network removed is refused at once.
+func TestSettledConnectionReadRefusesARemovedDeviceAtOnce(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	net := fixture.net
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE,
+		net.revocation(fixture.device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	entry := net.entries[len(net.entries)-1]
+	fixture.apply(fixture.member, entry)
+	fixture.apply(fixture.admission, entry)
+	reads := 0
+	services, err := SettledConnectionRead(t.Context(), fixture.core, func(ctx context.Context) ([]*ServiceListedService, error) {
+		reads += 1
+		return fixture.core.ConnectionServices(ctx)
+	})
+	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+	if reads != 1 {
+		t.Fatalf("a removed device's read was made %d times", reads)
+	}
+}
+
+// What never settles is answered as it stands once the wait has passed.
+func TestSettledConnectionReadEnds(t *testing.T) {
+	fixture := newTestConnectionServiceWorld(t)
+	fixture.offer(4, testConnectionServiceDefinitions())
+	settings := *fixture.connections.settings
+	settings.ConnectionReadMovedTimeout, settings.ConnectionReadMovedInterval = 20*time.Millisecond, time.Millisecond
+	fixture.connections.settings = &settings
+	fixture.core.enrollLock.Lock()
+	defer fixture.core.enrollLock.Unlock()
+	reads := 0
+	services, err := SettledConnectionRead(t.Context(), fixture.core, func(ctx context.Context) ([]*ServiceListedService, error) {
+		reads += 1
+		return fixture.core.ConnectionServices(ctx)
+	})
+	requireTestConnectionServiceRefusal(t, services, err, ErrConnectionRefused)
+	if reads < 2 {
+		t.Fatal("a held device was read once")
+	}
+}
