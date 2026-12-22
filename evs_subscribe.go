@@ -359,7 +359,7 @@ func (self *EvsClient) StartSubscriptions() error {
 // Ends and joins the mount workers, the subscription rounds and their pin waiter, and ends a look being repeated. Their
 // durable records stay for the next start.
 func (self *EvsClient) Close() {
-	self.looks.cancel()
+	self.looks.end()
 	self.stateLock.Lock()
 	mounts, _ := self.localTier.(interface{ closeMounts() })
 	self.stateLock.Unlock()
