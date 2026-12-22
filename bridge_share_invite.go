@@ -33,6 +33,8 @@
 //	RevokeShare   X: the grant's GrantRevoke, which ends the share at every host (the pin file counts only while its
 //	              grant is live).
 //	ReleaseShare  Y: a BridgeAlias release for each alias the share holds, which drain and then free their blocks.
+//	EndShare      either side, by the share's id: RevokeShare where this network's config pins the share, else
+//	              ReleaseShare.
 //
 // Errors name the rule broken, never a table's rows or a key (I-13). Safe for concurrent use.
 
@@ -947,6 +949,36 @@ func (self *BridgeFiler) RevokeShare(ctx context.Context, origin *BridgeFileOrig
 		return &BridgeFiling{GrantId: bytes.Clone(pin.GetGrantId())}, nil
 	}
 	return nil, fmt.Errorf("%w: this network's config pins no such share", ErrBridgeFileRefused)
+}
+
+// What EndShare ended: the grant X revoked, or how many aliases Y released.
+type BridgeShareEnded struct {
+	GrantId            []byte
+	ReleasedAliasCount int
+}
+
+// Ends a share from this network's own side of it (the file's EndShare row): a person knows a share by its id alone,
+// on both sides.
+func (self *BridgeFiler) EndShare(ctx context.Context, origin *BridgeFileOrigin, shareId Id) (*BridgeShareEnded, error) {
+	acts, err := self.shareActs(ctx, origin)
+	if err != nil {
+		return nil, err
+	}
+	gave := slices.ContainsFunc(ReadBridgeShareGrants(acts.view.head), func(pin *bridge.BridgeShareGrant) bool {
+		return bytes.Equal(pin.GetShareId(), shareId.Bytes())
+	})
+	if gave {
+		filing, err := self.RevokeShare(ctx, origin, shareId)
+		if err != nil {
+			return nil, err
+		}
+		return &BridgeShareEnded{GrantId: filing.GrantId}, nil
+	}
+	released, err := self.ReleaseShare(ctx, origin, shareId)
+	if err != nil {
+		return nil, err
+	}
+	return &BridgeShareEnded{ReleasedAliasCount: released}, nil
 }
 
 // Ends a share this network accepted (the file's ReleaseShare row): each alias it holds is released and drains.
