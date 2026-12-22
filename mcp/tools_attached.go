@@ -83,7 +83,7 @@ func addAttachedTask[In any](catalog *McpCatalog, sessions *mcpAgentsSessions, s
 				return nil, NewMcpError(McpCodeRefused, refusal.Error(), false)
 			}
 			switch err.Error() {
-			case "disclosure_required", "service_model", "stale", "no_such_offer", "invalid_request":
+			case "disclosure_required", "service_model", "stale", "no_such_offer", "not_own_device", "invalid_request":
 				return nil, NewMcpError(McpCodeRefused, err.Error(), false)
 			}
 			return nil, mcpAgentsError(err)
