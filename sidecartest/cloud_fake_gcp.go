@@ -101,15 +101,17 @@ func (self *fakeGcpPrincipal) name() string {
 
 // One VM the fake holds.
 type fakeGcpInstance struct {
-	body        map[string]any
-	zone        string
-	status      string
-	machineType string
-	labels      map[string]string
-	metadata    []map[string]string
-	fingerprint string
-	policy      []fakeGcpBinding
-	serial      []byte
+	body   map[string]any
+	zone   string
+	status string
+	// Google's explanation of the status, "" for none
+	statusMessage string
+	machineType   string
+	labels        map[string]string
+	metadata      []map[string]string
+	fingerprint   string
+	policy        []fakeGcpBinding
+	serial        []byte
 	// the port's offset of serial's first byte, past what it dropped
 	serialStart int64
 }
@@ -146,11 +148,16 @@ type FakeGcp struct {
 	instances      map[string]*fakeGcpInstance
 	operationReads int
 	operations     map[string]int
-	projectPolicy  []fakeGcpBinding
-	policyEtag     int
-	billing        bool
-	catalogPages   []string
-	iam            *fakeGcpIam
+	// the error code each failed operation ends with
+	operationErrors map[string]string
+	quotaSpent      bool
+	// the calls whose answers are lost, nil for none
+	losesAnswer   func(call FakeGcpCall) bool
+	projectPolicy []fakeGcpBinding
+	policyEtag    int
+	billing       bool
+	catalogPages  []string
+	iam           *fakeGcpIam
 	// what each VM inserted writes to its serial port as it boots, "" for nothing
 	bootSerial string
 }
@@ -165,19 +172,20 @@ func NewFakeGcp(args *FakeGcpArgs) *FakeGcp {
 		copied.SerialKeepByteCount = 1024 * 1024
 	}
 	return &FakeGcp{
-		args:         &copied,
-		tokens:       map[string]*fakeGcpPrincipal{},
-		codes:        map[string]*fakeGcpCode{},
-		grantedScope: fakeGcpCloudPlatformScope,
-		services:     map[string]bool{},
-		networks:     map[string]map[string]any{},
-		subnetworks:  map[string]map[string]any{},
-		firewalls:    map[string]bool{},
-		disks:        map[string]*fakeGcpDisk{},
-		instances:    map[string]*fakeGcpInstance{},
-		operations:   map[string]int{},
-		billing:      true,
-		iam:          newFakeGcpIam(),
+		args:            &copied,
+		tokens:          map[string]*fakeGcpPrincipal{},
+		codes:           map[string]*fakeGcpCode{},
+		grantedScope:    fakeGcpCloudPlatformScope,
+		services:        map[string]bool{},
+		networks:        map[string]map[string]any{},
+		subnetworks:     map[string]map[string]any{},
+		firewalls:       map[string]bool{},
+		disks:           map[string]*fakeGcpDisk{},
+		instances:       map[string]*fakeGcpInstance{},
+		operations:      map[string]int{},
+		operationErrors: map[string]string{},
+		billing:         true,
+		iam:             newFakeGcpIam(),
 	}
 }
 
@@ -284,6 +292,38 @@ func (self *FakeGcp) SetBilling(enabled bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.billing = enabled
+}
+
+// What Google says of a VM it stopped with the project's billing.
+const FakeGcpBillingStop = "The instance was stopped because billing is disabled for the project."
+
+// The project's billing lapses: Google stops each running VM, saying why, and starts and inserts none until
+// SetBilling(true).
+func (self *FakeGcp) StopForBilling() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.billing = false
+	for _, vm := range self.instances {
+		if vm.status == "RUNNING" {
+			vm.status, vm.statusMessage = "TERMINATED", FakeGcpBillingStop
+		}
+	}
+}
+
+// Whether the project's quota of vCPUs is spent: a VM's insert then starts an operation that ends QUOTA_EXCEEDED, as
+// Compute Engine's does, and makes no VM.
+func (self *FakeGcp) SetQuotaSpent(spent bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.quotaSpent = spent
+}
+
+// Every call loses matches takes effect and its answer never arrives, as for an app killed while Google worked; nil
+// loses none.
+func (self *FakeGcp) LoseAnswers(loses func(call FakeGcpCall) bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.losesAnswer = loses
 }
 
 // Each VM inserted from now on writes text to its serial port 1 as it boots, as a VM that read its invite and enrolled
@@ -486,6 +526,14 @@ func fakeGcpError(request *http.Request, status int, code string) *http.Response
 	}})
 }
 
+// Google's error body for a call into a project whose billing is off: PERMISSION_DENIED with an ErrorInfo naming it.
+func fakeGcpBillingError(request *http.Request) *http.Response {
+	return fakeGcpAnswer(request, http.StatusForbidden, map[string]any{"error": map[string]any{
+		"code": http.StatusForbidden, "status": "PERMISSION_DENIED", "message": "fake: billing is disabled",
+		"details": []any{map[string]any{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "BILLING_DISABLED", "domain": "googleapis.com"}},
+	}})
+}
+
 // One request: its host's service, the principal its bearer names, the handler's answer, and the call kept.
 func (self *FakeGcp) roundTrip(request *http.Request, chain [][]byte) (*http.Response, error) {
 	if err := request.Context().Err(); err != nil {
@@ -525,8 +573,11 @@ func (self *FakeGcp) roundTrip(request *http.Request, chain [][]byte) (*http.Res
 		body: body, principal: principal, chain: chain,
 	}
 	response := self.handleWithLock(call)
-	self.calls = append(self.calls, FakeGcpCall{Service: service, Method: request.Method, Path: request.URL.Path,
-		Principal: principalName, Status: response.StatusCode})
+	kept := FakeGcpCall{Service: service, Method: request.Method, Path: request.URL.Path, Principal: principalName, Status: response.StatusCode}
+	self.calls = append(self.calls, kept)
+	if self.losesAnswer != nil && self.losesAnswer(kept) {
+		return nil, errors.New("the connection closed before the answer")
+	}
 	return response, nil
 }
 
@@ -573,10 +624,18 @@ func (self *FakeGcp) handleWithLock(call *fakeGcpRequest) *http.Response {
 // A Compute Engine operation for target in scope (zones/<z>, regions/<r> or global), DONE or RUNNING per
 // SetOperationReads.
 func (self *FakeGcp) operationWithLock(request *http.Request, scope string, target string) *http.Response {
+	return self.operationEndingWithLock(request, scope, target, "")
+}
+
+// An operation that ends with the error code, "" for one that succeeds.
+func (self *FakeGcp) operationEndingWithLock(request *http.Request, scope string, target string, code string) *http.Response {
 	value := make([]byte, 8)
 	rand.Read(value)
 	name := "operation-" + hex.EncodeToString(value)
 	self.operations[name] = self.operationReads
+	if code != "" {
+		self.operationErrors[name] = code
+	}
 	return fakeGcpAnswer(request, http.StatusOK, self.operationBodyWithLock(scope, name, target))
 }
 
@@ -587,6 +646,9 @@ func (self *FakeGcp) operationBodyWithLock(scope string, name string, target str
 		status = "RUNNING"
 	}
 	body := map[string]any{"kind": "compute#operation", "name": name, "status": status, "targetLink": target}
+	if code := self.operationErrors[name]; code != "" && status == "DONE" {
+		body["error"] = map[string]any{"errors": []any{map[string]any{"code": code, "message": "fake: " + strings.ToLower(code)}}}
+	}
 	switch {
 	case strings.HasPrefix(scope, "zones/"):
 		body["zone"] = "https://compute.gcp.example/compute/v1/projects/" + self.args.Project + "/" + scope
@@ -776,6 +838,12 @@ func (self *FakeGcp) insertInstanceWithLock(request *http.Request, zone string, 
 			metadata = append(metadata, map[string]string{"key": fmt.Sprint(entry["key"]), "value": fmt.Sprint(entry["value"])})
 		}
 	}
+	if !self.billing {
+		return fakeGcpBillingError(request)
+	}
+	if self.quotaSpent {
+		return self.operationEndingWithLock(request, "zones/"+zone, name, "QUOTA_EXCEEDED")
+	}
 	vm := &fakeGcpInstance{
 		body: body, zone: zone, status: "RUNNING", machineType: fakeGcpLast(fmt.Sprint(body["machineType"])),
 		labels: labels, metadata: metadata, fingerprint: fakeGcpFingerprint(metadata),
@@ -796,7 +864,7 @@ func fakeGcpFingerprint(items []map[string]string) string {
 
 // The instance as instances.get answers it.
 func (self *FakeGcp) instanceBodyWithLock(name string, vm *fakeGcpInstance) map[string]any {
-	return map[string]any{
+	body := map[string]any{
 		"name":        name,
 		"zone":        "https://compute.gcp.example/compute/v1/projects/" + self.args.Project + "/zones/" + vm.zone,
 		"status":      vm.status,
@@ -804,6 +872,10 @@ func (self *FakeGcp) instanceBodyWithLock(name string, vm *fakeGcpInstance) map[
 		"labels":      vm.labels,
 		"metadata":    map[string]any{"fingerprint": vm.fingerprint, "items": vm.metadata},
 	}
+	if vm.statusMessage != "" {
+		body["statusMessage"] = vm.statusMessage
+	}
+	return body
 }
 
 // The aggregated list, filtered by one label as labels.<key>=<value>; only the project's owner may list.
@@ -884,9 +956,12 @@ func (self *FakeGcp) instanceWithLock(call *fakeGcpRequest, zone string, name st
 		}
 		return fakeGcpAnswer(request, http.StatusOK, self.instanceBodyWithLock(name, vm))
 	case "start":
-		vm.status = "RUNNING"
+		if !self.billing {
+			return fakeGcpBillingError(request)
+		}
+		vm.status, vm.statusMessage = "RUNNING", ""
 	case "stop":
-		vm.status = "TERMINATED"
+		vm.status, vm.statusMessage = "TERMINATED", ""
 	case "setMachineType":
 		read := struct {
 			MachineType string `json:"machineType"`

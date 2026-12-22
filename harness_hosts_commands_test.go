@@ -145,6 +145,34 @@ func TestHarnessHostsCopyCountedOnce(t *testing.T) {
 	}
 }
 
+// A copy that outgrew its measure is counted at what it holds, and refused
+// only where it breaks the volume's reserve: 40 GB are free above it here.
+func TestHarnessHostsCopyOutgrowsMeasure(t *testing.T) {
+	const gib = int64(1) << 30
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	work := testHarnessHostWork(sample.SidecarId, "workspace copy")
+	work.writer, work.bytes = true, 10*gib
+	for _, copied := range []struct {
+		used int64
+		kept bool
+	}{{used: 15*gib + 1, kept: true}, {used: 25 * gib}, {used: 25*gib - 1, kept: true}} {
+		lease, err := h.reserveHost(t.Context(), work)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if kept := lease.keepCopy(copied.used); kept != copied.kept {
+			t.Fatalf("a copy of %d bytes is kept: %t", copied.used, kept)
+		}
+		if copied.kept {
+			defer lease.close()
+		} else {
+			lease.close()
+		}
+	}
+}
+
 // DUE-21. A first-pass command takes the core of the youngest later test
 // shard, which starts over, and never that of a later command with effects.
 func TestHarnessHostsLaterShardYields(t *testing.T) {
@@ -537,7 +565,8 @@ func TestHarnessWriterCopyWaitsForPerson(t *testing.T) {
 		}
 		gone := make(chan struct{}, 8)
 		child.followWork(func() {
-			if child.isClosed() {
+			// a closed agent leaves the Harness once its copy is removed
+			if _, open := world.harness.agentOf(child.Id()); !open {
 				gone <- struct{}{}
 			}
 		})

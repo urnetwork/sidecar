@@ -18,6 +18,10 @@ import (
 var Exceptions = map[string]string{
 	"harness_attached_daemon.go:DaemonRunsMethods:<-call.SessionDone":              "Revoke the app control when its daemon session disconnects.",
 	"harness_attached_daemon.go:DaemonRunsMethods:<-ctx.Done()":                    "A completed control call releases its disconnect watcher.",
+	"harness_memory.go:keepMemory:<-kept":                                          "What an answered run learned is written, for MemoryKeepTimeout at most.",
+	"harness_memory.go:keepMemory:<-expired":                                       "Past that the write goes on behind the run, which never waits for the store.",
+	"harness_memory.go:keepMemory:<-ctx.Done()":                                    "A stop ends that write.",
+	"harness_mentor_limit.go:endMentorAsk:<-ask.done":                              "The next prompt cancels the mentor's limit question, and its goroutine ends without the person.",
 	"harness_plan_first.go:reviewPlan:<-self.planCard.answered":                    "Join the plan card's own K-18 wait, which its answer, Stop or the run's deadline ends.",
 	"harness_session_lease.go:maintain:<-self.ctx.Done()":                          "Stop the lease service on cancellation even while the session is idle.",
 	"harness_session_lease.go:maintain:<-self.vault.swapped":                       "An enrollment change terminates the former lease writer.",
@@ -36,6 +40,9 @@ var Exceptions = map[string]string{
 	"harness_container_process_testhooks.go:Wait:self.cmd.Wait()":                  "Reap a case's own container process for the tool call that owns its wait.",
 	"harness_compact_testhooks.go:HarnessAwaitSummaryForTest:<-running.ahead.done": "A case joins the prepared summary between prompts, when no turn waits.",
 	"harness_compact_testhooks.go:HarnessAwaitSummaryForTest:<-ctx.Done()":         "The case's own bound on that join.",
+
+	"harness_reopen.go:reopenAsClaimsLapse:<-self.clock.After(self.settings.SessionClaimDuration)": "Pace a restarted daemon's reopening while its own earlier claim lapses. No run is open yet, so no agent waits.",
+	"harness_reopen.go:reopenAsClaimsLapse:<-ctx.Done()":                                           "The daemon's stop ends that pacing.",
 
 	"harness_agent.go:closeAgent:self.jobs.workers.Wait()":                     "Join tool workers after lifetime cancellation before reclaiming the workspace.",
 	"harness_agent.go:closeAgent:self.summaries.Wait()":                        "Join the canceled provisional summary after the owning turn has stopped.",

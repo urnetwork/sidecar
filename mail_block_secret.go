@@ -430,10 +430,14 @@ func (self *MailClient) publishMailBlocks(ctx context.Context, book *mailBlockBo
 
 // Trusted state supplies the repo and mailbox owners. The envelope cannot
 // nominate a mailbox. An unreadable update leaves the last good set in use.
+// Barrier mail.block.load.before, keyed by this device's sidecar, sits before
+// the read, so a schedule can bring mail to a receiver that knows of a new
+// set and has not read it.
 func (self *MailClient) loadMailBlocks(ctx context.Context, state *AclState) {
 	if self.sidecar == nil {
 		return
 	}
+	testHookBarrier("mail.block.load.before", self.sidecarId.String())
 	sealer, err := newSidecarDeviceSealer(self.sidecar)
 	if err != nil {
 		return
@@ -464,6 +468,20 @@ func (self *MailClient) loadMailBlocks(ctx context.Context, state *AclState) {
 		if err == nil {
 			_ = self.blocks.install(set)
 		}
+	}
+}
+
+// The block sets as a receiver's first session finds them, read within FirstLoadTimeout: a store that does not answer
+// delays the receiver no longer, since its mail waits on the same store anyway.
+func (self *MailClient) loadFirstMailBlocks(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, self.settings.Vault.blockSettings().FirstLoadTimeout)
+	defer cancel()
+	if seams := self.seams(); seams != nil && seams.loadBlocks != nil {
+		seams.loadBlocks(ctx)
+		return
+	}
+	if _, _, state, err := self.state(); err == nil {
+		self.loadMailBlocks(ctx, state)
 	}
 }
 

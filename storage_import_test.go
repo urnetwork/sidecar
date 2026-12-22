@@ -207,6 +207,11 @@ func TestStorageImportRefusesBeforeAnyWrite(t *testing.T) {
 				t.Fatal(err)
 			}
 		}},
+		"an added object": {damage: func(t *testing.T) {
+			if err := os.WriteFile(path(segment+"-added"), []byte("an object no list names"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
 		"a list naming an object the export lacks": {damage: rewrite("objects", func(content []byte) []byte {
 			return append(content, []byte("zzz/absent 3 "+strings.Repeat("ab", 32)+"\n")...)
 		})},
@@ -291,8 +296,13 @@ func TestStorageImportRefusesBeforeAnyWrite(t *testing.T) {
 			t.Fatalf("%s: the refused import changed the export", name)
 		}
 	}
-	// and with no damage it checks
+	// and with no damage it checks, beside what an operating system leaves on a disk
 	restore()
+	for _, name := range []string{".DS_Store", "._manifest"} {
+		if err := os.WriteFile(path(name), []byte("not the export's"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if _, err := storageImportTestCheck(t, root, check); err != nil {
 		t.Fatal(err)
 	}

@@ -36,12 +36,13 @@ import (
 	"github.com/urnetwork/sidecar"
 )
 
+// Why the host refused an edit, or had nothing scripted for a call.
 var (
 	// A question, a request or an edit for something the host does not hold.
 	ErrFakeDnsHostUnscripted = errors.New("sidecartest: the fake DNS host holds no such zone")
 	// The host takes no NS at a name with an underscore label.
 	ErrFakeDnsHostNsRefused = errors.New("sidecartest: the fake DNS host takes no NS at an underscore name")
-	// A CNAME beside other records, or a second CNAME.
+	// A CNAME beside other records, a second CNAME, or a record that is already there.
 	ErrFakeDnsHostConflict = errors.New("sidecartest: another record at the name forbids this one")
 	ErrFakeDnsHostRecord   = errors.New("sidecartest: not a record this DNS host takes")
 )
@@ -52,6 +53,7 @@ type FakeDnsHostServer struct {
 	Address netip.Addr
 }
 
+// Who the host is, where it stands and which records it takes. Start from DefaultFakeDnsHostSettings.
 type FakeDnsHostSettings struct {
 	// what people call the host, and its Domain Connect provider name
 	Name string
@@ -83,6 +85,8 @@ type FakeDnsHostSettings struct {
 	SignatureBackdate time.Duration
 	// the versions of a zone kept, so the most a server can lag
 	VersionCount int
+	// how many aliases inside one zone an answer follows, as name servers bound it
+	AliasMaxCount int
 	// the longest one string of a TXT record (RFC 1035 section 3.3.14)
 	TxtStringByteCount int
 }
@@ -102,6 +106,7 @@ func DefaultFakeDnsHostSettings() *FakeDnsHostSettings {
 		SignatureLifetime:  14 * 24 * time.Hour,
 		SignatureBackdate:  time.Hour,
 		VersionCount:       256,
+		AliasMaxCount:      8,
 		TxtStringByteCount: 255,
 	}
 }
@@ -129,6 +134,7 @@ type FakeDnsHostEdit struct {
 	Err error
 }
 
+// One name server and how far its copy trails the host's zones. Guarded by the host's stateLock.
 type fakeDnsHostServer struct {
 	settings FakeDnsHostServer
 	listener *fakeDnsListener
@@ -215,10 +221,12 @@ func (self *FakeDnsHost) Close() {
 	}
 }
 
+// The network its servers joined, its own when the settings gave none.
 func (self *FakeDnsHost) Network() *FakeDnsNetwork {
 	return self.network
 }
 
+// Its name servers as they were set up.
 func (self *FakeDnsHost) Servers() []FakeDnsHostServer {
 	servers := []FakeDnsHostServer{}
 	for _, server := range self.servers {
@@ -261,6 +269,7 @@ func (self *FakeDnsHost) AddZone(origin string, settings FakeDnsHostZoneSettings
 		signatureLifetime: self.settings.SignatureLifetime,
 		signatureBackdate: self.settings.SignatureBackdate,
 		versionCount:      max(1, self.settings.VersionCount),
+		aliasMaxCount:     max(1, self.settings.AliasMaxCount),
 		mailbox:           fakeDnsUnder("hostmaster", origin),
 		primary:           self.servers[0].settings.Name,
 		versions:          []*fakeDnsVersion{{serial: 1, at: self.clock.Now(), nameRecords: nameRecords}},
@@ -342,6 +351,7 @@ func (self *FakeDnsHost) Undelegate(origin string) error {
 	})
 }
 
+// Edits the zone above origin, which this host must hold, once its due changes are served.
 func (self *FakeDnsHost) withParent(origin string, edit func(zone *fakeDnsZone, now time.Time)) error {
 	now := self.clock.Now()
 	self.stateLock.Lock()
@@ -396,6 +406,7 @@ func (self *FakeDnsHost) AddFault(fault FakeDnsFault) *FakeDnsFaultHandle {
 	return self.faults.add(fault)
 }
 
+// The host's server of that name. An unknown one is unscripted.
 func (self *FakeDnsHost) serverWithLock(name string) (*fakeDnsHostServer, error) {
 	name = dns.CanonicalName(name)
 	for _, server := range self.servers {
@@ -434,6 +445,7 @@ func (self *FakeDnsHost) Freeze(server string) error {
 	return nil
 }
 
+// Ends Freeze: the server answers from the host's zones again.
 func (self *FakeDnsHost) Thaw(server string) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -552,7 +564,8 @@ func (self *FakeDnsHost) Records(domain string) ([]string, error) {
 }
 
 // The customer adds one record by hand, as the host's form takes it: the owner absolute, relative or "@",
-// and the value as the setup page shows it, a TXT without quotes. It keeps every other record.
+// and the value as the setup page shows it, a TXT without quotes. It keeps every other record, and a record
+// already there is refused, as an RRset holds each once.
 func (self *FakeDnsHost) AddRecord(domain string, owner string, recordType string, value string) error {
 	return self.editRecords(domain, owner, recordType, false, []string{value}, false)
 }
@@ -567,6 +580,8 @@ func (self *FakeDnsHost) RemoveRecord(domain string, owner string, recordType st
 	return self.editRecords(domain, owner, recordType, true, nil, true)
 }
 
+// One edit by the customer, logged whether or not the host takes it. replace drops the owner's other records of the
+// type, and mustExist refuses to remove what is not there.
 func (self *FakeDnsHost) editRecords(domain string, owner string, recordType string, replace bool, values []string, mustExist bool) error {
 	now := self.clock.Now()
 	domain = dns.CanonicalName(domain)
@@ -604,6 +619,9 @@ func (self *FakeDnsHost) editRecords(domain string, owner string, recordType str
 			if err != nil {
 				return err
 			}
+			if slices.ContainsFunc(plan.Added, func(other dns.RR) bool { return dns.IsDuplicate(other, rr) }) {
+				return fmt.Errorf("%w: %s twice", ErrFakeDnsHostConflict, fakeDnsRecordText(rr))
+			}
 			plan.Added = append(plan.Added, rr)
 		}
 		// what stays beside the new records
@@ -611,7 +629,8 @@ func (self *FakeDnsHost) editRecords(domain string, owner string, recordType str
 			if slices.Contains(plan.Removed, rr) || len(plan.Added) == 0 {
 				continue
 			}
-			if rrtype == dns.TypeCNAME || rr.Header().Rrtype == dns.TypeCNAME {
+			if rrtype == dns.TypeCNAME || rr.Header().Rrtype == dns.TypeCNAME ||
+				slices.ContainsFunc(plan.Added, func(added dns.RR) bool { return dns.IsDuplicate(added, rr) }) {
 				return fmt.Errorf("%w: %s", ErrFakeDnsHostConflict, fakeDnsRecordText(rr))
 			}
 		}
@@ -754,6 +773,7 @@ func fakeDnsUnder(label string, origin string) string {
 	return label + "." + origin
 }
 
+// The A or AAAA record of an address, whichever its family needs.
 func fakeDnsAddressRecord(name string, address netip.Addr, ttl uint32) dns.RR {
 	header := dns.RR_Header{Name: name, Class: dns.ClassINET, Ttl: ttl}
 	if address.Unmap().Is4() {

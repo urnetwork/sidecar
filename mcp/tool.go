@@ -342,7 +342,7 @@ func mcpImportCall(ctx context.Context, call *McpCall, network McpToolNetwork, s
 		call.Session.server.binder == nil || call.Taint(ctx, sidecar.RunTaintEnclaveContainer) != nil || !call.Tainted() {
 		return nil, errMcpImportHeld
 	}
-	ctx, err := scope.AdmitCall(ctx, call.NetworkId, call.RunId, mcpCallAgentId(call), name, args, write, private)
+	ctx, err := scope.AdmitCall(sidecar.WithProgramImportWait(ctx, mcpCallTimeOf(ctx).pause), call.NetworkId, call.RunId, mcpCallAgentId(call), name, args, write, private)
 	if err != nil {
 		return nil, errMcpImportHeld
 	}
@@ -450,7 +450,11 @@ func mcpRunTool[In, Out any](
 	// after the wait because an ordinary grant can expire during it.
 	scope := mcpImportScope(network)
 	private := false
-	if scope != nil {
+	if scope == nil {
+		if err := mcpContainerMailbox(network, accesses...); err != nil {
+			return nil, nil, false, err
+		}
+	} else {
 		private = mcpImportPrivateTool(spec.Name)
 		for _, access := range accesses {
 			if access.Resource.Kind == sidecar.AclResourceRepo && mcpImportPrivateRepo(network.RepoKind(access.Resource.RepoId)) {

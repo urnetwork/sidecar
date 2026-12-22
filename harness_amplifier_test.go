@@ -151,6 +151,34 @@ func TestHarnessAmplifierAttemptsAndFallback(t *testing.T) {
 	}
 }
 
+// The question after the last attempt names the failed check and shows its evidence: no engine failed.
+func TestHarnessAmplifierOfferNamesTheCheck(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	for range 6 {
+		router.script(harnessTextCall("I wrote absent.go"))
+	}
+	agent := world.agent(t, nil)
+	defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(t.Context(), "Check the result.", nil); err != nil {
+		t.Fatal(err)
+	}
+	events := log.until(t, HarnessEventUiRequest)
+	request := events[len(events)-1].UiRequest()
+	if request.Title != harnessTestModel+" failed: "+HarnessStopCheckFailed || !strings.Contains(request.Message, "no recorded write") ||
+		!slices.Contains(request.Options, HarnessFailureAnotherModel) {
+		t.Fatalf("the choice after the failed check: %+v", request)
+	}
+	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Cancelled: true}); err != nil {
+		t.Fatal(err)
+	}
+	events = log.until(t, HarnessEventAgentSettled)
+	if stop := harnessStopReason(events[len(events)-1]); stop != HarnessStopCheckFailed {
+		t.Fatalf("the run stopped for %s", stop)
+	}
+}
+
 // The last consult remains available at delivery even if the worker
 // repeatedly asks. No mentor request can dispatch tools.
 func TestHarnessAmplifierMentorCap(t *testing.T) {
@@ -399,5 +427,63 @@ func TestHarnessAmplifierRepositoryChecks(t *testing.T) {
 	}
 	if check != "passed" {
 		t.Errorf("check %q", check)
+	}
+}
+
+// A repository whose image lacks the program its tests need, as HSTR-10's nights find it.
+type harnessBareContainer struct {
+	harnessAmplifierContainer
+}
+
+// Lists a Go repository, and finds no go for its tests.
+func (self *harnessBareContainer) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
+	self.commands = append(self.commands, slices.Clone(spec.Argv))
+	process := &testHarnessBashProcess{exited: make(chan struct{})}
+	switch {
+	case len(self.commands) == 1:
+		fmt.Fprint(spec.Stdout, "Linux\nLayout\ngo.mod\nTools\n")
+	case !slices.Contains(spec.Argv, "-n"):
+		fmt.Fprint(spec.Stderr, "/bin/bash: line 1: go: command not found")
+		process.exit(harnessExitNotFound)
+	}
+	process.exit(0)
+	return process, nil
+}
+
+// HSTR-10. A test whose program the enclave lacks shows nothing of the work, so the run ends once, not checked, and says
+// why. A report that claims the tests passed is still sent back.
+func TestHarnessAmplifierTestProgramMissing(t *testing.T) {
+	for _, claims := range []bool{false, true} {
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{harnessToolBash: harnessToolSpecs[harnessToolBash]}, &HarnessArgs{Container: &harnessBareContainer{}})
+		first := harnessToolsCall([3]string{"tests", harnessToolBash, `{"command":"go test ./..."}`})
+		if claims {
+			first = harnessTextCall("Tests passed.")
+		}
+		router.script(first, harnessTextCall("I stopped here, no test ran."))
+		events := harnessAmplifierPrompt(t, world.agent(t, nil))
+		calls := router.made()
+		if len(calls) != 2 {
+			t.Fatalf("claimed %t: %d calls", claims, len(calls))
+		}
+		data, _ := json.Marshal(calls[1])
+		if strings.Contains(string(data), "Check failed. Repair the result before delivering it.") != claims {
+			t.Errorf("claimed %t: the second request holds %s", claims, data)
+		}
+		var check, detail string
+		for _, event := range events {
+			if event.Type == HarnessEventAgentEnd {
+				event.Decode("check", &check)
+				event.Decode("checkDetail", &detail)
+			}
+		}
+		if check != "none" || detail != "the tests could not run: go is not installed" {
+			t.Errorf("claimed %t: the run ended %q, %q", claims, check, detail)
+		}
+	}
+	for command, want := range map[string]string{"go test ./...": "go", "cd app && CGO_ENABLED=0 go test ./...": "go", "make test": "make"} {
+		if program := harnessTestProgram(command); program != want {
+			t.Errorf("%q starts %q, want %q", command, program, want)
+		}
 	}
 }

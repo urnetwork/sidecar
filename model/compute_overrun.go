@@ -65,12 +65,6 @@ func computeOverrunClosed(ctx context.Context, tx operator.DbTx, networkId opera
 	return len(accounts) > 0 && accounts[0].State == ComputeAccountStateClosed, nil
 }
 
-// Delete provider choices on closure as well as final network deletion.
-func ComputeOverrunDeleteInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id) error {
-	_, err := tx.Exec(ctx, `DELETE FROM compute_overrun_question WHERE network_id=$1`, networkId)
-	return err
-}
-
 // A decision applied to an old revision, or an action unavailable in the current state.
 var ErrComputeOverrunConflict = errors.New("compute: refresh the provider decision")
 

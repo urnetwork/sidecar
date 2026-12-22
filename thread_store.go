@@ -227,6 +227,15 @@ func (self *threadRecordLog) vault() (Id, error) {
 	return vaultId, nil
 }
 
+// The key of the time past which a context's reads of the threads no longer wait for the vault.
+type threadSyncDeadline struct{}
+
+// ctx for the reads a run waits on: from RunSyncTimeout on, they go by the threads this device holds, as they do with
+// the vault out of reach, so a slow store holds up neither the run's end nor the person's next message (D-PAR-10).
+func threadRunContext(ctx context.Context, settings *ThreadSettings) context.Context {
+	return context.WithValue(ctx, threadSyncDeadline{}, time.Now().Add(settings.RunSyncTimeout))
+}
+
 // Every thread's newest version, by thread id. A vault this device cannot reach now reads what it holds, and the
 // error says so beside it.
 func (self *ThreadStore) List(ctx context.Context) ([]*ThreadVersion, error) {
@@ -398,6 +407,10 @@ func (self *ThreadStore) appendWithLock(ctx context.Context, notify *func(), arg
 		return nil, fmt.Errorf("%w: no thread", ErrThreadInvalid)
 	}
 	thread := args.Thread.Clone()
+	if thread.State != ThreadStateOpen {
+		// a later decision or the evidence settled what a drop still waited for
+		thread.DropMillis = 0
+	}
 	if err := thread.validate(self.settings); err != nil {
 		return nil, err
 	}
@@ -579,7 +592,8 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 	if filing.OpenedMillis == 0 {
 		filing.OpenedMillis = now
 	}
-	if filing.ActivityMillis == 0 {
+	// a scan knows when the work it found last moved, which a clock behind the commit's can't put in the future
+	if filing.ActivityMillis <= 0 || now < filing.ActivityMillis {
 		filing.ActivityMillis = now
 	}
 	filing.SeenMillis = now
@@ -594,8 +608,10 @@ func (self *ThreadStore) File(ctx context.Context, args *ThreadFileArgs) (*Threa
 }
 
 // What a filing adds to the counted thread it meets, and whether that is a change worth a version: the agent's words
-// over a finding's; a finding's state (its tip, count, paths and what it is) over an earlier one's; a found mark
-// cleared once the agent files it; seen refreshed once a day.
+// over a finding's; a finding's state (its tip, count, paths and what it is) over an earlier one's, with the title and
+// next step the scan gives it where no agent wrote them; a found mark cleared once the agent files it; seen refreshed
+// once a day. A pull request and its branch being one thread, a finding of the branch alone leaves the pull request and
+// whom it waits on as the host last said.
 func threadMergeFiling(held *Thread, filing *Thread, agent bool, nowMillis int64, settings *ThreadSettings) (*Thread, bool) {
 	merged := held.Clone()
 	changed := false
@@ -614,19 +630,35 @@ func threadMergeFiling(held *Thread, filing *Thread, agent bool, nowMillis int64
 			merged.Found = false
 			changed = true
 		}
-	} else {
-		if merged.Title == "" {
+	}
+	where := &filing.Where
+	pull := !agent && filing.What == ThreadWhatPullRequest && filing.Kind == merged.Kind
+	branchOfPull := !agent && !pull && merged.What == ThreadWhatPullRequest && filing.Kind == merged.Kind && filing.Kind == ThreadKindWork
+	if !agent {
+		// an agent files its thread with a why; a scan gives none
+		own := merged.Kind == ThreadKindWork && merged.Why == "" && !branchOfPull && merged.State != ThreadStateFinishing
+		if merged.Title == "" || own {
 			set(&merged.Title, filing.Title)
 		}
-		if merged.Next == "" {
+		if merged.Next == "" || own {
 			set(&merged.Next, filing.Next)
 		}
 	}
-	if !agent && filing.What != 0 && filing.What != merged.What && filing.Kind == merged.Kind {
+	whatChanged := false
+	if !agent && filing.What != 0 && filing.What != merged.What && filing.Kind == merged.Kind && !branchOfPull {
 		merged.What = filing.What
+		whatChanged = true
 		changed = true
 	}
-	where := &filing.Where
+	if pull && threadPullNumber(where.PullRequest) != threadPullNumber(merged.Where.PullRequest) {
+		merged.Where.PullRequest = where.PullRequest
+		changed = true
+	}
+	if !agent && merged.State == ThreadStateGoneUnmerged && !branchOfPull {
+		// the branch stands again, or its pull request is open again
+		merged.State, merged.Close = ThreadStateOpen, nil
+		changed = true
+	}
 	if where.Oid != nil && (merged.Where.Oid == nil || *merged.Where.Oid != *where.Oid) {
 		oid := *where.Oid
 		merged.Where.Oid = &oid
@@ -652,12 +684,17 @@ func threadMergeFiling(held *Thread, filing *Thread, agent bool, nowMillis int64
 		merged.Unverified = filing.Unverified
 		changed = true
 	}
-	if !agent && filing.WaitsOn != 0 && filing.WaitsOn != merged.WaitsOn {
+	if !agent && filing.WaitsOn != 0 && filing.WaitsOn != merged.WaitsOn && !branchOfPull {
 		merged.WaitsOn = filing.WaitsOn
 		changed = true
 	}
 	if changed {
-		merged.ActivityMillis = max(merged.ActivityMillis, nowMillis)
+		at := nowMillis
+		if !agent && 0 < filing.ActivityMillis && (!whatChanged || pull) {
+			// the work's own last move, a new commit's time, not when the scan came by
+			at = min(filing.ActivityMillis, nowMillis)
+		}
+		merged.ActivityMillis = max(merged.ActivityMillis, at)
 	}
 	// Refreshing the remote refs is an observation, not activity by the person.
 	if !agent && where.RefsReadMillis != merged.Where.RefsReadMillis {
@@ -748,7 +785,12 @@ func (self *threadRecordLog) readForReport(ctx context.Context, settings *Thread
 		return nil, nil, err
 	}
 	reader := self.record.Reader()
-	syncErr := reader.Sync(ctx, vaultId)
+	syncCtx, cancel := ctx, context.CancelFunc(func() {})
+	if deadline, ok := ctx.Value(threadSyncDeadline{}).(time.Time); ok && reportRun == nil {
+		syncCtx, cancel = context.WithDeadline(ctx, deadline)
+	}
+	syncErr := reader.Sync(syncCtx, vaultId)
+	cancel()
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}

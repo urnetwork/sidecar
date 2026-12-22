@@ -158,6 +158,8 @@ const (
 	// the state it named is gone with no merge to show for it: uncommitted changes since committed or discarded, a stash
 	// applied or dropped, a worktree cleared or removed, a repository that reads again (QD-1929)
 	ThreadEvidenceCleared ThreadEvidence = 12
+	// the person dropped it as never open, a false filing of the check that found it (§36.17)
+	ThreadEvidenceNotOpen ThreadEvidence = 13
 )
 
 var (
@@ -237,6 +239,9 @@ type Thread struct {
 	Found bool
 	// the check could not decide it (§36.10)
 	Unverified bool
+	// when the person dropped it from a device that does not hold its folder, the drop waiting for the one that does
+	// (§36.13's who, K-99), Unix milliseconds; 0 for none
+	DropMillis int64
 }
 
 // A deep copy.
@@ -314,6 +319,10 @@ func (self *Thread) Key() string {
 				return fmt.Sprintf("work|%s|stash|%s", repository, where.Oid)
 			}
 		case ThreadWhatPullRequest:
+			// a pull request and its branch are one thing, whichever a scan met first
+			if where.Branch != "" {
+				return fmt.Sprintf("work|%s|branch|%s", repository, where.Branch)
+			}
 			return fmt.Sprintf("work|%s|pull|%s", repository, where.PullRequest)
 		case ThreadWhatUnreadable:
 			return fmt.Sprintf("work|%s|unreadable", repository)
@@ -387,9 +396,22 @@ type ThreadSettings struct {
 	ListMaxCount int
 	// The newest open pulls to include from the repository connection (§36.14).
 	ContextPullCount int
+	// The longest a scan waits for a repository's host before it goes by the last fetch: 20 seconds.
+	HostReadTimeout time.Duration
+	// A page of a host's lists: 50, the most Forgejo gives.
+	HostPageCount int
+	// The most pages of branch heads a scan reads: 20. Past them the remote-tracking refs stand for the rest.
+	HostHeadPageCount int
+	// The most pages of pull requests a scan reads, the last changed first: 2.
+	HostPullPageCount int
+	// The most open pull requests whose reviews and checks a scan asks about: 20.
+	HostOpenPullCount int
 	// The longest an agent's start waits for the open threads it gets as context (§36.14): 5 seconds. Past it the agent
 	// starts without them.
 	OpeningWait time.Duration
+	// The open pull requests whose changed paths a session's start reads at once: 5, so 20 are read well within
+	// OpeningWait.
+	ContextPullParallel int
 	// How often a thread seen again by a scan writes a version only for its seen time: a day.
 	SeenRefresh time.Duration
 	// How long a thread closed on evidence stays under the review's Recently closed: 7 days (§36.9's seen).
@@ -420,6 +442,9 @@ type ThreadSettings struct {
 	ProseParagraphCharCount int
 	// The longest the end check takes at a run's end before it files what it read and lets the run end: 2 minutes.
 	EndCheckTimeout time.Duration
+	// How long the reads of the threads a run waits on, at its end or before the answer to the person's next message,
+	// wait together for the vault before they go by the threads this device holds (D-PAR-10): 2 s.
+	RunSyncTimeout time.Duration
 	// Independent repositories checked at once during one Finish all.
 	FinishParallel int
 	// Total buffered archive contents, beyond which Drop refuses without removing anything.
@@ -441,7 +466,13 @@ func DefaultThreadSettings() *ThreadSettings {
 		ProblemMaxCount:     5,
 		ListMaxCount:        200,
 		ContextPullCount:    20,
+		HostReadTimeout:     20 * time.Second,
+		HostPageCount:       50,
+		HostHeadPageCount:   20,
+		HostPullPageCount:   2,
+		HostOpenPullCount:   20,
 		OpeningWait:         5 * time.Second,
+		ContextPullParallel: 5,
 		SeenRefresh:         24 * time.Hour,
 		RecentlyClosed:      7 * 24 * time.Hour,
 		DroppedKept:         30 * 24 * time.Hour,
@@ -459,6 +490,7 @@ func DefaultThreadSettings() *ThreadSettings {
 		},
 		ProseParagraphCharCount: 4096,
 		EndCheckTimeout:         2 * time.Minute,
+		RunSyncTimeout:          2 * time.Second,
 		FinishParallel:          4,
 		ArchiveByteCount:        128 * 1024 * 1024,
 		Scan:                    DefaultThreadScanSettings(),
@@ -570,6 +602,8 @@ func (self *Thread) validate(settings *ThreadSettings) error {
 		return refused("a closed state without its close")
 	case (self.State == ThreadStateOpen || self.State == ThreadStateFinishing) && self.Close != nil:
 		return refused("a close on a thread still open")
+	case self.DropMillis != 0 && (self.DropMillis < 0 || self.State != ThreadStateOpen || self.Kind != ThreadKindWork || self.Source.SidecarId == nil):
+		return refused("a waiting drop of anything but open work a device holds")
 	}
 	if self.Close != nil && (self.Close.By < ThreadCloserPerson || ThreadCloserUnknown < self.Close.By ||
 		self.Close.AtMillis == 0 || !threadTextValid(self.Close.Text, settings.WhyMaxCharCount) ||
@@ -615,6 +649,7 @@ func threadBodyOf(thread *Thread, replaces *Id) *protocol.ThreadBody {
 		DefaultChoice: thread.DefaultChoice,
 		Found:         thread.Found,
 		Unverified:    thread.Unverified,
+		DropMs:        thread.DropMillis,
 	}
 	if replaces != nil {
 		body.Replaces = bytes.Clone(replaces[:])
@@ -690,6 +725,7 @@ func threadFromBody(body *protocol.ThreadBody, settings *ThreadSettings) (*Threa
 		DefaultChoice:  body.GetDefaultChoice(),
 		Found:          body.GetFound(),
 		Unverified:     body.GetUnverified(),
+		DropMillis:     body.GetDropMs(),
 	}
 	for _, field := range []struct {
 		value []byte

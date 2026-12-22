@@ -24,7 +24,8 @@
 //	            another landed before reads the file again and applies the change again, up to ConfigWriteAttemptCount
 //	            times
 //
-// The store reads the vault at each call. Between calls it keeps which versions it alarmed on, and each file as the
+// The store reads the vault at each call, but for a person's look, which the device answers from what it last read while
+// the vault has not moved (evs_look.go). Between calls it keeps which versions it alarmed on, and each file as the
 // vault last gave it, for ReadKept alone: what a run reads for each prompt and model call, which goes on from that file
 // while the store is away or slow (R-HARN-13, D-PAR-10). Every other read, and every write, is the vault's answer or an
 // error. A key is a path of names, models or compute then disclosures, so `compute.disclosures` is the member disclosures of the member
@@ -78,6 +79,8 @@ var (
 	ErrHarnessConfigRefused = errors.New("the harness config is written only by the person's own act on an approval-capable device, never through MCP, a hook or a harness")
 	// No verified config state, or no evs client: nothing was read or written.
 	ErrHarnessConfigUnavailable = errors.New("the harness config cannot be read now")
+	// The store has not answered a read a run goes on without. Nothing was read yet.
+	errHarnessConfigLate = fmt.Errorf("%w: the store has not answered yet", ErrHarnessConfigUnavailable)
 	// The member holds no vault to write the file in, or this sidecar is one that reads none. Nothing was written.
 	ErrHarnessConfigNoVault = errors.New("the member holds no vault to keep the harness config in")
 	// The file as it stands does not read, so a change would write over bytes it cannot keep. Nothing was written.
@@ -270,6 +273,8 @@ type MemberHarnessConfig struct {
 	alarmedPushIds map[Id]bool
 	// each file as the vault last gave it, for ReadKept
 	keptFiles map[memberHarnessConfigFile]*memberHarnessConfigKept
+	// the vault's last answer to ReadKept took past its wait, whatever the file
+	slow bool
 }
 
 // A member's file in a vault.
@@ -291,6 +296,7 @@ type memberHarnessConfigKept struct {
 
 // One read of a file under way for ReadKept.
 type memberHarnessConfigReading struct {
+	began time.Time
 	// closed once read and err are set
 	done chan struct{}
 	read *MemberHarnessConfigRead
@@ -377,24 +383,32 @@ func (self *MemberHarnessConfig) Read(ctx context.Context) (*MemberHarnessConfig
 
 // The file for a run to go on with: as Read reads it, and as the vault last gave it to this store where the store that
 // holds the vault cannot be reached, or has not answered within ConfigReadWaitTimeout. A read past its wait goes on, and
-// until it ends each call answers at once, so a slow store costs a run one wait and never one a call. The file kept
-// answers only while its writer is still one the store takes from. With none kept, this is Read.
+// from then until the store answers in time again each call answers at once, the file read again beside it, so a slow
+// store costs a run one wait and never one a call. The file kept answers only while its writer is still one the store
+// takes from. With none kept, this is Read.
 func (self *MemberHarnessConfig) ReadKept(ctx context.Context) (*MemberHarnessConfigRead, error) {
 	place, defaults, err := self.place()
 	if err != nil || defaults != nil {
 		return defaults, err
 	}
-	return self.readKeptFileAt(ctx, place, MemberHarnessConfigPath)
+	return self.readKeptFileAt(ctx, place, MemberHarnessConfigPath, false)
 }
 
-// ReadKept of one file in the place's vault.
-func (self *MemberHarnessConfig) readKeptFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
+// ReadKept of one file in the place's vault. An optional file is one the run goes on without: with none kept it waits as
+// a kept one does, then answers errHarnessConfigLate, and the read goes on for the calls after this one.
+func (self *MemberHarnessConfig) readKeptFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string, optional bool) (*MemberHarnessConfigRead, error) {
 	file := memberHarnessConfigFile{memberId: place.memberId, vaultId: place.vaultId, path: path}
 	kept, late, writeCount := self.keptFile(place, file)
-	if late {
+	goOn := func() (*MemberHarnessConfigRead, error) {
+		if kept == nil {
+			return nil, errHarnessConfigLate
+		}
 		return kept, nil
 	}
-	if kept == nil {
+	if late && (kept != nil || optional) {
+		return goOn()
+	}
+	if kept == nil && !optional {
 		read, err := self.readFileAt(ctx, place, path)
 		if err == nil {
 			self.keepFile(file, read, writeCount)
@@ -408,7 +422,7 @@ func (self *MemberHarnessConfig) readKeptFileAt(ctx context.Context, place *memb
 	if self.args.Lifetime != nil {
 		stopLifetime = context.AfterFunc(self.args.Lifetime, cancel)
 	}
-	call := &memberHarnessConfigReading{done: make(chan struct{}), err: ErrHarnessConfigUnavailable}
+	call := &memberHarnessConfigReading{began: time.Now(), done: make(chan struct{}), err: ErrHarnessConfigUnavailable}
 	go connect.HandleError(func() {
 		defer cancel()
 		defer stopLifetime()
@@ -418,30 +432,39 @@ func (self *MemberHarnessConfig) readKeptFileAt(ctx context.Context, place *memb
 			self.keepFile(file, call.read, writeCount)
 		}
 	})
-	wait := time.NewTimer(self.settings.ConfigReadWaitTimeout)
-	defer wait.Stop()
-	select {
-	case <-call.done:
-		if call.err != nil && harnessStoreAway(call.err) {
-			return kept, nil
+	if self.args.Lifetime == nil || !self.isSlow() {
+		wait := time.NewTimer(self.settings.ConfigReadWaitTimeout)
+		defer wait.Stop()
+		select {
+		case <-call.done:
+			if kept != nil && call.err != nil && harnessStoreAway(call.err) {
+				return kept, nil
+			}
+			return call.read, call.err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-wait.C:
 		}
-		return call.read, call.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-wait.C:
 	}
 	if self.args.Lifetime == nil {
 		cancel()
-		return kept, nil
+		return goOn()
 	}
 	// the read goes on for the calls after this one
 	withCaller()
 	self.leaveReading(file, call)
-	return kept, nil
+	return goOn()
+}
+
+// Whether the vault last answered past a read's wait.
+func (self *MemberHarnessConfig) isSlow() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.slow
 }
 
 // The file last given for the place, nil for none or one whose writer the store no longer takes from; whether a read of
-// it that outlasted its wait still goes on, false with none kept; and this sidecar's writes of it so far.
+// it that outlasted its wait still goes on; and this sidecar's writes of it so far.
 func (self *MemberHarnessConfig) keptFile(place *memberHarnessConfigPlace, file memberHarnessConfigFile) (*MemberHarnessConfigRead, bool, int) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -450,7 +473,7 @@ func (self *MemberHarnessConfig) keptFile(place *memberHarnessConfigPlace, file 
 		return nil, false, 0
 	}
 	if kept.read == nil || kept.read.Version != 0 && !place.authority.ConfigWriter(kept.read.WriterSidecarId, place.memberId) {
-		return nil, false, kept.writeCount
+		return nil, 0 < kept.lateCount, kept.writeCount
 	}
 	return kept.read, 0 < kept.lateCount, kept.writeCount
 }
@@ -479,16 +502,16 @@ func (self *MemberHarnessConfig) leaveReading(file memberHarnessConfigFile, call
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if !call.ended {
-		call.late = true
+		call.late, self.slow = true, true
 		self.keptOf(file).lateCount += 1
 	}
 }
 
-// Ends a read, for its caller and in the count.
+// Ends a read, for its caller and in the count. How long it took tells whether the calls after it wait.
 func (self *MemberHarnessConfig) endReading(file memberHarnessConfigFile, call *memberHarnessConfigReading) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	call.ended = true
+	call.ended, self.slow = true, self.settings.ConfigReadWaitTimeout <= time.Since(call.began)
 	if call.late {
 		self.keptOf(file).lateCount -= 1
 	}
@@ -515,7 +538,8 @@ func (self *MemberHarnessConfig) readAt(ctx context.Context, place *memberHarnes
 // separate memory file. Neither path is supplied by a tool or a caller.
 func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHarnessConfigPlace, path string) (*MemberHarnessConfigRead, error) {
 	read := &MemberHarnessConfigRead{Source: MemberHarnessConfigSourceMissing, VaultId: place.vaultId}
-	history, err := place.vault.History(ctx, &EvsReadArgs{Path: path})
+	vault := evsLooked(ctx, place.vault)
+	history, err := vault.History(ctx, &EvsReadArgs{Path: path})
 	if errors.Is(err, ErrEvsPathAbsent) {
 		return read, nil
 	}
@@ -544,7 +568,7 @@ func (self *MemberHarnessConfig) readFileAt(ctx context.Context, place *memberHa
 			return read, nil
 		}
 		buffer := &harnessConfigBuffer{maxByteCount: self.settings.ConfigMaxByteCount}
-		if _, err := place.vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
+		if _, err := vault.ReadHead(ctx, &EvsReadArgs{Path: path, Version: version.Version}, buffer); err != nil {
 			if errors.Is(err, errHarnessConfigOversize) {
 				return readUnreadable(read, fmt.Sprintf("version %d is past %d bytes", version.Version, self.settings.ConfigMaxByteCount)), nil
 			}

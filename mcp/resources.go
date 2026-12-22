@@ -321,6 +321,14 @@ func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCa
 			return "", err
 		}
 		ctx = next
+	} else if family.spec.Name == "evs" {
+		id, _, err := mcpEvsUriVariables(variables)
+		if err != nil {
+			return "", err
+		}
+		if err := mcpContainerMailbox(network, McpAccess{Resource: sidecar.AclResource{Kind: sidecar.AclResourceRepo, RepoId: id}}); err != nil {
+			return "", err
+		}
 	}
 	meter := &mcpMeter{}
 	result := newMcpResult(call)

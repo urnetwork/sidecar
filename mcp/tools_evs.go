@@ -216,6 +216,8 @@ var (
 	errMcpEvsUnavailable = NewMcpError(McpCodeUnavailable, "this daemon holds no evs client for the network yet: run ur status in your own terminal", true)
 	errMcpEvsRepo        = NewMcpError(McpCodeInvalidArguments, "repo is a repo's id", false)
 	errMcpEvsPath        = NewMcpError(McpCodeInvalidArguments, "path is names joined by /, with no empty name", false)
+	errMcpEvsHeld        = NewMcpError(McpCodeRefused, sidecar.ErrHarnessVersionHeld.Error(), false)
+	errMcpEvsHoldUnknown = NewMcpError(McpCodeUnavailable, "this enclave cannot check now which files its sponsor has released to it, so it reads none: send the same call again later", true)
 	errMcpEvsErased      = NewMcpError(McpCodeFailedPrecondition, "this version was erased", false)
 	errMcpEvsAbsent      = NewMcpError(McpCodeFailedPrecondition, "nothing stands at that path", false)
 	errMcpEvsConflict    = NewMcpError(McpCodeFailedPrecondition, "the path moved past base_version: read it again and write on its version", false)
@@ -327,7 +329,9 @@ func mcpEvsError(err error) error {
 	var conflict *sidecar.EvsPathConflictError
 	switch {
 	case errors.Is(err, sidecar.ErrHarnessVersionHeld):
-		return sidecar.ErrHarnessVersionHeld
+		return errMcpEvsHeld
+	case errors.Is(err, sidecar.ErrHarnessHoldUnavailable):
+		return errMcpEvsHoldUnknown
 	case errors.As(err, &conflict), errors.Is(err, sidecar.ErrEvsPathMoved):
 		return errMcpEvsConflict
 	case errors.Is(err, sidecar.ErrEvsGitRef):

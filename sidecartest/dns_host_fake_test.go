@@ -65,6 +65,7 @@ func testConnectHost(t *testing.T, adjust func(settings *FakeDnsHostSettings)) (
 	return host, clock, key
 }
 
+// An apply request's variables for the test's template and domain.
 func testConnectValues(groups string) url.Values {
 	return url.Values{"domain": {"shop.example"}, "groupId": {groups}, "net": {"label"}, "acme": {"token"}, "tok": {"reports"}}
 }
@@ -87,6 +88,7 @@ func testDnsAsk(t *testing.T, host *FakeDnsHost, transport string, address strin
 	return reply
 }
 
+// Every record of the answer section as text, signatures included, sorted.
 func testAnswerTexts(reply *dns.Msg) []string {
 	texts := []string{}
 	for _, rr := range reply.Answer {
@@ -240,6 +242,94 @@ func TestFakeDnsHostRefusesUnderscoreNs(t *testing.T) {
 	records, err := host.Records("shop.example")
 	if err != nil || slices.ContainsFunc(records, func(record string) bool { return strings.HasPrefix(record, "ur._domainkey") }) {
 		t.Errorf("records %v, %v", records, err)
+	}
+}
+
+// Applying a template again repairs what is missing of its records, keeps those still there and takes away only
+// another company's; groups that want an alias beside another record at one name are refused.
+func TestFakeDnsHostConnectRepairs(t *testing.T) {
+	host, _, key := testConnectHost(t, nil)
+	if err := errors.Join(
+		host.AddRecord("shop.example", "ur._domainkey", "NS", "ns2.zone.example."),
+		host.AddRecord("shop.example", "ur._domainkey", "NS", "ns1.old.example."),
+		host.AddRecord("shop.example", "@", "MX", "10 mx.label.zone.example."),
+		host.AddRecord("shop.example", "@", "MX", "20 mx.old.example."),
+		host.AddRecord("shop.example", "@", "TXT", "v=spf1 -all"),
+	); err != nil {
+		t.Fatal(err)
+	}
+	for _, groups := range []string{"dmarc,managed", ""} {
+		values := testConnectValues(groups)
+		if groups == "" {
+			// no groups are the whole template
+			values.Del("groupId")
+		}
+		if _, err := host.OpenApply(t.Context(), testConnectUrl(t, key, values), host.Account("shop.example")); !errors.Is(err, ErrFakeDnsHostConflict) {
+			t.Errorf("groups %q gave %v", groups, err)
+		}
+	}
+	consent, err := host.OpenApply(t.Context(), testConnectUrl(t, key, testConnectValues("delegate,mx")), host.Account("shop.example"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(consent.Screen.Added) != 5 || consent.Screen.Added[0] != "ur._domainkey.shop.example. NS ns1.zone.example." ||
+		!slices.Equal(consent.Screen.Unchanged, []string{"ur._domainkey.shop.example. NS ns2.zone.example.", "shop.example. MX 10 mx.label.zone.example."}) ||
+		!slices.Equal(consent.Screen.Removed, []string{"ur._domainkey.shop.example. NS ns1.old.example.", "shop.example. MX 20 mx.old.example."}) {
+		t.Fatalf("consent screen %+v", consent.Screen)
+	}
+	if err := consent.Approve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	records, err := host.Records("shop.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	records = slices.DeleteFunc(records, func(record string) bool {
+		return !strings.HasPrefix(record, "ur._domainkey") && !strings.HasPrefix(record, "shop.example. MX") && !strings.HasPrefix(record, "shop.example. TXT")
+	})
+	if !slices.Equal(records, []string{
+		"shop.example. MX 10 mx.label.zone.example.", "shop.example. TXT v=spf1 -all",
+		"ur._domainkey.shop.example. NS ns1.zone.example.", "ur._domainkey.shop.example. NS ns2.zone.example.",
+	}) {
+		t.Errorf("after the repair %v", records)
+	}
+	again, err := host.OpenApply(t.Context(), testConnectUrl(t, key, testConnectValues("delegate,mx")), host.Account("shop.example"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again.Screen.Unchanged) != 7 || 0 < len(again.Screen.Added)+len(again.Screen.Removed) {
+		t.Errorf("a complete set applied again %+v", again.Screen)
+	}
+}
+
+// A name holds each record once, and an answer follows an alias inside the zone as far as the host's setting.
+func TestFakeDnsHostRecordsOnceAndAliases(t *testing.T) {
+	host, _, _ := testConnectHost(t, func(settings *FakeDnsHostSettings) { settings.AliasMaxCount = 2 })
+	if err := errors.Join(
+		host.AddRecord("shop.example", "a", "CNAME", "b.shop.example."),
+		host.AddRecord("shop.example", "b", "CNAME", "c.shop.example."),
+		host.AddRecord("shop.example", "c", "A", "192.0.2.10"),
+		host.AddRecord("shop.example", "d", "CNAME", "a.shop.example."),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.AddRecord("shop.example", "c", "A", "192.0.2.10"); !errors.Is(err, ErrFakeDnsHostConflict) {
+		t.Errorf("the same record again gave %v", err)
+	}
+	if err := host.ReplaceRecord("shop.example", "c", "A", "192.0.2.11", "192.0.2.11"); !errors.Is(err, ErrFakeDnsHostConflict) {
+		t.Errorf("one record twice gave %v", err)
+	}
+	if edits := host.Edits(); len(edits) != 6 || !errors.Is(edits[4].Err, ErrFakeDnsHostConflict) || !errors.Is(edits[5].Err, ErrFakeDnsHostConflict) {
+		t.Errorf("edits %+v", edits)
+	}
+	if err := host.ReplaceRecord("shop.example", "c", "A", "192.0.2.10"); err != nil {
+		t.Errorf("a record set as it is gave %v", err)
+	}
+	if reply := testDnsAsk(t, host, "udp", "203.0.113.53:53", "b.shop.example.", dns.TypeA); !slices.Equal(testAnswerTexts(reply), []string{"b.shop.example. CNAME c.shop.example.", "c.shop.example. A 192.0.2.10"}) {
+		t.Errorf("one alias answered %v", reply)
+	}
+	if reply := testDnsAsk(t, host, "udp", "203.0.113.53:53", "d.shop.example.", dns.TypeA); !slices.Equal(testAnswerTexts(reply), []string{"a.shop.example. CNAME b.shop.example.", "d.shop.example. CNAME a.shop.example."}) {
+		t.Errorf("three aliases answered %v", reply)
 	}
 }
 

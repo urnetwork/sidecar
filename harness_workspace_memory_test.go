@@ -165,6 +165,35 @@ func TestPageWorkspaceReadsWritesAndWalks(t *testing.T) {
 	}
 }
 
+// DUE-9. The undo of a file a later child created takes it out of the browser's workspace and out of what a search
+// finds, as on every other leg, and gives its bytes back. The file beside it stays.
+func TestPageWorkspaceUndoesCreatedFile(t *testing.T) {
+	workspace := newHarnessMemoryWorkspace(&harnessWorkspaceArgs{CapByteCount: 1024})
+	if _, err := workspace.WriteFile("notes/kept.txt", []byte("kept")); err != nil {
+		t.Fatal(err)
+	}
+	before, err := workspace.Usage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := workspace.WriteFile("notes/.gitignore", []byte("*.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := workspace.undoCreatedFile("notes/.gitignore"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := workspace.Stat("notes/.gitignore"); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the undone file: %v", err)
+	}
+	if after, err := workspace.Usage(); err != nil || after != before {
+		t.Fatalf("usage %d after the undo, %d before the file, %v", after, before, err)
+	}
+	found := workspace.names.snapshot()
+	if found.paths["notes/.gitignore"] != nil || found.ignores["notes/.gitignore"] != nil || found.paths["notes/kept.txt"] == nil {
+		t.Fatalf("a search finds %v and ignores by %v", found.paths, found.ignores)
+	}
+}
+
 // A removed workspace holds nothing and refuses every use, as the desktop's does once its run ends.
 func TestPageWorkspaceRemovedAtRunEnd(t *testing.T) {
 	workspace := newHarnessMemoryWorkspace(&harnessWorkspaceArgs{CapByteCount: 1024 * 1024})

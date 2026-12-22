@@ -35,6 +35,8 @@ type urHarnessLiveScreen struct {
 	// The providers' questions as last read, and whether the person is looking at what Stop using would move.
 	overruns        *sidecar.ComputeOverrunsView
 	overrunStopping bool
+	// The prompt's own lines under an /open, which the person comes back to.
+	fileDraft string
 }
 
 // A row must match the live request or agent as well as the action. Its displayed text is never a command.
@@ -209,6 +211,7 @@ func (self *urHarnessLiveScreen) receive(ctx context.Context, event *urHarnessCo
 		} else {
 			input.frame.draft = ""
 			input.frame.draftCursor = 0
+			input.frame.insertPaste(self.fileDraft)
 			self.scrollback = urHarnessConsoleScrollback{}
 		}
 	case urHarnessIntentOpenPill:
@@ -257,7 +260,13 @@ func (self *urHarnessLiveScreen) submit(ctx context.Context, text string) error 
 	case line == "/open":
 		return fmt.Errorf("Use /open <path or words>")
 	case strings.HasPrefix(line, "/open "):
-		self.fileCommand = strings.TrimSpace(strings.TrimPrefix(line, "/open "))
+		// the lines under the command stay the prompt's, for when the person is back from the file
+		command, kept, _ := strings.Cut(line, "\n")
+		words := strings.TrimSpace(strings.TrimPrefix(command, "/open "))
+		if words == "" {
+			return fmt.Errorf("Use /open <path or words>")
+		}
+		self.fileCommand, self.fileDraft = words, kept
 		return nil
 	case line == "/threads":
 		return self.threadOpen(ctx)

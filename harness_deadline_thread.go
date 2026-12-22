@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // Files the later items the stop left, in ranked order, or returns nil where
@@ -36,7 +37,7 @@ func (self *harnessAgent) fileLaterList(ctx context.Context) *HarnessThreadView 
 		State: ThreadStateOpen, WaitsOn: ThreadWaitsOnPerson, Found: true,
 		Title: threadTextCut(fmt.Sprintf("%d left for later", len(left)), settings.TitleMaxCharCount),
 		Why:   "The run stopped before these later items.",
-		Next:  threadTextCut("Plan these next, in order: "+strings.Join(left, "; "), settings.NextMaxCharCount),
+		Next:  harnessLaterListNext(left, settings.NextMaxCharCount),
 		Where: ThreadWhere{Message: fmt.Sprintf("later/%d", reading.Requested.UnixMilli())},
 	}
 	for _, result := range results {
@@ -44,7 +45,7 @@ func (self *harnessAgent) fileLaterList(ctx context.Context) *HarnessThreadView 
 			thread.Where.Branch = result.Branch
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, settings.EndCheckTimeout)
+	ctx, cancel := context.WithTimeout(threadRunContext(ctx, settings), settings.EndCheckTimeout)
 	defer cancel()
 	filing, err := threads.store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved})
 	if err != nil {
@@ -52,4 +53,15 @@ func (self *harnessAgent) fileLaterList(ctx context.Context) *HarnessThreadView 
 		return nil
 	}
 	return harnessThreadViewOf(filing.Version)
+}
+
+// The next step the later list's thread shows, which an agent reads before its
+// next plan. It names whole items in ranked order while they fit, then how many
+// more the run's card lists, so no item is cut short without a word.
+func harnessLaterListNext(left []string, maxCharCount int) string {
+	next := "Plan these next, in order: " + strings.Join(left, "; ")
+	for shown := len(left) - 1; shown > 0 && utf8.RuneCountInString(next) > maxCharCount; shown-- {
+		next = fmt.Sprintf("Plan these next, in order: %s; and %d more on the run's card", strings.Join(left[:shown], "; "), len(left)-shown)
+	}
+	return threadTextCut(next, maxCharCount)
 }

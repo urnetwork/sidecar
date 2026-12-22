@@ -306,6 +306,24 @@ func TestUrComputeRefundRefusedUnderAHarness(t *testing.T) {
 	}
 }
 
+// Nor does one read or answer a provider's question: the refusal says it is a person's to decide (OVR-9).
+func TestUrComputeProvidersRefusedUnderAHarness(t *testing.T) {
+	stand := newTestUrComputeStand()
+	stand.underHarness = true
+	cli, output := testUrComputeCli(t, stand)
+	for _, args := range [][]string{{}, {"keep", "saygm"}, {"stop", "saygm"}, {"resume", "saygm"}} {
+		if code := cli.main(context.Background(), append([]string{"ur", "compute", "providers"}, args...)); code == urExitOk {
+			t.Errorf("ur compute providers %v ran under a harness", args)
+		}
+	}
+	if calls, _, _ := stand.recorded(); len(calls) != 0 {
+		t.Errorf("the provider methods ran: %v", calls)
+	}
+	if count := strings.Count(output.stderr.String(), "never under a harness process"); count != 4 {
+		t.Errorf("%d of 4 refusals name the rule: %s", count, output.stderr.String())
+	}
+}
+
 // Redemption asks on /dev/tty: with no terminal or on a no nothing is sent; on a yes one confirmed call. The code taken
 // from the terminal with - never stands in argv, and the question shows only its last characters.
 func TestUrComputeRedeemNeedsTheTerminal(t *testing.T) {
@@ -338,8 +356,8 @@ func TestUrComputeRedeemNeedsTheTerminal(t *testing.T) {
 }
 
 // By agent the view gives each agent's 7 days alone, since no lifetime total keeps an agent (Q-BAL-10); by model each
-// row's total since the first charge beside its 7 days. A name no signed source vouches for prints between the
-// untrusted-data markers.
+// row's total since the first charge beside its 7 days, and its cached share of the 7 days' input. A name no signed
+// source vouches for prints between the untrusted-data markers.
 func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 	stand := newTestUrComputeStand()
 	agentId := sidecar.NewId()
@@ -365,10 +383,11 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 		}
 	}
 	marked := &sidecar.ComputeDisplayName{Text: "nightly-builder", Trust: sidecar.ComputeNameMarked, Writer: "a member's laptop"}
-	stand.replies[sidecar.DaemonMethodComputeSpend] = []any{
-		view(sidecar.ComputeSpendByAgent, marked, nil),
-		view(sidecar.ComputeSpendByModel, &sidecar.ComputeDisplayName{Text: "chutes-qwen3.8-27b-tee-high", Trust: sidecar.ComputeNamePlain}, &sidecar.ComputeSpendFigures{AmountNanoUsd: 39 * urComputeNanoUsdPerUsd, Units: sidecar.ComputeUnits{InputTokens: 1000, CachedTokens: 810, CacheWriteTokens: 110}}),
-	}
+	byModelView := view(sidecar.ComputeSpendByModel, &sidecar.ComputeDisplayName{Text: "chutes-qwen3.8-27b-tee-high", Trust: sidecar.ComputeNamePlain}, &sidecar.ComputeSpendFigures{AmountNanoUsd: 39 * urComputeNanoUsdPerUsd, Units: sidecar.ComputeUnits{InputTokens: 9000, CachedTokens: 900, CacheWriteTokens: 110}})
+	byModelDays := byModelView.Lines[0].Rows[0].Row.Days
+	byModelDays[0].Units = sidecar.ComputeUnits{InputTokens: 400, CachedTokens: 210}
+	byModelDays[1].Units = sidecar.ComputeUnits{InputTokens: 600, CachedTokens: 600}
+	stand.replies[sidecar.DaemonMethodComputeSpend] = []any{view(sidecar.ComputeSpendByAgent, marked, nil), byModelView}
 	cli, output := testUrComputeCli(t, stand)
 	if code := cli.main(context.Background(), []string{"ur", "compute", "spend", "--by=agent"}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, output.stderr.String())
@@ -396,7 +415,7 @@ func TestUrComputeSpendByAgentOnlyForSevenDays(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "compute", "spend", "--by=model"}); code != urExitOk {
 		t.Fatalf("exit %d", code)
 	}
-	if byModel := output.stdout.String()[before:]; !strings.Contains(byModel, "Cached 81.00% (810 of 1000 input tokens)") || !strings.Contains(byModel, "Cache writes  110 tokens") || !strings.Contains(byModel, "  chutes-qwen3.8-27b-tee-high  $39.00 in all, $1.50 in the 7 days") {
+	if byModel := output.stdout.String()[before:]; !strings.Contains(byModel, "Cached 81.00% (810 of 1000 input tokens) in the 7 days") || !strings.Contains(byModel, "Cache writes  110 tokens") || !strings.Contains(byModel, "  chutes-qwen3.8-27b-tee-high  $39.00 in all, $1.50 in the 7 days") {
 		t.Errorf("by model printed:\n%s", byModel)
 	}
 }

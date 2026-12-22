@@ -64,8 +64,8 @@ type cloudWizardNetwork interface {
 	cloudAdmitted(sidecarId Id) bool
 	// Designates the VM's sidecar as the record's indexer.
 	cloudDesignate(ctx context.Context, record *CloudStackRecord) error
-	// The network store's holder, false where none is designated.
-	cloudStoreHolder() (Id, bool, error)
+	// Whether the network's store is on the sidecar's disk, its device revoked or not.
+	cloudKeepsStore(sidecarId Id) (bool, error)
 }
 
 // What a wizard runs on.
@@ -265,6 +265,7 @@ func (self *CloudWizard) Plan(ctx context.Context, args *CloudPlanArgs) (*CloudP
 	if err := plan.Price.check(); err != nil {
 		return nil, err
 	}
+	plan.Label, plan.Holder, plan.Disclosure = self.enclaveLabel(plan.Kind, plan.Cloud, plan.MachineType)
 	return plan, nil
 }
 
@@ -287,6 +288,9 @@ const CloudPendingSignIn = "sign_in"
 // Where a create stands.
 type CloudCreateResult struct {
 	Record *CloudStackRecord `json:"record"`
+	// The enclave's label and holder, as CloudStackStatus holds them.
+	Label  ComputeLabel `json:"label,omitempty"`
+	Holder string       `json:"holder,omitempty"`
 	// A background create is running. Read Status for progress (QD-1858).
 	Running bool `json:"running,omitempty"`
 	// What the next step waits for: "" when every step is done, "approval" for kind 19, "admission" for admission,
@@ -306,7 +310,7 @@ var cloudIndexerServices = map[string]protocol.IndexerService{
 
 // Runs create's steps from where the stack record stands (the file's comment).
 func (self *CloudWizard) Create(ctx context.Context, params *CloudCreateParams) (*CloudCreateResult, error) {
-	return self.create(ctx, params, nil)
+	return self.labeled(self.create(ctx, params, nil))
 }
 
 // Validates the device and plan and writes a new stack before the wizard starts any step.
@@ -383,6 +387,20 @@ func (self *CloudWizard) prepareCreate(ctx context.Context, params *CloudCreateP
 	return read, nil
 }
 
+// How long step may run: StepTimeout, and for a step that waits on the VM that wait whole, so a slow first boot
+// reaches its replacement invite and a slow enclave its evidence rather than the step's end.
+func (self *CloudSettings) stepTimeout(step string) time.Duration {
+	switch step {
+	case CloudStepBoot:
+		return self.StepTimeout + time.Duration(1+max(self.InviteReplacementCount, 0))*max(self.ConsoleWaitTimeout, self.InviteLifetime)
+	case CloudStepEvidence:
+		if self.Enclave != nil {
+			return self.StepTimeout + self.Enclave.EvidenceWaitTimeout
+		}
+	}
+	return self.StepTimeout
+}
+
 // The steps after read's, each written once done.
 func (self *CloudWizard) runCreate(ctx context.Context, read *CloudStackRead) (*CloudCreateResult, error) {
 	adapter, _, err := self.adapter(read.Record.Cloud)
@@ -414,7 +432,7 @@ func (self *CloudWizard) runCreate(ctx context.Context, read *CloudStackRead) (*
 		next := cloudSteps[index+1]
 		// the record is the read's own: a step works on a copy, kept only once written
 		record := cloneCloudStackRecord(read.Record)
-		stepCtx, cancel := context.WithTimeout(ctx, self.settings.StepTimeout)
+		stepCtx, cancel := context.WithTimeout(ctx, self.settings.stepTimeout(next))
 		pending, err := run.step(stepCtx, next, record)
 		cancel()
 		if err != nil {
@@ -765,11 +783,15 @@ type CloudStackStatus struct {
 	StackId Id                `json:"stack_id"`
 	Record  *CloudStackRecord `json:"record,omitempty"`
 	Vm      *CloudVmStatus    `json:"vm,omitempty"`
-	Running bool              `json:"running,omitempty"`
-	Pending string            `json:"pending,omitempty"`
-	Deleted bool              `json:"deleted,omitempty"`
-	Code    string            `json:"code,omitempty"`
-	Message string            `json:"message,omitempty"`
+	// An enclave's label (CL10) and who holds its machine, once this member's device verified its evidence; empty before
+	// that and for an indexer.
+	Label   ComputeLabel `json:"label,omitempty"`
+	Holder  string       `json:"holder,omitempty"`
+	Running bool         `json:"running,omitempty"`
+	Pending string       `json:"pending,omitempty"`
+	Deleted bool         `json:"deleted,omitempty"`
+	Code    string       `json:"code,omitempty"`
+	Message string       `json:"message,omitempty"`
 }
 
 // The stack's record and the VM's state.
@@ -865,11 +887,12 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 	}
 	record := read.Record
 	if record.SidecarId != nil {
-		holder, held, err := self.network.cloudStoreHolder()
+		// its device is revoked before the VM goes, so a revoked holder's delete asks too
+		keeps, err := self.network.cloudKeepsStore(*record.SidecarId)
 		if err != nil {
 			return err
 		}
-		if held && holder == *record.SidecarId && !deleteStore {
+		if keeps && !deleteStore {
 			return cloudRefusal(CloudCodeHoldsStore, "the VM's sidecar holds the network's store: move it first, or confirm deleting it")
 		}
 		if self.network.cloudAdmitted(*record.SidecarId) {
@@ -887,6 +910,10 @@ func (self *CloudWizard) Delete(ctx context.Context, stackId Id, deleteStore boo
 	testHookBarrier("cloud.delete.vm", key)
 	if resources != nil {
 		if err := adapter.Delete(ctx, resources); err != nil {
+			return err
+		}
+	} else if partial, ok := adapter.(CloudPartialStackDeleter); ok {
+		if err := partial.DeletePartialStack(ctx, stackId, record.Region); err != nil {
 			return err
 		}
 	}
@@ -1157,6 +1184,15 @@ func (self *Sidecar) cloudStoreHolder() (Id, bool, error) {
 	return indexer.SidecarId, true, nil
 }
 
+// See cloudWizardNetwork. The newest verified state's word.
+func (self *Sidecar) cloudKeepsStore(sidecarId Id) (bool, error) {
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return false, err
+	}
+	return state.keepsStore(sidecarId), nil
+}
+
 // Designates the VM's sidecar at network scope for the record's services, as the person confirmed the create.
 func (self *Sidecar) cloudDesignate(ctx context.Context, record *CloudStackRecord) error {
 	if record.SidecarId == nil {
@@ -1242,9 +1278,13 @@ func (self *Sidecar) newEnrolledCloudWizard(host *CloudWizardHostArgs) (*CloudWi
 	if minter == nil {
 		minter = &cloudDeviceInviteMinter{sidecar: self}
 	}
+	clock := self.clock
+	if settings != nil && settings.wizardClock != nil {
+		clock = settings.wizardClock
+	}
 	return NewCloudWizard(&CloudWizardArgs{
 		Sidecar: self, Adapters: host.Adapters, Stacks: stacks, Keyring: keyring, Credentials: NewCloudCredentialStore(secrets),
-		Minter: minter, Enclaves: enclaves, Clock: self.clock, Settings: settings,
+		Minter: minter, Enclaves: enclaves, Clock: clock, Settings: settings,
 	})
 }
 

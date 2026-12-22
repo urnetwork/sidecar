@@ -223,8 +223,9 @@ func (self *MailClient) blockWork(ctx context.Context, book *mailBlockBook, reco
 	return book.save(ctx, []*mailBlockDecision{current}, true)
 }
 
-// Applies only explicit verdicts to at most the twenty references saved with the card.
-func (self *MailClient) trainBlock(ctx context.Context, book *mailBlockBook, record *mailBlockDecision) error {
+// Applies only explicit verdicts to at most the twenty references saved with the card. One device trains a decision,
+// under the claim its other jobs take: two at once would each find a message untaught and count it twice.
+func (self *MailClient) trainBlock(ctx context.Context, book *mailBlockBook, record *mailBlockDecision, now time.Time) error {
 	if record.Trained || record.Finished == 0 || record.Unblocked != 0 {
 		return nil
 	}
@@ -237,6 +238,19 @@ func (self *MailClient) trainBlock(ctx context.Context, book *mailBlockBook, rec
 	default:
 		return nil
 	}
+	held := now.UnixMilli() < record.ClaimUntil
+	if held && record.Claim != self.sidecarId {
+		return nil
+	}
+	if !held {
+		claimed := *record
+		claimed.Claim = self.sidecarId
+		claimed.ClaimUntil = now.Add(self.settings.Vault.blockSettings().ClaimTimeout).UnixMilli()
+		if err := book.save(ctx, []*mailBlockDecision{&claimed}, true); err != nil {
+			return err
+		}
+		record = &claimed
+	}
 	for _, text := range record.Refs {
 		ref, err := ParseMailMessageRef(text)
 		if err != nil {
@@ -248,6 +262,8 @@ func (self *MailClient) trainBlock(ctx context.Context, book *mailBlockBook, rec
 	}
 	next := *record
 	next.Trained = true
+	next.Claim = Id{}
+	next.ClaimUntil = 0
 	return book.save(ctx, []*mailBlockDecision{&next}, true)
 }
 
@@ -288,7 +304,7 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 				}
 			}
 		}
-		if err := self.trainBlock(run.ctx, book, record); err != nil {
+		if err := self.trainBlock(run.ctx, book, record, now); err != nil {
 			continue
 		}
 		if record.due(now) {

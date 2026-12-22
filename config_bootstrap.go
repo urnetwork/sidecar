@@ -31,6 +31,10 @@
 // takes a head's block from, unless the caller's files hold one already. Of two first devices racing, each draws its
 // own, and only the winner's head is ever pushed, so the network holds one block.
 //
+// It carries the network's first socket-name key beside it, K_sock in socket/key (§8.8, §9.4: a config writer creates
+// the file with the repo): without one no sidecar of the network blinds an application name, so none listens on or
+// dials one, a share among them, and no policy naming a socket compiles. A key the caller's files hold stands.
+//
 // The first head turns on the authorization features this release implements that are eligible for automatic defaults
 // (DESIGN-COMPUTE §16.6's turn-on row). Implicit tag ownership requires separate confirmation after the first base.
 // The caller's or a new ServiceSettings record carries the defaults beside the other settings, signed by the first
@@ -41,11 +45,11 @@
 // The identity key's double signature is hedged (§6.9; owner decision 821), so the same statement signed again has other
 // bytes: a caller that retries answers Sign with the Signed it kept of a statement signed before, as ur daemon's draft
 // does (sidecar_config_bootstrap.go).
-// A retry draws another block too, so a caller whose Prepare gives back a push it kept restores that push's block in
-// Initialize, or passes it in Files.
+// A retry draws another block and another socket-name key too, so a caller whose Prepare gives back a push it kept
+// restores that push's own in Initialize, or passes them in Files.
 //
-// Every leg but the iOS extension's. Nothing here creates, derives or unwraps a key: the identity key signs through
-// Sign, and the draft's key is GkmClient's.
+// Every leg but the iOS extension's. Nothing here derives or unwraps a key, and K_sock is the one it draws: the
+// identity key signs through Sign, and the draft's key is GkmClient's.
 
 package sidecar
 
@@ -91,8 +95,8 @@ type ConfigBootstrapArgs struct {
 	// EvsClient.CreateRepo for the config kind, by ConfigRepoId and filing nothing, since the Genesis names it:
 	// placement, KF1 at S(1) over the drafted RK_1 (GkmClient.CreateGroup), activation. Nil runs none.
 	CreateRepo func(ctx context.Context) error
-	// The first head's files beside its genesis, a policy or a ServiceSettings; nil for none. A bridge/block here stands,
-	// and no block is drawn.
+	// The first head's files beside its genesis, a policy or a ServiceSettings; nil for none. A bridge/block or a
+	// socket/key here stands, and none is drawn.
 	Files map[string][]byte
 	// The first bridge block's draw (the file header); nil is crypto/rand's reader.
 	BridgeBlockRandom io.Reader
@@ -182,6 +186,11 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 		}
 		if files[ConfigHeadBridgeBlockPath], err = bridgePolicyFirstBlockRecord(policy, args.Sign, args.BridgeBlockRandom); err != nil {
 			return nil, fmt.Errorf("config bootstrap: the first bridge block: %w", err)
+		}
+	}
+	if files[ConfigHeadSocketKeyPath] == nil {
+		if files[ConfigHeadSocketKeyPath], err = MarshalSocketKeyFile(NewSocketKeyFile()); err != nil {
+			return nil, fmt.Errorf("config bootstrap: the first socket-name key: %w", err)
 		}
 	}
 	head, err := NewConfigHead(files)

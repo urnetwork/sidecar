@@ -81,6 +81,9 @@ func (self *importRunnerFixture) CreateImport(ctx context.Context, action *Store
 	if self.substitute {
 		action.Bytes[0] ^= 1
 	}
+	if self.block == "declined" {
+		return fmt.Errorf("%w: approval fixture", ErrApprovalDenied)
+	}
 	id, err := IdFromBytes(action.Action.Enclave.EnclaveId)
 	if err != nil {
 		return err
@@ -221,7 +224,7 @@ func TestProgramImportSetup(t *testing.T) {
 // Missing notices and a substituted effect stop before any setup. A changed tree fails at fetch.
 func TestProgramImportSetupStopsBeforePlacement(t *testing.T) {
 	settings := DefaultProgramSettings()
-	for _, block := range []string{"import:enclave", "enclave:hippius", "approval", "wrong enclave", "tree", "none"} {
+	for _, block := range []string{"import:enclave", "enclave:hippius", "approval", "wrong enclave", "declined", "tree", "none"} {
 		host := &importRunnerFixture{importFixture: testImportFixture(t), block: block}
 		review, err := settings.DetectProgramImport(t.Context(), host, host, "fixtures/folding", ProgramImportOptions{})
 		if err != nil {
@@ -240,6 +243,9 @@ func TestProgramImportSetupStopsBeforePlacement(t *testing.T) {
 		}
 		if err == nil || len(host.steps) != 0 {
 			t.Fatal(block, state, err)
+		}
+		if block == "declined" && !errors.Is(err, ErrProgramImportDeclined) {
+			t.Fatal("the person who declined doesn't read so", err)
 		}
 		if block == "tree" && (!errors.Is(err, ErrProgramImportChanged) || state.Phase != "fetch") {
 			t.Fatal(state, err)

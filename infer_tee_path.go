@@ -855,6 +855,7 @@ func (self *inferTeePath) finish(call *InferCall, plan *inferTeePlan, relayed *i
 	} else {
 		shown.chargeUnknown = true
 	}
+	shown.catalogVersion = plan.catalogVersion
 	emit(&InferEvent{Kind: InferEventUsage, Usage: &shown})
 	if charge == nil {
 		self.log.Infof("[infer]the broker gave no charge for %s to check against the usage inside its ciphertext", call.Name)
@@ -867,7 +868,7 @@ func (self *inferTeePath) finish(call *InferCall, plan *inferTeePlan, relayed *i
 		return nil
 	}
 	device := shown
-	device.ChargeNanoUsd, device.ProviderChargeNanoUsd, device.CoveredNanoUsd = 0, 0, 0
+	device.ChargeNanoUsd, device.ProviderChargeNanoUsd, device.CoveredNanoUsd, device.catalogVersion = 0, 0, 0, 0
 	if watch, ok := self.charges.(*inferSidecarTeeCharges); ok {
 		checked, mismatch := watch.check(plan.requestId, call.Name, call.Entry.Provider, charge.ChargeId, &device, charge.Usage)
 		if checked && !mismatch {

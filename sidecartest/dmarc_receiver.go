@@ -44,11 +44,13 @@ var ErrDmarcReceiverAuthor = errors.New("sidecartest: the message has no one aut
 // The document a receiver follows.
 type DmarcStandard string
 
+// The standards a receiver may follow: the Public Suffix List and pct of the older, the tree walk of the newer.
 const (
 	DmarcRfc7489 DmarcStandard = "rfc 7489"
 	DmarcRfc9989 DmarcStandard = "rfc 9989"
 )
 
+// Which standard the receiver follows and how it resolves names. Start from DefaultDmarcReceiverSettings.
 type DmarcReceiverSettings struct {
 	Standard DmarcStandard
 	// The receiver's resolver, such as FakeValidatingResolver.Resolve.
@@ -193,6 +195,7 @@ type DmarcReceiver struct {
 	aggregates []*DmarcAggregate
 }
 
+// A receiver that has judged nothing yet.
 func NewDmarcReceiver(settings *DmarcReceiverSettings) *DmarcReceiver {
 	self := &DmarcReceiver{settings: settings, clock: settings.Clock}
 	if self.clock == nil {
@@ -267,6 +270,7 @@ func (self *DmarcReceiver) reply(ctx context.Context, name string, rrtype uint16
 	return reply, nil
 }
 
+// The answer's records of one type, without the signatures or aliases beside them.
 func (self *DmarcReceiver) records(ctx context.Context, name string, rrtype uint16) ([]dns.RR, error) {
 	reply, err := self.reply(ctx, name, rrtype)
 	if err != nil {
@@ -330,6 +334,7 @@ type dmarcWalk struct {
 	tags    []map[string]string
 }
 
+// RFC 9989's tree walk from domain upward, in at most WalkMaxCount questions.
 func (self *DmarcReceiver) walk(ctx context.Context, domain string, discovery *DmarcDiscovery) (*dmarcWalk, error) {
 	walk := &dmarcWalk{start: domain}
 	labels := strings.Split(domain, ".")
@@ -446,18 +451,27 @@ func (self *DmarcReceiver) Discover(ctx context.Context, authorDomain string) (*
 		return discovery, nil
 	}
 	valid := func(policy string) bool { return policy == "none" || policy == "quarantine" || policy == "reject" }
-	policyText, hasPolicy := tags["p"]
-	discovery.PolicyTag, discovery.Policy = "p", strings.ToLower(policyText)
-	if !valid(discovery.Policy) {
+	given := func(tag string) bool {
+		_, ok := tags[tag]
+		return ok
+	}
+	discovery.PolicyTag, discovery.Policy = "p", strings.ToLower(tags["p"])
+	if !given("p") && self.settings.Standard == DmarcRfc9989 {
 		// a record with no p at all reads as p=none in RFC 9989 (section 4.7); RFC 7489 requires one
-		none := !hasPolicy && self.settings.Standard == DmarcRfc9989
-		if tags["rua"] == "" && !none {
+		discovery.Policy = "none"
+	}
+	// A broken p or sp, and in RFC 9989 np, spoils the whole policy: with a report address the record reads as
+	// p=none for every name, and without one there is no DMARC (RFC 7489 section 6.6.3, RFC 9989 section 4.10.1).
+	broken := !valid(discovery.Policy) || given("sp") && !valid(strings.ToLower(tags["sp"])) ||
+		self.settings.Standard == DmarcRfc9989 && given("np") && !valid(strings.ToLower(tags["np"]))
+	if broken {
+		if !slices.ContainsFunc(strings.Split(tags["rua"], ","), func(uri string) bool { return strings.HasPrefix(strings.TrimSpace(uri), "mailto:") }) {
 			discovery.Discards = append(discovery.Discards, DmarcDiscard{Name: "_dmarc." + policyDomain, Text: text, Reason: "no valid policy"})
 			return discovery, nil
 		}
 		discovery.Policy = "none"
 	}
-	if policyDomain != authorDomain {
+	if policyDomain != authorDomain && !broken {
 		if subdomainPolicy := strings.ToLower(tags["sp"]); valid(subdomainPolicy) {
 			discovery.PolicyTag, discovery.Policy = "sp", subdomainPolicy
 		}
@@ -611,6 +625,7 @@ func (self *DmarcReceiver) Judge(ctx context.Context, received *DmarcMail) (*Dma
 	return verdict, nil
 }
 
+// Runs SPF for the envelope sender, or the EHLO name of a null one. Whether its domain aligns is the caller's to judge.
 func (self *DmarcReceiver) judgeSpf(ctx context.Context, received *DmarcMail, verdict *DmarcVerdict, resolver moxdns.Resolver, log *slog.Logger) error {
 	args := spf.Args{
 		RemoteIP: received.Source.Unmap().AsSlice(),
@@ -693,6 +708,7 @@ type dmarcMoxResolver struct {
 	receiver *DmarcReceiver
 }
 
+// One lookup with the errors mox's SPF and DKIM tell apart: temporary, or not found.
 func (self *dmarcMoxResolver) lookup(ctx context.Context, name string, rrtype uint16) ([]dns.RR, adns.Result, error) {
 	records, err := self.receiver.records(ctx, name, rrtype)
 	if err != nil {
@@ -704,6 +720,7 @@ func (self *dmarcMoxResolver) lookup(ctx context.Context, name string, rrtype ui
 	return records, adns.Result{}, nil
 }
 
+// Each record's strings joined.
 func (self *dmarcMoxResolver) LookupTXT(ctx context.Context, name string) ([]string, adns.Result, error) {
 	records, result, err := self.lookup(ctx, name, dns.TypeTXT)
 	texts := []string{}
@@ -713,6 +730,7 @@ func (self *dmarcMoxResolver) LookupTXT(ctx context.Context, name string) ([]str
 	return texts, result, err
 }
 
+// Both families for the network "ip", else the one asked for.
 func (self *dmarcMoxResolver) LookupIP(ctx context.Context, network string, host string) ([]net.IP, adns.Result, error) {
 	addresses := []net.IP{}
 	var notFound error
@@ -745,6 +763,7 @@ func (self *dmarcMoxResolver) LookupIP(ctx context.Context, network string, host
 	return addresses, adns.Result{}, nil
 }
 
+// The hosts in the order of the answer.
 func (self *dmarcMoxResolver) LookupMX(ctx context.Context, name string) ([]*net.MX, adns.Result, error) {
 	records, result, err := self.lookup(ctx, name, dns.TypeMX)
 	hosts := []*net.MX{}
@@ -755,6 +774,7 @@ func (self *dmarcMoxResolver) LookupMX(ctx context.Context, name string) ([]*net
 	return hosts, result, err
 }
 
+// The names an address points back to.
 func (self *dmarcMoxResolver) LookupAddr(ctx context.Context, address string) ([]string, adns.Result, error) {
 	name, err := dns.ReverseAddr(address)
 	if err != nil {

@@ -235,12 +235,14 @@ func (self *cloudGcpApi) createCompute(ctx context.Context, token []byte, args *
 
 // A VM as instances.get and the aggregated list answer it: what is read of it.
 type cloudGcpInstance struct {
-	Name        string            `json:"name"`
-	Zone        string            `json:"zone"`
-	Status      string            `json:"status"`
-	MachineType string            `json:"machineType"`
-	Labels      map[string]string `json:"labels"`
-	Metadata    struct {
+	Name   string `json:"name"`
+	Zone   string `json:"zone"`
+	Status string `json:"status"`
+	// Google's explanation of the status, empty where it has none.
+	StatusMessage string            `json:"statusMessage"`
+	MachineType   string            `json:"machineType"`
+	Labels        map[string]string `json:"labels"`
+	Metadata      struct {
 		Fingerprint string `json:"fingerprint"`
 		Items       []struct {
 			Key   string `json:"key"`
@@ -338,33 +340,34 @@ func (self *cloudGcpApi) diskGiB(ctx context.Context, token []byte, stack *cloud
 	return size, nil
 }
 
-// The VM's state as the engine names it, its machine type and its data disk's size.
-func (self *cloudGcpApi) status(ctx context.Context, token []byte, stack *cloudGcpStack) (string, string, int64, error) {
+// The VM's state as the engine names it, its machine type, its data disk's size and, for a VM that is stopped or
+// stopping, Google's words for why.
+func (self *cloudGcpApi) status(ctx context.Context, token []byte, stack *cloudGcpStack) (*CloudVmStatus, error) {
 	instance, err := self.instance(ctx, token, stack)
 	if err != nil {
-		return "", "", 0, err
+		return nil, err
 	}
 	if instance == nil {
-		return cloudGcpVmGone, "", 0, nil
+		return &CloudVmStatus{State: cloudGcpVmGone}, nil
 	}
 	diskGiB, err := self.diskGiB(ctx, token, stack)
 	if err != nil {
-		return "", "", 0, err
+		return nil, err
 	}
-	state := cloudGcpVmStarting
+	state, reason := cloudGcpVmStarting, ""
 	switch instance.Status {
 	case "RUNNING":
 		state = cloudGcpVmRunning
 	case "TERMINATED", "SUSPENDED":
-		state = cloudGcpVmStopped
+		state, reason = cloudGcpVmStopped, cloudWords(instance.StatusMessage)
 	case "STOPPING", "SUSPENDING":
-		state = cloudGcpVmStopping
+		state, reason = cloudGcpVmStopping, cloudWords(instance.StatusMessage)
 	case "PROVISIONING", "STAGING", "REPAIRING":
 		state = cloudGcpVmStarting
 	default:
-		return "", "", 0, fmt.Errorf("%w: a VM state that does not read", errCloudGcpResponse)
+		return nil, fmt.Errorf("%w: a VM state that does not read", errCloudGcpResponse)
 	}
-	return state, cloudGcpLastSegment(instance.MachineType), diskGiB, nil
+	return &CloudVmStatus{State: state, MachineType: cloudGcpLastSegment(instance.MachineType), DataDiskGiB: diskGiB, Reason: reason}, nil
 }
 
 // Posts an act to the stack's VM (start, stop, setMachineType, setMetadata) and waits for its operation.

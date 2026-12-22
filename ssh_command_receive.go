@@ -8,29 +8,48 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 
 	"golang.org/x/crypto/ssh"
 )
 
+// Name what a refused command lacked, for this device's own log. Its
+// caller learns only that it was refused.
+func sshCommandRefusal(why string) error {
+	return fmt.Errorf("%w: %s", ErrSshCommandRefused, why)
+}
+
 // A valid reach exemption requires the guest’s independently applied
 // network settings. Commands retain the same sponsor for every byte.
-func (self *SshDeviceEndpoint) commandReach(ctx context.Context, login *sshDeviceGrant, op *sshOperation) bool {
+func (self *SshDeviceEndpoint) commandReach(ctx context.Context, login *sshDeviceGrant, op *sshOperation) error {
 	role, ok := self.target.container.(harnessCrossingRole)
 	if !ok || login.enclave == nil || login.login != "agent" {
-		return false
+		return sshCommandRefusal("a run's command only reaches the agents' container")
 	}
 	view, err := role.crossingView(ctx)
-	if err != nil || !view.valid() || view.guest != login.target || Id(view.enclave.GetEnclaveId()) != login.enclave.id ||
-		view.enclave.GetIncarnation() != login.enclave.incarnation || view.mode != op.egress || view.dials != op.dials {
-		return false
+	if err != nil {
+		return fmt.Errorf("%w: what this enclave reaches: %w", ErrSshCommandRefused, err)
 	}
-	state, at := login.local.registry.current()
-	if state == nil {
-		return false
+	if !view.valid() || view.guest != login.target || Id(view.enclave.GetEnclaveId()) != login.enclave.id ||
+		view.enclave.GetIncarnation() != login.enclave.incarnation {
+		return sshCommandRefusal("the network settings are another incarnation's")
 	}
-	acl, err := state.Acl()
-	return err == nil && acl != nil && acl.harnessDeviceMember(login.source, at) == view.sponsor && state == sshKeyConfigState(login.local.registry.client)
+	if view.mode != op.egress || view.dials != op.dials {
+		return fmt.Errorf("%w: the caller reviewed another reach than egress %s, dials %t", ErrSshCommandRefused, view.mode, view.dials)
+	}
+	// A repo made meanwhile, as the run's own agent does at its start, moves the configuration and not the sponsor.
+	return login.local.checkFollowed(ctx, func() error {
+		state, at := login.local.registry.current()
+		if state == nil {
+			return sshCommandRefusal("no newest configuration to check its sponsor under")
+		}
+		acl, err := state.Acl()
+		if err != nil || acl == nil || acl.harnessDeviceMember(login.source, at) != view.sponsor || state != sshKeyConfigState(login.local.registry.client) {
+			return sshCommandRefusal("the caller is not its sponsor's device")
+		}
+		return nil
+	})
 }
 
 // Only the private, admitted guest may supply this host. An unavailable
@@ -98,33 +117,36 @@ func (self *sshCheckedInput) Read(data []byte) (int, error) {
 // login and operation. Neither a management channel nor a second exec
 // on the same session can enter this handler.
 func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDeviceLink, grant *sshDeviceGrant, expect *HarnessAttachExpect, request *ssh.Request, requests <-chan *ssh.Request) (result error) {
-	refuse := func() error {
+	refuse := func(why string) error {
 		if request != nil && request.WantReply {
 			request.Reply(false, nil)
 		}
-		return ErrSshCommandRefused
+		return sshCommandRefusal(why)
 	}
 	if request == nil || !request.WantReply || self.commands == nil || self.enclave == nil || grant.enclave != self.enclave || len(grant.requested) != 0 || self.target == nil || link.launchOnly {
-		return refuse()
+		return refuse("this session takes no command")
 	}
 	scope, err := sshCheckEffectProof(request.Payload, grant.identity, expect, &link.header)
 	if err != nil {
-		return refuse()
+		return refuse("its signed purpose does not hold")
 	}
 	login := *grant
 	if login.login == "" {
 		login.login = "agent"
 	}
 	if login.login == "root" && link.header.Origin.Kind != HarnessOriginPerson || scope.Operation == "shell" && link.header.Origin.Kind != HarnessOriginPerson {
-		return refuse()
+		return refuse("only a person opens a shell or signs in as root")
 	}
 	action, err := login.commandAction(scope.Key, link.header.Origin)
 	registry, ok := self.target.openRuns.(*harnessStoreOpenRuns)
 	current := func() bool {
 		return ctx.Err() == nil && self.commands.ready(login.login, scope.Operation) && self.checkFlow(ctx, link.conn, &login) == nil
 	}
-	if err != nil || !ok || registry == nil || !current() {
-		return refuse()
+	if err != nil || !ok || registry == nil {
+		return refuse("no registry of the openings here")
+	}
+	if !current() {
+		return refuse("the caller or the container is no longer current")
 	}
 	op := &sshOperation{user: login.login, operation: scope.Operation, key: scope.Key}
 	matches := func() bool {
@@ -133,7 +155,7 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 	}
 	if op.operation == "lookup" {
 		if !matches() || !registry.sshWasClaimed(scope.Key, action) || !current() {
-			return refuse()
+			return refuse("no opening of that key to confirm")
 		}
 		return request.Reply(true, nil)
 	}
@@ -142,44 +164,49 @@ func (self *SshDeviceEndpoint) serveCommand(ctx context.Context, link *sshDevice
 	}
 	request, ok = <-requests
 	if !ok || request == nil || request.Type != scope.Operation || !request.WantReply || !current() {
-		return refuse()
+		return refuse("the request is not the signed operation")
 	}
 	switch scope.Operation {
 	case "exec":
 		if !op.readExec(scope.Version, request.Payload) {
-			return refuse()
+			return refuse("the command's fields can't be read")
 		}
 		defer clear(op.exec.Stdin)
 	case "shell":
 		if ssh.Unmarshal(request.Payload, &op.shell) != nil {
-			return refuse()
+			return refuse("the terminal's size can't be read")
 		}
 	default:
-		return refuse()
+		return refuse("no such operation")
 	}
 	if scope.Version == 2 {
 		if !sshCommandLimit(self.target.settings, op.timeout) {
-			return refuse()
+			return refuse("its time limit is outside the settings")
+		}
+		if err := self.commandReach(ctx, &login, op); err != nil {
+			request.Reply(false, nil)
+			return err
 		}
 		authority := current
-		current = func() bool { return authority() && self.commandReach(ctx, &login, op) }
+		current = func() bool { return authority() && self.commandReach(ctx, &login, op) == nil }
 	}
 	if !matches() || !current() {
-		return refuse()
+		return refuse("the command is not the signed one")
 	}
 	publish, err := registry.reserveSsh(scope.Key, action)
 	if err != nil || !current() {
-		return refuse()
+		return refuse("its key was used before, or could not be claimed")
 	}
 	opened := self.clock.Now().UnixMilli()
 	if err := self.receipt(&login, action, opened, 0, link); err != nil {
-		return refuse()
+		request.Reply(false, nil)
+		return fmt.Errorf("%w: its receipt: %w", ErrSshCommandRefused, err)
 	}
 	defer func() {
 		result = errors.Join(result, self.receipt(&login, action, opened, max(opened, self.clock.Now().UnixMilli()), link))
 	}()
 	if publish() != nil || !current() {
-		return refuse()
+		return refuse("its opening could not be published")
 	}
 	if err := request.Reply(true, nil); err != nil {
 		return err
@@ -197,7 +224,7 @@ func (self *SshDeviceEndpoint) runCommand(ctx context.Context, link *sshDeviceLi
 	done := make(chan struct{})
 	interval := self.local.settings.CommandRecheckInterval
 	if interval <= 0 || !live() {
-		return ErrSshCommandRefused
+		return sshCommandRefusal("the caller was no longer current as it started")
 	}
 	go func() {
 		defer close(done)
@@ -242,18 +269,17 @@ func (self *SshDeviceEndpoint) runCommand(ctx context.Context, link *sshDeviceLi
 		link.read.Add(uint64(len(op.exec.Stdin)))
 	}
 	code, err := self.commands.run(life, op, streams)
-	if err == nil && live() && link.transmit != nil {
-		err = link.transmit.finish()
-	}
-	if err == nil && live() && link.channel.CloseWrite() == nil {
+	if err != nil {
+		err = fmt.Errorf("%w: its process: %w", ErrSshCommandRefused, err)
+	} else if !live() {
+		err = sshCommandRefusal("the caller was no longer current as it ended")
+	} else if link.transmit != nil && link.transmit.finish() != nil {
+		err = sshCommandRefusal("the end of its output could not be sent")
+	} else if !live() || link.channel.CloseWrite() != nil {
+		err = sshCommandRefusal("the session ended before its exit status")
+	} else if accepted, sendErr := link.channel.SendRequest("exit-status", true, op.exitStatus(code, streams.timedOut)); sendErr != nil || !accepted {
 		// Exit status describes completion, never the lookup of a claim.
-		var accepted bool
-		accepted, err = link.channel.SendRequest("exit-status", true, op.exitStatus(code, streams.timedOut))
-		if !accepted {
-			err = ErrSshCommandRefused
-		}
-	} else {
-		err = ErrSshCommandRefused
+		err = sshCommandRefusal("the caller did not take its exit status")
 	}
 	stop()
 	cancel()
