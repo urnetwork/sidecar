@@ -84,7 +84,8 @@ type MailApi interface {
 
 // What a MailClient works on. A nil field leaves what it serves refused.
 type MailBinding struct {
-	// Present only when the device may read the owner's contacts. Addresses never leave this device.
+	// Present only when the device may read the owner's contacts. Addresses never leave this device. An app hands its own
+	// over with SetContactAddresses, which Block Wizard reads beside these.
 	ContactAddresses func(context.Context) ([]string, error)
 	// The network's EvsClient.
 	Evs *EvsClient
@@ -308,6 +309,8 @@ type MailClient struct {
 
 	stateLock sync.Mutex
 	binding   *MailBinding
+	// the addresses in the person's contacts, as an app handed them over last (mail_block_client.go)
+	contactAddresses []string
 	// A review belongs to one device and binding. A new request consumes
 	// the previous offer before any report is read.
 	guidedSequence uint64
@@ -334,8 +337,10 @@ type MailClient struct {
 	enabledLoaded  bool
 	enabledLocally bool
 	enabledNetwork bool
-	receiverStatus MailClientReceiverStatus
-	senderStatus   MailClientSenderStatus
+	// whether that status was read at all since this client opened
+	enabledNetworkRead bool
+	receiverStatus     MailClientReceiverStatus
+	senderStatus       MailClientSenderStatus
 	// an app host's app is in the background, where a foreground-only host registers no listener (mail_host.go)
 	background bool
 	// the zone's row as the component last read it, its retiring aliases with their tombstone times, which Network
@@ -427,13 +432,17 @@ func (self *Sidecar) MailWith(settings *MailSettings) (*MailClient, error) {
 	if err != nil {
 		return nil, err
 	}
+	clock := self.settings.ClockOrReal()
+	if settings != nil && settings.clock != nil {
+		clock = settings.clock
+	}
 	client, err := NewMailClient(&MailClientArgs{
 		NetworkId: *networkId,
 		SidecarId: identity.SidecarId,
 		Store:     store,
 		Secrets:   self.instance.secrets(*networkId, mailComponentName),
 		Settings:  settings,
-		Clock:     self.settings.ClockOrReal(),
+		Clock:     clock,
 		Log:       self.log,
 	})
 	if err != nil {
@@ -797,6 +806,7 @@ func (self *MailClient) setEnabledLocally(enabledTime time.Time) error {
 func (self *MailClient) setNetworkEnabled(enabled bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.enabledNetworkRead = true
 	if self.enabledNetwork != enabled {
 		self.enabledNetwork = enabled
 		self.notifyWithLock()
