@@ -9,7 +9,8 @@
 //
 // It logs every question with who asked, every web request, every edit and every template applied. A
 // question for a zone it does not hold is refused, logged as unscripted and kept as an
-// ErrFakeDnsHostUnscripted. Faults and lag act per name server and count where they acted.
+// ErrFakeDnsHostUnscripted. Faults and lag act per name server. A fault counts where it acted, and the log
+// marks each answer a lagging server gave from an older zone.
 //
 // A second FakeDnsHost holding "." and "example." makes the registry above it: Delegate writes the
 // NS, glue and DS its parent serves.
@@ -301,19 +302,26 @@ func (self *FakeDnsHost) Delegate(origin string, host *FakeDnsHost) error {
 	return self.DelegateTo(origin, host.Servers(), signers)
 }
 
-// The same delegation to servers that are no FakeDnsHost, such as URnetwork's own.
+// The same delegation to servers that are no FakeDnsHost, such as URnetwork's own. A server with several
+// addresses is listed once for each.
 func (self *FakeDnsHost) DelegateTo(origin string, servers []FakeDnsHostServer, signers []*dns.DS) error {
 	origin = dns.CanonicalName(origin)
 	ttl := uint32(self.settings.RecordTtl / time.Second)
 	return self.withParent(origin, func(zone *fakeDnsZone, now time.Time) {
 		zone.publish(now, func(nameRecords map[string][]dns.RR) {
 			records := []dns.RR{}
+			nameGlue := map[string][]dns.RR{}
 			for _, server := range servers {
 				name := dns.CanonicalName(server.Name)
-				records = append(records, &dns.NS{Hdr: dns.RR_Header{Name: origin, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: ttl}, Ns: name})
+				if nameGlue[name] == nil {
+					records = append(records, &dns.NS{Hdr: dns.RR_Header{Name: origin, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: ttl}, Ns: name})
+				}
+				nameGlue[name] = append(nameGlue[name], fakeDnsAddressRecord(name, server.Address, ttl))
+			}
+			for name, glue := range nameGlue {
 				if dns.IsSubDomain(zone.origin, name) {
-					// glue: the address of a server named in or below this zone
-					nameRecords[name] = []dns.RR{fakeDnsAddressRecord(name, server.Address, ttl)}
+					// glue: the addresses of a server named in or below this zone
+					nameRecords[name] = glue
 				}
 			}
 			for _, signer := range signers {
@@ -440,7 +448,7 @@ func (self *FakeDnsHost) Thaw(server string) error {
 // Answers one question at one server, and logs it.
 func (self *FakeDnsHost) answer(server *fakeDnsHostServer, transport string, from string, query *dns.Msg) (*dns.Msg, error) {
 	now := self.clock.Now()
-	entry := FakeDnsQuery{At: now, Server: server.settings.Name, Transport: transport, From: from, RecursionDesired: query.RecursionDesired}
+	entry := FakeDnsQuery{At: now, Server: server.settings.Name, Address: server.settings.Address, Transport: transport, From: from, RecursionDesired: query.RecursionDesired}
 	defer func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -458,7 +466,7 @@ func (self *FakeDnsHost) answer(server *fakeDnsHostServer, transport string, fro
 	entry.Type = dns.TypeToString[question.Qtype]
 	options := query.IsEdns0()
 	entry.Dnssec = options != nil && options.Do()
-	fault := self.faults.take(server.settings.Name, transport, from, question)
+	fault := self.faults.take(server.settings.Name, server.settings.Address, transport, from, question)
 	if fault != nil {
 		entry.Fault = fault.Kind
 	}
@@ -483,6 +491,7 @@ func (self *FakeDnsHost) answer(server *fakeDnsHostServer, transport string, fro
 		if version == nil {
 			version = zone.version(server.behind)
 		}
+		entry.Stale = version != zone.version(0)
 		if err := zone.answer(reply, version, now, entry.Dnssec); err != nil {
 			self.errs = append(self.errs, err)
 			reply.Rcode = dns.RcodeServerFailure

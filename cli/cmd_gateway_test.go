@@ -252,7 +252,8 @@ func (self *testUrGrantsMethod) method() *sidecar.DaemonMethod {
 }
 
 // ur gateway grants lists each grant with its budget, its pending raise and its unbound tokens with the command that
-// binds them, ur status names a grant with unbound tokens too, and ur gateway grants revoke revokes the grant named.
+// binds them, ur status names a grant with unbound tokens too, as ur gateway status does, which also warns of a harness
+// that still sends its own search, and ur gateway grants revoke revokes the grant named.
 func TestGatewayGrantsListsAndRevokes(t *testing.T) {
 	grantId, approvalId, networkId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
 	day := int64(5_000_000_000)
@@ -266,8 +267,12 @@ func TestGatewayGrantsListsAndRevokes(t *testing.T) {
 	}}}}
 	directory := shortTestDirectory(t)
 	gateway := startTestUrGateway(t, directory, testUrGatewayPort(t), true, nil)
+	const warning = "codex sent hosted web search, which the gateway serves none of"
+	fronts := &sidecar.DaemonMethod{Name: sidecar.DaemonMethodGatewayFronts, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+		return &sidecar.GatewayFrontsStatus{Recording: true, HostedSearchWarnings: []string{warning}}, nil
+	}}
 	daemon := startTestUrMethodsDaemon(t, directory, &testUrDaemonTarget{},
-		append(testUrGatewayMethods(gateway, sidecar.DaemonMethodGatewayStatus), grants.method())...)
+		append(testUrGatewayMethods(gateway, sidecar.DaemonMethodGatewayStatus), grants.method(), fronts)...)
 	cli, stdout, stderr := newTestUrCli(daemon.socketPath)
 	if code := cli.main(context.Background(), []string{"ur", "gateway", "grants"}); code != urExitOk {
 		t.Fatalf("exit %d: %q", code, stderr.String())
@@ -288,7 +293,8 @@ func TestGatewayGrantsListsAndRevokes(t *testing.T) {
 	if code := cli.main(context.Background(), []string{"ur", "gateway", "status"}); code != urExitOk {
 		t.Fatalf("ur gateway status: exit %d: %q", code, stderr.String())
 	}
-	if !strings.Contains(stdout.String(), ", held by this daemon on 127.0.0.1:") || !strings.Contains(stdout.String(), "grant:      "+grantId.String()) {
+	if !strings.Contains(stdout.String(), ", held by this daemon on 127.0.0.1:") || !strings.Contains(stdout.String(), "grant:      "+grantId.String()) ||
+		!strings.Contains(stdout.String(), "  warning:  "+warning) {
 		t.Errorf("ur gateway status: %q", stdout.String())
 	}
 	cli, stdout, stderr = newTestUrCli(daemon.socketPath)

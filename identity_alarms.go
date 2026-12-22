@@ -325,7 +325,7 @@ func sidecarReadAlarmFacts(authority SidecarAuthority, identity *SidecarIdentity
 			return device.Row == nil || bytes.Equal(device.Row.GetSidecarId(), admittedId.Bytes())
 		})
 		facts.admissions[admittedId] = &sidecarAlarmAdmissionFacts{
-			unsigned:    !sidecarSignedByOneOf(effect.Signers, devices),
+			unsigned: !sidecarSignedByOneOf(effect.Signers, devices),
 			unconsented: !admit.GetEphemeral() && !authority.Consented(admittedId, facts.memberId) &&
 				!sidecarEnclaveConsented(authority, admit, effect.Signers, facts.memberId),
 		}

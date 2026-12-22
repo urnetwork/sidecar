@@ -65,7 +65,8 @@ func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) 
 
 // Carry the original run origin and its private receipts together.
 func (self *harnessQueued) wakeInput() *harnessInput {
-	return &harnessInput{wake: !self.followUp, text: self.text, origin: self.origin, step: self.step, job: self.job, calendar: self.calendar, decisions: self.decisions}
+	return &harnessInput{wake: !self.followUp, text: self.text, origin: self.origin, step: self.step, job: self.job, calendar: self.calendar, decisions: self.decisions,
+		decided: self.decided}
 }
 
 // The preceding turn may have drained steering just before a child replied.

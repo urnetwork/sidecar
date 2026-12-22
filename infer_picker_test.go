@@ -367,15 +367,26 @@ func TestInferPickerMentorSuggestion(t *testing.T) {
 	view := &InferPicker{Task: PickerFiles, Rows: []*InferPickerRow{worker, mentor, fallback}}
 	ranked := []*InferPickerRow{fallback, mentor}
 	view.suggestMentors(ranked)
-	if worker.SuggestedMentor == nil || worker.SuggestedMentor.Combination != mentor.Id || worker.SuggestedMentor.Tests != "" || view.Pick != "" {
+	const reason = "Pairing a more powerful model with a lesser one is a great way to get more from the lesser model at a small cost."
+	if worker.SuggestedMentor == nil || worker.SuggestedMentor.Combination != mentor.Id || worker.SuggestedMentor.Reason != reason || worker.SuggestedMentor.Tests != "" || view.Pick != "" {
 		t.Fatalf("projection became a pick or a test claim %+v", worker.SuggestedMentor)
 	}
 	mentor.Tag.Measured = "2026-12-17"
 	mentor.Tag.Projected = false
-	view.suggestMentors(ranked)
-	for _, part := range []string{"85%", "83%", "10% more"} {
-		if !strings.Contains(worker.SuggestedMentor.Tests, part) {
-			t.Fatalf("missing %s in %s", part, worker.SuggestedMentor.Tests)
+	for _, row := range []struct {
+		with, alone, cost float64
+		tests             string
+	}{
+		{0.62, 0.48, 118, "In our tests: 60% of tasks done instead of 50%, for about 20% more cost."},
+		{0.85, 0.83, 110, "In our tests: 85% of tasks done, as without a mentor, for about 10% more cost."},
+		{0.75, 0.5, 71, "In our tests: 75% of tasks done instead of 50%, for about 30% less cost."},
+		{0.7, 0.75, 103, "In our tests: 70% of tasks done instead of 75%, for about the same cost."},
+	} {
+		mentor.Tag.Worker = PickerMetrics{Success: row.with, NanoUsdPerPass: row.cost}
+		worker.Tag.Worker.Success = row.alone
+		view.suggestMentors(ranked)
+		if worker.SuggestedMentor.Tests != row.tests || worker.SuggestedMentor.Reason != reason {
+			t.Fatalf("suggested as %q, %q, want %q", worker.SuggestedMentor.Reason, worker.SuggestedMentor.Tests, row.tests)
 		}
 	}
 	mentor.Tag.Stale = true

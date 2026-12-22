@@ -67,6 +67,11 @@ func (self *harnessAgent) startAmplifier() {
 	if status, completed := self.handoffStatus(&rotation, true); status != nil {
 		rotation.completed = completed
 	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.lastCheck = harnessOutcome{}
+	}()
 	self.amplifier = harnessAmplifier{start: self.turnPoint(), rotation: rotation, attempts: 1, files: map[string]bool{}, commands: map[[sha256.Size]byte]bool{}}
 }
 

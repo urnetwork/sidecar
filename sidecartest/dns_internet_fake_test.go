@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"slices"
 	"testing"
 
 	"github.com/miekg/dns"
@@ -34,7 +35,7 @@ func newTestDnsInternet(t *testing.T, adjust func(settings *FakeDnsInternetSetti
 	for i, address := range []string{"192.0.2.53", "198.51.100.53"} {
 		at := root.Servers()[i].Address
 		settings.RootServers = append(settings.RootServers, FakeDnsInternetServer{
-			Name: []string{"ns1", "ns2"}[i], Address: netip.MustParseAddr(address),
+			Name: []string{"ns1", "ns2"}[i], Addresses: []netip.Addr{netip.MustParseAddr(address), netip.MustParseAddr([]string{"2001:db8::53", "2001:db8:1::53"}[i])},
 			Authority: FakeDnsAuthorityFunc(func(ctx context.Context, from string, query *dns.Msg) (*dns.Msg, error) {
 				return root.Network().Exchange(ctx, from, at, query)
 			}),
@@ -104,6 +105,45 @@ func TestFakeDnsInternet(t *testing.T) {
 	if len(internet.Relay("ns1").Queries())+len(internet.Relay("ns2").Queries()) == 0 {
 		t.Error("URnetwork's zone was read around its relays")
 	}
+	// each of its servers stands at an IPv4 and an IPv6 address, as its glue says, and one alone can fail
+	referral := new(dns.Msg)
+	referral.SetQuestion("mx.label.zone.example.", dns.TypeA)
+	reply, err := internet.Network().Exchange(t.Context(), "test", netip.MustParseAddr("198.51.100.1"), referral)
+	check(err)
+	nameServers, glue := []string{}, []string{}
+	for _, rr := range reply.Ns {
+		if ns, ok := rr.(*dns.NS); ok {
+			nameServers = append(nameServers, ns.Ns)
+		}
+	}
+	for _, rr := range reply.Extra {
+		if rr.Header().Rrtype == dns.TypeA || rr.Header().Rrtype == dns.TypeAAAA {
+			glue = append(glue, fakeDnsRecordText(rr))
+		}
+	}
+	slices.Sort(nameServers)
+	slices.Sort(glue)
+	if !slices.Equal(nameServers, []string{"ns1.zone.example.", "ns2.zone.example."}) || !slices.Equal(glue, []string{
+		"ns1.zone.example. A 192.0.2.53", "ns1.zone.example. AAAA 2001:db8::53",
+		"ns2.zone.example. A 198.51.100.53", "ns2.zone.example. AAAA 2001:db8:1::53",
+	}) {
+		t.Errorf("the delegation is %v at %v", nameServers, glue)
+	}
+	fault := internet.Relay("ns2").AddFault(FakeDnsFault{Kind: FakeDnsFaultRefused, Address: netip.MustParseAddr("2001:db8:1::53")})
+	for _, transport := range []string{"udp", "tcp"} {
+		for address, rcode := range map[string]int{
+			"192.0.2.53:53": dns.RcodeSuccess, "[2001:db8::53]:53": dns.RcodeSuccess, "198.51.100.53:53": dns.RcodeSuccess, "[2001:db8:1::53]:53": dns.RcodeRefused,
+		} {
+			if reply := testDnsAsk(t, internet.Registry(), transport, address, "mx.label.zone.example.", dns.TypeA); reply.Rcode != rcode {
+				t.Errorf("%s over %s: %v", address, transport, reply)
+			}
+		}
+	}
+	queries := internet.Relay("ns2").Queries()
+	if last := queries[len(queries)-1]; fault.ActedCount() != 2 || !last.Address.IsValid() || last.Transport != "tcp" {
+		t.Errorf("the fault on one address acted %d times; %+v", fault.ActedCount(), last)
+	}
+	fault.Remove()
 	for name, serves := range map[string]bool{"mta-sts.shop.example": true, "plain.example.": true, "mx.label.zone.example.": false, "example.": false, "other.example.": false} {
 		if internet.Serves(name) != serves {
 			t.Errorf("serves %s: %v", name, !serves)
