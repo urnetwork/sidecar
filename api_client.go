@@ -118,6 +118,11 @@ func (self *SidecarApiError) localStoreMoved() bool {
 	return self.Status == http.StatusConflict && self.Code == "local_store_moved"
 }
 
+// api's answer that a local store holds the network's log and api does not (§7.9; D-TEAM-36).
+func (self *SidecarApiError) localStore() bool {
+	return self.Status == http.StatusConflict && self.Code == "local_store"
+}
+
 // The route, status and code, and the limit met in this build's own words: nothing the server wrote but its code.
 func (self *SidecarApiError) Error() string {
 	text := fmt.Sprintf("sidecar api %s refused: %d", self.Route, self.Status)

@@ -35,6 +35,11 @@ type ModelsKeySettings struct {
 	// How long a run's read of the file waits for the store before the file as last read answers in its place
 	// (MemberHarnessConfig.ReadKept; D-PAR-10): 2 s. Must be positive.
 	ConfigReadWaitTimeout time.Duration
+	// How long a read of the current model rule waits for the policy of a head this device has applied and is still
+	// installing (Sidecar.McpModelFloor), and how often it looks: 5 s, far past one install, and 50 ms. Past it the rule
+	// is refused as unread. Must be positive.
+	ReadRuleMovedTimeout  time.Duration
+	ReadRuleMovedInterval time.Duration
 	// How a person's first change waits for the vault this device files for it (RecordVault.Ensure): one second at a
 	// time, for a minute. Nil takes the default.
 	Vault *RecordVaultSettings
@@ -72,6 +77,8 @@ func DefaultModelsKeySettings() *ModelsKeySettings {
 		ConfigWriteAttemptCount:   4,
 		ConfigReadAttemptCount:    4,
 		ConfigReadWaitTimeout:     2 * time.Second,
+		ReadRuleMovedTimeout:      5 * time.Second,
+		ReadRuleMovedInterval:     50 * time.Millisecond,
 		Vault:                     DefaultRecordVaultSettings(),
 		InstructionsMaxByteCount:  8 * 1024,
 		AllowMaxCount:             64,

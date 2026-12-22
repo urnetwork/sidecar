@@ -563,6 +563,51 @@ func TestOwnResourceFilingFromAnyMode(t *testing.T) {
 	}
 }
 
+// The RepoCreate of the member's agents repo and of an agent's own sign from any mode, as registering an agent makes them
+// (DESIGN-COMPUTE §20.4, §20.5). A repo of another kind, an inbox and any other statement on a repo do not, whatever
+// type the caller says it is.
+func TestAgentRepoCreateFromAnyMode(t *testing.T) {
+	sidecar, _, deltaApi := newActTestSidecar(t)
+	for _, origin := range []SidecarActOrigin{SidecarActMcp, SidecarActHook, SidecarActUnconfirmed} {
+		for _, kind := range []protocol.RepoKind{protocol.RepoKind_REPO_KIND_AGENTS, protocol.RepoKind_REPO_KIND_AGENT} {
+			act, err := sidecar.newAct(origin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := act.Add(bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: kind}); err != nil {
+				t.Fatalf("origin %d, kind %s: %v", origin, kind, err)
+			}
+			if _, err := act.Run(t.Context(), nil); err != nil {
+				t.Fatalf("origin %d, kind %s: %v", origin, kind, err)
+			}
+		}
+		act, err := sidecar.newAct(origin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for kind := range protocol.RepoKind_name {
+			create := &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: protocol.RepoKind(kind)}
+			if create.Kind == protocol.RepoKind_REPO_KIND_AGENTS || create.Kind == protocol.RepoKind_REPO_KIND_AGENT {
+				create.Inbox = protocol.RepoInbox_REPO_INBOX_TEAM
+			}
+			if err := act.Add(bridge.SignedType_SIGNED_REPO_CREATE, create); !errors.Is(err, ErrSidecarActMode) {
+				t.Errorf("origin %d, a repo of kind %s with inbox %s: %v", origin, create.Kind, create.Inbox, err)
+			}
+		}
+		for signedType, statement := range map[bridge.SignedType]proto.Message{
+			bridge.SignedType_SIGNED_REPO_GRANT:  &protocol.RepoGrant{RepoId: NewId().Bytes()},
+			bridge.SignedType_SIGNED_REPO_DELETE: &protocol.RepoCreate{RepoId: NewId().Bytes(), Kind: protocol.RepoKind_REPO_KIND_AGENT},
+		} {
+			if err := act.Add(signedType, statement); !errors.Is(err, ErrSidecarActMode) {
+				t.Errorf("origin %d, type %#x: %v", origin, int32(signedType), err)
+			}
+		}
+	}
+	if posts := len(deltaApi.postsSoFar()); posts != 6 {
+		t.Errorf("%d posts, not the six agent repos", posts)
+	}
+}
+
 // Every statement but an own-resource filing needs the person's confirmation, and a statement with no header field
 // or a type the identity key does not sign as a statement is refused before anything is built.
 func TestOtherStatementsNeedConfirm(t *testing.T) {

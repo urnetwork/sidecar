@@ -103,6 +103,9 @@ type testEnrollApi struct {
 	// POST /network/config/delta's next answers, "ok", "lost" or "refused", ok when they run out; and its posts
 	deltaAnswers []string
 	deltaPosts   [][]byte
+	// GET /network/config/projection's log and the log POST /network/config/delta appends to, nil for a network that has
+	// none (identity_bundle_test.go)
+	log *testEnrollLog
 	// what it saw
 	paths    []string
 	bodies   [][]byte
@@ -163,6 +166,10 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 		return testApiAnswer(http.StatusUnauthorized, map[string]string{"error": "Not authorized."})
 	}
 	switch request.URL.Path {
+	case "/network/config/projection":
+		if self.log != nil {
+			return self.log.projection(request.URL.Query().Get("after"))
+		}
 	case "/network/enroll":
 		if self.enrollRefusal != nil {
 			return testApiAnswer(self.enrollRefusal.status, map[string]string{"error": "synthetic refusal", "code": self.enrollRefusal.code})
@@ -222,6 +229,9 @@ func (self *testEnrollApi) RoundTrip(request *http.Request) (*http.Response, err
 			return nil, errors.New("the answer was lost")
 		case "refused":
 			return testApiAnswer(http.StatusForbidden, map[string]string{"error": "refused at the tip", "code": "config_refused"})
+		}
+		if self.log != nil {
+			return self.log.append(wire.Signed)
 		}
 		chain := make([]byte, 32)
 		chain[0] = byte(len(self.deltaPosts))
@@ -556,21 +566,31 @@ func TestEnrollRefusesUrnKey(t *testing.T) {
 	}
 }
 
-// A pre-approved key's bundle is refused whole until admission lands, and none of it reaches a request, a log or
-// the error: not the text, nor either seed as raw, hex or base64 bytes.
+// A pre-approved key's bundle that does not admit the device leaves none of itself in a request, a log or the error: not
+// the text, nor either seed as raw, hex or base64 bytes. Here the network's log is not the one the bundle names. Beside
+// another bundle or an invite's anchor nothing is sent at all.
 func TestBundleNeverSent(t *testing.T) {
 	world := newTestEnrollWorld(t)
+	world.api.log = newTestEnrollLog(t, world.api.networkId)
 	bundleText := encodeTestBundle(t, testBundleMessage())
-	err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer() + "#" + bundleText})
-	if !errors.Is(err, ErrSidecarEnrollBundle) {
-		t.Fatalf("%v", err)
-	}
-	err2 := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Bundle: testAuthKeyBundle()})
-	if !errors.Is(err2, ErrSidecarEnrollBundle) {
-		t.Fatalf("%v", err2)
+	for _, credential := range []*SidecarEnrollCredential{
+		{AuthKey: testAuthKeyBearer() + "#" + bundleText, Bundle: testAuthKeyBundle()},
+		{AuthKey: testAuthKeyBearer() + "#" + bundleText, Anchor: &SidecarEnrollAnchor{GenesisSha256: testAuthKeyBundle().GenesisSha256}},
+	} {
+		if err := world.sidecar.Enroll(context.Background(), credential); !errors.Is(err, ErrSidecarEnrollBundle) {
+			t.Fatalf("%v", err)
+		}
 	}
 	if paths := world.api.requestedPaths(); len(paths) != 0 {
 		t.Errorf("sent %v", paths)
+	}
+	err := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer() + "#" + bundleText})
+	if !errors.Is(err, ErrSidecarAnchorMismatch) {
+		t.Fatalf("%v", err)
+	}
+	err2 := world.sidecar.Enroll(context.Background(), &SidecarEnrollCredential{AuthKey: testAuthKeyBearer(), Bundle: testAuthKeyBundle()})
+	if !errors.Is(err2, ErrSidecarAnchorMismatch) {
+		t.Fatalf("%v", err2)
 	}
 	bundle := testAuthKeyBundle()
 	everything := world.api.everythingSent() + world.log.text() + err.Error() + err2.Error()

@@ -311,8 +311,40 @@ func (self *harnessThreads) memberAccess(ctx context.Context, v *ThreadVersion) 
 	if err != nil || !host.practiceWriter(place, v.WriterSidecarId) {
 		return refused()
 	}
-	t := v.Thread
-	remote, err := ParseGitRemoteUrl(t.Where.Repository)
+	return self.memberRemote(ctx, place, v.Thread.Where.Repository)
+}
+
+// The origin a container names, for work the enclave holder holds. It is that container's word, so it is taken only
+// where the enclave itself may read and write that repository now, and this device's own guards still decide. What its
+// agents pushed is untrusted, which the merge carries on, so the reader refuses none of it.
+func (self *harnessThreads) containerAccess(ctx context.Context, holder Id, address string) (*GitEvsArgs, Id, error) {
+	host, ok := self.store.(*harnessSidecarThreads)
+	if !ok || self.harness.network == nil {
+		return nil, Id{}, ErrSidecarApprovalAuthority
+	}
+	place, _, err := host.archivePlace()
+	if err != nil {
+		return nil, Id{}, err
+	}
+	remote, err := ParseGitRemoteUrl(address)
+	if err != nil {
+		return nil, Id{}, err
+	}
+	if rights := NewRecordAuthView(host.sidecar.ConfigFollower().Client().State()); !rights.Reads(remote.RepoId, holder) || !rights.Writes(remote.RepoId, holder) {
+		return nil, Id{}, ErrSidecarApprovalAuthority
+	}
+	args, client, err := self.memberRemote(ctx, place, address)
+	if err != nil {
+		return nil, Id{}, err
+	}
+	args.Taint = func(context.Context) error { return nil }
+	return args, client, nil
+}
+
+// This member device's verified writer for the listed general repository at address, which it may read and write now.
+func (self *harnessThreads) memberRemote(ctx context.Context, place threadArchivePlace, address string) (*GitEvsArgs, Id, error) {
+	refused := func() (*GitEvsArgs, Id, error) { return nil, Id{}, ErrSidecarApprovalAuthority }
+	remote, err := ParseGitRemoteUrl(address)
 	if err != nil {
 		return refused()
 	}
@@ -328,7 +360,7 @@ func (self *harnessThreads) memberAccess(ctx context.Context, v *ThreadVersion) 
 		}
 	}
 	info, ok := network.EvsRepoRemotes(map[Id]protocol.RepoKind{id: kind})[id]
-	if !ok || info.Url != t.Where.Repository {
+	if !ok || info.Url != address {
 		return refused()
 	}
 	registered, _, ok := self.harness.tools.Tool(HarnessToolGit, HarnessProfileLocal)
