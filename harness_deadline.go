@@ -78,6 +78,7 @@ type HarnessDeadline struct {
 	FinalizeAt       time.Time `json:"finalize_at,omitzero"`
 	GraceEnd         time.Time `json:"grace_end,omitzero"`
 	Stopped          bool      `json:"stopped,omitempty"`
+	StoppedAt        time.Time `json:"stopped_at,omitzero"`
 	Phase            string    `json:"phase"`
 	Tier             string    `json:"tier,omitempty"`
 	FirstReady       time.Time `json:"first_ready,omitzero"`
@@ -137,10 +138,12 @@ type harnessRecordedDeadline struct {
 // Writes can arrive while a response streams. Serialize deadline entries
 // on a side branch so a change never replaces the active model history.
 type harnessDeadlineState struct {
-	moving       bool
-	checking     bool
-	arrivals     map[string]time.Time
-	driftWarned  bool
+	moving      bool
+	checking    bool
+	arrivals    map[string]time.Time
+	driftWarned bool
+	// The check commands that passed since the last change to a file.
+	checksPassed map[string]bool
 	started      map[string]harnessDurationSample
 	cuts         []HarnessPlanCut
 	restored     []string
@@ -166,7 +169,9 @@ type harnessDeadlineState struct {
 	actions      map[*harnessTimedAction]bool
 	retired      map[Id]bool
 	retiredCalls map[Id]bool
-	limit        time.Time
+	// The tools of the parked calls this prompt's deadline withdrew, in order.
+	withdrawn []string
+	limit     time.Time
 }
 
 // A relative interval or a clock time in the person's zone. The model's
@@ -254,7 +259,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 		self.parent.deadline.lock.Lock()
 		defer self.parent.deadline.lock.Unlock()
 		parent := self.parent.deadline.current
-		limit, reading.Stopped = parent.WrapAt, parent.Stopped
+		limit, reading.Stopped, reading.StoppedAt = parent.WrapAt, parent.Stopped, parent.StoppedAt
 		if !limit.IsZero() && (self.spec.Deadline.IsZero() || !reading.Due.Before(limit)) {
 			reading.Due, reading.Source = limit, HarnessDeadlineParent
 		}
@@ -267,7 +272,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	}
 	// Older actions keep their timers when a new prompt starts.
 	state.actions = nil
-	state.driftWarned = false
+	state.driftWarned, state.checksPassed, state.withdrawn = false, nil, nil
 	state.started, state.overruns, state.cuts, state.restored = nil, nil, nil, nil
 	state.quarter, state.reviewNeeded, state.reviewed, state.skeleton, state.nextStep = 0, false, false, false, ""
 	self.resetDelivery()
@@ -423,7 +428,9 @@ func (self *harnessAgent) changeDeadline(now time.Time, change HarnessDeadlineCh
 	reading.Source, reading.GraceEnd = HarnessDeadlinePerson, time.Time{}
 	switch {
 	case change.Stop:
-		reading.Stopped = true
+		if !reading.Stopped {
+			reading.Stopped, reading.StoppedAt = true, now
+		}
 	case change.Remove:
 		reading.Due, reading.Source = time.Time{}, HarnessDeadlineNone
 	case change.Extend > 0:
@@ -553,7 +560,7 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 		if !self.deadline.current.Requested.Equal(reading.Requested) ||
 			!self.deadline.current.FirstReady.IsZero() && reading.FirstReady.IsZero() {
 			self.delivery.results = nil
-			self.deadline.reviewed = false
+			self.deadline.reviewed, self.deadline.withdrawn = false, nil
 		}
 		self.deadline.scope, self.deadline.limit, self.deadline.skeleton = reading.Scope, reading.Limit, reading.Skeleton
 		self.deadline.current = reading.HarnessDeadline

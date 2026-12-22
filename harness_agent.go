@@ -290,7 +290,9 @@ type harnessAgent struct {
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
 	parent *harnessAgent
 	step   *harnessStepReceipt
-	depth  int
+	// What a later child has written in its parent's folder, for its undo.
+	changes harnessChildChanges
+	depth   int
 	// the tools the run's head declares that its set does not hold: a child's parent's, on a form whose tools lead the
 	// prefix (harness_cache_affinity.go), which a change in strength never declares again
 	headExtra []string

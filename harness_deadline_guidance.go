@@ -117,9 +117,18 @@ func (self *Harness) LaterItems(agentId, runId Id) ([]string, error) {
 	return items, nil
 }
 
+// A linter by its usual names.
+var harnessLint = regexp.MustCompile(`(?i)\b\w*lint\w*\b`)
+
+// Whether bash ran the command to a zero exit. A job's receipt and a timeout have none.
+func harnessCommandPassed(result *HarnessPiMessage) bool {
+	var ran harnessBashResult
+	return !result.IsError() && json.Unmarshal(result.Details(), &ran) == nil && ran.ExitCode != nil && *ran.ExitCode == 0
+}
+
 // Count turns outside all open first-pass keys. Never turn a path, command
 // or step description supplied by the model into trusted steering text.
-func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage) {
+func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage, results []*HarnessPiMessage) {
 	if message == nil || self.weakHarness() {
 		return
 	}
@@ -128,13 +137,25 @@ func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage) {
 		return
 	}
 	keys := []HarnessToolKey{}
-	checks := false
+	checks, lint := false, false
 	for _, step := range plan.Steps {
 		for _, name := range step.Makes {
 			keys = append(keys, harnessWorkspaceKey(name, true))
 		}
 		checks = checks || harnessCheckStep.MatchString(step.Title)
+		lint = lint || harnessLint.MatchString(step.Title)
 	}
+	passed := map[string]bool{}
+	for _, result := range results {
+		passed[result.ToolCallId()] = harnessCommandPassed(result)
+	}
+	state := &self.deadline
+	state.lock.Lock()
+	defer state.lock.Unlock()
+	if !state.current.FirstReady.IsZero() || state.scope == nil {
+		return
+	}
+	lint = lint || harnessLint.MatchString(state.scope.Done)
 	considered, within := false, false
 	for _, call := range message.ToolCalls() {
 		switch call.Name {
@@ -149,13 +170,32 @@ func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage) {
 				continue
 			}
 			considered = true
+			if call.Name == "write" || call.Name == "edit" || call.Name == "apply_patch" {
+				state.checksPassed = nil
+			}
 			if in.Path != "" {
 				_, ok := harnessCallsConflict(keys, []HarnessToolKey{harnessFileKey(in.Path, false)})
 				within = within || ok
 			}
 			if in.Command != "" {
-				if checks && harnessCheckStep.MatchString(in.Command) {
-					within = true
+				checking := harnessCheckStep.MatchString(in.Command)
+				if checking {
+					// A check that passed tells nothing new until a file changes, and lint counts only where the
+					// first pass asks for it (§35.8).
+					again := state.checksPassed[in.Command]
+					if passed[call.Id] {
+						if state.checksPassed == nil {
+							state.checksPassed = map[string]bool{}
+						}
+						state.checksPassed[in.Command] = true
+					}
+					if again || harnessLint.MatchString(in.Command) && !lint {
+						continue
+					}
+					within = within || checks
+				} else {
+					// Any other command can write.
+					state.checksPassed = nil
 				}
 				for _, key := range keys {
 					if key.Name != "" && strings.Contains(in.Command, key.Name) {
@@ -164,12 +204,6 @@ func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage) {
 				}
 			}
 		}
-	}
-	state := &self.deadline
-	state.lock.Lock()
-	defer state.lock.Unlock()
-	if !state.current.FirstReady.IsZero() || state.scope == nil {
-		return
 	}
 	if within || !considered {
 		state.drift = 0
