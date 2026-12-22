@@ -45,7 +45,8 @@ func (self *Sidecar) childReach(ctx context.Context, target RemoteHarnessTarget)
 
 // The native approver sees the exact bounded invocation. The full
 // rendered send fields, including the recipient, supply field 6.
-func (self *harnessChildOffer) sendAction(run *HarnessRun, view *harnessCrossingView) (*StoredCanonicalAction, error) {
+// secrets are the daemon's credentials, which §27.7's secret rule reads; nil holds the rule.
+func (self *harnessChildOffer) sendAction(run *HarnessRun, view *harnessCrossingView, secrets SafetySecretMatcher) (*StoredCanonicalAction, error) {
 	if !view.valid() || len(run.TaintReasons()) == 0 {
 		return nil, ErrHarnessRpcRefused
 	}
@@ -73,7 +74,7 @@ func (self *harnessChildOffer) sendAction(run *HarnessRun, view *harnessCrossing
 		}
 		reasons = append(reasons, string(reason))
 	}
-	facts := &SafetyAutoFacts{Text: fields.Text}
+	facts := &SafetyAutoFacts{Text: fields.Text, Secrets: secrets}
 	if self.Budget != nil {
 		cap := &SafetyAutoBudget{Period: approvalComputeBudgetPeriodRun, AmountNanoUsd: self.Budget.RunNanoUsd}
 		if self.Budget.DayNanoUsd > cap.AmountNanoUsd {
@@ -114,13 +115,20 @@ func (self *harnessChildGrant) current(ctx context.Context) bool {
 		fresh.mode == self.reach.mode && fresh.dials == self.reach.dials && proto.Equal(fresh.pin, self.reach.pin) && proto.Equal(fresh.enclave, self.reach.enclave)
 }
 
+// The launch as its approver sees it, held to this daemon's credentials as they are now.
+func (self *harnessChildGrant) sendAction(view *harnessCrossingView) (*StoredCanonicalAction, error) {
+	// with none to read, the rule holds and the person decides
+	secrets, _ := self.owner.safetySecrets()
+	return self.offer.sendAction(self.parent.run, view, secrets)
+}
+
 // Spend only against the freshly reconstructed request.
 func (self *harnessChildGrant) Run(ctx context.Context, key []byte) ([]byte, error) {
 	spend, ok := ApprovalSpendFromContext(ctx)
 	if !ok || len(key) != sha256.Size || !self.current(ctx) {
 		return nil, ErrSidecarEffectNotDone
 	}
-	current, err := self.offer.sendAction(self.parent.run, self.reach)
+	current, err := self.sendAction(self.reach)
 	if err != nil || !bytes.Equal(current.Bytes, self.action.Bytes) || spend == nil || spend.ApprovalId == (Id{}) ||
 		!bytes.Equal(spend.Action, current.Bytes) || ctx.Err() != nil || !self.released.CompareAndSwap(false, true) {
 		return nil, ErrSidecarEffectNotDone
@@ -147,7 +155,7 @@ func (self *harnessChildGrant) prepare(ctx context.Context) error {
 	if !self.parent.run.Tainted() || !view.reaches() {
 		return nil
 	}
-	self.action, err = self.offer.sendAction(self.parent.run, view)
+	self.action, err = self.sendAction(view)
 	if err != nil {
 		return err
 	}
