@@ -51,8 +51,8 @@
 //
 // --gateway adds the local gateway's settings (DESIGN-COMPUTE §8.8; GW-M12-07; cmd_gateway_install.go): the person's
 // models key rendered into the harness's own files beside ur's entries, the harness's grant made, the disclosures of
-// the models written asked on /dev/tty, and the daemon's unit installed where absent, all sealed with the rest; Codex
-// alone at this release, Cursor refused (Q-GW-2). --default makes the gateway the harness's own default, keeping what it
+// the models written asked on /dev/tty, and the daemon's unit installed where absent, all sealed with the rest; Claude
+// Code and Codex at this release, Grok Build refused (Q-GW-2). --default makes the gateway the harness's own default, keeping what it
 // replaced for ur uninstall <harness> --gateway to restore (cmd_uninstall.go). --network names the network the
 // grant and the models key are read on.
 
@@ -309,7 +309,7 @@ func urPlanInstall(ctx context.Context, cli *urCli, options docopt.Opts, prepare
 	makeDefault := urOptionBool(options, "--default")
 	network := urOptionString(options, "--network")
 	if gateway {
-		// a form the harness's gateway refuses (Claude Code's --default) stops before anything is read or asked
+		// a form the harness's gateway refuses (Grok's) stops before anything is read or asked
 		if err := mcp.CheckHarnessGatewayInstall(harness, makeDefault); err != nil {
 			return nil, err
 		}

@@ -22,13 +22,13 @@
 //	           whatever stands, and the seal holds the SHA-256 of its bytes. Claude Code's overlay
 //	           (~/.claude/ur-settings.json) is replaced or removed only while it is its own sealed install's bytes
 //	default    with --default the gateway also becomes the harness's own default, by exact edits to the harness's own
-//	           config (Codex's ~/.codex/config.toml); the values those edits replaced, each key's line as it stood or
-//	           that it was absent, are kept beside the gateway's state (<state>/gateway/<harness>.replaced.json) by the
+//	           config (Codex's ~/.codex/config.toml, Claude Code's ~/.claude/settings.json); the values those edits
+//	           replaced, each key's text as it stood or that it was absent, are kept beside the gateway's state (<state>/gateway/<harness>.replaced.json) by the
 //	           first such install and kept by every later one, so ur uninstall --gateway restores them byte for byte.
 //	           Without --default the person's own config is untouched byte for byte
 //	refused    a harness whose gateway settings this build does not write: Cursor, which calls custom endpoints from
 //	           its cloud, so a loopback gateway is out of its reach and publishing one would show Cursor's servers
-//	           every prompt (Q-GW-2). Projects cannot set providers. Claude uses an overlay and refuses --default
+//	           every prompt (Q-GW-2). Projects cannot set providers
 //	tokens     no file holds a token: the auth command names ur's absolute path and `gateway token --harness <h>`,
 //	           whose token lives an hour (§8.6)
 //	models     no setting names a model the catalog lacks: a model is written only with its catalog entry, which the
@@ -166,7 +166,7 @@ func CheckHarnessGatewayInstall(harness string, makeDefault bool) error {
 		return err
 	}
 	if _, ok := harnessInstallAdapters[harness].(harnessGatewayDefaultAdapter); makeDefault && !ok {
-		return fmt.Errorf("%w: %s uses a separate gateway settings file. Run ur install %s --gateway without --default", ErrHarnessGatewayRefused, harness, harness)
+		return fmt.Errorf("%w: the gateway cannot become %s's default. Run ur install %s --gateway without --default", ErrHarnessGatewayRefused, harness, harness)
 	}
 	return nil
 }
@@ -504,16 +504,18 @@ type harnessGatewayReplaced struct {
 	Path string `json:"path"`
 	// The config did not exist before the first --default.
 	Absent bool `json:"absent,omitempty"`
-	// Each root key the default sets, in order.
+	// Each key the default sets, in the order it sets them.
 	Keys []*harnessGatewayReplacedKey `json:"keys"`
-	// The bytes the default's provider tables were appended after, which the restore takes out with them.
+	// The bytes Codex's provider tables were appended after, which the restore takes out with them.
 	TablesPrefix string `json:"tables_prefix"`
 }
 
-// One root key as it stood before the first --default: its statement's text, or absent.
+// One key as it stood before the first --default: its text, or absent.
 type harnessGatewayReplacedKey struct {
+	// Codex's root key, or the path of Claude Code's setting.
 	Key string `json:"key"`
-	// The statement from its key to the end of its line, its comment included, without the newline.
+	// Codex's statement from its key to the end of its line, its comment included, without the newline; Claude Code's
+	// value, left out for an object with members of its own.
 	Text   string `json:"text,omitempty"`
 	Absent bool   `json:"absent,omitempty"`
 }
@@ -811,44 +813,64 @@ func (self *HarnessGatewayUninstallPlan) Diff() string {
 // seal, naming it.
 func (self *HarnessGatewayUninstallPlan) Write() error {
 	if self.overlay != nil {
-		if len(self.Files) != 1 || self.Files[0] == nil {
+		// the overlay is the plan's last file, after Claude Code's own settings where --default changed them
+		last := len(self.Files) - 1
+		if last < 0 || self.Files[last] == nil || 0 < last && !self.Gateway.Default {
 			return claudeOverlayChanged()
 		}
 		if err := self.checkClaudeInstall(); err != nil {
 			return err
 		}
-		if err := self.overlay.remove(self.Files[0]); err != nil {
+		for _, file := range self.Files[:last] {
+			if err := self.writeFile(file); err != nil {
+				return err
+			}
+		}
+		if err := self.overlay.remove(self.Files[last]); err != nil {
 			return err
 		}
-		// Only Codex has a replaced-values file. A Claude overlay removal
-		// may touch only the confirmed overlay and the remaining config seal.
-		return writeHarnessSealChecked(self.args.StateDirectory, self.Seal, self.overlay.check)
+		if err := writeHarnessSealChecked(self.args.StateDirectory, self.Seal, self.overlay.check); err != nil || !self.Gateway.Default {
+			return err
+		}
+		return self.dropReplaced()
 	}
-	ingest := self.args.Ingest
 	for _, file := range self.Files {
-		if !file.Changed() {
-			continue
-		}
-		now, _, existed, err := harnessReadFile(file.Path, ingest)
-		if err != nil {
-			return fmt.Errorf("%s: %w", file.Path, err)
-		}
-		if existed != file.Existed || !bytes.Equal(now, file.Before) {
-			return fmt.Errorf("%s changed since the plan: run ur uninstall %s --gateway again", file.Path, self.args.Harness)
-		}
-		if file.Remove || file.After == nil {
-			if err := os.Remove(file.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("%s: %w", file.Path, err)
-			}
-			continue
-		}
-		if err := harnessWriteFile(file.Path, file.After, file.Mode, true); err != nil {
-			return fmt.Errorf("%s: %w", file.Path, err)
+		if err := self.writeFile(file); err != nil {
+			return err
 		}
 	}
 	if err := writeHarnessSeal(self.args.StateDirectory, self.Seal); err != nil {
 		return err
 	}
+	return self.dropReplaced()
+}
+
+// Writes or removes one file as planned, refused where it no longer holds what the plan read.
+func (self *HarnessGatewayUninstallPlan) writeFile(file *HarnessGatewayFilePlan) error {
+	if !file.Changed() {
+		return nil
+	}
+	now, _, existed, err := harnessReadFile(file.Path, self.args.Ingest)
+	if err != nil {
+		return fmt.Errorf("%s: %w", file.Path, err)
+	}
+	if existed != file.Existed || !bytes.Equal(now, file.Before) {
+		return fmt.Errorf("%s changed since the plan: run ur uninstall %s --gateway again", file.Path, self.args.Harness)
+	}
+	if file.Remove || file.After == nil {
+		if err := os.Remove(file.Path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%s: %w", file.Path, err)
+		}
+		return nil
+	}
+	if err := harnessWriteFile(file.Path, file.After, file.Mode, true); err != nil {
+		return fmt.Errorf("%s: %w", file.Path, err)
+	}
+	return nil
+}
+
+// Drops the values --default replaced, once they are back.
+func (self *HarnessGatewayUninstallPlan) dropReplaced() error {
 	err := os.Remove(harnessGatewayReplacedPath(self.args.StateDirectory, self.args.Harness))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
