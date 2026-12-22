@@ -698,10 +698,10 @@ func TestIndexerKeepsTheStorePastItsRevocation(t *testing.T) {
 	holder, next := net.device("holder", net.ownerMemberId), net.device("next", net.ownerMemberId)
 	net.admitDevice(net.owner, holder, 0)
 	net.admitDevice(net.owner, next, 0)
-	keeps := func(what string, device *testConfigDevice, want bool) {
+	keeps := func(what string, device testConfigDevice, want bool) {
 		t.Helper()
 		if net.log.State().keepsStore(device.sidecarId) != want {
-			t.Errorf("%s, the %s keeps the store: %t", what, device.name, !want)
+			t.Errorf("%s, the holder keeps the store: %t, or the next one: %t", what, net.log.State().keepsStore(holder.sidecarId), net.log.State().keepsStore(next.sidecarId))
 		}
 	}
 	keeps("before any designation", holder, false)
