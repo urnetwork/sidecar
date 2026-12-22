@@ -57,6 +57,9 @@ type testCalendarWindow struct {
 type testCalendarDialer struct {
 	fake *computetest.FakeCalendarServer
 
+	// set before use: a window opens once it closes
+	held chan struct{}
+
 	stateLock sync.Mutex
 	refuse    bool
 	windows   []*testCalendarWindow
@@ -70,6 +73,13 @@ func testCalendarAddr(host string) netip.Addr {
 }
 
 func (self *testCalendarDialer) Session(ctx context.Context, args *sidecar.ServiceEgressDialArgs) (sidecar.ServiceEgressDialSession, error) {
+	if self.held != nil {
+		select {
+		case <-self.held:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.refuse {

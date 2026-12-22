@@ -80,3 +80,26 @@ func AwaitServiceTurnsForTest(t *testing.T, component *ServiceComponent, count i
 	t.Helper()
 	awaitDeviceWaiters(t, component.rates.device, count)
 }
+
+// Waits until count calls of transport wait for a feed's read in flight, all of them for one.
+func AwaitCalendarFeedCallsForTest(t *testing.T, transport *CalendarTransport, count int) {
+	t.Helper()
+	callerCount := func() int {
+		transport.icsReads.stateLock.Lock()
+		defer transport.icsReads.stateLock.Unlock()
+		callerCount := 0
+		for _, work := range transport.icsReads.keyWorks {
+			callerCount += work.callerCount
+		}
+		return callerCount
+	}
+	deadline := time.After(ScaledForTest(10 * time.Second))
+	for callerCount() != count {
+		select {
+		case <-deadline:
+			t.Fatalf("%d calls wait for the feed, not %d", callerCount(), count)
+		default:
+			runtime.Gosched()
+		}
+	}
+}

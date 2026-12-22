@@ -119,14 +119,27 @@ type CalendarTransportArgs struct {
 	Connections func() (CalendarOauthConnections, error)
 }
 
-// One ics file kept in memory (§23.7's ics row): which address it is, what its provider said of it, and when it was
-// fetched or confirmed unchanged.
-type calendarIcsCacheEntry struct {
+// Which ics file: a link's, at the address its record has now, read in the link's zone.
+type calendarIcsKey struct {
+	repoId        Id
 	addressSha256 [sha256.Size]byte
-	etag          string
-	lastModified  string
-	body          []byte
-	fetched       time.Time
+	zone          string
+}
+
+// One ics file kept in memory (§23.7's ics row): what it read as, or why it did not, what its provider said of it, and
+// when it was fetched or confirmed unchanged. Every call's, so nobody changes ics.
+type calendarIcsCacheEntry struct {
+	key          calendarIcsKey
+	etag         string
+	lastModified string
+	ics          *CalendarIcs
+	err          error
+	fetched      time.Time
+}
+
+// Whether the file is answered as it is, with no request.
+func (self *calendarIcsCacheEntry) fresh(transport *CalendarTransport) bool {
+	return transport.clock.Now().Before(self.fetched.Add(transport.settings.IcsCacheDuration))
 }
 
 // See the file header.
@@ -143,6 +156,8 @@ type CalendarTransport struct {
 	connections func() (CalendarOauthConnections, error)
 	// this device's calls, DeviceCallMaxCount a DeviceCallWindow
 	device *DeviceLimit
+	// the feeds being fetched, each once for every call that waits for it
+	icsReads *WorkJoin[calendarIcsKey, *CalendarIcs]
 
 	stateLock sync.Mutex
 	// each agent's calls within AgentCallWindow, oldest first
@@ -193,6 +208,7 @@ func NewCalendarTransport(args *CalendarTransportArgs) (*CalendarTransport, erro
 			MaxCount: settings.DeviceCallMaxCount, Window: settings.DeviceCallWindow, Settings: settings.DeviceLimit, Clock: clock}),
 		agentIdCalls: map[Id][]time.Time{},
 		repoIdIcs:    map[Id]*calendarIcsCacheEntry{},
+		icsReads:     NewWorkJoin[calendarIcsKey, *CalendarIcs](),
 	}, nil
 }
 
@@ -334,6 +350,9 @@ type CalendarHttp struct {
 	// every host a request reached, for the save screen
 	usedHosts []string
 	closed    bool
+	// the reads that go on past the call (hold), after the last of which an ended call's path closes
+	holdCount int
+	ended     bool
 }
 
 // The hosts a request of this call reached, sorted.
@@ -355,12 +374,39 @@ func (self *CalendarHttp) Transport() *CalendarTransport {
 	return self.transport
 }
 
-// Ends the call's path: its session and idle connections. The secret it borrowed stays its caller's to clear.
+// Ends the call's path: its session and idle connections, once nothing holds it. The secret it borrowed stays its
+// caller's to clear.
 func (self *CalendarHttp) Close() error {
+	return self.closeAfter(func() { self.ended = true })
+}
+
+// Keeps the path open past Close until the answer is called, once: a read other calls wait for goes on after its own
+// call has ended. Such a read sends no credential of the call's, whose secret is gone by then.
+func (self *CalendarHttp) hold() func() {
 	self.stateLock.Lock()
-	self.closed = true
-	self.password = nil
-	self.stateLock.Unlock()
+	defer self.stateLock.Unlock()
+	self.holdCount += 1
+	return func() { self.closeAfter(func() { self.holdCount -= 1 }) }
+}
+
+// Makes change, with the lock held, and closes the session where the call has ended and nothing holds the path.
+func (self *CalendarHttp) closeAfter(change func()) error {
+	closing := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		change()
+		if self.ended {
+			self.password = nil
+		}
+		if !self.ended || 0 < self.holdCount || self.closed {
+			return false
+		}
+		self.closed = true
+		return true
+	}()
+	if !closing {
+		return nil
+	}
 	return self.session.Close()
 }
 
@@ -858,23 +904,23 @@ func (self *CalendarHttp) request(ctx context.Context, method string, target *ur
 	return self.send(request, maxByteCount, conditional)
 }
 
-// The ics file kept for repoId whose address hashes to addressSha256, nil for none.
-func (self *CalendarTransport) icsCached(repoId Id, addressSha256 [sha256.Size]byte) *calendarIcsCacheEntry {
+// The ics file kept under key, nil for none.
+func (self *CalendarTransport) icsCached(key calendarIcsKey) *calendarIcsCacheEntry {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	entry := self.repoIdIcs[repoId]
-	if entry == nil || entry.addressSha256 != addressSha256 {
+	entry := self.repoIdIcs[key.repoId]
+	if entry == nil || entry.key != key {
 		return nil
 	}
 	copied := *entry
 	return &copied
 }
 
-// Keeps entry for repoId, the oldest dropped past IcsCacheMaxCount.
-func (self *CalendarTransport) icsKeep(repoId Id, entry *calendarIcsCacheEntry) {
+// Keeps entry for its link, the oldest dropped past IcsCacheMaxCount.
+func (self *CalendarTransport) icsKeep(entry *calendarIcsCacheEntry) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.repoIdIcs[repoId] = entry
+	self.repoIdIcs[entry.key.repoId] = entry
 	for max(0, self.settings.IcsCacheMaxCount) < len(self.repoIdIcs) {
 		var oldestId Id
 		var oldest *calendarIcsCacheEntry

@@ -156,6 +156,16 @@ func calendarServiceCode(code ServiceErrorCode) CalendarErrorCode {
 	return ""
 }
 
+// err as another call that waited for the same read is told it: a device limit's refusal with a time of its own to try
+// again.
+func calendarErrorAgain(err error) error {
+	limitErr, limited := deviceLimitErrorOf(err)
+	if !limited || limitErr.Err != nil {
+		return err
+	}
+	return calendarErrorOf(limitErr.again())
+}
+
 // err as a *CalendarError: itself where it is one, a limit of the device's rate_limited, the egress's refusal mapped, a
 // context's end a timeout, and anything else unreachable, its cause kept and never printed.
 func calendarErrorOf(err error) *CalendarError {

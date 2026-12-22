@@ -21,7 +21,8 @@
 //     exits with its exit, but on an enclave's daemon the enclave's own mode (fetch_enclave.go)
 //  5. rates      RunFetchMaxCount a run and AgentFetchMinuteMaxCount an AgentFetchWindow an agent, rate_limited past
 //     either; then the fetch's turn at the device's rate, the fetcher's, waited for before the tier is checked again
-//     and the fetch counted, so one refused at a limit of the device counts nowhere (DESIGN-THIRD-PASS §53.6)
+//     and the fetch counted, so one refused at a limit of the device counts nowhere (DESIGN-THIRD-PASS §53.6). A run's R calls for one URL at once are one
+//     fetch, counted once, its page or refusal each one's to render (§53.4)
 //  6. fetch      FetchClient through the Sidecar's egress (fetch_get.go): an R call's here, an O call's as kind 23's
 //     effect, once under its effect key
 //  7. result     the page's links listed for the run and the page kept in the run cache; to the model, between the
@@ -148,6 +149,17 @@ type WebFetchTool struct {
 	runFetchCounts  map[Id]int
 	// each O call's effect once it ran, until its Execute takes it
 	callEffects map[*HarnessCall]*fetchUnlistedUrlEffect
+
+	// the R fetches in flight, a run's identical ones made once (§53.4)
+	fetches *WorkJoin[webFetchKey, *FetchedPage]
+}
+
+// What tells a run's fetches in flight apart. A tainted run's fills differ from an untainted one's, so its fetch is its
+// own (DESIGN-COMPUTE §37.8).
+type webFetchKey struct {
+	runId   Id
+	url     string
+	tainted bool
 }
 
 // A tool over args.
@@ -227,6 +239,7 @@ func NewWebFetchTool(args *WebFetchToolArgs) (*WebFetchTool, error) {
 		agentFetchTimes: map[Id][]time.Time{},
 		runFetchCounts:  map[Id]int{},
 		callEffects:     map[*HarnessCall]*fetchUnlistedUrlEffect{},
+		fetches:         NewWorkJoin[webFetchKey, *FetchedPage](),
 	}, nil
 }
 
@@ -570,8 +583,15 @@ func (self *WebFetchTool) Execute(ctx context.Context, callId string, args []byt
 		if _, err := tier(false); err != nil {
 			return nil, err
 		}
-		page, err = self.fetch(ctx, webFetchCallerOf(call, view), arguments.Url, func() (func(), error) { return tier(true) })
+		var first bool
+		key := webFetchKey{runId: runId, url: arguments.Url, tainted: view.Tainted()}
+		page, first, err = self.fetches.Do(ctx, key, func(ctx context.Context) (*FetchedPage, error) {
+			return self.fetch(ctx, webFetchCallerOf(call, view), arguments.Url, func() (func(), error) { return tier(true) })
+		})
 		if err != nil {
+			if !first {
+				err = fetchRefusalAgain(err)
+			}
 			return nil, err
 		}
 		fetched = true

@@ -423,6 +423,17 @@ func (self *FetchClient) limitRefusal(code string, err error) error {
 	return &FetchError{Code: code, RetryAfter: limitErr.RetryAfter, Err: limitErr}
 }
 
+// err as another call that waited for the same fetch is told it: a limit's refusal with a time of its own to try again.
+func fetchRefusalAgain(err error) error {
+	refusal := (*FetchError)(nil)
+	limitErr, limited := deviceLimitErrorOf(err)
+	if !limited || limitErr.Err != nil || !errors.As(err, &refusal) {
+		return err
+	}
+	again := limitErr.again()
+	return &FetchError{Code: refusal.Code, RetryAfter: again.RetryAfter, Err: again}
+}
+
 // The fetch, its session from open, closed at its end where owned.
 func (self *FetchClient) get(ctx context.Context, rawUrl string, open FetchSessionOpener, owned bool) (*FetchedPage, error) {
 	target, err := self.checkUrl(rawUrl)

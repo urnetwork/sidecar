@@ -118,9 +118,9 @@ type FetchSettings struct {
 	// The run cache (§22.4's Cache row): a URL fetched in the same run within this answers from memory, so reading on
 	// with start fetches nothing. 5 min.
 	RunCacheTimeout time.Duration
-	// The pages the run cache holds at once, across every run, and their bytes in all, past either of which the page
-	// fetched longest ago goes; a page larger than the bytes is not kept: 64 and 32 MiB. Positive.
-	RunCacheMaxCount     int
+	// The bytes of the pages the run cache holds at once, across every run, past which the page fetched longest ago
+	// goes; a page larger than them is not kept: 32 MiB, which governs however many pages they are (DESIGN-THIRD-PASS
+	// §53.4). Positive.
 	RunCacheMaxByteCount int64
 
 	// The rates (§22.4's Rates row), per agent unless the policy sets its own.
@@ -213,7 +213,6 @@ func DefaultFetchSettings() *FetchSettings {
 		RobotsKeptMaxByteCount:    4 * 1024 * 1024,
 
 		RunCacheTimeout:      5 * time.Minute,
-		RunCacheMaxCount:     64,
 		RunCacheMaxByteCount: 32 * 1024 * 1024,
 
 		RunFetchMaxCount:          60,
@@ -282,7 +281,7 @@ func (self *FetchSettings) validateFetch() error {
 		self.RobotsPatternMaxByteCount <= 0 || self.RobotsSiteMaxCount <= 0 || self.RobotsKeptMaxByteCount <= 0 {
 		return errors.New("fetch settings: a robots.txt bound that is not positive")
 	}
-	if self.RunCacheTimeout <= 0 || self.RunCacheMaxCount <= 0 || self.RunCacheMaxByteCount <= 0 {
+	if self.RunCacheTimeout <= 0 || self.RunCacheMaxByteCount <= 0 {
 		return errors.New("fetch settings: a run cache bound that is not positive")
 	}
 	if self.DeviceFetchSecondMaxCount <= 0 || self.DeviceFetchWindow <= 0 {
