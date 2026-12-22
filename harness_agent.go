@@ -1379,6 +1379,7 @@ func (self *harnessAgent) closeAgent() bool {
 	self.harness.viewClosed(self.id)
 	// a launched child's parent hears it exited (harness_launch.go)
 	self.harness.childClosed(self)
+	self.closePushedChildren()
 	// a closed run is not reopened (harness_reopen.go)
 	if self.lease.live() {
 		self.harness.openRunClosed(self)

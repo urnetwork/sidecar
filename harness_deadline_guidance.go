@@ -231,7 +231,10 @@ func (self *harnessAgent) checkSkeleton(steps []AgentWorkStep, at time.Time) {
 	}
 	state.skeleton = true
 	state.lock.Unlock()
-	event := newHarnessEventOf(HarnessEventSkeleton, "at", at)
-	event.SetField("stage", "working")
+	// No result travels with it, so an older terminal never reads it as the
+	// delivered first pass.
+	event := newHarnessEventOf(HarnessEventFirstPass, "at", at)
+	event.SetField("stage", HarnessFirstPassSkeleton)
+	event.SetField("run", self.run.Id())
 	self.emitClockEvent(event)
 }
