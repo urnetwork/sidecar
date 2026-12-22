@@ -194,6 +194,8 @@ ur bridge activate <share_id>                      show an accepted share, then 
 
 - The listing shows pinned and unpinned counts, what the bridge waits on, a block another network on this host
   shares, and local addresses carved out of the block (§17.17). Rules and forwards are named by their ids.
+- `expose` refuses a subnet wider than a /8, the widest private range, before it asks anybody: `0.0.0.0/0` alone, this
+  host's exit, is how the rest of the internet is offered.
 - Without an active grant, `expose` and `forward` print `ur approve <id>` and wait, asking the daemon again until
   the decision lands; a wait that runs out exits 1 and the same command picks the decision up later (§16.6).
 - A forward listens on every interface unless a local ip or `--listen` narrows it, and then serves every host that
