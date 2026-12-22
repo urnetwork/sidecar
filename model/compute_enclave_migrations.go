@@ -156,5 +156,15 @@ func computeEnclaveMigrations() []*operator.Migration {
 				WHERE NOT agent_only
 			`,
 		},
+		// The enclave a replacement left behind, named until its removal is taken.
+		{
+			Id: "compute_mcp_enclave_predecessor",
+			Sql: `
+				ALTER TABLE compute_mcp_enclave
+					ADD COLUMN predecessor_enclave_id uuid,
+					ADD COLUMN predecessor_incarnation bigint CHECK (predecessor_incarnation > 0),
+					ADD CHECK ((predecessor_enclave_id IS NULL) = (predecessor_incarnation IS NULL))
+			`,
+		},
 	}
 }
