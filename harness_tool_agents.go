@@ -281,10 +281,12 @@ type harnessAgentOut struct {
 	// agent_prompt's mode
 	Mode string `json:"mode,omitempty"`
 	// agent_wait's: the settled run's stop reason and its last message
-	StopReason string               `json:"stop_reason,omitempty"`
-	Branches   []harnessChildReport `json:"branches,omitempty"`
-	Message    string               `json:"message,omitempty"`
-	LeftOpen   []*HarnessThreadView `json:"left_open,omitempty"`
+	StopReason string `json:"stop_reason,omitempty"`
+	// Names the disclosure where stop_reason is disclosure_required, so the caller's result can name it (§2.8).
+	StopMessage string               `json:"stop_message,omitempty"`
+	Branches    []harnessChildReport `json:"branches,omitempty"`
+	Message     string               `json:"message,omitempty"`
+	LeftOpen    []*HarnessThreadView `json:"left_open,omitempty"`
 }
 
 // A remote child cannot apply local workspace, intent or hedge choices.
@@ -439,11 +441,12 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	wait := &HarnessWait{Row: "K-32", Cause: HarnessWaitAgent, Holds: HarnessWaitHoldsAgent, RunId: call.Run().Id(), AgentId: call.AgentId(),
 		Deadline: tool.harness.clock.Now().Add(timeout), On: "agent " + target.name, CallId: call.ToolCallId()}
 	settled := false
+	waited := harnessAgentWaitTarget{agent: target}
 	waitForAgent := func(owner *Harness) {
 		target.stateLock.Lock()
-		idle := target.idle
+		waited.idle = target.idle
 		target.stateLock.Unlock()
-		settled = owner.Wait(ctx, wait, idle, nil) == nil
+		settled = owner.Wait(ctx, wait, waited.idle, nil) == nil
 	}
 	if caller == nil {
 		// A terminal has no agent slot or subscriber. Use the same
@@ -463,7 +466,14 @@ func harnessAgentWaitCall(ctx context.Context, tool *harnessAgentTool, call *Har
 	if err != nil {
 		return nil, err
 	}
-	return harnessAgentResult(answer, trust)
+	result, err := harnessAgentResult(answer, trust)
+	if err != nil {
+		return nil, err
+	}
+	if caller != nil {
+		caller.takeBackAnswers([]harnessAgentWaitTarget{waited})
+	}
+	return result, nil
 }
 
 // agent_stop's arguments.

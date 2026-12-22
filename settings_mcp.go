@@ -66,6 +66,31 @@ type SidecarMcpSettings struct {
 	RunFileByteCount int
 	// What Sidecar.SecretMatcher matches a tool result against (I-7; record_secret_match.go).
 	SecretMatch *SecretMatchSettings
+	// How the run tools follow the runs a session started (DESIGN-COMPUTE §15.2; DESIGN-MCP.md §51.11).
+	HarnessRun *SidecarMcpHarnessRunSettings
+}
+
+// harness_run_wait's bounds, and how many runs the daemon keeps for their askers.
+type SidecarMcpHarnessRunSettings struct {
+	// How long a wait that names no timeout waits: 20 s, a reading, since §15.2 states none.
+	WaitTimeout time.Duration
+	// The most a wait may name, a longer one taken as this: 25 s, a reading.
+	WaitTimeoutMax time.Duration
+	// What a wait leaves of SidecarMcpSettings.CallTimeout, so its answer always goes out: 5 s, a reading.
+	WaitCallMargin time.Duration
+	// The open runs of sidecar's own Harness the daemon keeps for their askers, a finished one's place taken first:
+	// 256, a reading. A connected harness's run is kept by its thread, not here.
+	RunMaxCount int
+}
+
+// A fresh value each call.
+func DefaultSidecarMcpHarnessRunSettings() *SidecarMcpHarnessRunSettings {
+	return &SidecarMcpHarnessRunSettings{
+		WaitTimeout:    20 * time.Second,
+		WaitTimeoutMax: 25 * time.Second,
+		WaitCallMargin: 5 * time.Second,
+		RunMaxCount:    256,
+	}
 }
 
 // A SecretMatcher's bounds (record_secret_match.go).
@@ -367,6 +392,7 @@ func defaultSidecarMcpSettings() *SidecarMcpSettings {
 		RunFileRetention:           30 * 24 * time.Hour,
 		RunFileByteCount:           1024 * 1024,
 		SecretMatch:                DefaultSecretMatchSettings(),
+		HarnessRun:                 DefaultSidecarMcpHarnessRunSettings(),
 	}
 }
 

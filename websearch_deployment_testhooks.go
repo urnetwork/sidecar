@@ -17,12 +17,14 @@ import (
 type WebSearchDeploymentTestArgs struct {
 	PolicyStore *ComputePolicyStore
 	PolicyGate  *ComputePolicyGate
-	Pricing     WebSearchPolicy
-	Broker      WebSearchBroker
-	Egress      WebSearchDialer
-	RootCAs     *x509.CertPool
-	Outcomes    *WebSearchOutcomeLog
-	Clock       Clock
+	// Nil reads the device's own catalog.
+	Pricing WebSearchPolicy
+	// Nil is the device's own compute broker.
+	Broker   WebSearchBroker
+	Egress   WebSearchDialer
+	RootCAs  *x509.CertPool
+	Outcomes *WebSearchOutcomeLog
+	Clock    Clock
 }
 
 // The fixture catalog supplies prices. The device reads the search line only
@@ -40,8 +42,8 @@ func (self *webSearchDeploymentTestPolicy) Line(ctx context.Context) (*WebSearch
 // Configures search for the remaining lifetime of a test-owned device. Call after enrollment
 // and before starting user surfaces, while the test controls the Sidecar's lifecycle.
 func (self *Sidecar) InstallWebSearchDeploymentForTest(args *WebSearchDeploymentTestArgs) error {
-	if args == nil || args.PolicyStore == nil || args.PolicyGate == nil || args.Pricing == nil || args.RootCAs == nil {
-		return errors.New("web search fixture needs verified policy, pricing and local TLS roots")
+	if args == nil || args.PolicyStore == nil || args.PolicyGate == nil || args.RootCAs == nil {
+		return errors.New("web search fixture needs verified policy and local TLS roots")
 	}
 	components, ok := self.compute.Load().(*sidecarComputeComponents)
 	if !ok {
@@ -57,13 +59,19 @@ func (self *Sidecar) InstallWebSearchDeploymentForTest(args *WebSearchDeployment
 	if settings == nil {
 		settings = DefaultWebSearchSettings()
 	}
+	device := &webSearchSidecarPolicy{sidecar: self, settings: settings}
+	policy, broker := WebSearchPolicy(device), args.Broker
+	if args.Pricing != nil {
+		policy = &webSearchDeploymentTestPolicy{WebSearchPolicy: args.Pricing, device: device}
+	}
+	if broker == nil {
+		broker = &webSearchComputeBroker{sidecar: self}
+	}
 	client, err := NewWebSearchClient(&WebSearchClientArgs{
-		Settings: settings,
-		Policy: &webSearchDeploymentTestPolicy{
-			WebSearchPolicy: args.Pricing, device: &webSearchSidecarPolicy{sidecar: self, settings: settings},
-		},
-		Broker: args.Broker, Dialer: args.Egress, RootCAs: args.RootCAs, Outcomes: args.Outcomes, Clock: args.Clock,
+		Settings: settings, Policy: policy, Broker: broker, Dialer: args.Egress, RootCAs: args.RootCAs, Outcomes: args.Outcomes, Clock: args.Clock,
 		Budget: &webSearchSidecarBudget{sidecar: self}, Log: self.log, Version: self.settings.AppVersion,
+		// as newWebSearchComponent's: a balance refusal raises compute_needed on the device
+		ComputeNeeded: sidecarComputeNeeded(self),
 	})
 	if err != nil {
 		return err

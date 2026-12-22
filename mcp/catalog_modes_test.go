@@ -59,7 +59,7 @@ func TestMcpCatalogDocumentIsCurrent(t *testing.T) {
 	}
 }
 
-// The document holds every design row, every agent row and every second-pass row once, by name, with its modes:
+// The document holds every design row, the second pass's among them, and every agent row once, by name, with its modes:
 // §51.4's control-plane tools are the hosted address's own, every other row needs the enclave there, `ur` needs it in
 // both modes, and the plan's short names are not added.
 func TestMcpCatalogDocumentRowsAndModes(t *testing.T) {
@@ -83,7 +83,7 @@ func TestMcpCatalogDocumentRowsAndModes(t *testing.T) {
 	for _, design := range mcpCatalogDesign {
 		want = append(want, design.name)
 	}
-	for _, row := range slices.Concat(mcpCatalogAgentRows, mcpCatalogSecondPassRows) {
+	for _, row := range mcpCatalogAgentRows {
 		want = append(want, row.name)
 	}
 	for _, name := range want {
@@ -131,8 +131,17 @@ func TestMcpCatalogDocumentRowsAndModes(t *testing.T) {
 	if evsRead := byName["evs_read"]; evsRead == nil || evsRead.Local != McpAvailabilityServed || evsRead.Hosted != McpAvailabilityNeedsEnclave {
 		t.Errorf("evs_read is %+v", evsRead)
 	}
-	if enclaveCreate := byName["enclave_create"]; enclaveCreate == nil || enclaveCreate.Local != McpAvailabilityNotAvailableYet || enclaveCreate.Milestone != "M14" {
+	// the daemon requests an enclave itself (tools_enclave.go), and the hosted address serves its own
+	if enclaveCreate := byName["enclave_create"]; enclaveCreate == nil || enclaveCreate.Local != McpAvailabilityServed ||
+		enclaveCreate.Hosted != McpAvailabilityControlPlane || enclaveCreate.Milestone != "M14" {
 		t.Errorf("enclave_create is %+v", enclaveCreate)
+	}
+	// both harnesses' run tools are served, from their one registration
+	for _, name := range []string{"harness_models", "harness_run", "harness_run_wait", "harness_run_steer", "harness_run_stop"} {
+		if run := byName[name]; run == nil || run.Local != McpAvailabilityServed || run.Hosted != McpAvailabilityNeedsEnclave ||
+			run.Group != "harness" || run.Milestone != "M11" {
+			t.Errorf("%s is %+v", name, run)
+		}
 	}
 	for _, name := range []string{"disclosure_ack", "approval_answer"} {
 		if !byName[name].AgentOnly {
@@ -146,29 +155,30 @@ func TestMcpCatalogDocumentRowsAndModes(t *testing.T) {
 	}
 }
 
-// No agent row repeats a design row: the agent track's names are new. A second-pass row that catalog.go comes to hold
-// is skipped, catalog.go's row standing.
+// No agent row repeats a design row: the agent track's names are new. The second pass's rows, whose tasks' ids name no
+// milestone, are listed once each with theirs, so a daemon that serves none of them answers what they wait on.
 func TestMcpCatalogAgentRowsAreNew(t *testing.T) {
 	for _, row := range mcpCatalogAgentRows {
 		if slices.ContainsFunc(mcpCatalogDesign, func(design mcpCatalogDesignTool) bool { return design.name == row.name }) {
 			t.Errorf("the agent row %s is a design row", row.name)
 		}
 	}
-	saved := mcpCatalogDesign
-	defer func() { mcpCatalogDesign = saved }()
-	mcpCatalogDesign = append(slices.Clone(saved), mcpCatalogDesignTool{name: "evs_rg", tier: McpTierRead, owner: "EVS-M11-99", compute: true})
-	document := McpCatalogDocumentOf(nil)
-	count := 0
-	for _, entry := range document.Tools {
-		if entry.Name == "evs_rg" {
-			count++
-			if entry.Milestone != "M11" || entry.Group != "storage" {
-				t.Errorf("evs_rg from the design row: %+v", entry)
-			}
+	groups := map[string]string{"evs_rg": "storage", "evs_find": "storage", "threads_list": "threads", "thread_file": "threads"}
+	counts := map[string]int{}
+	for _, entry := range McpCatalogDocumentOf(nil).Tools {
+		group, secondPass := groups[entry.Name]
+		if !secondPass {
+			continue
+		}
+		counts[entry.Name]++
+		if entry.Milestone != "M11" || entry.Group != group || entry.Local != McpAvailabilityNotAvailableYet {
+			t.Errorf("%s from the design row: %+v", entry.Name, entry)
 		}
 	}
-	if count != 1 {
-		t.Errorf("evs_rg %d times", count)
+	for name := range groups {
+		if counts[name] != 1 {
+			t.Errorf("%s %d times", name, counts[name])
+		}
 	}
 }
 

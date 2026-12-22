@@ -145,6 +145,9 @@ type fakePlayVoided struct {
 
 // See the file header.
 type FakePlay struct {
+	// Every request it took, and the faults armed on them (stores_traffic.go).
+	*FakeStoreTraffic
+
 	settings      *FakeStoresSettings
 	play          *FakePlaySettings
 	seed          string
@@ -171,16 +174,17 @@ func newFakePlay(settings *FakeStoresSettings, seed string, clock sidecar.Clock)
 		return nil, err
 	}
 	self := &FakePlay{
-		settings:      settings,
-		play:          settings.Play,
-		seed:          seed,
-		clock:         clock,
-		accessToken:   "ya29.computetest-" + fmt.Sprintf("%x", fakeBytes(seed, "play access token", 16)),
-		googleKey:     googleKey,
-		notifications: newFakeStoreNotifications(settings, clock),
-		notBuilt:      newFakeStoreNotBuilt("Play"),
-		refunded:      map[string]bool{},
-		idTokens:      map[string]map[string]any{},
+		FakeStoreTraffic: newFakeStoreTraffic(settings, clock),
+		settings:         settings,
+		play:             settings.Play,
+		seed:             seed,
+		clock:            clock,
+		accessToken:      "ya29.computetest-" + fmt.Sprintf("%x", fakeBytes(seed, "play access token", 16)),
+		googleKey:        googleKey,
+		notifications:    newFakeStoreNotifications(settings, clock),
+		notBuilt:         newFakeStoreNotBuilt("Play"),
+		refunded:         map[string]bool{},
+		idTokens:         map[string]map[string]any{},
 	}
 	mux := http.NewServeMux()
 	base := "/androidpublisher/v3/applications/{package}/"
@@ -194,7 +198,7 @@ func newFakePlay(settings *FakeStoresSettings, seed string, clock sidecar.Clock)
 	mux.HandleFunc("/", func(writer http.ResponseWriter, request *http.Request) {
 		self.writeNotBuilt(writer, request, "")
 	})
-	self.server = newFakeStoreServer(mux)
+	self.server = newFakeStoreServer(self.FakeStoreTraffic.wrap(mux))
 	return self, nil
 }
 

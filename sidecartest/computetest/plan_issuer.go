@@ -110,8 +110,8 @@ type FakePlanIssuer struct {
 	// whose browser a registration naming no person belongs to
 	visitor     string
 	deviceCodes map[string]*fakePlanDeviceCode
-	userCodes     map[string]*fakePlanDeviceCode
-	tierDenied    map[string]bool
+	userCodes   map[string]*fakePlanDeviceCode
+	tierDenied  map[string]bool
 }
 
 // NewFakePlanIssuer serves only synthetic hosts through the shared loopback TLS fake.
