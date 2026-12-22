@@ -1199,16 +1199,25 @@ func (self *MailClient) CheckSend(ctx context.Context, args *MailSendArgs) (*Smt
 // member's or/ holds them, found by the send_id its record names, so every device of the member answers alike, after
 // the send's o/ entry is gone too. A send still in o/ that no prover host has written outcomes for answers queued at
 // each of its domains (mail_send_result.go). ErrMailSendUnknown where the member's mailbox holds neither, as for mail
-// to the network's own addresses alone, which queues nothing; ErrMailSendUnavailable on the page Worker's leg.
+// to the network's own addresses alone, which queues nothing; ErrMailSendUnavailable on the page Worker's leg. A domain
+// that waits because the network has used up a daily limit names it (smtp_day_limit.go).
 func (self *MailClient) SendResult(ctx context.Context, sendId Id) (*SmtpSendResult, error) {
-	if remote, err := self.remoteFor(ctx); err != nil || remote != nil {
-		if err != nil {
-			return nil, err
-		}
-		// the receiver's or/, where a paired device's sends file their outcomes (STORAGE-814.md T77)
-		return remote.sendResult(ctx, sendId)
+	remote, err := self.remoteFor(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return self.sendResult(ctx, sendId)
+	var result *SmtpSendResult
+	if remote != nil {
+		// the receiver's or/, where a paired device's sends file their outcomes (STORAGE-814.md T77)
+		result, err = remote.sendResult(ctx, sendId)
+	} else {
+		result, err = self.sendResult(ctx, sendId)
+	}
+	if err != nil {
+		return nil, err
+	}
+	self.nameDayLimit(ctx, result)
+	return result, nil
 }
 
 // Ends what the client built: mailcfg's follower, and kind mail's Lookup on its gate, which a registration still in
