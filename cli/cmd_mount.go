@@ -97,6 +97,27 @@ func (self *urDaemonNetwork) awaitStanding(ctx context.Context, timeout time.Dur
 	}
 }
 
+// A target whose confirmed commands file statements: the poster of the person's yes, for the only hosted network.
+type urStatementTarget interface {
+	confirmedStatements() (sidecar.EvsFileStatementFunction, error)
+}
+
+func (self *urDaemonNetwork) confirmedStatements() (sidecar.EvsFileStatementFunction, error) {
+	running, err := self.onlySidecar()
+	if err != nil {
+		return nil, err
+	}
+	return running.ConfirmedStatements(self.presenceCheck(running)), nil
+}
+
+// The poster of a confirmed command over target, nil where the target has none, which leaves the client's own.
+func urConfirmedStatements(target any) (sidecar.EvsFileStatementFunction, error) {
+	if statements, ok := target.(urStatementTarget); ok {
+		return statements.confirmedStatements()
+	}
+	return nil, nil
+}
+
 // The only hosted network's evs client, which the daemon's composition builds (urDaemonEvsClient).
 func (self *urDaemonNetwork) evsClient() (*sidecar.EvsClient, error) {
 	if urDaemonEvsClient == nil {
@@ -239,8 +260,13 @@ func urMountMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if err != nil {
 					return nil, err
 				}
+				statements, err := urConfirmedStatements(target)
+				if err != nil {
+					return nil, err
+				}
 				repo, err := client.CreateRepo(ctx, &sidecar.EvsCreateRepoArgs{
 					Kind: protocol.RepoKind_REPO_KIND_GENERAL, DisplayName: name, Private: params.Private, Confirmed: call.Confirmed,
+					FileStatement: statements,
 				})
 				if err != nil {
 					if repo != nil {

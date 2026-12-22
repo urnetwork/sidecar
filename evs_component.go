@@ -390,33 +390,50 @@ func (self *MemberReplica) SetPresenceCheck(check SidecarPresenceCheck) {
 // following client to observe it before the EVS route or a subsequent create step consumes it.
 func (self *MemberReplica) setStatementPoster(args *EvsClientArgs) {
 	args.FileStatement = func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
-		client := self.Config()
-		if client == nil {
-			return ErrEvsNoConfig
-		}
-		act, err := self.running.newAct(SidecarActConfirmed)
-		if err != nil {
-			return err
-		}
-		if err := act.Add(kind, body); err != nil {
-			return err
-		}
 		self.presenceLock.Lock()
 		check := self.presence
 		self.presenceLock.Unlock()
-		pins, err := act.Run(ctx, check)
-		if err != nil {
-			return err
+		return self.running.fileConfirmedStatement(ctx, self.Config(), check, kind, body)
+	}
+}
+
+// Files the statements of one act a person confirmed, as a daemon's command does for `ur mount add` and `ur evs
+// delete`: each signed at the installed authority and followed to before it answers. check is the presence prompt an
+// act takes where the verified policy asks for one. A daemon's EvsClient holds no poster of its own, so nothing its
+// components do unasked files a statement.
+func (self *Sidecar) ConfirmedStatements(check SidecarPresenceCheck) EvsFileStatementFunction {
+	return func(ctx context.Context, kind bridge.SignedType, body proto.Message) error {
+		var client *ConfigClient
+		if follower := self.ConfigFollower(); follower != nil {
+			client = follower.Client()
 		}
-		if len(pins) == 0 {
-			return ErrSidecarActState
-		}
-		if err := client.CatchUp(ctx); err != nil {
-			return err
-		}
-		_, err = client.WaitFor(ctx, pins[len(pins)-1].GetVersion())
+		return self.fileConfirmedStatement(ctx, client, check, kind, body)
+	}
+}
+
+func (self *Sidecar) fileConfirmedStatement(ctx context.Context, client *ConfigClient, check SidecarPresenceCheck, kind bridge.SignedType, body proto.Message) error {
+	if client == nil {
+		return ErrEvsNoConfig
+	}
+	act, err := self.newAct(SidecarActConfirmed)
+	if err != nil {
 		return err
 	}
+	if err := act.Add(kind, body); err != nil {
+		return err
+	}
+	pins, err := act.Run(ctx, check)
+	if err != nil {
+		return err
+	}
+	if len(pins) == 0 {
+		return ErrSidecarActState
+	}
+	if err := client.CatchUp(ctx); err != nil {
+		return err
+	}
+	_, err = client.WaitFor(ctx, pins[len(pins)-1].GetVersion())
+	return err
 }
 
 // A native host can file the protected private marker when a repo is created, and keeps a write queue where its store

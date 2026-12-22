@@ -356,7 +356,13 @@ func runUrModels(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				}
 			}
 		}
-		return printUrPicker(cli, listing.Picker, id, jsonOut)
+		if err := printUrPicker(cli, listing.Picker, id, jsonOut); err != nil || id != "" || jsonOut {
+			return err
+		}
+		for _, line := range urModelsMissingLines(listing) {
+			cli.printf("%s\n", line)
+		}
+		return nil
 	}
 	if urOptionBool(options, "show") {
 		name, _ := options.String("<name>")
@@ -507,6 +513,12 @@ func urModelsListingLines(listing *sidecar.InferModelsListing) []string {
 	if len(listing.Entries) == 0 {
 		lines = append(lines, "no model is offered here")
 	}
+	return append(lines, urModelsMissingLines(listing)...)
+}
+
+// Why listing offers no local or no remote model, whichever view shows the models it does offer.
+func urModelsMissingLines(listing *sidecar.InferModelsListing) []string {
+	lines := []string{}
 	if listing.LocalUnavailable != "" {
 		lines = append(lines, "no local model: "+sidecar.HarnessSanitizeLine(listing.LocalUnavailable))
 	}

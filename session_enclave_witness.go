@@ -151,9 +151,10 @@ func sessionStandingCard(ctx context.Context, client *AgentsClient, name AgentNa
 }
 
 // Capture only a measured enclave's native agent. The same daemon may
-// refresh a saved run's witness under its new lease on local reopen.
+// refresh a saved run's witness under its new lease on local reopen. A run
+// without one, as in a test's own container, can never be taken over.
 func (self *harnessAgent) bindEnclaveRun(ctx context.Context) error {
-	if self.profile != HarnessProfileEnclave || self.lease == nil {
+	if self.profile != HarnessProfileEnclave || self.lease == nil || self.harness.settings.unmeasuredContainer {
 		return nil
 	}
 	lease := self.lease

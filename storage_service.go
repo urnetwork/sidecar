@@ -131,6 +131,7 @@ type StorageServiceTuning struct {
 	Quota   *StorageQuotaSettings
 	// The hint router's settings whole; nil takes them from the storage settings (StorageHintRouterSettingsOf).
 	Hints *StorageHintRouterSettings
+	// The gates' settings whole; nil takes format 2 from the storage settings (StorageGatesSettingsOf).
 	Gates *StorageGatesSettings
 	Clock *StorageClockSettings
 	// The cap's sampling and recount; its CapByteCount and ReserveByteCount come from the storage settings.
@@ -427,7 +428,11 @@ func (self *StorageService) open(args *StorageServiceArgs, storageFs StorageFs) 
 		hintSettings = StorageHintRouterSettingsOf(self.settings)
 	}
 	self.hints = NewStorageHintRouter(self.clock, hintSettings)
-	self.gates = NewStorageGates(self.networkId, tuning.Gates)
+	gateSettings := tuning.Gates
+	if gateSettings == nil {
+		gateSettings = StorageGatesSettingsOf(self.settings)
+	}
+	self.gates = NewStorageGates(self.networkId, gateSettings)
 	self.clockCheck = NewStorageClockCheck(self.ctx, self.clock, args.OsClock, tuning.Clock)
 	self.metrics = NewStorageMetrics(tuning.Metrics)
 	if args.States != nil {

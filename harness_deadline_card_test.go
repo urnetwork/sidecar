@@ -135,6 +135,11 @@ func TestHarnessDeadlineCardLines(t *testing.T) {
 	if strings.ContainsAny(lines, "\x1b\r") || strings.Contains(lines, "broken\n") {
 		t.Fatalf("unsafe control in %q", lines)
 	}
+	// DUE-6. Five seconds later the person still reads the minutes their agent does.
+	meter := &HarnessDeadlineMeter{Used: 33, Window: 30, Phase: "Overdue"}
+	if line := clock.CardLine(at.Add(5 * time.Second)); !strings.HasPrefix(line, "Overdue 3 min · ") || !strings.HasPrefix(meter.text(), "Overdue 3 min · ") {
+		t.Fatalf("the card reads %q and the meter %q", line, meter.text())
+	}
 	// An open first pass delivers what works by its stop, and the card names the rest.
 	card.Clock.Phase, card.Clock.Stopped, card.Clock.StoppedAt = "stop", true, at.Add(7*time.Minute)
 	card.Results = []HarnessPassResult{{Stage: harnessPassPartial, Checks: "passed", At: at.Add(7 * time.Minute), Missing: []string{"Login\n\x1b[31mform", "OAuth"}}}
