@@ -210,6 +210,15 @@ func TestLongStatePathFitsSunPath(t *testing.T) {
 		if daemonSunPathMaxByteCount(c.goos) < len(socketPath) {
 			t.Errorf("%q is past sun_path", socketPath)
 		}
+		// a process in a cleaned environment that is given DaemonSocketEnvironment's finds the same socket
+		cleaned := map[string]string{}
+		for _, entry := range daemonSocketEnvironmentFor(c.goos, func(name string) string { return c.env[name] }) {
+			name, value, _ := strings.Cut(entry, "=")
+			cleaned[name] = value
+		}
+		if found, err := daemonSocketPathFor(longInstance, c.goos, func(name string) string { return cleaned[name] }, 501); err != nil || found != c.want {
+			t.Errorf("%s %v: a cleaned environment finds %q %v", c.goos, c.env, found, err)
+		}
 	}
 	if _, err := daemonSocketPathFor("Not An Instance", "linux", func(string) string { return "" }, 501); err == nil {
 		t.Fatal("an invalid instance name made a path")
