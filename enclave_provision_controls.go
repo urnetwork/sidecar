@@ -41,6 +41,9 @@ func (self *EnclaveProvisioner) bindLifecycle() {
 	prior := *lifecycle
 	keeper := *prior.Keeper
 	keeper.recordLoss = prior.RecordStop
+	if self.stops != nil {
+		self.stops.Explain(&keeper)
+	}
 	next := keeper.StartNext
 	lifecycle.Keeper = &keeper
 	keeper.StartNext = func(ctx context.Context, target EnclaveLifecycleTarget, makeBeforeBreak bool) error {

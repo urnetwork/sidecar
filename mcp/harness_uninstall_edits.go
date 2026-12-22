@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,6 +24,8 @@ type harnessInstallEdits struct {
 	Seal   [sha256.Size]byte             `json:"seal_sha256"`
 	Config map[string]harnessConfigOwner `json:"config"`
 	Skills map[string]string             `json:"skills,omitempty"`
+	// The proof of each skill's folder ur made, by its path (harness_uninstall_skill_directory.go).
+	SkillDirectories map[string]harnessFileIdentity `json:"skill_directories,omitempty"`
 }
 
 // Scope names are derived from the same project directory as the seal.
@@ -204,7 +207,8 @@ func (self *HarnessInstallPlan) prepareInstallEdits() (*harnessInstallEdits, err
 			next.Config[file.Path] = owner
 		}
 	}
-	return next, nil
+	next.SkillDirectories, err = self.priorSkillDirectories(prior)
+	return next, err
 }
 
 // content, the file at path as an install with the gateway's default left it, as that install without the default would
@@ -225,6 +229,12 @@ func harnessWithoutGatewayDefault(seal *HarnessSeal, path string, content []byte
 func (self *HarnessInstallPlan) publishInstallEdits(record *harnessInstallEdits) error {
 	if record == nil {
 		return nil
+	}
+	if len(self.skillDirectories) != 0 {
+		if record.SkillDirectories == nil {
+			record.SkillDirectories = map[string]harnessFileIdentity{}
+		}
+		maps.Copy(record.SkillDirectories, self.skillDirectories)
 	}
 	path := harnessInstallEditsPath(self.Seal, self.args.StateDirectory)
 	content, err := json.Marshal(record)

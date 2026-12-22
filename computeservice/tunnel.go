@@ -359,7 +359,8 @@ func (self *computeTunnel) allow(request *ComputeRequest, target *sidecar.Attest
 		}
 	}
 	refused := NewComputeRefusal(ComputeRefusalTunnelRefused)
-	if self.allowlist == nil {
+	if self.allowlist == nil || request.Caller.EnclaveIncarnation {
+		// an enclave sets up no enclave, so no setup address is its to reach
 		self.refuse(request, computeTunnelRefusedHost, refused)
 		return nil
 	}

@@ -145,6 +145,22 @@ type AuthKeyBundle struct {
 	TagIds [][]byte
 }
 
+// A copy whose seeds are its own, for a holder that outlives the credential the bundle came in.
+func (self *AuthKeyBundle) clone() *AuthKeyBundle {
+	cloned := &AuthKeyBundle{
+		GenesisSha256:         bytes.Clone(self.GenesisSha256),
+		HeadVersion:           self.HeadVersion,
+		HeadChain:             bytes.Clone(self.HeadChain),
+		DelegationId:          bytes.Clone(self.DelegationId),
+		DelegationSigningSeed: bytes.Clone(self.DelegationSigningSeed),
+		DelegationReaderSeed:  bytes.Clone(self.DelegationReaderSeed),
+	}
+	for _, tagId := range self.TagIds {
+		cloned.TagIds = append(cloned.TagIds, bytes.Clone(tagId))
+	}
+	return cloned
+}
+
 // Zeroes both seeds.
 func (self *AuthKeyBundle) Erase() {
 	clear(self.DelegationSigningSeed)
