@@ -418,7 +418,7 @@ func urStorageStatusLines(state *sidecar.DaemonStorageState) []string {
 	if state.GraceKind != "" && state.GraceEndMs != 0 {
 		grace := state.GraceKind
 		if state.GraceReason == sidecar.StorageGraceReasonPaymentFailed {
-			grace += " (your payment didn't go through)"
+			grace += ", the payment didn't go through"
 		}
 		lines = append(lines, fmt.Sprintf("grace:      %s, the hosted copies deleted at %s", grace,
 			time.UnixMilli(state.GraceEndMs).UTC().Format(time.RFC3339)))

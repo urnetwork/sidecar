@@ -379,7 +379,7 @@ func TestStorageOneChangeWaitingReadsAsOne(t *testing.T) {
 func TestUrStorageStatusNamesAFailedPayment(t *testing.T) {
 	end := time.Date(2027, 4, 1, 0, 0, 0, 0, time.UTC)
 	for reason, want := range map[string]string{
-		sidecar.StorageGraceReasonPaymentFailed: "grace:      lapse (your payment didn't go through), the hosted copies deleted at 2027-04-01T00:00:00Z\n",
+		sidecar.StorageGraceReasonPaymentFailed: "grace:      lapse, the payment didn't go through, the hosted copies deleted at 2027-04-01T00:00:00Z\n",
 		"":                                      "grace:      lapse, the hosted copies deleted at 2027-04-01T00:00:00Z\n",
 	} {
 		storage := &testUrStorage{reply: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{
