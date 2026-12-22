@@ -502,6 +502,12 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				}
 			}
 			first = false
+			if !resuming {
+				// before the messages that wait for this turn, which a fresh session would otherwise leave behind
+				if err := self.rotateIfDue(ctx, newMessages); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
+			}
 			if err := self.deliver(ctx, pending, newMessages, followUp); err != nil {
 				return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 			}
@@ -529,9 +535,6 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				turnCount += 1
 				if end := self.beforeDeadlineCall(ctx, newMessages); end != nil {
 					return end
-				}
-				if err := self.rotateIfDue(ctx, newMessages); err != nil {
-					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
 				if err := self.startReadySteps(ctx); err != nil {
 					if ctx.Err() != nil {

@@ -327,6 +327,8 @@ type harnessAgent struct {
 	remoteChildren map[Id]harnessRemoteReference
 	ordinaryPrompt bool
 	promptProgram  *harnessPromptProgram
+	// The run's program is the one its own first prompt, or its parent's, was filed as.
+	filedProgram bool
 	// the plan the program declares, until the first prompt starts from it, and the one the person approved, until the
 	// run settles (program_kept_work.go)
 	programWork         *AgentWorkPlan
@@ -631,6 +633,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		parent:           start.parent, step: start.step, paths: slices.Clone(start.paths),
 		restrictedProgram: start.restrictedProgram,
 		depth:             max(start.depth, 1),
+		filedProgram:      newPromptProgram || start.parent != nil && start.parent.filedProgram,
 	}
 	for _, name := range head.tools.names {
 		if _, _, held := toolSet.tool(name); !held {
