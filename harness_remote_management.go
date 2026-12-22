@@ -142,13 +142,17 @@ func (self *harnessManagementHost) acquire(ctx context.Context) (*HarnessManagem
 			return nil, ErrHarnessRpcClosed
 		}
 	}
-	if self.link == nil || !self.link.allowed(ctx) {
+	refusal := ErrHarnessRpcRefused
+	if self.link != nil {
+		refusal = self.link.refusal(ctx, self.link.codec.Mode())
+	}
+	if refusal != nil {
 		if len(self.owners) == 0 {
 			self.disconnectWithLock()
 			self.end()
 			self.grant = nil
 		}
-		return nil, ErrHarnessRpcRefused
+		return nil, refusal
 	}
 	owner := &HarnessManagement{host: self, life: ctx}
 	self.owners[owner] = true
@@ -196,10 +200,14 @@ func (self *harnessManagementHost) connectWithLock() error {
 		return ErrHarnessRpcRefused
 	}
 	native, ok := link.codec.link.(*sshDeviceLink)
-	if !ok || !sshAgentManagement(native) || link.targetName != self.name || !link.allowed(self.life) ||
+	if !ok || !sshAgentManagement(native) || link.targetName != self.name ||
 		self.grant != nil && !sameHarnessManagementGrant(self.grant, native.grant) {
 		link.Close()
 		return ErrHarnessRpcRefused
+	}
+	if err := link.refusal(self.life, link.codec.Mode()); err != nil {
+		link.Close()
+		return err
 	}
 	self.hangup = cancel
 	self.link = link
@@ -317,8 +325,11 @@ func (self *HarnessManagement) Close() error {
 // Every action is a fresh admission on the exact owned link.
 func (self *HarnessManagement) currentWithLock(ctx context.Context) (*HarnessRemoteSession, error) {
 	host := self.host
-	if _, run := HarnessCallFromContext(ctx); run || !host.owners[self] || self.life.Err() != nil || host.link == nil || !host.link.allowed(ctx) {
+	if _, run := HarnessCallFromContext(ctx); run || !host.owners[self] || self.life.Err() != nil || host.link == nil {
 		return nil, ErrHarnessRpcRefused
+	}
+	if err := host.link.refusal(ctx, host.link.codec.Mode()); err != nil {
+		return nil, err
 	}
 	return host.link, nil
 }

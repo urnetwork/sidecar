@@ -119,8 +119,11 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 	if target.scopeLock == nil {
 		target.scopeLock = new(sync.Mutex)
 	}
-	if host == nil || ctx.Err() != nil || !target.currentScope() {
+	if host == nil || ctx.Err() != nil {
 		return nil, ErrRemoteHarnessUnavailable
+	}
+	if !target.currentScope() {
+		return nil, fmt.Errorf("%w: %w", ErrRemoteHarnessUnavailable, ErrMemberTeamScopeRefused)
 	}
 	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
 	if err != nil || component.current() != host {
@@ -149,9 +152,12 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 		if caller != target.CallerId || authorize == nil {
 			return ErrHarnessRpcRefused
 		}
-		if ctx.Err() != nil || component.current() != host || !target.currentScope() ||
+		if ctx.Err() != nil || component.current() != host ||
 			sshJoinedRun(link) != (Id{}) && !sshJoinTargetMatches(link, target) {
 			return ErrHarnessRpcRefused
+		}
+		if !target.currentScope() {
+			return errHarnessRemoteScope
 		}
 		if check != nil && check(ctx) != nil {
 			return ErrHarnessRpcRefused

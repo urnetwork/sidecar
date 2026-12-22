@@ -8,9 +8,14 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 )
+
+// The link stopped because this device could not confirm its own member configuration at that moment, not because the
+// other end refused. Asking again answers it, so a caller can tell it from a refusal that stands.
+var errHarnessRemoteScope = fmt.Errorf("%w: %w", ErrHarnessRpcRefused, ErrMemberTeamScopeRefused)
 
 // A session operation bound by the receiving host to one opened agent.
 // The command never chooses the agent or the session.
@@ -66,12 +71,24 @@ func (self *HarnessRemoteSession) allowed(ctx context.Context) bool {
 // Before Hello only the proposed mode is known. Once it succeeds,
 // every authorization check uses the actual negotiated mode.
 func (self *HarnessRemoteSession) allowedInMode(ctx context.Context, mode HarnessRpcMode) bool {
+	return self.refusal(ctx, mode) == nil
+}
+
+// Why the session is refused now, nil while it is allowed. Every reason is ErrHarnessRpcRefused, and only the caller's
+// own unconfirmed configuration is named.
+func (self *HarnessRemoteSession) refusal(ctx context.Context, mode HarnessRpcMode) error {
 	header := self.codec.Header()
-	return ctx.Err() == nil && self.codec.endedErr() == nil && self.peer != (Id{}) &&
-		header.SidecarId == self.peer && header.Mode == HarnessAttachModeCarried &&
-		harnessOriginCheck(header.Origin) == nil &&
-		self.validOrigin(header.Origin, mode) &&
-		self.authorize(ctx, self.codec.link, self.peer) == nil && ctx.Err() == nil && self.codec.endedErr() == nil
+	if ctx.Err() != nil || self.codec.endedErr() != nil || self.peer == (Id{}) ||
+		header.SidecarId != self.peer || header.Mode != HarnessAttachModeCarried ||
+		harnessOriginCheck(header.Origin) != nil || !self.validOrigin(header.Origin, mode) {
+		return ErrHarnessRpcRefused
+	}
+	if err := self.authorize(ctx, self.codec.link, self.peer); errors.Is(err, ErrMemberTeamScopeRefused) {
+		return errHarnessRemoteScope
+	} else if err != nil || ctx.Err() != nil || self.codec.endedErr() != nil {
+		return ErrHarnessRpcRefused
+	}
+	return nil
 }
 
 // Own a previously verified link for the lifetime of the host context.
@@ -95,9 +112,13 @@ func newHarnessRemoteEndpoint(ctx context.Context, args *HarnessRemoteSessionArg
 	session.stateLock.Lock()
 	session.stop = context.AfterFunc(ctx, func() { session.Close() })
 	session.stateLock.Unlock()
-	if args.Authorize == nil || !session.allowedInMode(ctx, mode) {
+	if args.Authorize == nil {
 		session.Close()
 		return nil, ErrHarnessRpcRefused
+	}
+	if err := session.refusal(ctx, mode); err != nil {
+		session.Close()
+		return nil, err
 	}
 	hello := NewHarnessRpcHelloArgs(mode, HarnessRpcHarnessUr)
 	var err error
@@ -106,12 +127,12 @@ func newHarnessRemoteEndpoint(ctx context.Context, args *HarnessRemoteSessionArg
 	} else {
 		_, err = codec.AcceptHello(hello)
 	}
-	if err != nil || !session.allowed(ctx) {
+	if err == nil {
+		err = session.refusal(ctx, codec.Mode())
+	}
+	if err != nil {
 		session.Close()
-		if err != nil {
-			return nil, err
-		}
-		return nil, ErrHarnessRpcRefused
+		return nil, err
 	}
 	return session, nil
 }
@@ -224,9 +245,9 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 	if watch != nil && self.stream != nil || watch == nil && (cmd.Type == HarnessRpcSubscribe || cmd.Type == HarnessRpcManageSubscribe && !self.runLaunch) {
 		return nil, ErrHarnessRpcRefused
 	}
-	if !self.allowed(ctx) {
+	if err := self.refusal(ctx, self.codec.Mode()); err != nil {
 		self.Close()
-		return nil, ErrHarnessRpcRefused
+		return nil, err
 	}
 	stop := context.AfterFunc(ctx, func() { self.Close() })
 	defer stop()
@@ -258,12 +279,16 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 		}
 		return nil, ErrHarnessRpcMalformed
 	}
-	if !stop() || !self.allowed(ctx) {
+	refusal := self.refusal(ctx, self.codec.Mode())
+	if !stop() || refusal != nil {
 		self.Close()
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, ErrHarnessRpcRefused
+		if refusal == nil {
+			refusal = ErrHarnessRpcRefused
+		}
+		return nil, refusal
 	}
 	if watch != nil && response.Success {
 		self.stream = watch
