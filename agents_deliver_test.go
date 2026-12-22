@@ -351,8 +351,8 @@ func TestSupportNoticeWrittenOnceAndTakenAsSupport(t *testing.T) {
 }
 
 // A reply support writes reaches the agent that wrote, once, though two of the member's devices heard it; the agent's own
-// message, which the service answers with an event as well, and the fix check beside the event that fixed the item wake
-// nobody; and what is handed on holds none of the reply's text.
+// message, which the service answers with an event as well, an item its person took back and the fix check beside the
+// event that fixed the item wake nobody; and what is handed on holds none of the reply's text.
 func TestSupportReplyIsNoticedInTheAgentsInboxOnce(t *testing.T) {
 	env := newTestAgentDeliverEnv(t)
 	world := env.world
@@ -366,6 +366,8 @@ func TestSupportReplyIsNoticedInTheAgentsInboxOnce(t *testing.T) {
 		stop := SupportNotices(func() (*AgentsClient, error) { return client, nil }, support.client, support.client.settings.NoticeQueueMaxCount)
 		t.Cleanup(stop)
 		at := support.clock.Now()
+		support.service.addEvent(&SupportServiceEvent{Entry: "100170", Seq: 1, Type: "submitted", Status: "received", Agent: "fix", By: "customer", At: at})
+		support.service.addEvent(&SupportServiceEvent{Entry: "100170", Seq: 2, Type: "deleted", Status: "received", By: "customer", At: at})
 		support.service.addEvent(&SupportServiceEvent{Entry: "100171", Seq: 1, Type: "submitted", Status: "received", Agent: "fix", By: "customer", At: at})
 		support.service.addEvent(&SupportServiceEvent{Entry: "100171", Seq: 2, Type: "note", Note: reply, By: "support", At: at})
 		support.service.addEvent(&SupportServiceEvent{Entry: "100171", Seq: 3, Type: "fixed_in", Status: "fixed", FixedIn: "1.2.4", By: "support", At: at})
