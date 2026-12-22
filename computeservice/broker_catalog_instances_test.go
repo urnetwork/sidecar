@@ -66,7 +66,7 @@ func TestCatalogModelShortOfInstancesTakesNoNewWork(t *testing.T) {
 	job.clock.Advance(time.Hour)
 	job.run(testCatalogCountedRead(t, 1))
 	require("one instance", 2, testCatalogFewInstances)
-	if text := job.log.text(); strings.Count(text, string(testCatalogTeeProvider)+"-"+testCatalogTeePart+": too few instances serve it, so it takes no new work (E7)") != 1 {
+	if text := job.log.text(); strings.Count(text, string(testCatalogTeeProvider)+"-"+testCatalogTeePart+" is listed unavailable: its provider runs too few instances of it (E7)") != 1 {
 		t.Errorf("the job's log does not name the model once:\n%s", text)
 	}
 

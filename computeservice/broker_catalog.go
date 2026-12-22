@@ -820,7 +820,7 @@ func computeCatalogPrune(current *protocol.InferCatalogAnswer, reads []*computeP
 		if unavailable != catalogModel.GetUnavailable() {
 			catalogModel = proto.Clone(catalogModel).(*protocol.InferCatalogModel)
 			catalogModel.Unavailable = unavailable
-			reasons = append(reasons, fmt.Sprintf("%s-%s: %s", provider, catalogModel.GetModel(), computeCatalogInstancesChange(unavailable)))
+			reasons = append(reasons, computeCatalogInstancesChange(catalogModel))
 		}
 		pruned.Models = append(pruned.Models, catalogModel)
 	}
@@ -1124,8 +1124,7 @@ func NewComputeProviderPricesJob(args *ComputeProviderPricesJobArgs) (*ComputePr
 	return self, nil
 }
 
-// Whether version, pruned from the one before it, took models out, their claims away or marked what takes new work, and
-// did nothing else. A build
+// Whether version, pruned from the one before it, took models out or their claims away and did nothing else. A build
 // that only did the same reads as a prune too: the next hour builds again and publishes the same models, a build.
 func computeCatalogPruned(version *protocol.InferCatalogAnswer, before *protocol.InferCatalogAnswer) bool {
 	type modelKey struct{ provider, providerModelId string }
@@ -1267,7 +1266,7 @@ func (self *ComputeProviderPricesJob) Run(ctx context.Context) error {
 		buildArgs.Policy = computeCatalogReadPolicyView(ctx, self.args.Policy, self.args.TeeEligibility, self.clock.Now)
 		pruned, reasons, changed := computeCatalogPrune(current.Answer, reads, buildArgs)
 		for _, reason := range reasons {
-			self.log.Infof("[compute] compute_provider_prices changed the list: %s", reason)
+			self.log.Infof("[compute] compute_provider_prices took out %s", reason)
 		}
 		if changed {
 			answer = pruned

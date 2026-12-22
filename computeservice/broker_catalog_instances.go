@@ -7,7 +7,8 @@
 //
 // While a listed model is marked, the job's gauge pages (server/monitor's compute-model-instances-low).
 //
-// The functions hold no state.
+// An hour that changes a mark alone publishes as a prune does, so it never puts the day's rebuild off. The functions
+// hold no state.
 
 package computeservice
 
@@ -42,12 +43,13 @@ func computeCatalogStoodUnavailable(standing *protocol.InferCatalogAnswer, provi
 	return protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_UNSPECIFIED
 }
 
-// What the job's log says of a changed mark.
-func computeCatalogInstancesChange(unavailable protocol.InferCatalogUnavailable) string {
-	if unavailable == protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_UNSPECIFIED {
-		return "enough instances serve it again, so it takes new work"
+// What an hour's prune took out as it changed catalogModel's mark: the model's new work, or the mark.
+func computeCatalogInstancesChange(catalogModel *protocol.InferCatalogModel) string {
+	name := catalogModel.GetProvider() + "-" + catalogModel.GetModel()
+	if catalogModel.GetUnavailable() == protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_UNSPECIFIED {
+		return name + "'s mark: enough instances serve it again"
 	}
-	return "too few instances serve it, so it takes no new work"
+	return "new work for " + name + ": too few instances serve it"
 }
 
 // Gauges how many of each inference provider's listed models take no new work in published, which the monitor pages
@@ -62,7 +64,7 @@ func (self *ComputeProviderPricesJob) publishUnavailable(standing *protocol.Infe
 		provider := ComputeProviderId(catalogModel.GetProvider())
 		counts[provider] += 1
 		if computeCatalogStoodUnavailable(standing, provider, catalogModel.GetProviderModelId()) != unavailable {
-			self.log.Errorf("[compute] %s-%s: %s (E7)", provider, catalogModel.GetModel(), computeCatalogInstancesChange(unavailable))
+			self.log.Errorf("[compute] %s-%s is listed unavailable: its provider runs too few instances of it (E7)", provider, catalogModel.GetModel())
 		}
 	}
 	if self.unavailable == nil {
