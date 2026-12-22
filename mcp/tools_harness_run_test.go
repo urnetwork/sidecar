@@ -299,6 +299,30 @@ func TestHarnessRunRefusesBeforeAnythingStarts(t *testing.T) {
 	}
 }
 
+// A model whose provider's disclosure nobody acknowledged: the refusal names the disclosure and the command that shows
+// it, with its summary line where the network's check reads one, and nothing starts (DESIGN-COMPUTE §15.2, SAFE-2).
+func TestHarnessRunNamesTheDisclosureToAcknowledge(t *testing.T) {
+	env := newTestHarnessRunEnv(t)
+	env.subagents.refused["engy-fixture"] = &sidecar.HarnessLaunchError{Code: sidecar.HarnessLaunchDisclosureRequired,
+		DisclosureId: "inference:engy", DisclosureVersion: 2, Message: "synthetic"}
+	response := env.refusal("harness_run", map[string]any{"harness": "ur", "model": "engy-fixture", "task": "t"})
+	if response.Error.Code != McpCodeRefused || !strings.HasPrefix(response.Error.Message, "disclosure_required: inference:engy is not acknowledged") ||
+		!strings.Contains(response.Error.Message, "ur disclosures ack inference:engy") {
+		t.Errorf("the refusal with no text to show: %+v", response.Error)
+	}
+	if len(env.subagents.started) != 0 {
+		t.Fatalf("a refused run started: %d", len(env.subagents.started))
+	}
+	for _, member := range []bool{true, false} {
+		call := &McpCall{Network: &testMcpCalendarNetwork{check: newTestMcpCalendarDisclosureCheck(t, member)}}
+		message := mcpHarnessDisclosureError(context.Background(), call, "connect:google").Error()
+		if !strings.HasPrefix(message, "disclosure_required: connect:google is not acknowledged (") ||
+			!strings.Contains(message, "ur disclosures ack connect:google") || strings.Contains(message, "--network") == member {
+			t.Errorf("the refusal with the policy's text, on a member's device %t: %s", member, message)
+		}
+	}
+}
+
 // AGENT-17's and AGENT-29's legs on interfaces: on "enclave" (which implies harness "ur") and on another device go to
 // the installed target, O, kind 24, tainted, the record naming the asker, filing through the gate; its wait, steer and
 // stop go to the same run; a kind 24 still waiting answers approval_pending with its id.

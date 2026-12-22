@@ -273,7 +273,30 @@ func NewAgentsTools(args *AgentsToolsArgs) (*AgentsTools, error) {
 
 // The tools on this Sidecar: its agents client, and its search index for agent_find.
 func (self *Sidecar) AgentsTools() (*AgentsTools, error) {
-	return NewAgentsTools(&AgentsToolsArgs{attached: self, Client: self.AgentsClient, Index: agentsSidecarIndex(self), SearchTeam: self.agentsSearchTeam})
+	return NewAgentsTools(&AgentsToolsArgs{attached: self, Client: self.AgentsClient, Index: agentsSidecarIndex(self), SearchTeam: self.agentsSearchTeam,
+		EnclaveReach: self.agentsEnclaveReach})
+}
+
+// AgentsToolsArgs.EnclaveReach on this Sidecar: its member's settings of the enclave, with the admission and the ACL its
+// verified config holds. Without all three it errs, so the enclave reads as reaching out and the action names no enclave.
+func (self *Sidecar) agentsEnclaveReach(ctx context.Context, enclave *AgentsEnclave) (*AgentsEnclaveReach, error) {
+	store, err := self.EnclaveSettingsStore()
+	if err != nil {
+		return nil, err
+	}
+	read, err := store.readTagged(ctx, enclave)
+	if err != nil {
+		return nil, err
+	}
+	state, err := self.verifiedConfigState()
+	if err != nil {
+		return nil, err
+	}
+	view, err := sponsorCrossingView(self, read, enclave.SponsorId, state, clockOrReal(self.clock).Now())
+	if err != nil {
+		return nil, err
+	}
+	return view.agentsReach()
 }
 
 // agent_find's index on sidecar: its search over the agents repo alone, local, bounded by FindIndexWait, its hits'

@@ -314,7 +314,9 @@ func TestHarnessRunRefusesAConnectedHarnessByItsRule(t *testing.T) {
 		leads string
 	}{
 		{errors.New("disclosure_required"), McpCodeRefused, "disclosure_required:"},
-		{&sidecar.DisclosureRequiredError{Id: "harness:codex", Version: 1, Summary: "secret-summary"}, McpCodeRefused, "disclosure_required:"},
+		{&sidecar.DisclosureRequiredError{Id: "harness:codex", Version: 1, Summary: "Codex reads the task"}, McpCodeRefused,
+			"disclosure_required: harness:codex is not acknowledged (Codex reads the task)"},
+		{&sidecar.DisclosureRequiredError{Id: "harness:codex"}, McpCodeRefused, "disclosure_required: the connected harness's"},
 		{&sidecar.AttachedModelRefusal{}, McpCodeRefused, "model_refused:"},
 		{errors.New("service_model"), McpCodeRefused, "service_model:"},
 		{errors.New("stale"), McpCodeRefused, "stale:"},

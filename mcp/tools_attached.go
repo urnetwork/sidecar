@@ -60,7 +60,10 @@ func mcpAttachedError(err error) error {
 	if closed, ok := errors.AsType[*sidecar.AttachedSessionClosedError](err); ok {
 		return NewMcpError(McpCodeRefused, "no_such_offer: "+closed.Error()+": ask your person to open one, or name another model", false)
 	}
-	if _, ok := errors.AsType[*sidecar.DisclosureRequiredError](err); ok {
+	if required, ok := errors.AsType[*sidecar.DisclosureRequiredError](err); ok {
+		if refusal := mcpDisclosureRefusal(required, "Nothing was sent. Pick another model"); refusal != nil {
+			return refusal
+		}
 		return errMcpAttachedDisclosure
 	}
 	switch {

@@ -1,0 +1,64 @@
+//go:build !ios_extension && !sidecar_http
+
+package sidecar
+
+import (
+	"bytes"
+	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// A send into the member's own agents' enclave names it from its settings and its admission (§7.8, §27.7), so a person's
+// approval makes that enclave known; an enclave those do not both hold is named by nothing.
+func TestSponsorCrossingViewNamesTheMembersEnclave(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	enclaveId := testConfigId("build enclave")
+	guest := net.incarnation("build incarnation")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(guest, net.member, enclaveId))
+	owner, state := &Sidecar{}, net.log.State()
+	read := func(mutate func(read *EnclaveSettingsRead)) *EnclaveSettingsRead {
+		settings := &EnclaveSettingsRead{EnclaveId: enclaveId, Version: 2, base: 2, File: &EnclaveSettingsFile{
+			Version: 1, EnclaveId: enclaveId, Name: "build1", Shape: "cpu-4", Role: "agents", Provider: "reference", Label: "AP", Egress: "auto",
+			Incarnations: []*EnclaveProvisionState{{Incarnation: 1, Step: EnclaveStepRunning, SidecarId: &guest.sidecarId}},
+		}}
+		if mutate != nil {
+			mutate(settings)
+		}
+		return settings
+	}
+	for egress, mode := range map[string]uint32{"auto": 1, "exits": 2, "none": 3, "direct": approvalComputeEgressModeDirect} {
+		view, err := sponsorCrossingView(owner, read(func(read *EnclaveSettingsRead) { read.File.Egress = egress }), net.member, state, time.UnixMilli(net.timeMs))
+		if err != nil {
+			t.Fatalf("egress %s: %v", egress, err)
+		}
+		reach, err := view.agentsReach()
+		if err != nil || view.guest != guest.sidecarId || !bytes.Equal(reach.Fields.GetEnclaveId(), enclaveId.Bytes()) || reach.Fields.GetName() != "build1" ||
+			reach.Fields.GetIncarnation() != 1 || reach.Fields.GetLabel() != "AP" || reach.EgressMode != mode || reach.Egress != egress {
+			t.Fatalf("egress %s reads as %+v, %v", egress, reach, err)
+		}
+	}
+	other := testConfigId("another sidecar")
+	for name, mutate := range map[string]func(read *EnclaveSettingsRead){
+		"no file":                    func(read *EnclaveSettingsRead) { read.File = nil },
+		"a version passed over":      func(read *EnclaveSettingsRead) { read.PassedOver = []uint64{3} },
+		"a version above it":         func(read *EnclaveSettingsRead) { read.base = 3 },
+		"the indexer's":              func(read *EnclaveSettingsRead) { read.File.Role = "indexer" },
+		"another enclave's":          func(read *EnclaveSettingsRead) { read.File.EnclaveId = other },
+		"an incarnation not running": func(read *EnclaveSettingsRead) { read.File.Incarnations[0].Step = EnclaveStepRunning - 1 },
+		"an incarnation not ours":    func(read *EnclaveSettingsRead) { read.File.Incarnations[0].SidecarId = &other },
+		"an egress not known":        func(read *EnclaveSettingsRead) { read.File.Egress = "wide" },
+	} {
+		if view, err := sponsorCrossingView(owner, read(mutate), net.member, state, time.UnixMilli(net.timeMs)); err == nil {
+			t.Errorf("%s: %+v", name, view)
+		}
+	}
+	if view, err := sponsorCrossingView(owner, read(nil), other, state, time.UnixMilli(net.timeMs)); err == nil {
+		t.Errorf("another member's: %+v", view)
+	}
+	// the product's own tools carry it, a person's agent and the daemon's sends alike
+	if tools, err := owner.AgentsTools(); err != nil || tools.args.EnclaveReach == nil {
+		t.Fatalf("the Sidecar's tools name no enclave: %+v, %v", tools, err)
+	}
+}
