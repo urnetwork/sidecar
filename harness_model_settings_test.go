@@ -9,6 +9,26 @@ import (
 	"testing"
 )
 
+// A signed row's deadline measurements reach the run. Their whole numbers are
+// plain ints, which the policy format once refused, so no bench correction loaded.
+func TestHarnessSettingsReadDeadlineMeasurements(t *testing.T) {
+	policy := testHarnessSettingsPolicy(t, `"measured_on":"2026-12-14","deadline_estimate_percent":125,"deadline_wrap_percent":15,"deadline_drift_turns":4`)
+	var settings *HarnessModelSettings
+	for _, model := range policy.Models {
+		if model.HarnessSettings != nil {
+			settings = model.HarnessSettings
+		}
+	}
+	if settings == nil || settings.DeadlineEstimatePercent != 125 || settings.DeadlineWrapPercent != 15 || settings.DeadlineDriftTurns != 4 {
+		t.Fatalf("read %+v", settings)
+	}
+	for _, field := range []string{`"deadline_estimate_percent":1.5`, `"deadline_estimate_percent":"125"`, `"deadline_drift_turns":9223372036854775808`} {
+		if err := json.Unmarshal([]byte(`{"measured_on":"2026-12-14",`+field+`}`), &HarnessModelSettings{}); err == nil {
+			t.Fatalf("read %s", field)
+		}
+	}
+}
+
 // A real test signature over one direct model with a measured strength and its own release settings.
 func testHarnessSettingsPolicy(t *testing.T, fields string) *ComputePolicy {
 	t.Helper()
