@@ -19,7 +19,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/urnetwork/connect"
+
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/pushservice"
 )
 
 // A testing.TB's part of a close, kept.
@@ -322,6 +325,122 @@ func TestCaseClosePrivacyFindsAPlantInTheCasesOwnWords(t *testing.T) {
 	}
 }
 
+// What a server is asked and an exchange carries as the world closes is looked through like what came before, and each
+// thing found is found once.
+func TestCaseClosePrivacyScansTheTrafficAWorldClosesWith(t *testing.T) {
+	for _, check := range []struct {
+		name   string
+		before func(capture *PrivacyCapture, canary string)
+		after  func(capture *PrivacyCapture, canary string)
+		wants  []string
+	}{
+		{name: "a clean close", after: func(capture *PrivacyCapture, canary string) {
+			capture.Add(PrivacyClassHandler, "evs", []byte("goodbye"))
+		}},
+		{name: "a canary in a last request", after: func(capture *PrivacyCapture, canary string) {
+			capture.Add(PrivacyClassHandler, "evs", []byte("goodbye "+canary))
+		}, wants: []string{"world as it closed: canary text file name in CC1/handler evs"}},
+		{name: "a last frame that is not sealed", after: func(capture *PrivacyCapture, canary string) {
+			capture.AddFrame(connect.NewId(), connect.NewId(), []byte("no frame at all"))
+		}, wants: []string{"world as it closed: "}},
+		{name: "a canary before the scan", before: func(capture *PrivacyCapture, canary string) {
+			capture.Add(PrivacyClassHandler, "evs", []byte("hello "+canary))
+		}, wants: []string{"world: canary text file name in CC1/handler evs"}},
+		{name: "a frame before the scan that is not sealed", before: func(capture *PrivacyCapture, canary string) {
+			capture.AddFrame(connect.NewId(), connect.NewId(), []byte("no frame at all"))
+		}, wants: []string{"world: "}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+			capture := NewPrivacyCapture()
+			canary := capture.CanaryText("file name")
+			caseClose.Screens().Showed("phone", "file", canary)
+			capture.Add(PrivacyClassLog, "api", []byte("a request"))
+			if check.before != nil {
+				check.before(capture, canary)
+			}
+			caseClose.ScanPrivacy("world", capture, &CasePrivacySettings{Classes: []PrivacyClass{PrivacyClassLog}})
+			caseClose.reporter.Cleanup(func() {
+				if check.after != nil {
+					check.after(capture, canary)
+				}
+			})
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+		wantCount := 0
+		if 0 < len(check.wants) {
+			wantCount = 1
+		}
+		if count := strings.Count(recorder.text(), string(PrivacyClassHandler)) + strings.Count(recorder.text(), string(PrivacyClassFrame)); count != wantCount {
+			t.Errorf("%s: found %d times: %s", check.name, count, recorder.text())
+		}
+	}
+}
+
+// A scan whose hook gave it no key has looked for none.
+func TestCaseClosePrivacyNeedsTheKeysItsHookSaw(t *testing.T) {
+	for _, check := range []struct {
+		name   string
+		hooked bool
+		keys   int
+		wants  []string
+	}{
+		{"no hook", false, 0, nil},
+		{"a hook that saw a key", true, 1, nil},
+		{"a hook that saw none", true, 0, []string{"looked at no keys the test hook saw"}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+			capture := NewPrivacyCapture()
+			caseClose.Screens().Showed("phone", "file", capture.CanaryText("file name"))
+			capture.Add(PrivacyClassLog, "api", []byte("a request"))
+			for range check.keys {
+				capture.AddSecret("content key", []byte("a synthetic key of 32 bytes....."))
+			}
+			caseClose.ScanPrivacy("world", capture, &CasePrivacySettings{Classes: []PrivacyClass{PrivacyClassLog}, KeysHooked: check.hooked})
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
+// What a push service is sent is looked through, and holds a topic class and a version alone.
+func TestCaseClosePrivacyReadsThePushes(t *testing.T) {
+	for _, check := range []struct {
+		name  string
+		class string
+		token string
+		wants []string
+	}{
+		{name: "a wake", class: "mail", token: "a synthetic token"},
+		{name: "a subject in a wake", class: "canary", token: "a synthetic token", wants: []string{"its topic class", "subject in CC4/wake wake apns 0 body"}},
+		{name: "a token that names the person", class: "mail", token: "canary", wants: []string{"subject in CC4/wake wake apns 0 token"}},
+		{name: "a device nothing woke"},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+			capture := NewPrivacyCapture()
+			canary := capture.CanaryText("subject")
+			vendor := NewFakeWakeVendor(pushservice.WakePlatformApns, nil)
+			caseClose.ScanPushes("pushes", capture, []*FakeWakeVendor{vendor})
+			if check.class != "" {
+				class, token := strings.ReplaceAll(check.class, "canary", canary), strings.ReplaceAll(check.token, "canary", canary)
+				vendor.Send(t.Context(), token, &pushservice.WakePayload{TopicClass: class, Version: 7})
+			}
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+	recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+		caseClose.ScanPushes("pushes", NewPrivacyCapture(), nil)
+	})
+	requireCaseErrors(t, "no vendor at all", recorder, "looked at no vendors")
+}
+
+func TestCaseClosePrivacyNeedsALogToHoldSomething(t *testing.T) {
+	recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
+		caseClose.ScanPrivacyAfter("logs", NewPrivacyCapture(), func(ctx context.Context) ([]*PrivacyItem, error) {
+			return []*PrivacyItem{{Class: PrivacyClassLog, Name: "evs"}}, nil
+		})
+	})
+	requireCaseErrors(t, "an empty log", recorder, "looked at no items that hold something")
+}
+
 func TestCaseClosePrivacyScansWhatWasWrittenAsTheWorldClosed(t *testing.T) {
 	for _, leaks := range []bool{false, true} {
 		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
@@ -359,6 +478,8 @@ func TestCaseClosePrivacyReadsAStoreADeviceHeld(t *testing.T) {
 		community bool
 		paths     []string
 		wants     []string
+		// the device stops, and its folder goes, before the case turns the check on
+		stopsEarly bool
 	}{
 		{name: "sealed objects alone", community: true, paths: []string{sealed}},
 		{name: "a word of the person's in the store", community: true, paths: []string{sealed, "ur/store/" + networkId.String() + "/leak"}, wants: []string{leak}},
@@ -367,6 +488,8 @@ func TestCaseClosePrivacyReadsAStoreADeviceHeld(t *testing.T) {
 		{name: "a Community network whose store nobody read", community: true, paths: []string{"ur/files/leak"}, wants: []string{"looked at no CC5/store"}},
 		{name: "a hosted network", paths: []string{"ur/files/leak"}},
 		{name: "a store on a device though the case named none", paths: []string{"ur/store/" + networkId.String() + "/leak"}, wants: []string{leak}},
+		{name: "a device that was gone before the last step", community: true, paths: []string{"ur/store/" + networkId.String() + "/leak"}, wants: []string{leak}, stopsEarly: true},
+		{name: "a device gone before it that the case did not name", paths: []string{"ur/store/" + networkId.String() + "/leak"}, wants: []string{leak}, stopsEarly: true},
 	} {
 		folder := t.TempDir()
 		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
@@ -390,8 +513,17 @@ func TestCaseClosePrivacyReadsAStoreADeviceHeld(t *testing.T) {
 				noneReason = ""
 			}
 			caseClose.Probe(CaseCheckPrivacy, "world", world)
-			held := caseClose.ScanHeldStores("held stores", capture, noneReason)
-			held.Read("the nas", folder)
+			held := caseClose.HeldStores(capture)
+			if check.stopsEarly {
+				held.Read("the nas", folder)
+				if err := os.RemoveAll(folder); err != nil {
+					t.Fatal(err)
+				}
+			}
+			caseClose.ScanHeldStores("held stores", held, noneReason)
+			if !check.stopsEarly {
+				held.Read("the nas", folder)
+			}
 		})
 		requireCaseErrors(t, check.name, recorder, check.wants...)
 	}
@@ -401,7 +533,9 @@ func TestCaseClosePrivacyReadsAStoreADeviceHeld(t *testing.T) {
 	})
 	requireCaseErrors(t, "a source left out without a reason", unexplained, "a source is left out by its name and with a reason")
 	gone := caseCloseOf(t, caseTestSettings(), CaseCheckPrivacy, func(caseClose *CaseClose) {
-		caseClose.ScanHeldStores("held stores", NewPrivacyCapture(), "every network of the case keeps the hosted store").Read("the nas", filepath.Join(t.TempDir(), "gone"))
+		held := caseClose.HeldStores(NewPrivacyCapture())
+		caseClose.ScanHeldStores("held stores", held, "every network of the case keeps the hosted store")
+		held.Read("the nas", filepath.Join(t.TempDir(), "gone"))
 	})
 	requireCaseErrors(t, "a folder that is gone", gone, "the folder could not be walked")
 }
@@ -640,6 +774,77 @@ func TestCaseCloseMoneyBoundsWhatACauseMayDraw(t *testing.T) {
 			caseClose.TurnOn(CaseCheckMoney)
 		})
 		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
+// A line and its balance that were both raised by a meter that counted twice agree with one another, and not with what
+// passed.
+func TestCaseCloseMoneyHoldsADrawToWhatPassed(t *testing.T) {
+	for _, check := range []struct {
+		name  string
+		draw  int64
+		most  map[string]int64
+		wants []string
+	}{
+		{"what passed", 140, map[string]int64{"evs dana": 140}, nil},
+		{"less, where a service died with some of it", 120, map[string]int64{"evs dana": 140}, nil},
+		{"twice what passed", 280, map[string]int64{"evs dana": 140}, []string{"evs dana drew 280 bytes on the transfer ledger, and only 140 were counted for it where they passed"}},
+		{"a meter nothing else counts", 280, nil, nil},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckMoney, func(caseClose *CaseClose) {
+			ledger := caseClose.Ledgers().Add("transfer", "bytes", func(ctx context.Context) (*CaseLedgerState, error) {
+				return &CaseLedgerState{
+					Lines:          []*CaseLedgerLine{{Id: "1", Cause: "evs dana", Account: "dana", Amount: -check.draw}},
+					OpeningAmounts: map[string]int64{"dana": 1000}, Amounts: map[string]int64{"dana": 1000 - check.draw},
+					CauseMostDraws: check.most,
+				}, nil
+			})
+			ledger.DrawsAtLeast("evs dana", "dana", 100)
+			caseClose.TurnOn(CaseCheckMoney)
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
+func TestCaseCloseMoneyRefusesTwoAccountsOfOneCause(t *testing.T) {
+	for _, check := range []struct {
+		name   string
+		second int64
+		wants  []string
+	}{
+		{"the same again", -30, nil},
+		{"another amount", -60, []string{"the case says two different things of ask on the compute ledger"}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckMoney, func(caseClose *CaseClose) {
+			ledger := caseClose.Ledgers().Add("compute", "nanodollars", func(ctx context.Context) (*CaseLedgerState, error) {
+				return &CaseLedgerState{
+					Lines:          []*CaseLedgerLine{{Id: "1", Cause: "ask", Account: "dana", Amount: -30}},
+					OpeningAmounts: map[string]int64{"dana": 100}, Amounts: map[string]int64{"dana": 70},
+				}, nil
+			})
+			ledger.Moves("ask", "dana", -30)
+			ledger.Moves("ask", "dana", check.second)
+			caseClose.TurnOn(CaseCheckMoney)
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
+// What a source has only begun to look for stands on the receipt, and fails nothing, while the settings try it.
+func TestCaseCloseTrialNotesFailNothing(t *testing.T) {
+	settings := caseTestSettings()
+	settings.TrialNotes = true
+	recorder := caseCloseOf(t, settings, CaseCheckPrivacy, func(caseClose *CaseClose) {
+		capture := NewPrivacyCapture()
+		canary := capture.CanaryText("file name")
+		caseClose.Screens().Showed("phone", "file", canary)
+		capture.Add(PrivacyClassLog, "api", []byte("a request"))
+		caseClose.ScanPrivacy("world", capture, &CasePrivacySettings{Classes: []PrivacyClass{PrivacyClassLog}})
+		caseClose.reporter.Cleanup(func() { capture.Add(PrivacyClassHandler, "evs", []byte(canary)) })
+	})
+	requireCaseErrors(t, "on trial", recorder)
+	if logs := strings.Join(recorder.logs, "\n"); !strings.Contains(logs, "on trial, 1") || !strings.Contains(logs, "canary text file name in CC1/handler evs") {
+		t.Errorf("the receipt does not carry what the trial found: %s", logs)
 	}
 }
 
