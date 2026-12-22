@@ -1261,11 +1261,11 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 
 // Marks the agent idle once its run settled.
 func (self *harnessAgent) endRun() {
-	waiting := self.harness.parked.waitsForApproval(self)
+	waits, until := self.settledWait()
 	self.stateLock.Lock()
-	if head := self.keepParkedHeadWithLock(waiting); head != nil {
+	if head := self.keepParkedHeadWithLock(waits != ""); head != nil {
 		// before idle closes, which a close of the agent waits for ahead of these workers
-		self.parkedWorkers.Go(func() { self.harness.renewWhileParked(self, head) })
+		self.parkedWorkers.Go(func() { self.harness.renewWhileParked(self, head, waits, until) })
 	}
 	if self.cancelRun != nil {
 		self.cancelRun()
