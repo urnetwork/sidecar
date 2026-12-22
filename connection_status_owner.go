@@ -25,6 +25,19 @@ func (self connectionStatusOwner) matches(other connectionStatusOwner) bool {
 		connectionStatusIdentityMatches(self.identity, other.identity)
 }
 
+// Closes when the owner's member replica retires, never for an owner with none.
+func (self connectionStatusOwner) done() <-chan struct{} {
+	if self.replica == nil {
+		return nil
+	}
+	return self.replica.ctx.Done()
+}
+
+// Whether the owner's member replica retired.
+func (self connectionStatusOwner) ended() bool {
+	return self.replica != nil && self.replica.ctx.Err() != nil
+}
+
 // Compares the actual committed binding, including both public keys.
 func connectionStatusIdentityMatches(a, b *SidecarIdentity) bool {
 	return a != nil && b != nil && a.NetworkId == b.NetworkId && a.SidecarId == b.SidecarId &&
