@@ -19,6 +19,7 @@ func TestPageInstallsItsOwnApprovalGate(t *testing.T) {
 	device := net.device("the member's page", memberId)
 	net.admitDevice(laptop, device, 0)
 	core, replica, _ := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{running: true}, net, memberId, device)
+	replica.follower.aclEngine = NewAclEngine(device.sidecarId, nil, nil, nil)
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
 		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{memberId.Bytes()},
 	})
