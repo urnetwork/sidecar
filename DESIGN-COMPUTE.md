@@ -3215,6 +3215,8 @@ record     each command enters the receiving run's record with its origin, and e
 
 *Answers folded elsewhere that also amend this section:* QD-1418 (§12.5), QD-1417 (§16.5), QD-1255 (Appendix D).
 
+**Asking another member.** The person asks with `ur harness request --device=<device>`, confirmed on /dev/tty, or in an app, and the request is QD-2084's: one device or agents' enclave by its sidecar id, one end, `ssh` alone. Its owner gives them the id, which `ur harness register-key` shows on it, since nothing lists another member's devices. The end is `--for` from now, an hour by default as any requested grant's (DESIGN §8.6). A request that stands is gone on with whatever end is named again, so its owner is asked once. The person reads where it stands, in the same words in each place: `waiting`; `approved`, the network not having taken the grant in yet; `granted`, until its end; `refused`, which stands until the end first asked for, so no one is asked again and again until they give in; `no_rule`, where the network's rules let nobody ask this from here, or not for so long; or `none`. An owner's approval becomes the grant when the person who asked next looks, which is one more act of theirs and never an agent's: a call from a run, a harness's process or an unconfirmed connection is refused, and the web app's worker has no such operation. A grant the owner takes back reads `none`, and asking again needs a new approval. Once granted, management opens by the name `device:<id>` (`SidecarHarness.Manage`).
+
 ### 7.11 The console
 
 **The console** (CO-61 to CO-63; DESIGN-UI.md UI-32 to UI-36). `ur` with no arguments on a terminal, and `ur harness [--agent <name>] [--model <name>] [--enclave <name>]`, open the console: the Harness full screen, attached to the daemon's Harness (§20.7), so its runs go on after the console closes. Bare `ur` whose stdin is not a terminal still speaks MCP (owner decision 57), `ur --help` prints help, and `--plain` keeps the line renderer below, for screen readers, pipes and logs.
@@ -5734,6 +5736,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur program export <program> [--goal "<text>"] [--history] -o <file>.agentx`, `ur program import <file>.agentx`, `ur program trust <program>` | §29.7 to §29.9: the review sheet on /dev/tty first; import with its own review; trust after reading the instructions |
 | `ur program share <program> [--goal "<text>"] [--history]`, `unshare <share>\|--all`, `favorite <program> [--off]`, `schedule <program> <trigger> [--runner <device>]`, `unschedule <program>` | §29.10 to §29.12: share files kind 28 and prints the link; schedule files kind 29; from a harness's process each asks on /dev/tty |
 | `ur program templates [--json]` | §41.7: the gallery: each template with its id, version, languages, checks and default schedule |
+| `ur harness request --device=<device> [--for=<duration> \| --status]` | asks another member to let this person manage the agents on that device, or says where the request stands and, once granted, lists its agents by id and state (§7.10); read from /dev/tty and refused to a caller with a harness process among its ancestors; exits 1 until it is granted |
 | `ur program new --template <id> [--repo <repo>] [--schedule <trigger>\|--no-schedule] [--runner <enclave>] [--model <id>] [--dry-run]` | §41.7: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing |
 | `ur program checks <program> [--json]`, `ur program checks <program> --not-useful <finding>\|--resume <check>` | §41.13: each check's state, findings fixed and left, action rate and not-useful share; a mark on a finding, or a paused check resumed, each the person's act, read from /dev/tty |
 | `ur program update <program> [--dry-run]` | §41.22: a newer template version's diff, then kind 29 again |
@@ -5887,6 +5890,7 @@ func (self *SidecarHarness) Continue(specJson string) (string, error)          /
 
 func (self *Sidecar) RemoteHarnesses() *SidecarRemoteHarnesses // the standard view controller every app binds,
                                                         // ur.io's included (§7.10, CO-48): List() json, the
+func (self *SidecarHarness) RequestManagement(device string, expiresMillis int64) (string, error) // asks another member (§7.10): JSON device, state, expires_ms, approval_id; 0 only reads
                                                         // person's remote harnesses, enclaves and own devices,
                                                         // each with its state, agents and whether this device
                                                         // may reach it; AddListener(listener) Sub, each change;
@@ -13098,18 +13102,6 @@ record    the new session is recorded as any session of that harness is, through
           (§24.8), its first entry naming the run's thread
 ```
 
-### 34.12 Seen, measured and taught
-
-**Seen** (D-PAR-12). The busy dot (DESIGN-UI.md UI-28) shows Waiting only when every agent of the run waits; otherwise Working, with a count of what waits: "Working · 1 waiting on you". The run's card names each wait, what it holds and how long it has waited. A run's result names any wait over 2 minutes: "Waited 4 min on your approval to push".
-
-**Measured** (D-PAR-12, R-PAR-7). The meter (§7.4) gains three figures, each shown once it applies:
-
-```text
-[sidecar] turn 12 | context 48.7K of 200K | in 1.21M (cached 0.94M, 78%) out 41K | $1.84 | budget left $8.16 (run) | 12 of 30 min · first pass 3 of 5 · about 9 min for it | CPU 96% on 3 hosts | waits 4 min (person 3, provider 1) | parallel 2.4 | hedges 2 ($0.03)
-```
-
-- `waits` is the run's time waiting so far, by cause (34.5).
-- `parallel` is its work time over its wall time: the time its agents spent in a model call or a tool, and its jobs ran, summed, over the time since the run started.
 **How a second session runs.** What the choices above leave open, each read the narrow way:
 
 ```text
@@ -13147,6 +13139,18 @@ release   a path of its own, new-session, in the delivery manifest, one row a ha
 - **The mechanisms the model sees** (34.1): the bench runs each model with parked results, asking and going on, jobs and pushed answers on and off, paired as Q-AMP-1 pairs the strengths, and turns them off for a model where they cost more than 3 points; where they do, it measures each alone on the single-call tests §31.8 uses, and turns off only those that cost (AsyncLM).
 - **Asking:** whether the model asks and goes on or asks and waits (34.7).
 - **The foreground limit** (34.6), lengthened for a model that polls its jobs.
+### 34.12 Seen, measured and taught
+
+**Seen** (D-PAR-12). The busy dot (DESIGN-UI.md UI-28) shows Waiting only when every agent of the run waits; otherwise Working, with a count of what waits: "Working · 1 waiting on you". The run's card names each wait, what it holds and how long it has waited. A run's result names any wait over 2 minutes: "Waited 4 min on your approval to push".
+
+**Measured** (D-PAR-12, R-PAR-7). The meter (§7.4) gains three figures, each shown once it applies:
+
+```text
+[sidecar] turn 12 | context 48.7K of 200K | in 1.21M (cached 0.94M, 78%) out 41K | $1.84 | budget left $8.16 (run) | 12 of 30 min · first pass 3 of 5 · about 9 min for it | CPU 96% on 3 hosts | waits 4 min (person 3, provider 1) | parallel 2.4 | hedges 2 ($0.03)
+```
+
+- `waits` is the run's time waiting so far, by cause (34.5).
+- `parallel` is its work time over its wall time: the time its agents spent in a model call or a tool, and its jobs ran, summed, over the time since the run started.
 - **The batching reminder** (below).
 - **Step reviews** (34.10): on only for a worker whose goodput they raise with its paired mentor (§42.13).
 
