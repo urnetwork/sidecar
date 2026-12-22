@@ -10,7 +10,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"path"
+	"slices"
 )
 
 // Pin the automatic push to the remote copied from the parent.
@@ -52,7 +54,7 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 	}
 	store := newGitObjectStore(files, settings)
 	graph := newGitMergeGraph(store)
-	found := false
+	merged := []harnessChildBranch{}
 	for branch, tip := range candidates {
 		if branch.remote != remote.String() {
 			continue
@@ -67,11 +69,11 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 		self.stateLock.Lock()
 		if self.childTips[branch] == tip {
 			delete(self.childTips, branch)
-			found = true
+			merged = append(merged, branch)
 		}
 		self.stateLock.Unlock()
 	}
-	if !found {
+	if len(merged) == 0 {
 		return
 	}
 	call := &HarnessPiToolCall{Id: callId, Name: "merge_check", Arguments: json.RawMessage("{}")}
@@ -93,6 +95,7 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 		default:
 			result.text = fmt.Sprintf("Merge %s passed the local checks on %d changed files.", head.String(), count)
 		}
+		self.closeMergedChildren(merged)
 		return result
 	})
 }
@@ -153,4 +156,26 @@ func (self *harnessAgent) checkMergedFiles(ctx context.Context, dir string, head
 		}
 	}
 	return checked, nil
+}
+
+// A writer's copy is kept until its work is in the parent's branch, then
+// removed so that its host has the storage again (§35.15). A child that is
+// working, or holds anything not yet pushed and merged, keeps its copy.
+func (self *harnessAgent) closeMergedChildren(merged []harnessChildBranch) {
+	self.stateLock.Lock()
+	ids := slices.Collect(maps.Keys(self.childIds))
+	outstanding := maps.Clone(self.childTips)
+	self.stateLock.Unlock()
+	for _, id := range ids {
+		child, open := self.harness.agentOf(id)
+		if !open || !slices.ContainsFunc(child.branches, func(branch harnessChildBranch) bool { return slices.Contains(merged, branch) }) {
+			continue
+		}
+		if slices.ContainsFunc(child.branches, func(branch harnessChildBranch) bool { _, waits := outstanding[branch]; return waits }) {
+			continue
+		}
+		if child.pushedWriter() {
+			child.Close()
+		}
+	}
 }
