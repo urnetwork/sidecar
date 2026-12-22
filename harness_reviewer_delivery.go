@@ -36,6 +36,11 @@ func (self *Sidecar) deliveryReviewSettings(ctx context.Context) (*harnessReview
 // Resolve the personal preference from the current member, never from
 // the branch being resumed, a plan's advice or a child's launch request.
 func (self *harnessAgent) reviewChoice(ctx context.Context) (*harnessReviewChoice, error) {
+	// An attempt delivers to no one (§31.11): the run's test checks it, and the change the run keeps is reviewed with the
+	// run's own delivery.
+	if self.spec.attemptDir != "" {
+		return nil, nil
+	}
 	if appointment := self.reviewStart.standing; appointment != nil {
 		return appointment.choice(ctx)
 	}
