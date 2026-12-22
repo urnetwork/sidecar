@@ -37,6 +37,8 @@ type FileCard struct {
 	ReadOnly       string   `json:"read_only,omitempty"`
 	Why            string   `json:"why,omitempty"`
 	DraftIds       []string `json:"draft_ids,omitempty"`
+	// The media type of a file that is no text, such as an image, whose card shows its kind and size alone.
+	Kind string `json:"kind,omitempty"`
 }
 
 // A short list never discloses candidates that failed current access.
@@ -62,6 +64,7 @@ func (self *Sidecar) fileCard(ctx context.Context, agentId, name, why string, se
 		if card.ReadOnly == "" {
 			card.ReadOnly = text.reason
 		}
+		card.Kind = text.kind
 		card.Preview = text.preview(settings)
 	}
 	if vault, err := self.personDrafts(settings); err == nil {
@@ -306,6 +309,10 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 	}
 	backing := &fileOpenStore{route: route, fileOpenTarget: target, sidecar: self}
 	session := &fileEditorSession{settings: settings, store: backing, base: revision}
+	if fileEditorDecode(revision.data, settings).kind != "" {
+		// an image or an archive has a card alone
+		return nil, ErrFileEditorReadOnly
+	}
 	result := session.result("opened", revision, revision.data)
 	result.EditByteCount = settings.EditByteCount
 	if revision.viewOnly != "" {
