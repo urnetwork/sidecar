@@ -188,11 +188,46 @@ func (self *testMcpEnclaveScene) birthArgs(idempotencyKey string) *McpEnclaveCre
 // Moves the incarnation through its readiness to running, as the relay and the verifying device do.
 func (self *testMcpEnclaveScene) run(ref EnclaveIncarnation) {
 	self.t.Helper()
-	for _, state := range []protocol.EnclaveState{enclaveAttesting, enclaveProvisioned, enclaveJoining, enclaveRunning} {
-		if _, err := self.orchestrator.Transition(self.t.Context(), ref, state); err != nil {
-			self.t.Fatalf("to %s: %v", state, err)
-		}
+	record, err := self.orchestrator.Read(self.t.Context(), ref)
+	if err != nil {
+		self.t.Fatal(err)
 	}
+	testEnclaveAdvanceMilestones(self.t, self.orchestrator, record, enclaveRunning)
+}
+
+// A device's launch of ref, another incarnation than the scene's own, under an approval of exactly its terms.
+func (self *testMcpEnclaveScene) launch(ref EnclaveIncarnation) *EnclaveLaunchRequest {
+	self.t.Helper()
+	sidecarId := sidecar.NewId()
+	request := &EnclaveLaunchRequest{
+		NetworkId: ref.NetworkId, SidecarId: sidecarId, Role: self.request.Role,
+		PricePerHourNanoUsd: self.request.PricePerHourNanoUsd, Shape: self.request.Shape,
+		Authorization: &EnclaveAuthorization{ApprovalId: sidecar.NewId()},
+		Spec:          testEnclaveLaunchSpec(self.t, ref, sidecarId, self.request.Role, self.orchestrator.settings.Enclave.Formats),
+	}
+	testPrepareEnclaveApproval(self.t, request)
+	return request
+}
+
+// The MCP enclave of the scene's network, which has no person, running.
+func (self *testMcpEnclaveScene) agentEnclave() EnclaveIncarnation {
+	self.t.Helper()
+	ref := EnclaveIncarnation{NetworkId: self.request.NetworkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
+	self.accounts.ready(ref.NetworkId, true)
+	args := self.launchArgs()
+	args.Launch = self.launch(ref)
+	if _, err := self.broker.Create(self.t.Context(), args); err != nil {
+		self.t.Fatal(err)
+	}
+	self.run(ref)
+	return ref
+}
+
+// A successor's launch in the scene's network, of a new enclave.
+func (self *testMcpEnclaveScene) successorLaunch() (EnclaveIncarnation, *EnclaveLaunchRequest) {
+	self.t.Helper()
+	ref := EnclaveIncarnation{NetworkId: self.request.NetworkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
+	return ref, self.launch(ref)
 }
 
 // AGENT-4 (DESIGN-MCP.md §51.8; R-AG-5, D-AG-9): with no live Team plan the create answers team_required and nothing
@@ -345,17 +380,12 @@ func TestMcpEnclaveIdleStopsOnlyWithAPersonAndWakes(t *testing.T) {
 	}
 
 	agent := newTestMcpEnclaveScene(t)
-	agent.accounts.ready(agent.request.NetworkId, true)
-	born, err := agent.broker.Create(t.Context(), agent.birthArgs("first"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	agent.run(born.Record.Ref)
+	lasting := agent.agentEnclave()
 	agent.clock.Advance(24 * time.Hour)
 	if stopped, err := agent.broker.IdleSweep(t.Context()); err != nil || stopped != 0 {
 		t.Fatalf("an agent-only network's enclave idle-stopped: %d, %v", stopped, err)
 	}
-	if record, _ := agent.orchestrator.Read(t.Context(), born.Record.Ref); record.State != enclaveRunning {
+	if record, _ := agent.orchestrator.Read(t.Context(), lasting); record.State != enclaveRunning {
 		t.Fatalf("the agent-only enclave is %s after a day idle", record.State)
 	}
 }
@@ -366,22 +396,10 @@ func TestMcpEnclaveIdleStopsOnlyWithAPersonAndWakes(t *testing.T) {
 func TestMcpEnclaveMakeBeforeBreak(t *testing.T) {
 	scene := newTestMcpEnclaveScene(t)
 	networkId := scene.request.NetworkId
-	scene.accounts.ready(networkId, true)
-	born, err := scene.broker.Create(t.Context(), scene.birthArgs("first"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	predecessor := born.Record.Ref
-	scene.run(predecessor)
+	predecessor := scene.agentEnclave()
 
-	successorRef := EnclaveIncarnation{NetworkId: networkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
-	successorSidecarId := sidecar.NewId()
-	launch := &EnclaveLaunchRequest{
-		NetworkId: networkId, SidecarId: successorSidecarId, Role: scene.request.Role,
-		PricePerHourNanoUsd: scene.request.PricePerHourNanoUsd, Shape: scene.request.Shape,
-		Authorization: &EnclaveAuthorization{ApprovalId: sidecar.NewId(), EffectKey: sha256.Sum256([]byte("synthetic successor"))},
-		Spec:          testEnclaveLaunchSpec(t, successorRef, successorSidecarId, scene.request.Role, scene.orchestrator.settings.Enclave.Formats),
-	}
+	successorRef, launch := scene.successorLaunch()
+	successorSidecarId := launch.SidecarId
 	if _, err := scene.broker.Successor(t.Context(), networkId, launch, successorSidecarId); err != nil {
 		t.Fatal(err)
 	}
@@ -423,11 +441,8 @@ func TestMcpEnclavesEverCreatedCountOnce(t *testing.T) {
 	if _, err := scene.broker.Create(t.Context(), scene.launchArgs()); err != nil {
 		t.Fatalf("a replay: %v", err)
 	}
-	other := *scene.request
-	otherRef := EnclaveIncarnation{NetworkId: networkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
-	other.Spec = testEnclaveLaunchSpec(t, otherRef, other.SidecarId, other.Role, scene.orchestrator.settings.Enclave.Formats)
 	otherArgs := scene.launchArgs()
-	otherArgs.Launch = &other
+	otherArgs.Launch = scene.launch(EnclaveIncarnation{NetworkId: networkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1})
 	if _, err := scene.broker.Create(t.Context(), otherArgs); !errors.Is(err, ErrMcpEnclaveExists) {
 		t.Fatalf("a second MCP enclave answered %v", err)
 	}
@@ -452,7 +467,7 @@ func TestMcpEnclavesEverCreatedCountOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	second.accounts.ready(second.request.NetworkId, true)
-	if _, err := broker.Create(t.Context(), second.birthArgs("first")); err != nil {
+	if _, err := broker.Create(t.Context(), second.launchArgs()); err != nil {
 		t.Fatal(err)
 	}
 	if count, err := scene.broker.CreatedCount(t.Context()); err != nil || count != 3 {
