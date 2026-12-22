@@ -157,6 +157,8 @@ func TestFakeReleaseIsSignedByBothKeys(t *testing.T) {
 		{Version: "0.4.2-1", Signed: releaseSigned},
 		{Version: "0.4.2-1", Pair: pair},
 		{Version: "0.4.2-1", Pair: pair, Signed: releaseSigned, Files: map[string][]byte{"other": nil}},
+		{Version: "0.4.2-1", Pair: pair, Signed: releaseSigned, Files: map[string][]byte{"ur-0.4.2-1-linux-arm64.tar.gz": {}}},
+		{Version: "0.4.2-1", Pair: pair, Signed: releaseSigned, Break: "other"},
 	} {
 		if _, err := computetest.NewFakeRelease(args); !errors.Is(err, computetest.ErrFakeReleaseArgs) {
 			t.Errorf("%+v: %v", args, err)
@@ -229,6 +231,9 @@ func TestFakeKeyStatementBreaksOneSignature(t *testing.T) {
 				t.Errorf("with %q broken, %s verifies is %t", broken, signature, good)
 			}
 		}
+	}
+	if _, err := computetest.NewFakeKeyStatement(&computetest.FakeKeyStatementArgs{Pair: pair, Previous: previous, Broken: "other"}); !errors.Is(err, computetest.ErrFakeReleaseArgs) {
+		t.Fatalf("a statement broken no known way: %v", err)
 	}
 }
 
@@ -358,7 +363,7 @@ func TestFakeFileSiteFaults(t *testing.T) {
 	t.Cleanup(site.Close)
 	address := "https://files.example/a/file"
 	file := []byte("the file\n")
-	if err := site.PutBytes(address, file); err != nil {
+	if err := errors.Join(site.PutBytes(address, file), site.PutBytes("https://files.example/other", []byte("another file\n"))); err != nil {
 		t.Fatal(err)
 	}
 	for _, test := range []struct {
@@ -375,6 +380,7 @@ func TestFakeFileSiteFaults(t *testing.T) {
 		{&computetest.FakeFileFault{Kind: computetest.FakeFilePadded, ByteCount: 3}, http.StatusOK, "the file\nxxx", false},
 		{&computetest.FakeFileFault{Kind: computetest.FakeFileShort, At: 3}, http.StatusOK, "the", false},
 		{&computetest.FakeFileFault{Kind: computetest.FakeFileCut, At: 3}, http.StatusOK, "the", true},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileRedirected, Location: "https://files.example/other"}, http.StatusOK, "another file\n", false},
 	} {
 		test.fault.Address, test.fault.Count = "https://files.example/a/*", 1
 		fault, err := site.AddFault(test.fault)
@@ -394,10 +400,87 @@ func TestFakeFileSiteFaults(t *testing.T) {
 	}
 	for _, fault := range []*computetest.FakeFileFault{
 		{Kind: computetest.FakeFileWithheld}, {Kind: "other", Address: address}, {Kind: computetest.FakeFileRedirected, Address: address},
+		{Kind: computetest.FakeFilePadded, Address: address}, {Kind: computetest.FakeFileCut, Address: address, At: -1},
 	} {
 		if _, err := site.AddFault(fault); !errors.Is(err, computetest.ErrFakeFileArgs) {
 			t.Errorf("the fault %+v: %v", fault, err)
 		}
+	}
+}
+
+// A fault that would leave an answer as it is takes none, so Acted never names one that reached no reader.
+func TestFakeFileSiteFaultsCountWhereTheyAct(t *testing.T) {
+	site, err := computetest.NewFakeFileSite(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(site.Close)
+	const host = "https://files.example"
+	if err := errors.Join(site.Absent(host+"/a/"), site.PutBytes(host+"/a/file", []byte("the file\n")), site.PutBytes(host+"/a/empty", nil),
+		site.Redirect(host+"/a/moved", host+"/a/file")); err != nil {
+		t.Fatal(err)
+	}
+	client := site.Client()
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	answer := func(method string, name string) (int, string) {
+		t.Helper()
+		request, err := http.NewRequestWithContext(t.Context(), method, host+"/a/"+name, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer response.Body.Close()
+		body, err := io.ReadAll(response.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return response.StatusCode, string(body) + response.Header.Get("Location")
+	}
+	for _, test := range []struct {
+		fault  *computetest.FakeFileFault
+		method string
+		name   string
+	}{
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileWithheld}, http.MethodGet, "none"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileStatus, Status: http.StatusNotFound}, http.MethodGet, "none"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileBroken}, http.MethodGet, "none"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileBroken}, http.MethodGet, "empty"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileBroken}, http.MethodGet, "moved"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileBroken}, http.MethodHead, "file"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileSwapped, Body: []byte("the file\n")}, http.MethodGet, "file"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileCut, At: 9}, http.MethodGet, "file"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileShort, At: 9}, http.MethodGet, "file"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileShort}, http.MethodGet, "none"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileEndless}, http.MethodHead, "file"},
+		{&computetest.FakeFileFault{Kind: computetest.FakeFileRedirected, Location: host + "/a/file"}, http.MethodGet, "moved"},
+	} {
+		wantStatus, want := answer(test.method, test.name)
+		test.fault.Address = host + "/a/" + test.name
+		fault, err := site.AddFault(test.fault)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, got := answer(test.method, test.name); status != wantStatus || got != want || fault.Acted() != 0 {
+			t.Errorf("%s on %s %s: got %d %q and acted %d, want %d %q and none", fault.Kind, test.method, test.name, status, got, fault.Acted(), wantStatus, want)
+		}
+		if _, err := site.AddFault(fault); !errors.Is(err, computetest.ErrFakeFileArgs) {
+			t.Errorf("%s added twice: %v", fault.Kind, err)
+		}
+		site.ClearFaults()
+	}
+	if err := site.Err(); err != nil {
+		t.Fatal(err)
+	}
+	// a method the site does not answer reaches no fault
+	fault, err := site.AddFault(&computetest.FakeFileFault{Kind: computetest.FakeFileStatus, Address: host + "/a/file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := answer(http.MethodPost, "file"); status != http.StatusNotImplemented || fault.Acted() != 0 || !errors.Is(site.Err(), computetest.ErrFakeFileUnscripted) {
+		t.Errorf("a POST: %d, acted %d, %v", status, fault.Acted(), site.Err())
 	}
 }
 
@@ -537,5 +620,8 @@ func TestFakeFileSiteServesARealProgram(t *testing.T) {
 	}
 	if _, err := site.Listen("192.0.2.1:443"); !errors.Is(err, computetest.ErrFakeFileArgs) {
 		t.Errorf("a listener off loopback: %v", err)
+	}
+	if _, err := site.Proxy("192.0.2.1:3128"); !errors.Is(err, computetest.ErrFakeFileArgs) {
+		t.Errorf("a proxy off loopback: %v", err)
 	}
 }
