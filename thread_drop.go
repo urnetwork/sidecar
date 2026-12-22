@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -432,7 +433,7 @@ func (self *threadWorkHost) applyDrop(ctx context.Context, d *threadDecision, ch
 		now := d.store.Now()
 		// the thread itself keeps the wait: the holder carries the drop out when it is back (thread_drop_waiting.go)
 		waiting, err := HoldWait(&HarnessWait{Row: "K-99", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall,
-			On: drops.holderName(ctx, holder)}, now)
+			On: cmp.Or(drops.holderName(ctx, holder), "the device that holds the work")}, now)
 		if err != nil {
 			return err
 		}
