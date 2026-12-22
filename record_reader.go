@@ -664,7 +664,9 @@ func (self *RecordReader) syncLog(ctx context.Context, logId Id, payloads *recor
 		payloads.pinSession != self.pinSession || self.pinSession != nil && (payloads.preparePin == nil || payloads.publish == nil)) {
 		return errRecordPayloadMode
 	}
-	log.syncLock.Lock()
+	if err := log.lockSync(ctx); err != nil {
+		return err
+	}
 	defer log.syncLock.Unlock()
 	if payloads != nil {
 		log.payloads = payloads
@@ -896,6 +898,15 @@ func (self *RecordReader) viewSynced(ctx context.Context, logId Id, bound func(c
 	defer self.stateLock.Unlock()
 	view(log)
 	return nil
+}
+
+// Takes the log's sync lock once the sync or body fetch now holding it ends, or answers ctx's error where ctx ends
+// first: that read can take minutes in a vault far behind, and a caller's own bound holds for the wait too.
+func (self *recordReadLog) lockSync(ctx context.Context) error {
+	if self.syncLock.TryLock() {
+		return nil
+	}
+	return recordLockContext(ctx, &self.syncLock)
 }
 
 // Takes lock once its holder lets it go, or answers ctx's error where ctx ends first; the lock, taken after that, goes
@@ -2160,7 +2171,9 @@ func (self *RecordReader) fetchBodies(ctx context.Context, logId Id, selection r
 	if log.payloadReserved {
 		return 0, errRecordPayloadMode
 	}
-	log.syncLock.Lock()
+	if err := log.lockSync(ctx); err != nil {
+		return 0, err
+	}
 	defer log.syncLock.Unlock()
 	if err := self.checkFetch(ctx); err != nil {
 		return 0, err
