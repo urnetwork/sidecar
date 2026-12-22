@@ -35,16 +35,18 @@ func harnessHoldsRepository(container HarnessContainer) bool {
 }
 
 // A fixed inventory, without environment values or the contents of files.
-// A marker on the first line selects one of the built-in test commands.
+// A marker on the first line selects one of the built-in test commands. A
+// Makefile or a package.json that defines no test selects none: its command
+// could only fail, and would send every finished answer back for a repair.
 const harnessEnvironmentProbe = `if [[ "$PWD" = / && -d /workspace/.git && ! -L /workspace ]]; then
     cd /workspace || exit 1
     echo workspace
 fi
 if [[ -f go.mod ]]; then echo go
-elif [[ -f package.json ]]; then echo node
+elif [[ -f package.json ]] && grep -q '"test"[[:space:]]*:' package.json && ! grep -q 'no test specified' package.json; then echo node
 elif [[ -f pytest.ini || -f pyproject.toml || -f setup.cfg ]]; then echo python
 elif [[ -f Cargo.toml ]]; then echo rust
-elif [[ -f Makefile ]]; then echo make
+elif [[ -f Makefile ]] && grep -qE '^([^:#=[:space:]]+[[:space:]]+)*test([[:space:]]+[^:#=[:space:]]+)*[[:space:]]*:([^=]|$)' Makefile; then echo make
 else echo unknown
 fi
 uname -srm

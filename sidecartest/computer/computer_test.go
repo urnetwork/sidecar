@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,7 +22,9 @@ import (
 // A computer, closed with the test, which holds that every program in it was followed.
 func newComputer(t *testing.T, args *computer.Args) *computer.Computer {
 	t.Helper()
-	args.Directory = t.TempDir()
+	if args.Directory == "" {
+		args.Directory = t.TempDir()
+	}
 	made, err := computer.New(args)
 	if errors.Is(err, computer.ErrUnsupported) {
 		t.Skipf("not run: %v", err)
@@ -339,6 +342,30 @@ func TestComputerFillsItsDisk(t *testing.T) {
 	}
 	on.ClearFaults()
 	shell(t, on, 0, "sudo cp /etc/hosts /var/cache/ur/copy")
+}
+
+// A program that fills the worker's own disk is still heard, so a test that ran out of room says so.
+func TestComputerHearsAProgramOnAFullDisk(t *testing.T) {
+	// the worker's smallest disk, so filling it takes little
+	directory, err := os.MkdirTemp("/dev/shm", "computer")
+	if err != nil {
+		t.Skipf("not run: no /dev/shm to fill: %v", err)
+	}
+	t.Cleanup(func() {
+		os.RemoveAll(directory)
+	})
+	on := newComputer(t, &computer.Args{Family: computer.Plain, Directory: directory})
+	got := shell(t, on, 3, `cat /dev/zero > "$HOME/fill"; echo "the disk is full" >&2; exit 3`)
+	if !strings.Contains(got.Stderr, "No space left on device") || !strings.Contains(got.Stderr, "the disk is full") {
+		t.Fatalf("got %q", got.Stderr)
+	}
+	if _, err := on.Run(t.Context(), &computer.Command{Argv: []string{"true"}}); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("a program with no room to speak: %v", err)
+	}
+	if err := os.Remove(on.Host("/home/dana/fill")); err != nil {
+		t.Fatal(err)
+	}
+	shell(t, on, 0, "true")
 }
 
 func TestComputerHasAClockOfItsOwn(t *testing.T) {
