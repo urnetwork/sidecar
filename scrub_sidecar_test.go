@@ -4,6 +4,7 @@ package sidecar
 
 import (
 	"crypto/rand"
+	"errors"
 	"slices"
 	"testing"
 )
@@ -64,6 +65,18 @@ func TestScanSharedWriteTakesOnlyAKeptValue(t *testing.T) {
 	}
 	if len(after.Entries) != len(view.Entries) {
 		t.Errorf("the scan grew the list from %d entries to %d", len(view.Entries), len(after.Entries))
+	}
+}
+
+// A shared write is refused while the person's list cannot be opened, since a value they redacted by hand looks like
+// nothing to a rule (DESIGN-COMPUTE §37.21's shared row; SCRUB-2).
+func TestScanSharedWriteRefusesWithoutTheList(t *testing.T) {
+	host := &Sidecar{settings: DefaultSidecarSettings(), log: NewNoopLogger()}
+	if _, err := host.Redactions(); !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Fatalf("the list of a sidecar with no network answers %v", err)
+	}
+	if matches, err := host.ScanSharedWrite([]byte("the word is blue-harbor-4417")); !errors.Is(err, ErrSidecarStoreLocked) {
+		t.Errorf("a shared write no list was read for answers %d matches and %v", len(matches), err)
 	}
 }
 
