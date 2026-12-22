@@ -73,8 +73,9 @@ func (self *templateMachineReport) stillSkips(base *templateMachineReport, name 
 
 // The report without the tests that are still skipped.
 func (self *templateMachineReport) withoutStillSkipped(base *templateMachineReport) *templateMachineReport {
-	return &templateMachineReport{tests: self.tests, skips: self.skips, ids: self.ids, flaky: self.flaky,
-		findings: slices.DeleteFunc(slices.Clone(self.findings), func(finding string) bool { return self.stillSkips(base, finding) })}
+	report := *self
+	report.findings = slices.DeleteFunc(slices.Clone(self.findings), func(finding string) bool { return self.stillSkips(base, finding) })
+	return &report
 }
 
 // The tests a Go subtest is in. Go fails each of them, and the package, for the

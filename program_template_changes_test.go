@@ -256,3 +256,11 @@ func TestTemplateTurnsAPausedLinterOff(t *testing.T) {
 		}
 	}
 }
+
+// A mutation report's score outlives the reading that leaves out what the base skips too.
+func TestTemplateReportKeepsItsScore(t *testing.T) {
+	report := &templateMachineReport{findings: []string{"api/limit.go:2 CONDITIONALS_BOUNDARY"}, score: &ProgramTemplateMutationScore{Killed: 12, Covered: 17}}
+	if score := templateReportsScore([]*templateMachineReport{report.withoutStillSkipped(report)}); score == nil || score.Percent() != 70 {
+		t.Fatalf("the score is %+v", score)
+	}
+}
