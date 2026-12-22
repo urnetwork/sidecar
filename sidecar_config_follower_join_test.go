@@ -403,7 +403,10 @@ func TestConfigFollowerSaysAnUnadmittedDeviceWaits(t *testing.T) {
 	world := newConfigFollowWorld(t, 1, nil)
 	network := world.networks[0]
 	keys := newConfigJoinTestKeys()
-	heads := &configJoinTestHeads{keys: keys}
+	// no head read is held here
+	hold := newConfigJoinTestHold(t, 1)
+	hold.release()
+	heads := &configJoinTestHeads{keys: keys, openHold: hold}
 	world.keys = func(running *sidecar.Sidecar) sidecar.GkmClient {
 		keys.observe(running)
 		return keys

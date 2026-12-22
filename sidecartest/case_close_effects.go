@@ -370,6 +370,8 @@ type CaseRecord struct {
 	wantNames []string
 	// why an entry the case does not cause may be there, by its kind
 	mayReasons map[string]string
+	// why the case makes no entry at all; empty where it makes some
+	nothingReason string
 }
 
 // The next entry the record must hold, in the order the case says them.
@@ -398,6 +400,23 @@ func (self *CaseRecord) MayHold(kind string, reason string) {
 		}()
 	}
 	self.log.Add(self.name+" record", "may hold", kind+": "+reason, err)
+}
+
+// The case makes no entry in this record, for reason, so any it holds beyond those it may is a finding: another
+// person's, or one a refused step must leave as it was. The record's read answers for having read it.
+func (self *CaseRecord) HoldsNothing(reason string) {
+	var err error
+	if strings.TrimSpace(reason) == "" {
+		// not taken, so a record with nothing stated stays a finding
+		err = &CaseUnscriptedError{Piece: self.name + " record", Call: "holds nothing", Why: "it needs a reason"}
+	} else {
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.nothingReason = reason
+		}()
+	}
+	self.log.Add(self.name+" record", "holds nothing", reason, err)
 }
 
 // The case's records (check 5). Safe for concurrent use.
@@ -430,12 +449,16 @@ func (self *CaseRecords) read(ctx context.Context) (*CaseReading, error) {
 	reading := NewCaseReading()
 	reading.Looked("records", len(records))
 	for _, record := range records {
-		wantNames, mayReasons := func() ([]string, map[string]string) {
+		wantNames, mayReasons, nothingReason := func() ([]string, map[string]string, string) {
 			record.stateLock.Lock()
 			defer record.stateLock.Unlock()
-			return slices.Clone(record.wantNames), maps.Clone(record.mayReasons)
+			return slices.Clone(record.wantNames), maps.Clone(record.mayReasons), record.nothingReason
 		}()
-		reading.Looked(record.name+" entries the case made", len(wantNames))
+		if nothingReason == "" {
+			reading.Looked(record.name+" entries the case made", len(wantNames))
+		} else {
+			reading.Note("the case writes nothing to the "+record.name+" record", nothingReason)
+		}
 		entries, err := record.read(ctx)
 		if err != nil {
 			reading.Findf("the %s record did not read: %v", record.name, err)

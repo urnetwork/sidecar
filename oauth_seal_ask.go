@@ -394,8 +394,8 @@ func (self *DeviceSealKeeper) Sync(ctx context.Context) error {
 	}
 	self.syncLock.Lock()
 	defer self.syncLock.Unlock()
-	// Enumeration grants no access to entries. An agents' daemon may
-	// ask only for plans, as syncRepoOnce checks after parsing each file.
+	// Enumeration grants no access to entries. A page may ask only for
+	// plans, as syncRepoOnce checks after parsing each file.
 	enumerate := planSealer(ctx, self.sealer)
 	me, err := enumerate.host.self()
 	if sidecarEnrolledPageLeg && errors.Is(err, ErrDeviceSealRefused) {
@@ -408,7 +408,12 @@ func (self *DeviceSealKeeper) Sync(ctx context.Context) error {
 	if me.MemberId == nil {
 		return nil
 	}
-	consented, err := enumerate.host.consented(me.SidecarId, *me.MemberId)
+	// The choice of an enclave for plans says nothing of the member's other secrets, so the device's own standing is
+	// read first.
+	consented, err := self.sealer.host.consented(me.SidecarId, *me.MemberId)
+	if err == nil && !consented {
+		consented, err = enumerate.host.consented(me.SidecarId, *me.MemberId)
+	}
 	if err != nil || !consented {
 		return err
 	}
@@ -584,6 +589,11 @@ func (self *DeviceSealKeeper) syncRepoOnce(ctx context.Context, repoId Id) (*Dev
 			sealer = servicePageSealer(self.sealer)
 		}
 		fresh, owner, err := sealer.member(repoId)
+		if plan && me.Platform != DeviceSealPlatformPage && errors.Is(err, ErrDeviceSealRefused) {
+			// the person has not let this enclave hold their logins, so it asks for none
+			result.heldKnown = true
+			return result, nil
+		}
 		if err != nil {
 			return result, err
 		}

@@ -441,9 +441,13 @@ func TestPreambleRereadsThePlanBeforeRefusingTheDay(t *testing.T) {
 
 	now := w.clock.Now()
 	untilTomorrow := now.Truncate(24 * time.Hour).Add(24 * time.Hour).Sub(now)
+	w.host.Redis.ResetOpCounts()
 	refused := w.expect(w.preamble(), protocol.SmtpPreambleCode_SMTP_PREAMBLE_QUOTA)
 	if wait := time.Duration(refused.Result.GetRetryAfterMs()) * time.Millisecond; wait != untilTomorrow {
 		t.Fatalf("the refusal waits %s, want %s", wait, untilTomorrow)
+	}
+	if rereads, reserves := w.gate.OpCounts()["Reread"], w.host.Redis.OpCounts()["script:smtp_quota_reserve"]; rereads != 1 || reserves != 1 {
+		t.Fatalf("a refusal on the same plan reread it %d times and reserved %d times, want once each", rereads, reserves)
 	}
 
 	bought, _ := w.gate.Facts(w.networkId)

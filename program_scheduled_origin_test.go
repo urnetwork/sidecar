@@ -30,15 +30,15 @@ func TestScheduledOriginNotAcceptedFromAttach(t *testing.T) {
 	}
 	claimed := testScheduledOrigin().origin()
 	agent := &harnessAgent{run: &HarnessRun{schedule: claimed}}
-	if err := agent.admit(t.Context(), origin); !errors.Is(err, ErrProgramScheduleRefused) {
+	if err := agent.admit(t.Context(), origin, "", nil); !errors.Is(err, ErrProgramScheduleRefused) {
 		t.Fatalf("missing binding = %v", err)
 	}
 	origin.schedule = testScheduledOrigin().origin()
-	if err := agent.admit(t.Context(), origin); !errors.Is(err, ErrProgramScheduleRefused) {
+	if err := agent.admit(t.Context(), origin, "", nil); !errors.Is(err, ErrProgramScheduleRefused) {
 		t.Fatalf("different scheduled run = %v", err)
 	}
 	origin.schedule = claimed
-	if err := agent.admit(t.Context(), origin); err != nil {
+	if err := agent.admit(t.Context(), origin, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if harnessOriginCheck(origin) == nil {

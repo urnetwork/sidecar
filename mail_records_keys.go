@@ -17,6 +17,10 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
+// The TXT every network's zone holds at its wildcard (§12.7), so the answer for a selector the zone does not hold: no key
+// of another device's, and nothing a person approves the replacing of. A burner's first selector always meets it.
+const mailZoneWildcardTxt = "v=spf1 -all"
+
 // The authority for hosted names, never the public recursive resolver.
 type mailKeyLookup func(context.Context, string, uint16) ([]string, error)
 
@@ -95,6 +99,9 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 	}
 	if !custom || a.zone != "" {
 		values, err = a.authority(ctx, SmtpDkimKeyName(selector, domain), uint16(dnsmessage.TypeTXT))
+		if len(values) == 1 && values[0] == mailZoneWildcardTxt {
+			values = nil
+		}
 	}
 	// Check a custom domain's delegated selector only after its hosted
 	// target is right. An external CNAME is the domain admin's to change.
