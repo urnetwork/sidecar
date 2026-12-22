@@ -13,9 +13,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 
@@ -194,6 +196,86 @@ func TestEvsLocalServeNamesAnotherHistory(t *testing.T) {
 	}
 	if out, ok := evsTestGitWith(t, env, "clone", url, filepath.Join(t.TempDir(), "other")); ok || !strings.Contains(out, words) {
 		t.Errorf("a clone of another history: %s", out)
+	}
+}
+
+// On Community, with the store's holder away: a fetch and a clone get what this device last read, a push is taken and
+// waits for the holder, and it lands once the holder is back. A repo this device has read nothing of is refused, not
+// shown as an empty one.
+func TestEvsLocalServeWithTheHolderAway(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	commit := publisher.commit(map[string]string{"README": "hello\n"})
+	if _, err := publisher.publish("main", &commit); err != nil {
+		t.Fatal(err)
+	}
+	client := publisher.writer.test.client
+	holder := &evsQueuedGitTestHolder{holderId: evsTestId("git store holder"), genesis: [32]byte{1}}
+	var away atomic.Bool
+	holder.RoundTripper = evsTestRoundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if away.Load() {
+			if request.Body != nil {
+				request.Body.Close()
+			}
+			return nil, &EvsHolderOfflineError{HolderId: holder.holderId, Holder: "desk", Err: ErrStorageHolderOffline}
+		}
+		return client.args.Transport.RoundTrip(request)
+	})
+	if err := client.SetStoreEndpoint(StorageEndpoint{Url: client.args.EvsUrl, Transport: holder, PeerAuthenticated: true}); err != nil {
+		t.Fatal(err)
+	}
+	mounts, env := newEvsTestRemote(t, publisher)
+	world := publisher.writer.world
+	url, dir := "ur://team.test/id:"+world.repoId.String(), filepath.Join(t.TempDir(), "clone")
+
+	away.Store(true)
+	const words = "the device that keeps this repo is offline"
+	if out, ok := evsTestGitWith(t, env, "clone", url, filepath.Join(t.TempDir(), "unread")); ok || !strings.Contains(out, words) {
+		t.Errorf("a clone of a repo never read here: %s", out)
+	}
+	away.Store(false)
+	if out, ok := evsTestGitWith(t, env, "clone", "-q", url, dir); !ok {
+		t.Fatalf("the clone: %s", out)
+	}
+
+	away.Store(true)
+	if out, ok := evsTestGitWith(t, env, "-C", dir, "fetch", "origin"); !ok {
+		t.Errorf("a fetch while the holder is away: %s", out)
+	}
+	second := filepath.Join(t.TempDir(), "second")
+	if out, ok := evsTestGitWith(t, env, "clone", "-q", url, second); !ok {
+		t.Errorf("a second clone while the holder is away: %s", out)
+	} else if head := strings.TrimSpace(evsTestGit(t, second, "rev-parse", "HEAD")); head != commit.String() {
+		t.Errorf("the second clone stands at %s, not %s", head, commit)
+	}
+	evsTestGit(t, dir, "config", "user.name", "agent one")
+	evsTestGit(t, dir, "config", "user.email", publisher.email)
+	if err := os.WriteFile(filepath.Join(dir, "README"), []byte("written on a train\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	publisher.writer.server.know("README")
+	evsTestGit(t, dir, "commit", "-q", "-am", "written on a train")
+	tip := strings.TrimSpace(evsTestGit(t, dir, "rev-parse", "HEAD"))
+	if out, ok := evsTestGitWith(t, env, "-C", dir, "push", "origin", "HEAD:refs/heads/main"); !ok {
+		t.Fatalf("a push while the holder is away: %s", out)
+	}
+	mount, ok := mounts.Get(world.repoId)
+	if !ok {
+		t.Fatal("the clone left no mount")
+	}
+	if local, _ := mount.localRef(t.Context(), "refs/heads/main"); local == nil || local.String() != tip {
+		t.Fatalf("the taken push left the mount's main at %v", local)
+	}
+	if publisher.posted() != 1 {
+		t.Fatalf("%d pushes reached the store, not the first alone", publisher.posted())
+	}
+
+	away.Store(false)
+	refId := publisher.ref("main").refId
+	if err := mount.receiver.publishQueued(t.Context(), refId); err != nil {
+		t.Fatal(err)
+	}
+	if ref, err := mount.sync.GitRef(t.Context(), refId); err != nil || ref.Version != 2 || ref.Tip == nil || ref.Tip.String() != tip {
+		t.Fatalf("the push the holder got: %+v, %v", ref, err)
 	}
 }
 
