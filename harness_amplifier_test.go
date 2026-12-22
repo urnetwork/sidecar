@@ -441,7 +441,7 @@ func (self *harnessBareContainer) Exec(ctx context.Context, spec *EnclaveContain
 	process := &testHarnessBashProcess{exited: make(chan struct{})}
 	switch {
 	case len(self.commands) == 1:
-		fmt.Fprint(spec.Stdout, "Linux\nLayout\ngo.mod\nTools\n")
+		fmt.Fprint(spec.Stdout, "go\nLinux\nLayout\ngo.mod\nTools\n")
 	case !slices.Contains(spec.Argv, "-n"):
 		fmt.Fprint(spec.Stderr, "/bin/bash: line 1: go: command not found")
 		process.exit(harnessExitNotFound)

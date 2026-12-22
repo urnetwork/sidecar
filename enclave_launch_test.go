@@ -210,10 +210,37 @@ func TestEnclaveLaunchLimitRefusal(t *testing.T) {
 	}
 }
 
+// A provider with no machine for the start leaves nothing pending, and the refusal says so with what to do next
+// (ATTACH-16, QD-1698).
+func TestEnclaveLaunchCapacityRefusal(t *testing.T) {
+	const says = "the provider has no machine open to a new enclave, so nothing started; try again later or choose another provider"
+	refused := enclaveRefusal(enclaveCreateRoute, http.StatusServiceUnavailable, []byte(`{"code":"capacity"}`), DefaultInferSettings().ComputeServiceRefusalWordMaxByteCount)
+	if refused == nil {
+		t.Fatal("the refusal was not read")
+	}
+	err := enclaveLimitRefused(refused, time.Date(2031, time.January, 31, 22, 30, 0, 0, time.UTC))
+	var capacity *EnclaveCapacityError
+	if !errors.As(err, &capacity) || err.Error() != says || !errors.Is(err, refused) {
+		t.Fatalf("the refusal reads as %v", err)
+	}
+	test := newTestEnclaveLaunch(t, true)
+	test.outcomes, test.runErr = true, err
+	spec := EnclaveLaunchSpec{Provider: EnclaveProviderCathedral, Name: "studio", Role: "agents", Shape: "cpu-2"}
+	review, err := test.launch.Plan(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := test.launch.Launch(t.Context(), spec, *review, SidecarActConfirmed); err == nil || errors.Is(err, ErrEnclaveLaunchPending) || !strings.Contains(err.Error(), says) {
+		t.Errorf("the launch answered %v", err)
+	}
+}
+
 // A launch and an import's Get both say what stopped a start that never happened, and are pending only where the effect
 // isn't known, with what kept it from being known (IMP-4).
 func TestEnclaveLaunchOutcome(t *testing.T) {
 	stopped := errors.Join(ErrSidecarEffectNotDone, ErrProgramImportChanged)
+	unproven := &EnclaveUnprovenStartError{Try: 1, TryMaxCount: 3, cause: ErrEnclaveEvidenceInvalid}
+	spent := &EnclaveUnprovenStartError{Try: 3, TryMaxCount: 3, cause: ErrEnclaveEvidenceInvalid}
 	for _, c := range []struct {
 		outcome *SidecarOutcome
 		want    error
@@ -224,6 +251,10 @@ func TestEnclaveLaunchOutcome(t *testing.T) {
 		{outcome: &SidecarOutcome{State: ApprovalOutcomeNotDone}, want: ErrEnclaveLaunchPending, says: ErrEnclaveLaunchPending.Error()},
 		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: ErrComputeServiceAnswer}, want: ErrEnclaveLaunchPending,
 			says: ErrEnclaveLaunchPending.Error() + ": " + ErrComputeServiceAnswer.Error()},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: unproven}, want: ErrEnclaveEvidenceInvalid,
+			says: "the new machine did not prove that it runs this enclave, so it was destroyed and nothing is running (try 1 of 3); start the enclave again"},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: spent}, want: ErrEnclaveEvidenceInvalid,
+			says: "the new machine did not prove that it runs this enclave, so it was destroyed and nothing is running (try 3 of 3); remove the enclave and create a new one"},
 		{want: ErrEnclaveLaunchPending, says: ErrEnclaveLaunchPending.Error()},
 	} {
 		err := enclaveLaunchOutcome(c.outcome)

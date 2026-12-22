@@ -146,11 +146,30 @@ func TestProgramStatusOfflineOnlyWhereNoneIsReachable(t *testing.T) {
 		status.RunsRunning != 0 {
 		t.Fatalf("every agent unreachable: %+v", status)
 	}
+	// the page names each unreachable device, not only how many there are
+	unreachable := func() []string {
+		page, err := list.Show(t.Context(), program.Id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, place := range page.Unreachable {
+			names = append(names, place.Name)
+		}
+		slices.Sort(names)
+		return names
+	}
+	if names := unreachable(); !slices.Equal(names, []string{"desk2", "desk3"}) {
+		t.Fatalf("the page names %q as unreachable", names)
+	}
 	// the helper comes back idle: the run is idle, and only the entry's device is offline
 	helper.State = AgentStateIdle
 	status, err = list.Status(t.Context(), program.Id)
 	if err != nil || status.Busy != AgentStateIdle || status.DevicesOffline != 1 {
 		t.Fatalf("one agent reachable: %+v, %v", status, err)
+	}
+	if names := unreachable(); !slices.Equal(names, []string{"desk2"}) {
+		t.Fatalf("with one agent reachable the page names %q as unreachable", names)
 	}
 }
 

@@ -86,6 +86,7 @@ func (self *harnessTurnRoute) openWithPair(ctx context.Context, selection *Infer
 		hold.release()
 		return nil, err
 	}
+	attempt.observed.maskedFrom(&call, checked)
 	attempt.events = events
 	attempt.started = self.agent.harness.clock.Now()
 	if hedge {

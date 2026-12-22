@@ -156,6 +156,7 @@ type AgentsRepoAccess interface {
 }
 
 var _ AgentsRepoAccess = (*EvsRepo)(nil)
+var _ AgentsRepoAccess = (*HarnessAgentRepo)(nil)
 
 // One card path as a reader judged it.
 type AgentCardRead struct {

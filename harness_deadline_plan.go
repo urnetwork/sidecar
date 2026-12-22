@@ -254,7 +254,7 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 	pathEstimate := self.correctedPath(remaining)
 	minutes := harnessDueMinutes(pathEstimate)
 	settings := self.deadlineSettings()
-	recheckChildren := false
+	recheckChildren, reranked := false, false
 	defer func() {
 		if recheckChildren {
 			self.boundDescendants(now)
@@ -291,6 +291,16 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 		reading.FirstCount = len(state.scope.FirstPass)
 		reading.FirstChecked = min(reading.FirstChecked, reading.FirstCount)
 	}
+	// The agent ranks what is left again as its time runs out, or as its mentor advises (§35.6). A move of the person's
+	// may have landed since the report, so the order is the plan's as it is now.
+	if _, latest := self.run.work.deadlinePlan(); state.scope != nil && latest != nil {
+		left := state.scope.Later[state.laterTaken:]
+		if ranked := harnessRankLater(left, latest.Later); !slices.Equal(ranked, left) {
+			state.scope = state.scope.clone()
+			state.scope.Later = append(state.scope.Later[:state.laterTaken], ranked...)
+			reranked = true
+		}
+	}
 	reading.RemainingMinutes = minutes
 	if reading.EstimateMinutes == 0 && intent != nil && (intent.Estimate > 0 || minutes > 0) {
 		estimate := pathEstimate
@@ -311,7 +321,7 @@ func (self *harnessAgent) acceptDeadlinePlan(now time.Time) {
 			recheckChildren = true
 		}
 	}
-	if reading != state.current {
+	if reranked || reading != state.current {
 		self.setDeadlineWithLock(reading, now)
 	}
 }
