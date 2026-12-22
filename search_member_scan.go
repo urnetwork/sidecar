@@ -410,7 +410,15 @@ func (self *memberRecordSearchScan) card(card *memberScanCard) (*SearchScanDocum
 	if err != nil {
 		return nil, err
 	}
-	return &SearchScanDocument{RefId: self.ref, Kind: doc.Kind, Name: doc.Name, Version: doc.Version, TimeMs: latest, Signer: self.writer, Tainted: tainted || doc.Tainted, Documents: append([]*IndexDocument{doc}, turns...)}, nil
+	scanned := func(doc *IndexDocument) *SearchScanDocument {
+		return &SearchScanDocument{RefId: self.ref, Kind: doc.Kind, Name: doc.Name, Version: doc.Version, TimeMs: latest, Signer: self.writer, Tainted: tainted || doc.Tainted, Documents: []*IndexDocument{doc}}
+	}
+	run := scanned(doc)
+	for _, turn := range turns {
+		// a turn is a document of its own name, which its hits and an erasure's masks go by
+		run.Folded = append(run.Folded, scanned(turn))
+	}
+	return run, nil
 }
 
 // Reads only the next page of verified entries and run cards from the held reader.

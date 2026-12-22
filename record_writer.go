@@ -1411,6 +1411,27 @@ func (self *recordWriter) wantVault(draft *recordSpoolDraft, err error) {
 	self.vaultWanted = true
 }
 
+// Asks for this device's member's vault as a draft that waits for one does, for an approver's app, whose member's other
+// devices may have requests waiting for it and no way to file it themselves (RecordApprovals.AskVault). False where the
+// vault stands, or this device has no member.
+func (self *recordWriter) askVault() bool {
+	auth := self.auth()
+	memberId, ok := auth.Member(self.sidecarId)
+	if !ok {
+		return false
+	}
+	if _, ok := auth.Vault(memberId); ok {
+		return false
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.vaultWanted = true
+	}()
+	self.signal()
+	return true
+}
+
 // Makes the author's vault while a request or a run waits for one: section 11.12's first device with an entry to write.
 // A filing that fails is tried again at the spool's next drain, going on from its journal.
 func (self *recordWriter) fileWantedVault(ctx context.Context) {

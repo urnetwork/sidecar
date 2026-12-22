@@ -722,7 +722,9 @@ type RecordCoverageRow struct {
 	Sources []string
 	Gaps    []string
 	// The run's finds and the files opened from it, counted; nil for none.
-	Files    *RunFileCounts
+	Files *RunFileCounts
+	// What it met of the person's secrets and asked them for, counted; nil for none, and in a team record's row.
+	Private  *RunPrivateCounts
 	FirstSeq uint64
 	LastSeq  uint64
 	// The newest coverage entry is no older than the run's last event (RECORD.md section 4.3's re-open row).
@@ -828,12 +830,13 @@ func (self *RecordProjection) Coverage(ctx context.Context, args *RecordCoverage
 					row.Sources = slices.Clone(coverage.GetSources())
 					row.Gaps = slices.Clone(coverage.GetGaps())
 					row.Files = runFileCountsOf(coverage.GetFiles())
+					row.Private = runPrivateCountsOf(coverage.GetPrivate())
 					row.FirstSeq = coverage.GetFirstSeq()
 					row.LastSeq = coverage.GetLastSeq()
 				}
 				if row.Trust == RecordTrustUntrusted && !args.Untrusted {
 					// the harness's own words: withheld from an untrusted row, its codes and numbers kept
-					row.Harness, row.Version, row.Stub = "", "", true
+					row.Harness, row.Version, row.Private, row.Stub = "", "", nil, true
 				}
 			}
 			switch {

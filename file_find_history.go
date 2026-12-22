@@ -44,17 +44,15 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 	}
 	reader := record.Reader()
 	var revision uint64
-	log := func() *recordReadLog {
-		reader.stateLock.Lock()
-		defer reader.stateLock.Unlock()
-		current := reader.logs[vault.logId]
-		if current == nil || !current.complete {
-			return nil
+	var log *recordReadLog
+	// Each push of a working device has its record read again, and until that sync ends the log is one read halfway.
+	limit, cancel := context.WithTimeout(ctx, DefaultFileFindSettings().HistoryTimeout)
+	defer cancel()
+	if err := reader.viewSynced(limit, vault.logId, nil, func(current *recordReadLog) {
+		if current != nil && current.complete {
+			log, revision = current, current.searchRevision
 		}
-		revision = current.searchRevision
-		return current
-	}()
-	if log == nil {
+	}); err != nil || log == nil {
 		return nil
 	}
 	history := &fileHistory{valid: func() bool {
@@ -67,7 +65,8 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 		}
 		reader.stateLock.Lock()
 		defer reader.stateLock.Unlock()
-		return reader.logs[vault.logId] == log && log.complete && log.searchRevision == revision
+		// a sync that has read nothing new leaves what was read here as it stands
+		return reader.logs[vault.logId] == log && log.searchRevision == revision
 	}}
 	type streamRun struct {
 		writer Id
@@ -125,6 +124,24 @@ func (self *Sidecar) fileHistory(ctx context.Context) *fileHistory {
 	return history
 }
 
+// Ranks with what the person said, and again where the record read something new meanwhile, which belongs in the answer
+// too. Answers whether this device has the history, and ErrSearchCursorExpired where it changed under every try.
+func (self *Sidecar) rankWithHistory(ctx context.Context, rank func(turns []*fileTurn) error) (bool, error) {
+	for range max(1, DefaultFileFindSettings().HistoryTryCount) {
+		history := self.fileHistory(ctx)
+		if history == nil {
+			return false, rank(nil)
+		}
+		if err := rank(history.turns); err != nil {
+			return true, err
+		}
+		if history.valid() {
+			return true, nil
+		}
+	}
+	return true, ErrSearchCursorExpired
+}
+
 // A file the person opened outside any session. It says when the file was last opened and holds no words.
 func fileOpenedTurn(header *protocol.RecordHeader, body []byte) *fileTurn {
 	var held protocol.ToolCallBody
@@ -172,22 +189,20 @@ func (self *Sidecar) findFiles(ctx context.Context, args FileFindArgs, repos []*
 		sets = append(sets, folders...)
 		coverage = append(coverage, partial...)
 	}
-	var history *fileHistory
-	var turns []*fileTurn
-	if args.Query != "" {
-		history = self.fileHistory(ctx)
-		if history == nil {
-			coverage = append(coverage, "Session history unavailable")
-		} else {
-			turns = history.turns
+	var out *FileFindResult
+	rank := func(turns []*fileTurn) error {
+		var err error
+		out, err = findFileNames(ctx, args, DefaultFileFindSettings(), now, sets, &fileFindAccess{turns: turns, untrusted: tainted, person: local})
+		return err
+	}
+	if args.Query == "" {
+		if err := rank(nil); err != nil {
+			return nil, err
 		}
-	}
-	out, err := findFileNames(ctx, args, DefaultFileFindSettings(), now, sets, &fileFindAccess{turns: turns, untrusted: tainted, person: local})
-	if err != nil {
+	} else if held, err := self.rankWithHistory(ctx, rank); err != nil {
 		return nil, err
-	}
-	if history != nil && !history.valid() {
-		return nil, ErrSearchCursorExpired
+	} else if !held {
+		coverage = append(coverage, "Session history unavailable")
 	}
 	if list := self.historyList(); list != nil {
 		// a file keeps a name that holds a redacted value (§39.18), and no line about it says the value again

@@ -64,8 +64,10 @@ func (self *RedactionEntry) Caveats() []RedactionCaveat {
 			notice = "Redaction cannot remove it from the provider's logs."
 		case RedactionSentToPush:
 			notice = "A push may have left copies in other clones."
+		case RedactionSentToSync, RedactionSentToFeedback:
+			notice = "Redaction cannot remove it there."
 		}
-		result = append(result, RedactionCaveat{Sent: sent, Notice: notice, Rotate: self.Class == ScrubClassVendor || self.Class == ScrubClassAlways})
+		result = append(result, RedactionCaveat{Possible: sent.Possible, Sent: sent, Notice: notice, Rotate: self.Class == ScrubClassVendor || self.Class == ScrubClassAlways})
 	}
 	return result
 }

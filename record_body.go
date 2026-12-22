@@ -1220,6 +1220,7 @@ func recordCoverageValidate(body *protocol.Coverage) error {
 		recordBodyRule(recordBodyLength(body.GetRunId(), recordIdByteCount, true), "run_id of %d bytes", len(body.GetRunId())),
 		recordBodyRule(body.GetFirstSeq() <= body.GetLastSeq(), "first_seq %d past last_seq %d", body.GetFirstSeq(), body.GetLastSeq()),
 		recordBodyRule(runFindCountsValid(body.GetFiles().GetFinds()), "find counts out of order, or of a tier no find has"),
+		recordBodyRule(runPrivateCountsValid(body.GetPrivate()), "private counts out of order, of no kind, or that do not add up"),
 	}
 	for _, source := range body.GetSources() {
 		checks = append(checks, recordBodyRule(RecordCoverageSourceKnown(source), "a coverage source section 6.4 does not name"))
@@ -1340,6 +1341,7 @@ var recordTeamStrippedFields = map[protoreflect.FullName][]protoreflect.Name{
 	"urnetwork.sidecar.PermissionBody":     {"tool_name", "arguments_sha256"},
 	"urnetwork.sidecar.RestoreBody":        {"paths"},
 	"urnetwork.sidecar.SupportMessageBody": {"text", "agent_label", "bundle", "files"},
+	"urnetwork.sidecar.Coverage":           {"private"},
 }
 
 // ContextBody.project, which T leaves empty when the run's repo is private (its comment).
@@ -1458,4 +1460,20 @@ func runFindCountsValid(finds []*protocol.FileFindCount) bool {
 		}
 	}
 	return true
+}
+
+// Whether the counts are ones a run can have: each kind once, by its name, ascending, no more of a kind asked about or
+// decided than were found, and no more of ur's own redacted or stand-ins ended than there were. Nil is a run with none.
+func runPrivateCountsValid(counts *protocol.PrivateCounts) bool {
+	previous, redacted := "", uint64(0)
+	for _, value := range counts.GetValues() {
+		kind, found := value.GetKind(), value.GetFound()
+		if kind <= previous || strings.Trim(kind, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" || found == 0 ||
+			found < value.GetAsked() || found < value.GetRedacted() || found-value.GetRedacted() < value.GetKept() {
+			return false
+		}
+		previous, redacted = kind, redacted+value.GetRedacted()
+	}
+	return counts.GetOwnRedacted() <= redacted && counts.GetInputsAnswered() <= counts.GetInputsAsked() &&
+		counts.GetInputsDeclined() <= counts.GetInputsAsked()-counts.GetInputsAnswered()
 }

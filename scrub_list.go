@@ -114,12 +114,17 @@ const (
 	RedactionSentToHarness = "harness"
 	// a git remote outside EVS
 	RedactionSentToPush = "push"
+	// a copy of a session a harness's vendor keeps in the person's account with it
+	RedactionSentToSync = "synced"
+	// what a harness's feedback command sent its vendor
+	RedactionSentToFeedback = "feedback"
 )
 
 // A model call or other place a value went as written, from the live check or an attached session's capture (§37.10's
 // reads row).
 type RedactionSentTo struct {
-	// model for a model call, harness for an attached harness's own model, push for a git remote outside EVS
+	// model for a model call, harness for an attached harness's own model, push for a git remote outside EVS, synced
+	// and feedback for what a harness's vendor holds of a session
 	Kind string `json:"kind"`
 	// the model's provider, the harness's company, or the remote as host and path
 	Provider string `json:"provider,omitempty"`
@@ -129,6 +134,8 @@ type RedactionSentTo struct {
 	Label string `json:"label,omitempty"`
 	RunId *Id    `json:"run_id,omitempty"`
 	AtMs  int64  `json:"at_ms"`
+	// it may not have gone: the harness does this by default, or at a command the person could still have left
+	Possible bool `json:"possible,omitempty"`
 }
 
 // One entry of the list (the file's comment). Never the value.
@@ -234,6 +241,9 @@ type RedactionDecided struct {
 	NeverLeft bool `json:"never_left,omitempty"`
 	// The exports and packets that may still hold it, from the record alone (§37.9).
 	Exports []RedactionExport `json:"exports,omitempty"`
+	// Each file an attached harness keeps itself that holds it, offered to the person (§37.13): none is changed by the
+	// redaction. Nil where every file known here was read and none holds it.
+	Stores *RedactionStoresView `json:"stores,omitempty"`
 }
 
 // What `redact` would do with a string, before the person confirms (§37.12): nothing of the string itself.
@@ -282,6 +292,8 @@ type RedactionListView struct {
 	// The name of the agent that ran each run the questions and entries name, by the run's id: none for a run this
 	// device no longer keeps, or whose name is a value the list redacts.
 	RunNames map[string]string `json:"run_names,omitempty"`
+	// The attached harnesses' own files the person had redacted there too, waiting or finished (§37.13).
+	Stores []*RedactionStore `json:"stores,omitempty"`
 }
 
 // A run as the person reads it: its agent's name, or its id where the view knows none.
@@ -423,6 +435,9 @@ type RedactionList struct {
 	// told of each value the person redacts, by registration; called with no lock held
 	redactedCallbacks map[int]func()
 	redactedNext      int
+	// called with the runs that met a value whose decision changed (record_run_private.go)
+	answeredCallbacks map[int]func(runIds []Id)
+	answeredNext      int
 	// the session's secret-named variables, by length and fingerprint, all under variablesEpoch, the newest when the
 	// first was noted
 	variables      map[int]map[uint64][]*redactionVariable
@@ -1057,6 +1072,9 @@ func (self *RedactionList) Decide(decisions []*RedactionDecision) (*RedactionDec
 	if err == nil && decided.HistoryRewritePending {
 		self.tellRedacted()
 	}
+	if err == nil {
+		self.tellAnswered(decided.EntryIds)
+	}
 	return decided, err
 }
 
@@ -1144,6 +1162,15 @@ func (self *RedactionList) closeAnsweredWithLock(now time.Time) []string {
 // The review's Drop (Q-SCRUB-15): closes the ask, dropped, and keeps each value still asked about as written, kept by
 // you, so none is asked about again. The caller has checked that this is the person's own act.
 func (self *RedactionList) Drop(askId string) (*RedactionDecided, error) {
+	decided, err := self.drop(askId)
+	if err == nil {
+		self.tellAnswered(decided.EntryIds)
+	}
+	return decided, err
+}
+
+// Drop, before anyone is told.
+func (self *RedactionList) drop(askId string) (*RedactionDecided, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if err := self.loadWithLock(); err != nil {
@@ -1204,6 +1231,7 @@ func (self *RedactionList) Redact(value []byte) (*RedactionDecided, error) {
 	decided, err := self.redact(value)
 	if err == nil {
 		self.tellRedacted()
+		self.tellAnswered(decided.EntryIds)
 	}
 	return decided, err
 }
@@ -1222,6 +1250,58 @@ func (self *RedactionList) onRedacted(redacted func()) (remove func()) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		delete(self.redactedCallbacks, id)
+	}
+}
+
+// Has answered called after each decision the person makes, with the runs that met one of its values, until the answer
+// is called. The list is not locked then.
+func (self *RedactionList) onAnswered(answered func(runIds []Id)) (remove func()) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.answeredCallbacks == nil {
+		self.answeredCallbacks = map[int]func([]Id){}
+	}
+	id := self.answeredNext
+	self.answeredNext += 1
+	self.answeredCallbacks[id] = answered
+	return func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.answeredCallbacks, id)
+	}
+}
+
+// Tells every onAnswered callback of the decision on entryIds.
+func (self *RedactionList) tellAnswered(entryIds []string) {
+	callbacks, runIds := func() ([]func([]Id), []Id) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		callbacks, runIds := []func([]Id){}, []Id{}
+		for _, answered := range self.answeredCallbacks {
+			callbacks = append(callbacks, answered)
+		}
+		for _, id := range entryIds {
+			entry := self.entries[id]
+			if entry == nil {
+				continue
+			}
+			met := entry.SeenAgainRunIds
+			if entry.FirstSeenRunId != nil {
+				met = append([]Id{*entry.FirstSeenRunId}, met...)
+			}
+			for _, runId := range met {
+				if !slices.Contains(runIds, runId) {
+					runIds = append(runIds, runId)
+				}
+			}
+		}
+		return callbacks, runIds
+	}()
+	if len(runIds) == 0 {
+		return
+	}
+	for _, answered := range callbacks {
+		answered(slices.Clone(runIds))
 	}
 }
 
