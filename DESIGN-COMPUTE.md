@@ -3039,6 +3039,8 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 
 **Delivery.** The sdk passes each event as a JSON string to a gomobile listener (`SidecarHarnessListener.OnEvent(json)`); the CLI renders them (7.11) or prints them raw with `ur harness --json`; RPC mode writes them as JSON lines (7.10). Text deltas are batched to at most 30 events a second per agent, so a phone's UI thread is not flooded; `message_end` carries the whole message, so a dropped update loses nothing. A tool result whose `details` carry `keep: false` (web search, §21.6) is held in memory only and never written to the app's own storage.
 
+**ur.io's dialogs (settled for the build, 2026-12-22).** The bot tab draws an agent's waiting dialogs from the agent itself (`harness_agents` lists them), never from an event's words, so a page that reloads shows them again. `select`, `confirm` and `input` are answered with `harness_respond_ui` to the agent that asked and no other. A continuation's confirmation stays with the apps' native review, and the page's own Harness has no `connect` handler, so both are refused there. A `disclosure` card shows §2.8's whole text, read with `disclosure_list` from the newest verified policy in the page's language; "I have read this" sends `disclosure_ack` with the digest of exactly the text shown, and a text that moved since answers `changed`, records nothing and is shown anew. A `ui_response` still only declines one. The page acknowledges as any of the member's approval-capable devices does ([owner decision 794](DESIGN.md#od-794)), and a Worker that takes the network over is never sent an acknowledgment again.
+
 ### 7.7 Sessions and the record
 
 A Harness run is a run in the sidecar product's record, recorded natively rather than through hooks (DESIGN §16.7's table gains a row, Appendix D):
@@ -3215,6 +3217,8 @@ record     each command enters the receiving run's record with its origin, and e
 
 *Answers folded elsewhere that also amend this section:* QD-1418 (§12.5), QD-1417 (§16.5), QD-1255 (Appendix D).
 
+**Asking another member.** The person asks with `ur harness request --device=<device>`, confirmed on /dev/tty, or in an app, and the request is QD-2084's: one device or agents' enclave by its sidecar id, one end, `ssh` alone. Its owner gives them the id, which `ur harness register-key` shows on it, since nothing lists another member's devices. The end is `--for` from now, an hour by default as any requested grant's (DESIGN §8.6). A request that stands is gone on with whatever end is named again, so its owner is asked once. The person reads where it stands, in the same words in each place: `waiting`; `approved`, the network not having taken the grant in yet; `granted`, until its end; `refused`, which stands until the end first asked for, so no one is asked again and again until they give in; `no_rule`, where the network's rules let nobody ask this from here, or not for so long; or `none`. An owner's approval becomes the grant when the person who asked next looks, which is one more act of theirs and never an agent's: a call from a run, a harness's process or an unconfirmed connection is refused, and the web app's worker has no such operation. A grant the owner takes back reads `none`, and asking again needs a new approval. Once granted, management opens by the name `device:<id>` (`SidecarHarness.Manage`).
+
 ### 7.11 The console
 
 **The console** (CO-61 to CO-63; DESIGN-UI.md UI-32 to UI-36). `ur` with no arguments on a terminal, and `ur harness [--agent <name>] [--model <name>] [--enclave <name>]`, open the console: the Harness full screen, attached to the daemon's Harness (§20.7), so its runs go on after the console closes. Bare `ur` whose stdin is not a terminal still speaks MCP (owner decision 57), `ur --help` prints help, and `--plain` keeps the line renderer below, for screen readers, pipes and logs.
@@ -3385,7 +3389,7 @@ A tainted run’s request and steer are outward kind 24 under rule 17. Count MCP
 
 ```text
 request  {"op":"request", "model", "effort", "task" (markdown, at most 32 KiB), "offer", "refs"?, "when_busy"?,
-         "dir"?, "read_only"?}: §7.10's prompt; when_busy is auto, new_session or queue, auto by default; dir is
+         "dir"?, "read_only"?, "program"?}: §7.10's prompt; when_busy is auto, new_session or queue, auto by default; dir is
          the folder the run works in, the session's own by default; read_only sends it in the harness's
          read-only mode where it has one (§34.11)
 queued   the session is busy, a turn in progress or a run ahead of it, and the run starts no new session
@@ -3409,16 +3413,16 @@ refused  the reason in words: not one of the person's own devices, no such offer
 
 | Operation | Members and meaning |
 |---|---|
-| `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. |
+| `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. A person's own request may name the `program` it is work of, a 32-hex id, which decides only whether the run queues behind that program's work (§34.11). An agent's request leaves it out: its card says it. |
 | `queued` | `device`, `label`, `place`, optional `reason`. Show why the run queued under §34.11. Omit `reason` where its sender chose Queue. |
-| `started` | `path`. Show why that delivery was chosen under §34.11. |
+| `started` | `path`, and with the path `new-session` alone the required `reason`. Show why that delivery was chosen under §34.11. |
 | `progress` | `state` (working or waiting), optional `tool`, `text` and `notice` (cannot stop, after the turn, starts after the next turn). Keep tool output out of progress. |
 | `prompt` | `tool`, `text` and `at` (relay or session). |
 | `answer` | `prompt` and `decision` (allow or deny) for that one prompt. |
 | `steer` | `mode` (steer or follow_up) and `text`. |
 | `stop` | No other member. Withdraw before start or stop where the harness supports it. |
 | `result` | `text`, `stop_reason` and optional `limit`. Close the thread. |
-| `refused` | `code` and `reason`. |
+| `refused` | `code` and `reason`. `no_folder`: the device has no folder `dir` names. `no_new_session`: the open session can't take the run as asked, and no session of its own could start (§34.11). |
 
 A run arriving while the person is using the session goes as its sender picks, `when_busy` (§34.11, Q-PAR-1; CO-68): New session, Queue, or Auto, the default, which starts a new session only for separate work, not a follow-up of the session's current work, that works in another folder or is sent read-only. At most 2 extra sessions that sidecar started run at a time per device, and a new session starts only where the harness documents a way. A run that queues waits until the session is idle, as the owner decided (Q-HARN-18): "The run queues and starts when the session finishes its current work." The card says which and why, with one tap to switch; a queued run shows waiting, with the device and session named, and may be withdrawn at any time before it starts. The device tells the session is idle by what the harness reports: Codex's `thread/status/changed`, Claude Code's Notification hook's `idle_prompt`, and every harness's end-of-turn hook. Runs from runs count toward §20.7's wakes, at most 20 an hour and 5 for one asking device, so two agents cannot keep a session busy for each other.
 
@@ -5002,6 +5006,18 @@ The enclave's network is its sidecar's, set by `ur` (R-ENC-4):
 
 Traffic the enclave sends through URnetwork (overlay flows, `auto`, `exits`) counts toward the transfer balance as all traffic does ([owner decision 10](DESIGN.md#od-10)); `direct` traffic is the provider's bandwidth, charged as `enclave_host_egress` where the provider bills it (§9.6). An enclave in the person's own cloud uses URnetwork's network the same way, its network egress-only (11.3), and its cloud bills its own egress to the person, never as a charge here ([owner decision 817](DESIGN.md#od-817)).
 
+**The mode in force (ENC-1, IMP-10, IMP-11, PAR-15).** The incarnation's daemon opens the mode the precedence above gives, and holds `none` before it, between two modes and after any failure:
+
+- **When.** From its join on, at each change of the network's config, at each change of the enclave's rules in its bridge's state and at most 30 s after the sponsor's settings file changed. A read or an application that fails puts `none` in force at once and is tried again 5 s later.
+- **The sponsor's file.** Where no row names a mode, a file that says `none` or `exits` holds the enclave to it, since both are narrower than `auto`. The indexer enclave reads no sponsor's file, so it leaves only by a row that names an exit.
+- **The bridge's gate.** The enclave's bridge carries a flow out only under the mode its own compiled rules name and the daemon has opened. A config that names another closes the gate before the daemon has read it.
+- **`auto`.** One session with URnetwork's network with post-quantum keys. No packet leaves until the session has its public exit. Local addresses are never routed there.
+- **`exits`.** The one exit the plan chose, and no other when it goes away.
+- **The transport's mark.** It stays on the daemon's own sockets in every mode, since the host's firewall passes nothing else.
+- **`direct`.** Opened only for a sponsor's file that holds the effect key of `enclave_egress_direct`'s approval. A file that says `direct` with no such key reads as one that names no mode.
+
+**The container's names.** The agents' container has one nameserver, its gateway, which answers no other source. A name in the network's zone goes to the overlay's resolver in every mode. Any other name is looked up for its IPv4 address through the mode's own session alone, never by the provider's resolver: it is refused under `none`, its IPv6 answer is empty, and other record types are not served.
+
 *Answers folded elsewhere that also amend this section:* QD-1391 (§16.3).
 
 ### 11.9 Storage
@@ -5746,6 +5762,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur program export <program> [--goal "<text>"] [--history] -o <file>.agentx`, `ur program import <file>.agentx`, `ur program trust <program>` | §29.7 to §29.9: the review sheet on /dev/tty first; import with its own review; trust after reading the instructions |
 | `ur program share <program> [--goal "<text>"] [--history]`, `unshare <share>\|--all`, `favorite <program> [--off]`, `schedule <program> <trigger> [--runner <device>]`, `unschedule <program>` | §29.10 to §29.12: share files kind 28 and prints the link; schedule files kind 29; from a harness's process each asks on /dev/tty |
 | `ur program templates [--json]` | §41.7: the gallery: each template with its id, version, languages, checks and default schedule |
+| `ur harness request --device=<device> [--for=<duration> \| --status]` | asks another member to let this person manage the agents on that device, or says where the request stands and, once granted, lists its agents by id and state (§7.10); read from /dev/tty and refused to a caller with a harness process among its ancestors; exits 1 until it is granted |
 | `ur program new --template <id> [--repo <repo>] [--schedule <trigger>\|--no-schedule] [--runner <enclave>] [--model <id>] [--dry-run]` | §41.7: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing |
 | `ur program checks <program> [--json]`, `ur program checks <program> --not-useful <finding>\|--resume <check>` | §41.13: each check's state, findings fixed and left, action rate and not-useful share; a mark on a finding, or a paused check resumed, each the person's act, read from /dev/tty |
 | `ur program update <program> [--dry-run]` | §41.22: a newer template version's diff, then kind 29 again |
@@ -5901,6 +5918,7 @@ func (self *SidecarHarness) Continue(specJson string) (string, error)          /
 
 func (self *Sidecar) RemoteHarnesses() *SidecarRemoteHarnesses // the standard view controller every app binds,
                                                         // ur.io's included (§7.10, CO-48): List() json, the
+func (self *SidecarHarness) RequestManagement(device string, expiresMillis int64) (string, error) // asks another member (§7.10): JSON device, state, expires_ms, approval_id; 0 only reads
                                                         // person's remote harnesses, enclaves and own devices,
                                                         // each with its state, agents and whether this device
                                                         // may reach it; AddListener(listener) Sub, each change;
@@ -9628,6 +9646,12 @@ The `ip` is the host's overlay address as the config gives it (DESIGN §17.4), n
 
 **Enclaves.** An enclave's daemon, root outside its agents' container, reads the container's network namespace's tables too. A socket an agent opens there, `10.88.0.2:8000 (python3)`, shows under the enclave in its sponsor's view with "map it": the sponsor files `ur bridge expose :8000=10.88.0.2:8000` on the enclave, which signs the map as its host (DESIGN §17.8): "map it" in the apps (`Listeners().Map`), or `ur ssh <enclave> --user root ur bridge expose …` at a terminal, runs it over the sponsor's own `root` session, the tap or the terminal confirming that login (§12.8), and the enclave's `expose` request then waits for the sponsor's approval, an outward action approved on the sponsor's device (DESIGN §17.9); the daemon's NAT then dials the container's address through its veth, and the map ends with its incarnation, as the container's processes do; the map is a listed `map` entry, which the listeners rule opens. An agent may ask for a map through MCP's `bridge_expose`, which waits for that approval as every `expose` does (I-8). Keep the one-tap mapping and its approval independent of SSH. Local forwarding is deferred (§12.4, QD-1657). A program in the container names itself, so its description is the enclave's word (26.9). The enclave's SSH server is listed at its overlay address, port 22; the indexer enclave's admits no one, and its entry says so (§11.10).
 
+**How "map it" runs (ENC-1, SCOPE-5).**
+
+- **On the sponsor's device.** `Listeners().Map` runs only as the person's confirmed act, as the one command `ur bridge expose :<port>=<container address>:<port>` over a `root` session of the device's own SSH client. The session is opened to the incarnation whose listener was shown, never to a name: an enclave that has restarted since refuses the map as gone. A device with no SSH client refuses it. The app waits for the outcome on a session of its own, so the approval that the map waits for can be given in the same app.
+- **On the enclave.** A root session's `ur` reaches the daemon through a socket of its own, mode 0600 in a directory only root reads, outside the agents' container. It takes two calls: `bridge.expose`, for one port mapped onto the container's address, and `bridge.close`, for a rule of the enclave's own. It refuses a route, an exit, a forward, an egress change and any other target.
+- **The approval.** No call there counts as confirmed, whatever it says, so each map waits for the sponsor's approval.
+
 **Shared devices.** A LAN device its person shares through DESIGN §17.7.1 (`ur bridge share`) is no listener of its host: `ur bridge devices` lists it, its services reach Bonjour browsers by discovery's own records at the address its route serves, and a map to it is listed as any map.
 
 ### 26.5 Discovery
@@ -11779,7 +11803,7 @@ Each setting is chosen on the bench's per-call rates and on small single-call te
 
 ### 31.11 Wave 3: parallel attempts, judges and long runs (M14)
 
-- **Parallel attempts** (Q-AMP-6). On work in an enclave with a test to pick the winner (31.7), a model the bench shows gaining from them runs the 2 to 4 attempts the bench set, each a sub-run in its own copy of the workspace. The Harness keeps an attempt that passes the check, breaking ties with a verifier: the paired mentor where there is one, else the model judging the passing diffs. They are on for such models whenever the run's budget covers every attempt, and otherwise one attempt runs. The person can turn them off for an agent or program, and the meter and the run's result show each attempt and what it cost.
+- **Parallel attempts** (Q-AMP-6). On work in an enclave with a test to pick the winner (31.7), a model the bench shows gaining from them runs the 2 to 4 attempts the bench set, each a sub-run in its own copy of the workspace. The Harness keeps an attempt that passes the check, breaking ties with a verifier: the paired mentor where there is one, else the model judging the passing diffs. They are on for such models whenever the run's budget covers every attempt, and otherwise one attempt runs. The person can turn them off for an agent or program, and the meter and the run's result show each attempt and what it cost. Attempts that start on idle cores in the middle of a run (35.18) follow the same rules but one: the checks alone decide them, with no verifier to break a tie.
 - **Completion of isolated attempts** (§34.8, K-32, QD-2222). Only results from the launched prompts that settled within the wait may qualify. Check each candidate independently within the signed scope. A late completion or verdict cannot authorize a change. Choose among passing attempts independently of arrival order. On timeout, cancellation or session loss, abort and join the unfinished attempts. Account for their actual charges and keep each isolated checkout until all its writers have stopped.
 - **Rubric judges.** Research and file tasks have no tests, so their check (31.7) adds a judge: a sub-agent that turns the person's request into a short list of yes-or-no criteria, in a fixed order: that the result was delivered; that it has the shape the request asked for, its names, fields, sections and order, with values as values; that it is faithful to the sources; that it is consistent; that it can be used as its reader will use it; and then its finish. It gathers evidence for each from the result and the sources it cites, reading the files and pages, not the transcript (31.14.1). Its verdict is the run's `check`. Where a mentor is paired, the judge is its delivery consult, one grader call that also writes its findings (31.10, §42.13); else it runs on the run's own model, within the run's budget.
 - **Long runs.** A run expected to outlast a session, a program's step or a scheduled task, keeps a status-only item list (`work_items`, DESIGN-UI.md UI-27) and progress notes in its workspace, and starts a fresh session with a handoff from the record at each item, or once compaction has run twice; the record links the sessions (§24.7). That is the strong harness's default; in a weak harness a long run keeps one session, compaction its backstop, unless the bench turns rotation on for the model (§42.9).
@@ -12784,6 +12808,8 @@ func (self *Harness) Wait(ctx context.Context, w *HarnessWait, ready <-chan stru
 - **Bounded** (R-PAR-6). A wait's deadline and default are its row's. A wait with none says why in its row: the agent can do nothing else, as when its own model needs the person's choice, and the rest of the run goes on; or the person asked for the stop, as `/plan` does; or the work it holds is no one's but a person's at their own pace, as a held version is.
 - **Seen.** Every wait emits `wait` as it starts and as it ends (§7.6): its row, cause, what it waits on, what it holds, its deadline and default, and at its end how it ended, done, at its deadline or canceled, and how long it took.
 - **One register.** Appendix K lists every wait in this design: what holds it, what goes on meanwhile, its deadline, what happens then, and its cause, each row with an id, `K-n`, that the code's `Row` names, but its rows of cause `outside`, which hold the build rather than a run (D-TEEP-8). A test reads the code's waits and the register and fails where they disagree, and a vet analyzer, as the support log has one (§18), flags a blocking receive, a sleep or a condition wait in the Harness's packages outside `Wait`, each allowed exception named with its reason (INTEGRATION.md's PAR-14).
+- **Everywhere, not only in the Harness's loop.** A part of the device that waits on a run's work outside the loop, the attestation, the router, an exit, a calendar, a connection, a search, a fetch or the classifier, names its row and goes through the same helper: the call's context says whose wait it is, and with no call or agent there the wait is kept by its clock alone, checked, bounded and shown by the command, card or list that started it. A wait nothing sits in, a message in an inbox, a push in a queue or a card that waits for the person, is held: its owner keeps the wait's record, says from it until when it waits and what happens then, and does that; it emits nothing and counts no time, since it holds no run. A row that holds none of a call, an agent, a run or a session names a call. A part whose work must end before its caller goes on starts that work once the wait stands, ends it at the deadline and joins it.
+- **Where a held wait shows.** On the surface that already tells of the thing: an agent's inbox status, a connected harness's card, whose run request reads as waiting for its device once a minute has passed with no answer, the page's agent view, a lost enclave's card, `ur listeners`' status, a held version, a pulled skill's notice, a paused check's line, and the result of a message to an external harness, each in the wait's own words. A hold with no such surface (a feature an Owner or Admin has not turned on, an update, a reach request, an uncertain calendar write, a proposed event, the record's queue, a mail block batch, a receiver's older block set, a provider's overrun question beside its own card) is written to the device's log at verbose level, its row, cause and default alone, never what it waits on, which can name a person, a device or a page.
 - **Every change** (R-PAR-8). A design change lists the waits it adds or changes in Appendix K in the same change, with what goes on meanwhile, the deadline and the default; one that adds a wait holding a whole run, or one with no deadline, says why in its row.
 
 ### 34.6 Calls: parked, keyed, started early, and jobs
@@ -13112,6 +13138,43 @@ record    the new session is recorded as any session of that harness is, through
           (§24.8), its first entry naming the run's thread
 ```
 
+**How a second session runs.** What the choices above leave open, each read the narrow way:
+
+```text
+where     in the folder the run works in, dir or else the busy session's own, its links resolved; sidecar makes
+          no checkout for it; a dir the device doesn't have refuses the run, no_folder
+apart     a run the open session can't take as its sender asked, to only read where that session may write, or
+          to work in another folder, never enters it: with that session idle too, it gets a session of its own,
+          and where none can start it is refused, no_new_session, not run some other way
+widening  the harness itself says which folder and which permission mode it opened; anything but the busy
+          session's own mode, or its read-only mode, is closed before a word of the run is handed over, and so
+          is a session whose busy one narrowed meanwhile; a busy session whose mode isn't known starts none
+waiting   a run held back by the limit alone starts when an extra session ends; one its sender queued, which the
+          open session can't take, starts once that session is idle and the device has a place
+program   a run's program is what the sending agent's card says, or for the person the request's program member;
+          it decides only what queues
+prompts   relayed to the device that asked; one nobody answers in time is denied and the run told, since the
+          session has no terminal to leave it at (K-124)
+record    the session's own start hook binds its record, and the run's entry is sealed there before the run's
+          text is handed over; a harness whose hooks report no session start, Codex and Grok today, therefore
+          starts none, and its runs queue
+once      an open that fails has sent nothing and refuses the run; a hand-over whose outcome is unknown ends it,
+          delivery_unknown, and is never repeated
+ends      with the run, or with the open session it was started beside; it is offered to nobody and takes no
+          other run
+release   a path of its own, new-session, in the delivery manifest, one row a harness version, closed until a
+          live run of that version passes; Codex, Claude Code, Antigravity and Gemini CLI have rows, all open
+          now, and Copilot CLI and Grok have none
+```
+
+- `hedges` counts the router's hedged calls and what their second copies cost (34.9).
+- §7.6's `usage` carries the same, and the share of the run's time spent inside tools, which bounds what running at once can save (TomasuLLM).
+
+**The bench** (D-PAR-12). The harness bench (§31.4) reports for each task its wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost. It also checks that fan-out pays: a run whose children don't shorten its critical path spent their cost for nothing (Kimi K2.5). It sets per model, each admitted on the held-out tasks as §31.8's settings are:
+
+- **The mechanisms the model sees** (34.1): the bench runs each model with parked results, asking and going on, jobs and pushed answers on and off, paired as Q-AMP-1 pairs the strengths, and turns them off for a model where they cost more than 3 points; where they do, it measures each alone on the single-call tests §31.8 uses, and turns off only those that cost (AsyncLM).
+- **Asking:** whether the model asks and goes on or asks and waits (34.7).
+- **The foreground limit** (34.6), lengthened for a model that polls its jobs.
 ### 34.12 Seen, measured and taught
 
 **Seen** (D-PAR-12). The busy dot (DESIGN-UI.md UI-28) shows Waiting only when every agent of the run waits; otherwise Working, with a count of what waits: "Working · 1 waiting on you". The run's card names each wait, what it holds and how long it has waited. A run's result names any wait over 2 minutes: "Waited 4 min on your approval to push".
@@ -13124,14 +13187,6 @@ record    the new session is recorded as any session of that harness is, through
 
 - `waits` is the run's time waiting so far, by cause (34.5).
 - `parallel` is its work time over its wall time: the time its agents spent in a model call or a tool, and its jobs ran, summed, over the time since the run started.
-- `hedges` counts the router's hedged calls and what their second copies cost (34.9).
-- §7.6's `usage` carries the same, and the share of the run's time spent inside tools, which bounds what running at once can save (TomasuLLM).
-
-**The bench** (D-PAR-12). The harness bench (§31.4) reports for each task its wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost. It also checks that fan-out pays: a run whose children don't shorten its critical path spent their cost for nothing (Kimi K2.5). It sets per model, each admitted on the held-out tasks as §31.8's settings are:
-
-- **The mechanisms the model sees** (34.1): the bench runs each model with parked results, asking and going on, jobs and pushed answers on and off, paired as Q-AMP-1 pairs the strengths, and turns them off for a model where they cost more than 3 points; where they do, it measures each alone on the single-call tests §31.8 uses, and turns off only those that cost (AsyncLM).
-- **Asking:** whether the model asks and goes on or asks and waits (34.7).
-- **The foreground limit** (34.6), lengthened for a model that polls its jobs.
 - **The batching reminder** (below).
 - **Step reviews** (34.10): on only for a worker whose goodput they raise with its paired mentor (§42.13).
 
@@ -13838,6 +13893,25 @@ devices   for a model that runs elsewhere, it reads that agent's own workspace f
           search, each file once, within the caps on bytes and entries; the bytes go nowhere, so the read adds
           no taint or mark, and it runs no command; it takes only room that is free, never waits or displaces
           other work, and is joined before the turn goes on
+help      while the first pass is open and on time, the Harness helps the run's own agent over its pinned
+          repository: once another pass-1 step is done and one is still open, and once a pass-1 call has waited
+          IdleWait, 15 s, for a key, the agent's or a child's, it looks for a host with room no other work
+          waits for, and looks again each 15 s of the wait until there was some; it never waits for room
+          itself, and a pass-1 call that needs the room stops it at once
+wider     the run's whole test, configured or the repository's, runs on a copy of the files as they stand, made
+          with nothing written in their repository; each state is tested once, at most IdleTestCount, 4, times
+          in a first pass; a failure goes to the agent as untrusted evidence at the next turn; a pass is not
+          told and replaces no check of the gate (35.7), and a copy lacks what git ignores, which the note says
+compete   attempts start only at a step whose call waits for a key, once for each step, where §31.11's own
+          conditions hold: a model the bench found gaining, the budget for every attempt, and the person's
+          switch on; the agent's own work is the first of the 2 to 4 attempts the bench set, so one fewer
+          child starts; each works in its own copy, is ranked as helping work, and leaves the 10% of 35.20
+kept      once all of a step's attempts have ended, the first in the order they started that passed the whole
+          test is kept, and none that changed or removed a test or changed how the tests run; its change goes
+          into the files only while they are what it started from and no call holds their keys; if they have
+          changed, the agent's own work stands and the agent is shown the change as untrusted text; when the
+          step is done, or the first pass is delivered or out of time, attempts left over end unused; every
+          attempt's cost shows on the meter and the run's result
 idle      idle cores with ready work show on the meter as a bottleneck: "CPU 61% on 3 hosts · 5 cores idle
           with work ready"
 ```
@@ -15155,6 +15229,26 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
 - A daemon with no authenticator that holds the device's registered presence key, or with no console to draw the takeover, refuses the call at once and names a device that can answer.
 - A caller that holds its call open, as an attached harness does, waits up to 5 minutes in Needs you.
 - Private inputs stand last in Needs you, and one that arrives takes no keys from what the person is doing.
+
+**On ur.io (settled for the build, 2026-12-22).** "ur.io's page" above is the key origin's frame, not the page that frames it. The dialog is drawn in `https://sidecar.ur.io`'s own document, laid over the ur.io page while it is open, so ur.io's own scripts read neither the request nor a value (DESIGN §18.8):
+
+```text
+drawn     by the frame's loader, node by node with text alone, no markup and no style element, so the key
+          origin's Content-Security-Policy stays as it is; its words in ur.io's six languages
+page      learns that a dialog is open, waits for its confirmation, or waits in another tab, and nothing of the
+          call, its agent, its fields or its destination; it can ask for, answer or decline none of it
+value     goes from the frame to its own Worker's Sidecar and nowhere else: never over the channel between the
+          network's tabs, and never to a Worker that takes the network over; a tab that does not hold the
+          network says that one waits in the other
+submit    takes this browser's own presence key (DESIGN §16.7), whose ceremony runs in the top-level page on the
+          person's click, as every ceremony of the page's does; what it signs binds the request and how each
+          value may be kept, never a value or a digest of one
+ready     only while the page stands as the member's own approval-capable device and this browser holds a live
+          presence key; otherwise the call is refused at once and names a device that can answer. The bot tab
+          offers to set the key up
+ends      with the page's admission, its sign-out, its Worker or the frame: the fields are cleared, and the call
+          reads declined
+```
 
 ### 37.16 Filling, and `ur bash`
 
@@ -17521,6 +17615,29 @@ The install is the person's act, never an agent's (Q-PROG-8): no tool and no MCP
 
 For evals, only the person’s separate `draft_model` selects a drafting recipient. Drafts start off. Show the additional maximum cost per run for drafting and held-out comparisons, the model, its label and its own required disclosure. Bind that `drafts` quote and choice to the preview, installed version and kind 29. A worker, reviewer, imported program or earlier acknowledgment conveys no drafting consent. Recheck the offer and recipient against current authority at confirmation and use. Check both budgets without integer wrap, including both reviewer holds for every agent. A changed or unavailable input requires fresh proof. Keep the configured size limits for requests, actions and text.
 
+**A person's Run (QD-2149, TMPL-19).** Run on an installed template's page, `ur program run <template>` or the SDK's `Run` starts one run now. It takes no input and no deadline.
+
+```text
+asked      by the person alone, each time: the app's confirmed button, or a yes on /dev/tty, which the CLI asks for a
+           template whether or not --enclave names one; never by an agent, a model, a tool or a schedule
+where      in the enclave the active schedule names, over the person's own attested management link and the
+           `launch_agent` command that any program run in an enclave uses; --enclave with another name is refused.
+           The device says first what it can read itself: not installed yet, a run going on, the day's runs used
+           up, or an enclave that isn't there to ask, which starts nothing
+claim      the enclave's runner proves the approval, the version and the link again and appends one kind 59 running
+           claim. The claim's run id is the first 16 bytes of the SHA-256 of "ur template personal run", a zero byte
+           and, each after its length in one byte, the schedule, the program, the entry it replaces, the runner, the
+           approval and the manifest. So one Run follows one entry, and anyone who replays the history tells a
+           person's Run from a timer's. A claim that leaves the last occurrence's time alone under any other run id,
+           or beside a run still going, refuses the history, as on an older reader every such claim does
+clock      neither the claim nor its end moves `last_time_millis`; an occurrence that comes due during the run is
+           skipped as during any run, and the skip is what moves it
+count      it is one of the day's runs, by its claim's signed date
+after      the scheduled run's own path from the claim on: the same approval, pins, budgets, isolation, results and
+           delivery. The answer names the enclave, the run and the schedule, and no agent, since the checks come
+           first; what it came to stands in the schedule's history (41.8). A lost answer is not sent again
+```
+
 ### 41.8 A run: detect, check, fix, deliver
 
 Every run of a template, scheduled or started by the person, does the same. Its steps are the Harness's code wherever they can be:
@@ -17751,6 +17868,12 @@ Id `mutation`. **Goal:** show where tests don't check what changed, and add test
 
 Statement deletion and relational and conditional replacement are on; other operators earn their place as their not-useful marks allow. An equivalent mutant meets a text filter before a model judges it, and gets no test: a "Changes checks:" pull request proposes it ignored, with the reason. The order: survivors in code merged since the last run first.
 
+**The score's ratchet (TMPL-12).** The template's file is `.ur/mutation/score.json` in the repository: the killed and the covered mutants of the last delivered full run, as counts. The Harness counts both from its own reports over the languages it read, and takes no score from the worker or the agent. A run whose finished work scores below the file fails and says both scores; with no file it is held to its own base. The new counts go into the same pull request as the tests that earned them, written by the Harness after the guard has read the agent's work, so an agent's own edit of the file is refused like any other of the checks' files. A file that doesn't read stops the run as a broken check: read as nothing, it would let every score pass.
+
+**Cosmic Ray's session (TMPL-12).** Its run is three commands on one session file: `init`, `exec`, and `dump`, whose lines the template's own reader takes. A row names the first two as its `setup`, which the sandbox runs in order before the row's command, in the same tree and under the same pins and egress. A mutant with no result means the session never ended, and is a broken check. A row may also name a `report`, the file its command writes the output to, where the tool prints another form to its output. Both are in the release's signed row, so nobody's repository or agent can name one.
+
+**Swift (TMPL-12).** The table's Muter has no row in the release: no licence and no terms for it are recorded, and a release names no tool without them (41.21). Swift mutation stays unsupported and the preview says so.
+
 ### 41.17 Property tests and fuzzing
 
 Id `properties`. **Goal:** find inputs that break the code, with properties in the shapes that pay and fuzz targets on the entry points that parse input, each finding reproduced and kept as a regression test. **Why:** properties pay in a few shapes on small budgets; flaky fuzz crashes go unfixed; each new bug costs exponentially more fuzzing, so a fixed budget over many targets beats long runs on one. **Done:** a property counts only with a discard rate under 10% and a seeded mutant it catches; on a pull request, properties at the tool's default count with a fixed seed, and 60 seconds of fuzzing for each target the change touches; a finding becomes a fix pull request only if its minimized input reproduces 3 times of 3 (K-117), and otherwise is filed as flaky with its hit count; each fix commits its regression input where the gate replays it; a quiet run reports its CPU time and when coverage stopped growing, never "no bugs".
@@ -17768,6 +17891,14 @@ The shapes its detectors look for: an encoder and its decoder (a round trip); an
 
 Each scheduled run fuzzes each target for a fixed budget, 10 minutes by default and at most 60 minutes a run, in the enclave, its corpus kept in the program's EVS workspace, never in the repository. Hosted fuzzing, OSS-Fuzz and ClusterFuzzLite's images, is off the default path, since the code would leave the person's control.
 
+**A scheduled run's fuzzing (TMPL-13).** The targets are those the repository declares, in the form each language gives them: a Go `Fuzz` function of its tests, a file of `fuzz/fuzz_targets`, a Python file that starts Atheris, a `*.fuzz.js`. Each runs with one worker, so its CPU time is the time it ran, before the agent starts and on the base commit alone. A target gets 10 minutes; where more than six share the hour each gets the same part of it, never less than a minute; and half of the run's remaining time always stays for the fix and its checks. A target no time is left for is named in the result as not fuzzed. The release's row holds the whole command with four places the Harness fills in, the seconds, an input, the package and the target's name, and each takes only a word of its own kind.
+
+A crash is minimized and replayed three times by the same row. 3 of 3 is a finding: the agent reads the target and the input, and the finished work is replayed on that input three times more. Go's fix commits the input itself under `testdata/fuzz/`; in another language it is a test that failed before the fix. Less than 3 of 3 becomes a note with its hit count (41.8), and neither the agent nor a pull request sees it. A quiet target's note says its CPU time and the minute its coverage last grew.
+
+**Properties for a clean repository (TMPL-13).** A run whose checks found nothing looks for the four shapes in the names the code declares: a pair of inverse verbs, a second implementation by its name (`old`, `legacy`, `naive`, `reference`), a structure's `push` and `pop`, and a parser. Where one has no property, the agent is asked for properties there, at most 12 places a run; where all have, no agent starts and nothing is spent. Each test it adds counts only with the checker's own evidence for that test: how many inputs it generated, fewer than one in ten discarded, and a seeded mutant it fails on. Such a property holds on the code as it is and so commits no input; a property offered for a finding still must.
+
+**What isn't here yet.** The corpus kept in the program's EVS workspace: until then a run starts from the repository's committed inputs. Fuzz rows for Kotlin and Swift, whose commands with a time limit weren't verified against the tools: their properties run, and nothing claims that they were fuzzed.
+
 ### 41.18 A dead-code sweep
 
 Id `dead-code`. **Goal:** remove what nothing uses, unused code, exports, files and dependencies and calls to deprecated APIs, in small pull requests the code's owner approves. **Why:** static analysis can't prove code dead; deletions that passed CI were still incomplete; the debt comes back, so the sweep repeats. **Done:** no finding outside the baseline, which only shrinks; each deletion builds, passes the whole suite and leaves no reference, and a sweep of what it left finds nothing new; each deletion has a signal from outside the code, a removed flag, a deprecation with no callers, or the owner's word in a thread, and the owner's approval, which is the pull request's review; public API checked, by cargo-semver-checks, Kotlin's ABI check or `swift package diagnose-api-breaking-changes`; every codemod idempotent, its second run changing nothing, and the formatter clean after it.
@@ -17783,6 +17914,24 @@ Id `dead-code`. **Goal:** remove what nothing uses, unused code, exports, files 
 | Any | ast-grep rules | ast-grep rules with fixes |
 
 A finding with no outside signal is never deleted: the sweep leaves it and asks the owner in a thread. Removing public API a semver check calls breaking becomes a proposal to deprecate it instead.
+
+**Where the outside signals come from (TMPL-14).** The Harness looks for them itself, in the repository at the base commit, before the agent starts, and only a finding with one is given to the agent:
+
+```text
+a removed flag   the history of the last 180 days before the base commit, read object by object and held to the
+                 ids the base fixes: a commit took the flag out of a file of flags, named so (`flags.json`,
+                 `feature_toggles.ts`), and no file of flags of that kind has it any more. It speaks for a name
+                 that is the flag's own, that says so at its declaration, or whose use the same commit removed.
+                 Configuration and source are kept apart: a switch still declared in code that no
+                 configuration sets is itself the dead code
+a deprecation    the language's own mark at the declaration, with a finder that saw no callers
+the owner's word the answer in the thread the finding was filed in, by a person who may approve the program's
+                 work. A comment in the repository is not one
+```
+
+A name keeps its place, whatever its signal, where something outside the code can enter it: a linker directive, an exported or preserved symbol, or its name in a string of a source file. A name others can import goes only where the language's API check read the finished work against the base commit, which today is cargo-semver-checks alone; in the other languages it is asked of its owner. A finding whose fix is in a manifest or lockfile is asked too, since the program changes neither (41.11). A codemod's rewrite deletes nothing and needs no signal; its proof is its own second run.
+
+Each finding asked of the owner is a note in the result with its question (41.8), counts neither as fixed nor as a failure, and is left out of the check's action rate (41.13), which would otherwise pause a check for being careful. The rules are measured again on the finished work: an agent that deletes something it wasn't given fails the run. The formatters the repository uses run beside the suite, as Guardrails' rows for them, and a file they would change fails it as well.
 
 ### 41.19 An eval suite for rules and skills
 
@@ -19195,6 +19344,8 @@ pinned       a pinned commit, the diff from its last pin read by a person, and a
 **Delisting** (D-IMP-14; Q-IMP-5, CO-101, item 6). A featured entry can be pulled between releases, for a security problem (a daily scan's finding among them), an ownership change or a dead repo, never for a licence change (CO-102, below). Some signs pull it from the panel at once, before a person's review ends: an owner change or a rename, a new compiled binary or install script upstream, an advisory against the repo or a tool it installs, a sudden jump in its stars or installs, look-alikes trending under its name, or its removal from an official directory. The delisting rides the signed policy, a policy update: the entry's name, the commits it covers, the reason in words, what to do about it and the date. The panel drops the entry at once. Each device reads the policy as it always does and matches its own imports itself, at the commits the delisting covers. A match shows a warning, and the import keeps running until the person acts, as the owner chose: "Each device shows a warning, and the import keeps running until you act." The warning sits on the import's page and on its rows in Programs and Harnesses: "<name> was pulled from Featured skills on <date>: a security problem in the version you have.", with Remove; Update, where a later release features a fixed commit; and Keep. Keep is the person's act, on an approval-capable device, and names the reason they were shown; it ends that delisting's warning (K-127). URnetwork can't read who had it, and learns nothing: no device reports a match (IC-38).
 
 **Licences, at install and at upgrade** (CO-102). The owner's rule: "i don't see why we have any responsibility for retroactice license changes. as long as the license matches the expected at install or upgrade time, that is all that matters." So a licence is checked only when a tree is installed or upgraded, against the expected licence: for a featured skill, its signed values' licence for each folder, which the tree digest covers; for a link import, the licence its review showed and the person approved. Fetch checks it before anything is placed (43.9). After install an upstream licence change is not URnetwork's to act on: installed copies get no warning, no stop, no pull and no delisting, and the daily scan notes the change for the next pin advance. A featured pin advances past a licence change only when a release accepts the new licence through the licence gate, as new expected values, and a device refuses a new pin whose licence differs from its signed expected value. A link import's update that meets a changed licence stops and shows it, for a fresh review that records it as the new expected licence, or the person stays on the current pin (43.16). A featured entry stays installable at its pin, whose licence matched; dropping it from a later release is an editorial choice, never a pull.
+
+**On ur.io (settled for the build, 2026-12-22).** The bot tab's panel reads the release's list in the page Worker (`program_featured`), in the one order every surface has, each delisting taken from the verified policy, and contacts none of the skills' repositories. A page holds no import provider, whose enclave work and approvals the desktop's daemon owns, so its cards carry no price, Get is closed there, and each skill's page names the two ways that work: Featured skills in the app, and `ur import <name>`. Import from a link stays off the page for the same reason.
 
 ### 43.15 The featured twenty
 
@@ -24858,7 +25009,7 @@ Every wait in this design that holds an agent's or a person's work, a call, an a
 | K-86 | A scheduled run's action outside its scope, one a person decides for another reason, or any outward action after untrusted input | §29.10 | the action, parked; the run, once nothing else is left | the run's work inside its scope | the pause limit, 24 hours by default, 1 to 72, from its first parked action | the parked actions expire unrun; a run with nothing else stops as `paused_timeout` | approval | changed: D-PAR-2 |
 | K-87 | A plan's sign-in: ChatGPT's redirect, Grok's device code, Antigravity's own on a machine of the person's, there or by the sign-in relay | §30.5, §46.6 | the person's request | — | Grok's code, 15 minutes; ChatGPT's and Antigravity's, none: the person in the browser | the code lapses; the person signs in again | person | changed: D-GPLAN-2 (Antigravity's) |
 | K-88 | A model call whose chosen exit is away, denied or gone | §30.8 | the call | the run's other work | 20 s | `egress_unavailable`, naming the exit; never another way | device | — |
-| K-89 | A plan's limit reached: the person chooses | §30.9, §46.10 | the run's agents on that plan | the run's other agents | none: the person's choice; a run no one attends stops those agents and tells the person | as the person chooses: wait, a local model or a paid one | person | changed: D-PAR-11 (holds only the agents on that plan) |
+| K-89 | A plan's limit reached: the person chooses | §30.9, §46.10 | the run's agents on that plan; for a mentor's plan, the consult's call alone | the run's other agents | none: the person's choice; a run no one attends stops those agents and tells the person | as the person chooses: wait, a local model or a paid one | person | changed: D-PAR-11 (holds only the agents on that plan) |
 | K-90 | Waiting for a plan's reset, by the person's choice | §30.9, §46.10 | the agents on that plan | the run's other agents | the time the company gave | they resume | provider | — |
 | K-91 | The mentor's step review, where the bench turned step reviews on for the worker, or its stuck consult | §31.10, §34.10, §42.13 | nothing: it runs beside the agent's next step or turn | the agent | the consult's call | its finding as a steer | provider | changed: D-PAR-10, D-HSTR-9 |
 | K-92 | The mentor's delivery consult, its one check of the finished work | §31.10, §35.7, §42.13 | the first pass's delivery | the run's other agents | the consult's call | the first pass is delivered on its checks alone, its card saying the review didn't come | provider | bounded: D-PAR-1; changed: D-DUE-3, D-HSTR-13 |

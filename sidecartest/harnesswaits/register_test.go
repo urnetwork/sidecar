@@ -61,3 +61,35 @@ func TestFindings(t *testing.T) {
 		t.Errorf("a row with no reason is found as %q", findings)
 	}
 }
+
+// What a wait may hold is what its row's cell holds; a cell that holds none of the four names a call, and what a cell
+// says it never holds is not held.
+func TestRowAllows(t *testing.T) {
+	for _, sample := range []struct {
+		holds   string
+		allowed []string
+	}{
+		{holds: "the call, its verification", allowed: []string{"call"}},
+		{holds: "the run's agents on that plan; for a mentor's plan, the consult's call alone", allowed: []string{"agent", "call", "run"}},
+		{holds: "nothing of the sender's: the message", allowed: []string{"call"}},
+		{holds: "the versions, never the agent, which reads the last version", allowed: []string{"call"}},
+		{holds: "the restart", allowed: []string{"call"}},
+		{holds: "the session", allowed: []string{"session"}},
+	} {
+		row := &Row{Id: "K-1", Holds: sample.holds}
+		allowed := []string{}
+		for _, holds := range []string{"agent", "call", "run", "session"} {
+			if row.Allows(holds) {
+				allowed = append(allowed, holds)
+			}
+		}
+		if !slices.Equal(allowed, sample.allowed) {
+			t.Errorf("%q lets a wait hold %q, want %q", sample.holds, allowed, sample.allowed)
+		}
+	}
+	for deadline, event := range map[string]bool{"the catalog's fetch": true, "the call in flight's end": true, "the fetch's own limit": false, "20 s": false} {
+		if (&Row{Deadline: deadline}).EventDeadline() != event {
+			t.Errorf("%q is read as another event's end: %t", deadline, !event)
+		}
+	}
+}

@@ -24,20 +24,59 @@ type ProgramSettings struct {
 	TemplateOutputMaxByteCount int
 	// Maximum bytes of one pinned executable. Zero disables all tools.
 	TemplateToolMaxByteCount int64
-	// Bytes of a template run's result in its schedule's record. Zero keeps none.
-	TemplateResultMaxByteCount int `settings:"zero"`
-	// Characters in each of its texts.
-	TemplateResultTextMaxCharCount int
-	// Entries in each of its lists.
-	TemplateResultListMaxCount int
+	// The system and machine of the agents' enclave, whose pins a preview shows and its runner fetches.
+	TemplateToolPlatform string
+	// The longest one pinned artifact may take to arrive. Zero fetches nothing.
+	TemplateToolFetchTimeout time.Duration
+	// The unpacked bytes and the entries of one pinned archive. Zero unpacks nothing.
+	TemplateToolExpandedMaxByteCount int64
+	TemplateToolEntryMaxCount        int
+	// The bytes of verified artifacts a runner keeps for its next run, those the release no longer pins dropped first. Zero keeps the last alone.
+	TemplateToolCacheMaxByteCount int64
+	// The bytes and files of one repository a template reads. Zero reads none.
+	TemplateTreeMaxByteCount int64
+	TemplateTreeFileMaxCount int
+	// The commits a reader follows from a branch's tip to find an approved base or a delivery.
+	TemplateHistoryMaxCount int
+	// Where a runner lays out a checkout inside the agents' container. Each has a new directory of its own.
+	TemplateWorkDirectory string
+	// How long a stopped command in the agents' container gets to end.
+	TemplateStopTimeout time.Duration
+	// The longest a first run may take, and its tries where only the way to the repository, a tool or the container failed.
+	TemplateInstallTimeout  time.Duration
+	TemplateInstallTryCount int
+	// How long an install waits on the person's device for its first run on the enclave before it says that it runs.
+	TemplateInstallWaitTimeout time.Duration
 	// Bytes of canonical template definition including its install files. Zero refuses templates.
 	TemplateMaxByteCount int
 	// Maximum characters in a template's goal or reasons. Zero refuses templates.
 	TemplateGoalMaxCharCount int
 	// Maximum characters in the completion criteria. Zero refuses templates.
 	TemplateDoneMaxCharCount int
+	// Bytes of a template run's result in its schedule's record. Zero keeps none.
+	TemplateResultMaxByteCount int `settings:"zero"`
+	// Characters in each of its texts.
+	TemplateResultTextMaxCharCount int
+	// Entries in each of its lists.
+	TemplateResultListMaxCount int
+	// How long a run fuzzes one target, and all of them together (§41.17). Where more targets share the whole than fit,
+	// each gets its part of it, and never less than the least. Zero for the first two fuzzes nothing.
+	TemplateFuzzTargetTimeout    time.Duration `settings:"zero"`
+	TemplateFuzzRunTimeout       time.Duration `settings:"zero"`
+	TemplateFuzzTargetMinTimeout time.Duration
+	// Places a run with nothing to fix asks properties for. Zero asks for none.
+	TemplateProposalMaxCount int `settings:"zero"`
+	// How far back a commit that removed a flag still speaks for a deletion (§41.18).
+	TemplateSignalMaxAge time.Duration
+	// Commits one read of a repository's history follows, the bytes of one object it takes, and the bytes of one
+	// commit's changed files. Zero reads no history.
+	TemplateHistoryCommitMaxCount     int `settings:"zero"`
+	TemplateHistoryObjectMaxByteCount int
+	TemplateHistoryCommitMaxByteCount int
 	// Set only on a dedicated, verified import runtime.
 	importWrites func() *ProgramImportWrites
+	// Reserved by an enclave's daemon before it knows whether its room is an import's (ReserveProgramImport).
+	importReserved func() *ProgramImportWrites
 	// The clock schedules fall due on. Nil is the Sidecar's own, always outside a test.
 	scheduleClock Clock
 	// Name characters. Zero allows no name.
@@ -59,6 +98,8 @@ type ProgramSettings struct {
 	TemplateDelivery *ProgramTemplateDeliverySettings
 	// Age a program can appear in Recent. Zero disables Recent.
 	RecentWindow time.Duration
+	// Bytes of one agent's instructions as a person writes them in place. Zero allows none.
+	InstructionsMaxByteCount int
 	// Bytes in a compressed archive. Zero allows no archive data.
 	CompressedMaxByteCount int64
 	// Bytes in an expanded archive. Zero allows no archive data.
@@ -173,65 +214,91 @@ type ProgramSettings struct {
 // A fresh set of §29's defaults.
 func DefaultProgramSettings() *ProgramSettings {
 	return &ProgramSettings{
-		TemplateDelivery:               DefaultProgramTemplateDeliverySettings(),
-		EvalRunCount:                   3,
-		EvalMargin:                     0.02,
-		EvalDraftByteCount:             64 * 1024,
-		TemplateOutputMaxByteCount:     8 * 1024 * 1024,
-		TemplateToolMaxByteCount:       512 * 1024 * 1024,
-		TemplateMaxByteCount:           1024 * 1024,
-		TemplateResultMaxByteCount:     32 * 1024,
-		TemplateResultTextMaxCharCount: 600,
-		TemplateResultListMaxCount:     64,
-		TemplateGoalMaxCharCount:       1000,
-		TemplateDoneMaxCharCount:       2000,
-		NameMaxCharCount:               80,
-		DescriptionMaxCharCount:        2000,
-		RoleMaxCharCount:               200,
-		AgentMaxCount:                  64,
-		EdgeMaxCount:                   512,
-		InputMaxCount:                  16,
-		RunInputMaxByteCount:           256 * 1024,
-		RecentWindow:                   30 * 24 * time.Hour,
-		CompressedMaxByteCount:         64 * 1024 * 1024,
-		ExpandedMaxByteCount:           512 * 1024 * 1024,
-		EntryMaxCount:                  10_000,
-		NameMaxByteCount:               255,
-		ArchiveMemoryMaxByteCount:      1024 * 1024,
-		ScheduleMaxCount:               20,
-		ScheduleReadRetryInterval:      time.Minute,
-		ScheduleStartGrace:             time.Minute,
-		ScheduleRunDayMaxCount:         24,
-		EveryMinHours:                  DefaultProgramActionSettings().TriggerEveryMinHours,
-		EveryMaxHours:                  DefaultProgramActionSettings().TriggerEveryMaxHours,
-		CatchUpDefault:                 6 * time.Hour,
-		CatchUpMin:                     0,
-		CatchUpMax:                     24 * time.Hour,
-		PauseLimitDefault:              24 * time.Hour,
-		PauseLimitMin:                  time.Hour,
-		PauseLimitMax:                  72 * time.Hour,
-		ShareIdByteCount:               16,
-		HostHashCharCount:              DefaultProgramActionSettings().HostHashCharCount,
-		ShareStepListMaxCount:          12,
-		ShareCompactTodoCount:          3,
-		SharePieceMaxCount:             8,
-		SharePieceMaxByteCount:         8 * 1024 * 1024,
-		ShareServeMaxCount:             256,
-		ShareServeRefreshInterval:      time.Minute,
-		EditorProposalMaxCount:         3,
-		ReviewTtl:                      30 * time.Minute,
-		ReviewCheckTimeout:             10 * time.Second,
-		PageRequestMaxByteCount:        8 * 1024 * 1024,
-		PageRequestIdMaxByteCount:      64,
-		PageScheduleReviewMaxCount:     8,
-		PageSubscriptionMaxCount:       8,
-		PageStatusMinInterval:          500 * time.Millisecond,
-		PageStatusCheckInterval:        5 * time.Second,
-		StatusStaleAfter:               15 * time.Minute,
-		PromptRecordTimeout:            10 * time.Second,
-		PromptWriteCount:               3,
-		FinishQueueMaxCount:            256,
-		FinishPendingMaxCount:          64,
+		EvalRunCount:               3,
+		EvalMargin:                 0.02,
+		EvalDraftByteCount:         64 * 1024,
+		TemplateOutputMaxByteCount: 8 * 1024 * 1024,
+		TemplateToolMaxByteCount:   512 * 1024 * 1024,
+		TemplateToolPlatform:       "linux/amd64",
+		TemplateToolFetchTimeout:   10 * time.Minute,
+
+		TemplateToolExpandedMaxByteCount: 2 * 1024 * 1024 * 1024,
+		TemplateToolEntryMaxCount:        100_000,
+		TemplateToolCacheMaxByteCount:    4 * 1024 * 1024 * 1024,
+		TemplateTreeMaxByteCount:         256 * 1024 * 1024,
+		TemplateTreeFileMaxCount:         50_000,
+		TemplateHistoryMaxCount:          10_000,
+		TemplateWorkDirectory:            "/var/tmp",
+		TemplateStopTimeout:              10 * time.Second,
+		TemplateInstallTimeout:           2 * time.Hour,
+		TemplateInstallTryCount:          3,
+		TemplateInstallWaitTimeout:       20 * time.Second,
+
+		TemplateMaxByteCount:       1024 * 1024,
+		TemplateGoalMaxCharCount:   1000,
+		TemplateDoneMaxCharCount:   2000,
+		NameMaxCharCount:           80,
+		DescriptionMaxCharCount:    2000,
+		RoleMaxCharCount:           200,
+		AgentMaxCount:              64,
+		EdgeMaxCount:               512,
+		InputMaxCount:              16,
+		RunInputMaxByteCount:       256 * 1024,
+		RecentWindow:               30 * 24 * time.Hour,
+		InstructionsMaxByteCount:   64 * 1024,
+		CompressedMaxByteCount:     64 * 1024 * 1024,
+		ExpandedMaxByteCount:       512 * 1024 * 1024,
+		EntryMaxCount:              10_000,
+		NameMaxByteCount:           255,
+		ArchiveMemoryMaxByteCount:  1024 * 1024,
+		ScheduleMaxCount:           20,
+		ScheduleReadRetryInterval:  time.Minute,
+		ScheduleStartGrace:         time.Minute,
+		ScheduleRunDayMaxCount:     24,
+		EveryMinHours:              DefaultProgramActionSettings().TriggerEveryMinHours,
+		EveryMaxHours:              DefaultProgramActionSettings().TriggerEveryMaxHours,
+		CatchUpDefault:             6 * time.Hour,
+		CatchUpMin:                 0,
+		CatchUpMax:                 24 * time.Hour,
+		PauseLimitDefault:          24 * time.Hour,
+		PauseLimitMin:              time.Hour,
+		PauseLimitMax:              72 * time.Hour,
+		ShareIdByteCount:           16,
+		HostHashCharCount:          DefaultProgramActionSettings().HostHashCharCount,
+		ShareStepListMaxCount:      12,
+		ShareCompactTodoCount:      3,
+		SharePieceMaxCount:         8,
+		SharePieceMaxByteCount:     8 * 1024 * 1024,
+		ShareServeMaxCount:         256,
+		ShareServeRefreshInterval:  time.Minute,
+		EditorProposalMaxCount:     3,
+		ReviewTtl:                  30 * time.Minute,
+		ReviewCheckTimeout:         10 * time.Second,
+		PageRequestMaxByteCount:    8 * 1024 * 1024,
+		PageRequestIdMaxByteCount:  64,
+		PageScheduleReviewMaxCount: 8,
+		PageSubscriptionMaxCount:   8,
+		PageStatusMinInterval:      500 * time.Millisecond,
+		PageStatusCheckInterval:    5 * time.Second,
+		StatusStaleAfter:           15 * time.Minute,
+		PromptRecordTimeout:        10 * time.Second,
+		PromptWriteCount:           3,
+		FinishQueueMaxCount:        256,
+		FinishPendingMaxCount:      64,
+
+		TemplateDelivery: DefaultProgramTemplateDeliverySettings(),
+
+		TemplateResultMaxByteCount:        32 * 1024,
+		TemplateResultTextMaxCharCount:    600,
+		TemplateResultListMaxCount:        64,
+		TemplateFuzzTargetTimeout:         10 * time.Minute,
+		TemplateFuzzRunTimeout:            time.Hour,
+		TemplateFuzzTargetMinTimeout:      time.Minute,
+		TemplateProposalMaxCount:          12,
+		TemplateSignalMaxAge:              180 * 24 * time.Hour,
+		TemplateHistoryCommitMaxCount:     2000,
+		TemplateHistoryObjectMaxByteCount: 16 * 1024 * 1024,
+		TemplateHistoryCommitMaxByteCount: 32 * 1024 * 1024,
 
 		DeclaredWorkTitleMaxCharCount: 120,
 		DeclaredWorkNoteMaxCharCount:  200,

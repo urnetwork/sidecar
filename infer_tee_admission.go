@@ -166,7 +166,11 @@ func beginInferTeeAdmission(ctx context.Context, call *InferCall, sharedVerifier
 	}
 	target := url.URL{Scheme: "https", Host: scope.evidence.Host, Path: scope.evidence.Path}
 	target.RawQuery = url.Values{"nonce": []string{hex.EncodeToString(nonce)}}.Encode()
-	document, err := attestTunnelGet(ctx, verifier.dialer, target.String(), verifier.settings.ChutesEvidenceTimeout, verifier.settings.ChutesEvidenceMaxByteCount)
+	wait := &HarnessWait{Row: "K-4", Cause: HarnessWaitProvider, Holds: HarnessWaitHoldsCall,
+		On: "proof that the model runs in a TEE", Deadline: verifier.clock.Now().Add(verifier.settings.ChutesEvidenceTimeout)}
+	document, err := waitForWork(ctx, verifier.clock, wait, func(ctx context.Context) ([]byte, error) {
+		return attestTunnelGet(ctx, verifier.dialer, target.String(), verifier.settings.ChutesEvidenceTimeout, verifier.settings.ChutesEvidenceMaxByteCount)
+	})
 	if ctx.Err() != nil {
 		return nil, inferErrorOf(ctx.Err())
 	}

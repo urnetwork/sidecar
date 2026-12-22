@@ -213,12 +213,15 @@ func (self *PlanSigninDeviceCode) Wait(ctx context.Context) (*PlanSigninResult, 
 		if remaining <= 0 {
 			return nil, ErrPlanSigninLapsed
 		}
-		select {
-		case <-signin.clock.After(min(interval, remaining)):
-		case <-self.ended:
+		// one poll's pace of the wait for the person, whose code lapses at self.deadline
+		wait := &HarnessWait{Row: "K-87", Cause: HarnessWaitPerson, Holds: HarnessWaitHoldsCall, On: "your plan sign-in with the code",
+			Deadline: signin.clock.Now().Add(min(interval, remaining))}
+		over := false
+		if err := WaitRegistered(ctx, signin.clock, wait, self.ended, func() error { over = true; return nil }); err != nil {
+			return nil, err
+		}
+		if !over {
 			return nil, ErrPlanSigninSpent
-		case <-ctx.Done():
-			return nil, ctx.Err()
 		}
 		if !signin.clock.Now().Before(self.deadline) {
 			return nil, ErrPlanSigninLapsed

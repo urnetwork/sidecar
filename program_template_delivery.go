@@ -243,7 +243,7 @@ func templateFindingText(finding string) string {
 	if json.Unmarshal([]byte(finding[start:]), &value) != nil {
 		return finding
 	}
-	for _, at := range []string{"Text", "message", "message.message", "message.rendered", "description", "body"} {
+	for _, at := range []string{"Text", "message", "message.message", "message.rendered", "description", "body", "reason"} {
 		if text, ok := templateJsonAt(value, at).(string); ok && text != "" {
 			return text
 		}

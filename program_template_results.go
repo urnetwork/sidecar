@@ -26,6 +26,8 @@ type templateMachineReport struct {
 	tests    map[string]bool
 	// The tests the runner reported once, and only as skipped.
 	skips map[string]bool
+	// A mutation tool's score, nil for any other and where it covered nothing.
+	score *ProgramTemplateMutationScore
 	// The id each test has in the CI gate's job, which reads the same reports in the repository's CI (§41.15), and the
 	// tests this one report shows both failed and passed.
 	ids   map[string]string
@@ -286,12 +288,19 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 
 // Missing evidence is a broken check even if the process exited successfully.
 func templateRunnerReport(reader string, data []byte, exit int) (*templateMachineReport, error) {
+	if reader == templateApiReader {
+		return templateReadApi(data, exit)
+	}
 	for _, read := range []func(string, []byte, int) ([]string, bool, error){templateLintFindings, templateToolFindings} {
 		if findings, known, err := read(reader, data, exit); known {
 			if err != nil {
 				return nil, err
 			}
-			return &templateMachineReport{findings: findings}, nil
+			report := &templateMachineReport{findings: findings}
+			if mutants, err := templateReadMutants(reader, data); err == nil {
+				report.score = templateMutantScore(mutants)
+			}
+			return report, nil
 		}
 	}
 	reader, exit = templateNextest(reader, exit)

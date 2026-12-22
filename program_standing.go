@@ -289,6 +289,10 @@ type ProgramStanding struct {
 	budgets    BudgetSettings
 	// kind 29's Lookup's registration on its Sidecar, nil for none
 	unregister func()
+	// The product's own template provider, nil where a guest or a test brings its own host.
+	templates *programTemplateNative
+	// Files each template this device asked for once it is approved, nil off a Sidecar.
+	filings *programTemplateFilings
 }
 
 // A ProgramStanding over args, refusing args missing what every use needs.
@@ -327,11 +331,15 @@ const programStandingComponentName = "program-standing"
 // Registers the component, its close removing kind 29's Lookup.
 func init() {
 	registerComputeComponent(programStandingComponentName, newSidecarProgramStanding, func(component *ProgramStanding) {
+		component.filings.close()
 		if component.schedules != nil {
 			component.schedules.close()
 		}
 		if component.unregister != nil {
 			component.unregister()
+		}
+		if err := component.templates.Close(); err != nil {
+			component.templates.device.log.Warningf("[programs]a template's copy of a repository was not removed: %s", err)
 		}
 	})
 }
@@ -359,7 +367,8 @@ func newSidecarProgramStanding(sidecar *Sidecar) (*ProgramStanding, error) {
 	// Imports have a different isolated guest. An ordinary installation
 	// resolves its existing provisioner lazily, including after recovery.
 	if standing.program.importWrites == nil && standing.program.TemplateHost == nil {
-		standing.program.TemplateHost = &programTemplateHost{device: sidecar, standing: standing}
+		standing.templates = newProgramTemplateNative(sidecar, standing)
+		standing.program.TemplateHost = &programTemplateHost{device: sidecar, standing: standing, native: standing.templates}
 	}
 	standing.templateReviewer = sidecar.HarnessReviewerTemplatePreview
 	standing.reviewers = func(ctx context.Context, program *Program, entryId Id, store *ProgramStore) (map[string]ProgramStandingReviewer, error) {
@@ -369,6 +378,7 @@ func newSidecarProgramStanding(sidecar *Sidecar) (*ProgramStanding, error) {
 		return sidecar.ProgramReviewers(ctx, program, entryId)
 	}
 	standing.schedules.app = sidecar
+	standing.filings = newProgramTemplateFilings(sidecar, standing)
 	standing.unregister = sidecar.RegisterEffectLookup(SidecarActionProgramSchedule, standing.Lookup)
 	return standing, nil
 }
@@ -740,14 +750,24 @@ func (self *ProgramStanding) Rereview(ctx context.Context, canonical []byte) (*P
 	if err != nil {
 		return nil, err
 	}
-	schedule := &approval.Schedule
+	request, err := approval.standingRequest()
+	if err != nil {
+		return nil, err
+	}
+	request.Previous = approval
+	return self.Review(ctx, request)
+}
+
+// The request that asks for this approval's own schedule, windows, tools, scope and budgets again.
+func (self *ProgramStandingApproval) standingRequest() (*ProgramStandingRequest, error) {
+	schedule := &self.Schedule
 	if schedule.CheapestBy {
 		// A renewal must never grant or change a timing choice.
 		return nil, ErrProgramStandingNotCovered
 	}
 	catchUp := time.Duration(schedule.CatchUpMinutes) * time.Minute
 	pauseLimit := time.Duration(schedule.PauseLimitMinutes) * time.Minute
-	return self.Review(ctx, &ProgramStandingRequest{
+	return &ProgramStandingRequest{
 		ProgramId:          schedule.ProgramId,
 		ScheduleId:         schedule.ScheduleId,
 		Trigger:            schedule.Trigger,
@@ -756,12 +776,11 @@ func (self *ProgramStanding) Rereview(ctx context.Context, canonical []byte) (*P
 		RunnerName:         schedule.RunnerName,
 		CatchUp:            &catchUp,
 		PauseLimit:         &pauseLimit,
-		Tools:              approval.Tools,
-		Scope:              approval.Scope,
-		RunBudgetNanoUsd:   approval.RunBudget.Amount,
-		MonthBudgetNanoUsd: approval.MonthBudget.Amount,
-		Previous:           approval,
-	})
+		Tools:              self.Tools,
+		Scope:              self.Scope,
+		RunBudgetNanoUsd:   self.RunBudget.Amount,
+		MonthBudgetNanoUsd: self.MonthBudget.Amount,
+	}, nil
 }
 
 // Files review's kind 29 through the gate as the person's own act on this device: ApprovalPendingError until a person

@@ -15,7 +15,8 @@ import (
 )
 
 // A runner may claim one new occurrence, skip one, or finish its own
-// claimed run. A skipped occurrence retains a possible running id.
+// claimed run. A skipped occurrence retains a possible running id. A
+// claim that leaves the time alone is a person's Run or it is refused.
 func programRunnerTransition(runner Id, previous *programScheduleVersion, body *protocol.ProgramScheduleBody) bool {
 	if runner == (Id{}) || previous == nil || previous.entryId == (Id{}) || previous.body == nil || body == nil ||
 		!bytes.Equal(body.GetRunnerSidecarId(), runner[:]) || !bytes.Equal(body.GetReplaces(), previous.entryId[:]) ||
@@ -37,7 +38,7 @@ func programRunnerTransition(runner Id, previous *programScheduleVersion, body *
 	valid := len(body.GetLastRunId()) == len(Id{}) && recordIdOf(body.GetLastRunId()) != (Id{})
 	switch body.GetLastOutcome() {
 	case ProgramScheduleRunning:
-		return advanced && valid && !same
+		return valid && !same && (advanced || programPersonalClaim(previous.body, body))
 	case ProgramScheduleSkippedBusy, ProgramScheduleSkippedLate, ProgramScheduleSkippedLimit:
 		return advanced && same
 	case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramSchedulePausedTimeout:
@@ -78,6 +79,10 @@ func programCheckRunnerWriters(chain []*programScheduleVersion) bool {
 				active = next
 			case ProgramScheduleCompleted, ProgramScheduleStopped, ProgramSchedulePausedTimeout:
 				if active == nil || active.writer != next.writer || !bytes.Equal(body.GetLastRunId(), active.body.GetLastRunId()) {
+					return false
+				}
+				if programPersonalRun(active.body) && body.GetLastTimeMillis() != previous.body.GetLastTimeMillis() {
+					// a person's Run never consumes an occurrence of the trigger
 					return false
 				}
 				active = nil

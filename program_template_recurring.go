@@ -32,6 +32,10 @@ func (self *templateRunResult) markFixed(checks []ProgramTemplateCheck, base, ca
 			remaining[templateFindingKey(finding)]++
 		}
 		for _, finding := range before.findings {
+			if index < len(self.observations) {
+				// an earlier attempt's work may have fixed it
+				self.observations[index].Fixed = false
+			}
 			if index >= len(self.observations) || self.observations[index].Rule != templateFindingCheck(check, finding) {
 				return errTemplateReport
 			}
@@ -145,6 +149,36 @@ func (preview *ProgramTemplatePreview) addSuite(repo *ProgramTemplateRepository)
 	preview.Checks = append(preview.Checks, suite.Checks...)
 }
 
+// A sweep leaves the code as its formatter would (§41.18). The formatters are guardrails' rows for what this repository
+// uses, from the same release, and like the suite they hold the work back and find nothing of the sweep's own.
+func (preview *ProgramTemplatePreview) addFormatters(repo *ProgramTemplateRepository) {
+	guardrails := releaseTemplate("guardrails")
+	if guardrails == nil {
+		return
+	}
+	template := *guardrails.Template
+	template.Checks = nil
+	for _, check := range guardrails.Template.Checks {
+		if check.Reader != "paths" && check.Reader != "format-diff" && check.When != "biome-format" && check.Tool != "SwiftFormat" {
+			continue
+		}
+		check.Command = slices.Clone(check.Command)
+		for i, word := range check.Command {
+			// a report goes beside the installed template's own files
+			check.Command[i] = strings.ReplaceAll(word, ".ur/guardrails/", ".ur/dead-code/")
+		}
+		template.Checks = append(template.Checks, check)
+	}
+	formatters := preview.addPins(&template, repo)
+	if preview.suites == nil {
+		preview.suites = map[string]bool{}
+	}
+	for _, check := range formatters.Checks {
+		preview.suites[templateCheckName(check)] = true
+	}
+	preview.Checks = append(preview.Checks, formatters.Checks...)
+}
+
 // Finds another template's checks for this repository, and pins their tools
 // with the preview's own.
 func (preview *ProgramTemplatePreview) addPins(template *ProgramTemplate, repo *ProgramTemplateRepository) *ProgramTemplatePreview {
@@ -179,8 +213,12 @@ func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Progr
 		paths[key] = true
 	}
 	preview := &ProgramTemplatePreview{}
+	repo = repo.withInstalledPins(template, self.program.TemplateToolPlatform)
 	preview.detectChecks(template, repo)
 	preview.addSuite(repo)
+	if template.Id == "dead-code" {
+		preview.addFormatters(repo)
+	}
 	if len(preview.Checks) == 0 || len(preview.Unsupported) != 0 || len(preview.MissingPins) != 0 {
 		return nil, ErrProgramTemplateUnavailable
 	}
@@ -261,7 +299,9 @@ func (self *ProgramScheduler) startTemplateChecks(ctx context.Context, start *Pr
 	}
 	template := program.Template
 	selected := template.Selection
-	repo, err := settings.TemplateHost.TemplateRepository(ctx, selected.Repository, template.Task)
+	// The commit is main's as the run starts. The model and the runner stay the approval's.
+	approved := &programTemplateApproved{Model: selected.Model, RunnerId: self.RunnerId, Runner: start.Approval.Schedule.RunnerName}
+	repo, err := settings.TemplateHost.TemplateRepository(approved.bind(ctx), selected.Repository, template.Task)
 	if err != nil {
 		return err
 	}
@@ -362,7 +402,10 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 	if err != nil {
 		return err
 	}
-	run.cell = base.Cell
+	run.cell, run.commit = base.Cell, scope.Base
+	if source, ok := work.(interface{ history() templateObjectReader }); ok {
+		run.objects = source.history()
+	}
 	run.evidence = run.cell.Measurement()
 	// the default branch's own tree, whichever branch the run starts from
 	main := maps.Clone(run.guard.base)
@@ -418,6 +461,7 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 	}
 	review.ObservedEntryId = observed
 	review.Result = *outcome
+	review.Written = result.written
 	if err := work.Retain(ctx, scope, review); err != nil {
 		return err
 	}

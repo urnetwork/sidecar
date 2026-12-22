@@ -44,12 +44,12 @@ func NewHarnessProcessContainerForTest(t testing.TB, root string) *HarnessProces
 			t.Fatal(err)
 		}
 	}
-	later := "/tmp/ur-later-"
-	return &HarnessProcessContainerForTest{
-		root: root,
-		into: strings.NewReplacer(harnessAttemptSource, filepath.Join(root, "workspace"), later, root+later),
-		out:  strings.NewReplacer(filepath.Join(root, "workspace"), harnessAttemptSource, root+later, later),
+	into, out := []string{harnessAttemptSource, filepath.Join(root, "workspace")}, []string{filepath.Join(root, "workspace"), harnessAttemptSource}
+	// the clones a harness makes beside the workspace
+	for _, copied := range []string{"/tmp/ur-later-", "/tmp/ur-idle-", "/tmp/ur-attempt-"} {
+		into, out = append(into, copied, root+copied), append(out, root+copied, copied)
 	}
+	return &HarnessProcessContainerForTest{root: root, into: strings.NewReplacer(into...), out: strings.NewReplacer(out...)}
 }
 
 // Gives a Harness this container, and with it the enclave's profile, before its device opens.

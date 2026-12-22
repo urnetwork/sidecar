@@ -13,6 +13,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"time"
 )
 
@@ -139,6 +140,10 @@ func (self *templateDelivery) retained(ctx context.Context, run *templateRun, re
 	}
 	if tree == nil || self.objects == nil {
 		return nil
+	}
+	if len(result.written) != 0 {
+		tree = maps.Clone(tree)
+		maps.Copy(tree, result.written)
 	}
 	self.words.left, self.words.summary = result.left, result.reply
 	for _, check := range outcome.Checks {

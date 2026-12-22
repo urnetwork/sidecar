@@ -167,6 +167,10 @@ func (self *templateObjects) takeUp(ctx context.Context, files map[string]string
 			// a directory's own change, its files listed beside it
 			continue
 		}
+		if change.Path == templateScorePath {
+			// the Harness's own count (§41.16): the default branch's stands, and this run writes its own
+			continue
+		}
 		if !templatePath(change.Path) || controlled(change.Path) {
 			return nil, fmt.Errorf("%w: %s", errTemplateBranchConflict, change.Path)
 		}

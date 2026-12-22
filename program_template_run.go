@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -65,6 +66,14 @@ type templateRun struct {
 	recheck      func(context.Context) (uint64, int, error)
 	// The budget at the meter's first and last readings, whose difference the run spent.
 	opened, remaining uint64
+	// The base commit, and the reader of its repository's objects, nil where the checkout answers none.
+	commit  string
+	objects templateObjectReader
+	// What the run's own steps learned of the base: each fuzz row's crashes, the time they took and what they tell.
+	stepped bool
+	crashes map[int][]templateCrash
+	fuzzed  time.Duration
+	notes   []ProgramTemplateRunNote
 	// The program's own open branch the run starts from, nil for the base commit's tree (§41.12).
 	start map[string]string
 	// What the one pull request still takes, nil for a new one's.
@@ -109,6 +118,10 @@ type templateRunResult struct {
 	ended bool
 	notes []ProgramTemplateRunNote
 	score *ProgramTemplateMutationScore
+	// Files the Harness writes into the work beside the agent's, by path.
+	written map[string]string
+	// Tests the work adds that found nothing, which a run with nothing to fix asked for.
+	proposed int
 	// The fixer's last words, for the pull request's own heading (§41.12).
 	reply string
 	// The findings this run fixed, by their rules and places.
@@ -198,38 +211,75 @@ func (self *templateRun) verify(ctx context.Context) error {
 	return nil
 }
 
-// Every check uses the base rules, including checks after a proposed edit.
+// Runs one row on a tree under the base's rules. more is the time beside the row's own that a step was given.
+func (self *templateRun) start(ctx context.Context, tree map[string]string, check ProgramTemplateCheck, more time.Duration) ([]byte, int, error) {
+	if _, _, err := self.meter(ctx); err != nil {
+		return nil, 0, err
+	}
+	pin := self.pins[check.Tool+"@"+check.Version]
+	env := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "OTEL_SDK_DISABLED": "true"}
+	checkCtx, cancel := context.WithTimeout(ctx, time.Duration(check.Seconds)*time.Second+more)
+	defer cancel()
+	output, exit, err := self.work.CheckTree(checkCtx, self.guard.checked(tree, check), check, pin, env)
+	if err == nil {
+		err = checkCtx.Err()
+	}
+	if err != nil {
+		return nil, 0, templateCommandError(err, check, self.approval.Schedule.RunnerName)
+	}
+	if len(output) > self.settings.TemplateOutputMaxByteCount {
+		return nil, 0, errTemplateReport
+	}
+	return output, exit, nil
+}
+
+// Every check uses the base rules, including checks after a proposed edit. The base is read first, and once: its steps
+// fuzz there, and the work is only replayed on what they found.
 func (self *templateRun) read(ctx context.Context, tree map[string]string) ([]*templateMachineReport, error) {
+	base := !self.stepped
+	self.stepped = true
+	if self.crashes == nil {
+		self.crashes = map[int][]templateCrash{}
+	}
 	var reports []*templateMachineReport
-	for _, check := range self.checks {
-		if _, _, err := self.meter(ctx); err != nil {
-			return nil, err
+	for i, check := range self.checks {
+		var report *templateMachineReport
+		var err error
+		switch {
+		case check.Reader == templateFuzzReader && base:
+			report, err = self.fuzz(ctx, i)
+		case check.Reader == templateFuzzReader:
+			report, err = self.refuzz(ctx, i, tree)
+		case check.Reader == templateApiReader && (base || maps.Equal(tree, self.guard.base)):
+			// nothing was removed yet
+			report = &templateMachineReport{}
+		default:
+			report, err = self.readRow(ctx, tree, check)
 		}
-		pin := self.pins[check.Tool+"@"+check.Version]
-		env := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1", "PIP_DISABLE_PIP_VERSION_CHECK": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "OTEL_SDK_DISABLED": "true"}
-		checkCtx, cancel := context.WithTimeout(ctx, time.Duration(check.Seconds)*time.Second)
-		output, exit, err := self.work.CheckTree(checkCtx, self.guard.overlay(tree), check, pin, env)
-		if err == nil {
-			err = checkCtx.Err()
-		}
-		cancel()
 		if err != nil {
-			return nil, templateCommandError(err, check, self.approval.Schedule.RunnerName)
-		}
-		if len(output) > self.settings.TemplateOutputMaxByteCount {
-			return nil, errTemplateReport
-		}
-		report, err := templateRunnerReport(check.Reader, output, exit)
-		if err == nil {
-			err = report.withoutIgnored(check.Reader, output, templateIgnoredMutants(self.guard.base), tree)
-		}
-		if err != nil || check.Whole && len(report.tests) == 0 {
-			return nil, &templateBrokenCheck{tool: check.Tool}
+			return nil, err
 		}
 		report.withoutQuarantined(templateQuarantine(self.guard.base, self.day))
 		reports = append(reports, report)
 	}
 	return reports, nil
+}
+
+// One row's report on a tree.
+func (self *templateRun) readRow(ctx context.Context, tree map[string]string, check ProgramTemplateCheck) (*templateMachineReport, error) {
+	output, exit, err := self.start(ctx, tree, check, 0)
+	if err != nil {
+		return nil, err
+	}
+	report, err := templateRunnerReport(check.Reader, output, exit)
+	if err == nil {
+		err = report.withoutIgnored(check.Reader, output, templateIgnoredMutants(self.guard.base), tree)
+	}
+	if err != nil || check.Whole && len(report.tests) == 0 {
+		return nil, &templateBrokenCheck{tool: check.Tool}
+	}
+	report.withoutQuarantined(templateQuarantine(self.guard.base, self.day))
+	return report, nil
 }
 
 // Count insertions and deletions using a bounded Myers edit distance. A
@@ -321,14 +371,20 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		}
 	}
 	result.checks = templateRunChecks(self.checks, found, nil, paused)
-	if len(findings) == 0 {
-		return result, nil
+	result.notes = slices.Clone(self.notes)
+	recorded, err := templateRecordedScore(self.guard.base)
+	if err != nil {
+		return result, err
 	}
-	if room.findings <= 0 || room.lines <= 0 {
-		// its pull request has all it may hold, so the rest waits and no agent starts
-		result.observations, result.left = nil, len(findings)
-		return result, nil
+	if self.template.Id == "mutation" {
+		if result.score = templateReportsScore(found); result.score != nil && result.score.below(recorded) == "" {
+			// the count of the tree it starts from, for an open branch that is only brought up to date
+			result.written = map[string]string{templateScorePath: result.score.text()}
+		}
 	}
+	// what a sweep may delete, and what it only asks about
+	var items []*templateSweepItem
+	asked := map[int]bool{}
 	edits := self.answered(found, skipped)
 	var open []string
 	for i, finding := range findings {
@@ -336,16 +392,58 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			open = append(open, finding)
 		}
 	}
+	if self.template.Id == "dead-code" {
+		if items, err = self.sweepItems(ctx, found, skipped); err != nil {
+			return result, err
+		}
+		open = nil
+		for i, item := range items {
+			switch {
+			case edits[i] != nil:
+				// the person's yes leaves it in place
+			case !item.open(self.apiChecked(item.file)):
+				asked[i] = true
+				rule, place, _ := strings.Cut(findings[i], " ")
+				result.notes = append(result.notes, ProgramTemplateRunNote{Kind: ProgramTemplateNoteOwner, Rule: rule, Place: cmp.Or(templatePlaceText(item.file, item.line), templateResultText(place, self.settings.TemplateResultTextMaxCharCount)),
+					Text: item.question(rule)})
+			case item.signal != "":
+				open = append(open, findings[i]+" (outside signal: "+item.signal+")")
+			default:
+				open = append(open, findings[i])
+			}
+		}
+	}
+	proposal := ""
+	if len(findings) == 0 {
+		proposal = self.proposal()
+	}
+	templateNoteLines(result.notes, self.guard.base)
+	if len(open) == 0 && len(edits) == 0 && proposal == "" {
+		if len(findings) != 0 {
+			// each is its owner's to answer, and no agent is asked
+			result.observations, result.left = nil, len(findings)
+		}
+		return result, nil
+	}
+	if room.findings <= 0 || room.lines <= 0 {
+		// its pull request has all it may hold, so the rest waits and no agent starts
+		result.observations, result.left = nil, len(findings)
+		return result, nil
+	}
 	deadline, _ := ctx.Deadline()
 	request := ProgramTemplateFixRequest{Start: maps.Clone(self.start), Goal: self.template.Goal, Why: self.template.Why, Done: self.template.Done, Instructions: self.template.Goal, Deadline: deadline,
-		Failure: strings.Join(open[:min(len(open), room.findings)], "\n")}
+		Failure: cmp.Or(strings.Join(open[:min(len(open), room.findings)], "\n"), proposal)}
+	if below := result.score.below(recorded); self.template.Id == "mutation" && below != "" {
+		request.Failure = below + "\n" + request.Failure
+	}
+	told := result.notes
 	if evidence := self.evidence; evidence != nil && evidence.Cell == self.cell && evidence.Cell.Template == self.template.Id && evidence.Cell.Manifest == self.template.Sha256 &&
 		evidence.Cell.Model == self.template.Selection.Model && evidence.InstructionsAllowed() {
 		request.Instructions = self.instructions
 	}
 	for attempt := 1; attempt <= 3; attempt++ {
 		tree := maps.Clone(self.guard.base)
-		if len(open) != 0 {
+		if len(open) != 0 || proposal != "" {
 			result.attempts = attempt
 			request.Attempt = attempt
 			request.RemainingNanoUsd, request.Turns, err = self.meter(ctx)
@@ -382,9 +480,15 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			return result, err
 		}
 		var explained bool
-		result.notes, explained = templateQuestions(self.checks, candidate, skipped, result.reply, self.settings.TemplateResultTextMaxCharCount)
-		templateNoteLines(result.notes, tree)
+		var questions []ProgramTemplateRunNote
+		questions, explained = templateQuestions(self.checks, candidate, skipped, result.reply, self.settings.TemplateResultTextMaxCharCount)
+		templateNoteLines(questions, tree)
+		result.notes = slices.Concat(told, questions)
 		unchanged := maps.Equal(tree, self.guard.base)
+		if unchanged && proposal != "" {
+			// it was asked for properties and saw none worth adding
+			return result, nil
+		}
 		if unchanged && explained {
 			// it changed nothing and gave a reason for each finding: they are the person's to answer (§41.11)
 			result.observations, result.left = nil, len(findings)
@@ -416,8 +520,9 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			}
 		}
 		var added []string
-		if self.template.Id == "mutation" {
-			// proved by its mutant below, where any other template's must have failed on the base
+		if self.template.Id == "mutation" || proposal != "" {
+			// proved by its mutant below, or a property by the fault it catches, where any other template's test must
+			// have failed on the base
 			added = slices.DeleteFunc(templateNewTests(base, candidate), func(name string) bool { return witness[name] })
 			witness = maps.Clone(witness)
 			if witness == nil {
@@ -445,24 +550,69 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 				left += len(after.findings)
 			}
 		}
-		if fixed := len(findings) - left; fixed <= 0 || fixed > room.findings {
-			most := "twenty"
-			if room.findings != 20 {
-				most = strconv.Itoa(room.findings)
+		most := "twenty"
+		if room.findings != 20 {
+			most = strconv.Itoa(room.findings)
+		}
+		fixed := len(findings) - left
+		if proposal != "" {
+			fixed = len(templateNewTests(base, candidate))
+			if fixed <= 0 || fixed > room.findings {
+				failures = append(failures, "add between one and "+most+" properties")
 			}
+		} else if fixed <= 0 || fixed > room.findings {
 			failures = append(failures, "fix between one and "+most+" findings")
+		}
+		score := result.score
+		if self.template.Id == "mutation" {
+			if score = templateReportsScore(counted); recorded != nil || result.score != nil {
+				if below := score.below(cmp.Or(recorded, result.score)); below != "" {
+					failures = append(failures, below)
+				}
+			}
 		}
 		if len(failures) == 0 {
 			if _, _, err := self.meter(ctx); err != nil {
 				return result, err
 			}
-			evidence, err := self.work.FinishEvidence(ctx, maps.Clone(self.guard.base), maps.Clone(tree))
-			if err != nil {
-				return result, err
+			crashes := self.crashEvidence(tree, candidate, witness)
+			var evidence ProgramTemplateFinishEvidence
+			// a sweep's evidence and a fixed crash's are all the runner's own
+			if self.template.Id != "dead-code" && (len(crashes) == 0 || len(crashes) != fixed || proposal != "") {
+				if evidence, err = self.work.FinishEvidence(ctx, maps.Clone(self.guard.base), maps.Clone(tree)); err != nil {
+					return result, err
+				}
 			}
-			err = evidence.check(self.template.Id, tree, len(findings)-left)
+			proved := fixed
+			switch self.template.Id {
+			case "mutation":
+				// the Harness's own counts, whatever the worker says of them
+				if score != nil && result.score != nil {
+					evidence.Weekly, evidence.Before, evidence.After = true, *cmp.Or(recorded, result.score), *score
+				}
+			case "properties":
+				if proposal == "" && slices.ContainsFunc(evidence.Properties, func(property ProgramTemplatePropertyEvidence) bool { return property.Quiet }) {
+					// a finding's fix commits the input that failed
+					failures = append(failures, "missing regression evidence")
+				}
+				evidence.Crashes = crashes
+			case "dead-code":
+				if err := result.markFixed(self.checks, found, counted, skipped); err != nil {
+					return nil, err
+				}
+				gone := make([]bool, len(items))
+				for i := range gone {
+					if gone[i] = result.observations[i].Fixed; gone[i] && applied[i] {
+						// a suppression deletes nothing
+						gone[i] = false
+						proved--
+					}
+				}
+				evidence.Deletions = self.sweepEvidence(items, gone, tree)
+			}
+			err = evidence.check(self.template.Id, tree, proved)
 			if err == nil {
-				err = evidence.checkNewTests(added)
+				err = evidence.checkNewTests(self.template.Id, added)
 			}
 			if err == nil && len(added) != 0 {
 				result.mutants = slices.Clone(evidence.Mutants)
@@ -484,24 +634,39 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		if err := result.markFixed(self.checks, found, counted, skipped); err != nil {
 			return nil, err
 		}
-		for i, item := range result.observations {
-			if item.Fixed {
-				id := item.FindingId
+		kept := result.observations[:0]
+		for i, observation := range result.observations {
+			if observation.Fixed {
+				id := observation.FindingId
 				described[i].Id = &id
 				if applied[i] {
 					// a suppression is no fix, for the check's health least of all
-					result.observations[i].Fixed = false
+					observation.Fixed = false
 					thread := edits[i].thread
 					described[i].Id, described[i].Thread = nil, &thread
 				}
 				result.delivered = append(result.delivered, described[i])
 			}
+			// an owner's question says nothing about how useful the check is
+			if !asked[i] {
+				kept = append(kept, observation)
+			}
 		}
+		result.observations = kept
 		// every test passed on the finished work
 		result.flaky = nil
 		result.tree = tree
 		result.fixed = len(findings) - left
 		result.left = left
+		if proposal != "" {
+			result.fixed, result.proposed = 0, fixed
+			for _, name := range templateNewTests(base, candidate) {
+				result.delivered = append(result.delivered, ProgramTemplateDeliveredFinding{Check: self.template.Id, Rule: templateAddedProperty, Text: templateDeliveryLine(name, 160)})
+			}
+		}
+		if result.score = score; self.template.Id == "mutation" && score != nil {
+			result.written = map[string]string{templateScorePath: score.text()}
+		}
 		result.checks = templateRunChecks(self.checks, found, counted, paused)
 		return result, nil
 	}
