@@ -238,6 +238,8 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 	if event == nil || event.attached == nil || event.Unknown || event.Drifted || event.SessionId == "" || HookAnswerFor(event) != nil {
 		return nil
 	}
+	ctx, cancel := self.taskHookContext(ctx, event)
+	defer cancel()
 	host, relay, err := self.taskPeer(hello, network)
 	if err != nil {
 		return nil
@@ -267,8 +269,6 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 		// session and the asking device is told where.
 		tool, input := hookPermissionPrompt(payload)
 		if tool != "" {
-			ctx, cancel := self.toldAfterHook(ctx)
-			defer cancel()
 			host.PermissionFor(ctx, relay, route.Session, route.Path, route.Active, tool, tool+"\n"+input, false)
 		}
 		return nil
@@ -280,8 +280,6 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 		result := event.attached.run.threadAssistant
 		event.attached.run.runLock.Unlock()
 		reason, limit := hookTurnFailure(event.StopError)
-		ctx, cancel := self.toldAfterHook(ctx)
-		defer cancel()
 		host.Complete(ctx, relay, route.Session, route.Path, route.Active, result, reason, limit)
 		return nil
 	}
@@ -360,6 +358,17 @@ func HookTakesTask(event *HookEvent) bool {
 // Whether the daemon answered a hook's question that a task waits for its session.
 func (self *HookTaskReply) Waits(session string) bool {
 	return self != nil && self.Version == 1 && self.Kind == "waiting" && self.Session == session && self.Text == "" && self.Decision == ""
+}
+
+// The context an event's task is found and answered under. A harness that reads
+// no answer to event leaves `ur hook` nothing to stay for, so finding the task
+// goes on after it has left too. Otherwise a slow vault loses the only word
+// that the turn ended, and the asking device waits on a run that is over.
+func (self *McpServer) taskHookContext(ctx context.Context, event *HookEvent) (context.Context, context.CancelFunc) {
+	if event.StopError != "" || event.Kind == HookEventPermissionRequest && event.Harness != "claude" {
+		return self.toldAfterHook(ctx)
+	}
+	return ctx, func() {}
 }
 
 // What the asking device is told of an event the harness takes no answer to

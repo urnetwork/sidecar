@@ -6,6 +6,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -274,6 +275,31 @@ func TestAttachedWatchConnection(t *testing.T) {
 	defer close(other)
 	if _, err := bindings.claimWatch(other, &sidecar.AttachedHarnessRelay{Binary: "agy"}, &HookTaskRequest{Version: 2, Sidecar: true}); err == nil {
 		t.Fatal("no trusted process owner")
+	}
+}
+
+// `ur hook` leaves at its bound. What the asking device is told of an event no
+// harness reads an answer to goes on, for a time of its own, and an answer the
+// hook was to carry is given up with it.
+func TestAttachedHookToldAfterItLeft(t *testing.T) {
+	env := newHookTestEnv(t)
+	left, leave := context.WithCancel(t.Context())
+	leave()
+	for _, check := range []struct {
+		event  *HookEvent
+		goesOn bool
+	}{
+		{event: &HookEvent{Harness: claudeHookHarness, Kind: HookEventStop, StopError: "rate_limit"}, goesOn: true},
+		{event: &HookEvent{Harness: "grok", Kind: HookEventPermissionRequest}, goesOn: true},
+		{event: &HookEvent{Harness: claudeHookHarness, Kind: HookEventPermissionRequest}},
+		{event: &HookEvent{Harness: claudeHookHarness, Kind: HookEventStop}},
+	} {
+		ctx, cancel := env.server.taskHookContext(left, check.event)
+		_, bounded := ctx.Deadline()
+		if goesOn := ctx.Err() == nil; goesOn != check.goesOn || bounded != check.goesOn {
+			t.Errorf("after its hook left, %+v goes on %t within a bound %t, want %t", check.event, goesOn, bounded, check.goesOn)
+		}
+		cancel()
 	}
 }
 
