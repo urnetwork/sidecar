@@ -12,6 +12,8 @@
 //	Version    sidecar.Version, spelled as a binary carries it, 0.4.2+1
 //	Pair       attest_policy_root.go's RSA line, cmd_release_verify.go's ML-DSA-87 line and cmd_update_keys.go's number
 //	Featured   program_import_featured.go's embedded list and its reserved names (featured.go)
+//	Goos       the system it takes itself to be on where it finds its state, its socket and its unit, for a computer laid
+//	           out as another system's (package computer's Macos)
 //	Harnesses  settings_mcp.go's InstallHarnesses, the harnesses ur install offers
 //	GrokTui    cmd_install_find.go's switch for the entries of Grok Build's TUI
 //
@@ -65,6 +67,7 @@ type fakeReleaseRegion struct {
 	Number     int               `json:"number"`
 	Featured   json.RawMessage   `json:"featured,omitempty"`
 	Identities map[string]string `json:"identities,omitempty"`
+	Goos       string            `json:"goos,omitempty"`
 	Harnesses  []string          `json:"harnesses,omitempty"`
 	GrokTui    bool              `json:"grokTui,omitempty"`
 }
@@ -90,6 +93,7 @@ type ComputetestReleaseRegion struct {
 	Number     int
 	Featured   json.RawMessage
 	Identities map[string]string
+	Goos       string
 	Harnesses  []string
 	GrokTui    bool
 }
@@ -111,6 +115,13 @@ var ComputetestRelease = sync.OnceValue(func() *ComputetestReleaseRegion {
 	}
 	return region
 })
+
+func ComputetestGoos(goos string) string {
+	if named := ComputetestRelease().Goos; named != "" {
+		return named
+	}
+	return goos
+}
 
 func computetestFeatured(shipped []byte) []byte {
 	if featured := ComputetestRelease().Featured; featured != nil {
@@ -148,6 +159,9 @@ var fakeReleaseReplacements = []*fakeReleaseReplacement{
 		"var programFeaturedReleaseShipped []byte\n\nvar programFeaturedRelease = computetestFeatured(programFeaturedReleaseShipped)"},
 	{"program_import_featured.go", regexp.MustCompile(`(?ms)^var featuredIdentities = (map\[string\]featuredIdentity\{\n.*?\n\})$`),
 		`var featuredIdentities = computetestIdentities(${1})`},
+	{"state_dir.go", regexp.MustCompile(`(?m)^(\treturn sidecarStateDirectoryFor\(instance, )runtime\.GOOS,`), `${1}ComputetestGoos(runtime.GOOS),`},
+	{"daemon_socket_unix.go", regexp.MustCompile(`(?m)^(\treturn daemonSocketPathFor\(instance, )runtime\.GOOS,`), `${1}ComputetestGoos(runtime.GOOS),`},
+	{"cli/unit_linux.go", regexp.MustCompile(`(?m)^(\t\tgoos: +)"linux",$`), `${1}sidecar.ComputetestGoos("linux"),`},
 	{"settings_mcp.go", regexp.MustCompile(`(?m)^(\t+InstallHarnesses:\s+)(\[\]string\{.*\}),$`), `${1}computetestHarnesses(${2}),`},
 	{"cli/cmd_install_find.go", regexp.MustCompile(`(?m)^(\tsettings := &urInstallSettings\{)`), `${1}grokTui: sidecar.ComputetestRelease().GrokTui, `},
 }
@@ -309,6 +323,8 @@ type FakeReleaseUrArgs struct {
 	Pair *FakeReleasePair
 	// The featured skills it carries; nil carries the tree's own list.
 	Featured *FakeFeaturedRelease
+	// The system it takes itself to be on, darwin for a computer laid out as a Mac; empty is the one it was built for.
+	Goos string
 	// The harnesses ur install offers, as a later release's; nil keeps the tree's.
 	Harnesses []string
 	// ur install grok writes the entries of Grok Build's TUI too, as a release that turned them on.
@@ -317,7 +333,7 @@ type FakeReleaseUrArgs struct {
 
 // The release's two programs: this `ur` as args has it, and a stand-in for ur-engine, which needs an engine's build.
 func (self *FakeReleaseUr) Program(args *FakeReleaseUrArgs) (*FakeReleaseProgram, error) {
-	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1, Harnesses: args.Harnesses, GrokTui: args.GrokTui}
+	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1, Goos: args.Goos, Harnesses: args.Harnesses, GrokTui: args.GrokTui}
 	if args.Pair != nil {
 		region.Rsa, region.Mldsa, region.Number = args.Pair.RsaLine(), args.Pair.MldsaLine(), args.Pair.Number
 	}
