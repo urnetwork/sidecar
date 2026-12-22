@@ -37,6 +37,7 @@ func TestProgramProtoFields(t *testing.T) {
 		{message: &ProgramScheduleBody{}, name: "last_time_millis", number: 15},
 		{message: &ProgramScheduleBody{}, name: "narrowed_scope_json", number: 16},
 		{message: &ProgramShareBody{}, name: "revoked_millis", number: 12},
+		{message: &ProgramShareBody{}, name: "audience", number: 13},
 	} {
 		descriptor := check.message.ProtoReflect().Descriptor()
 		if field := descriptor.Fields().ByName(check.name); field == nil || field.Number() != check.number {
