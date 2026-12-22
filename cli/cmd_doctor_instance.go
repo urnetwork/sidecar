@@ -418,10 +418,8 @@ func (self *urDoctor) permissions(ctx context.Context) []urDoctorFinding {
 			}
 			return nil
 		}
+		// what the owner may do stays, since a repo's hooks and the extension's launcher are programs
 		mode := info.Mode().Perm() & 0700
-		if info.Mode().IsRegular() && path != filepath.Join(self.state, "native-host", "ur-native-host") {
-			mode &= 0600
-		}
 		if mode == info.Mode().Perm() {
 			return nil
 		}

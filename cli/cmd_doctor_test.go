@@ -161,11 +161,16 @@ func TestDoctorNarrowsModesOnly(t *testing.T) {
 	doctor, _, _ := testUrDoctor(t)
 	path := filepath.Join(doctor.state, "net", "store", "object")
 	other := filepath.Join(doctor.env.home, "other")
-	for _, file := range []string{path, other} {
+	hook := filepath.Join(doctor.state, "net", "git", "repo.hooks", "pre-receive")
+	for _, file := range []string{path, hook, other} {
 		testInstallFile(t, file, "private", 0600)
 		if err := os.Chmod(file, 0444); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// a repo's hook is a program: it still runs once it is narrowed
+	if err := os.Chmod(hook, 0755); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Symlink(other, filepath.Join(doctor.state, "link")); err != nil {
 		t.Fatal(err)
@@ -174,7 +179,7 @@ func TestDoctorNarrowsModesOnly(t *testing.T) {
 	if err := doctor.report(t.Context(), checks, false, true); err != nil {
 		t.Fatal(err)
 	}
-	for file, want := range map[string]os.FileMode{path: 0400, other: 0444} {
+	for file, want := range map[string]os.FileMode{path: 0400, hook: 0700, other: 0444} {
 		info, err := os.Stat(file)
 		if err != nil || info.Mode().Perm() != want {
 			t.Fatal(file, err, info)
