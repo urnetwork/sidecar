@@ -64,6 +64,8 @@ func (self *Sidecar) InstallWebSearchDeploymentForTest(args *WebSearchDeployment
 		},
 		Broker: args.Broker, Dialer: args.Egress, RootCAs: args.RootCAs, Outcomes: args.Outcomes, Clock: args.Clock,
 		Budget: &webSearchSidecarBudget{sidecar: self}, Log: self.log, Version: self.settings.AppVersion,
+		// as newWebSearchComponent's: a balance refusal raises compute_needed on the device
+		ComputeNeeded: sidecarComputeNeeded(self),
 	})
 	if err != nil {
 		return err

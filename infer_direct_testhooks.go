@@ -172,6 +172,8 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 		Settings: settings, Log: device.log, Clock: routerClock, RemoteCatalog: catalog, Usage: shares.count, CacheLonger: device.HarnessCacheLonger,
 		RemotePaths: &inferRemotePaths{paths: paths},
 		Checker:     newInferSourceChecker(settings, sources, nil),
+		// as newSidecarInfer's: a balance refusal raises compute_needed on the device
+		ComputeNeeded: sidecarComputeNeeded(device),
 	})
 	if err != nil {
 		return nil, err
