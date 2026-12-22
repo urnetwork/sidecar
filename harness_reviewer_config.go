@@ -438,6 +438,27 @@ func (self *Sidecar) reviewerEdit(ctx context.Context, params *HarnessReviewerPa
 	return edit, nil
 }
 
+// The program with the person's choice on its entry agent. An installed
+// template is sealed over its agents, so one that still matched its install
+// is sealed again: this switch is a change its person confirmed. A template
+// anything else had changed keeps the seal it no longer matches.
+func (self *harnessReviewerEdit) reviewed() *Program {
+	held := self.program.Program
+	program := held.clone()
+	for i := range program.Agents {
+		spec := &program.Agents[i].Spec
+		if spec.Name != program.Entry {
+			continue
+		}
+		spec.Reviewer = self.View.Choice.clone()
+		spec.ReviewerDisclosure = self.View.Disclosure.clone()
+	}
+	if held.Template != nil && held.matchesTemplateOrigin() {
+		program.Template.Selection.Original = program.templateOrigin()
+	}
+	return program
+}
+
 // Bind the private serving identity without returning it to the caller.
 func (self harnessReviewerEdit) quote() (string, error) {
 	self.View.Quote = ""
@@ -482,20 +503,11 @@ func (self *Sidecar) SetHarnessReviewer(ctx context.Context, params *HarnessRevi
 		return ErrHarnessReviewAcknowledgment
 	}
 	if edit.program != nil {
-		program := edit.program.Program.clone()
-		for i := range program.Agents {
-			spec := &program.Agents[i].Spec
-			if spec.Name != program.Entry {
-				continue
-			}
-			spec.Reviewer = edit.View.Choice.clone()
-			spec.ReviewerDisclosure = edit.View.Disclosure.clone()
-		}
 		store, err := self.ProgramStore()
 		if err != nil {
 			return err
 		}
-		_, err = store.Put(ctx, &ProgramPutArgs{Program: program, Source: RecordSourceApprover, Confirmed: true, NoPending: true, Replaces: &edit.ProgramEntry})
+		_, err = store.Put(ctx, &ProgramPutArgs{Program: edit.reviewed(), Source: RecordSourceApprover, Confirmed: true, NoPending: true, Replaces: &edit.ProgramEntry})
 		return err
 	}
 	_, err = edit.config.Update(ctx, &MemberHarnessConfigUpdateArgs{Origin: SidecarActConfirmed}, func(read *MemberHarnessConfigRead) ([]*MemberHarnessConfigEdit, error) {

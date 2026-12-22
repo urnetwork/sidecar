@@ -171,6 +171,8 @@ type CaseLedger struct {
 	name string
 	unit string
 	log  *CaseLog
+	// read once everything the case opened has closed
+	after bool
 
 	stateLock sync.Mutex
 	read      CaseLedgerRead
@@ -231,7 +233,17 @@ func newCaseLedgers(log *CaseLog) *CaseLedgers {
 
 // A ledger named name in unit, read by read at the close.
 func (self *CaseLedgers) Add(name string, unit string, read CaseLedgerRead) *CaseLedger {
-	ledger := &CaseLedger{name: name, unit: unit, log: self.log, read: read, causeWants: map[string]*caseLedgerWant{}}
+	return self.add(name, unit, read, false)
+}
+
+// As Add, read once everything the case opened has closed: a service holds what its clients drew until it reports it,
+// at the latest as it stops.
+func (self *CaseLedgers) AddAfter(name string, unit string, read CaseLedgerRead) *CaseLedger {
+	return self.add(name, unit, read, true)
+}
+
+func (self *CaseLedgers) add(name string, unit string, read CaseLedgerRead, after bool) *CaseLedger {
+	ledger := &CaseLedger{name: name, unit: unit, log: self.log, read: read, after: after, causeWants: map[string]*caseLedgerWant{}}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.ledgers = append(self.ledgers, ledger)
@@ -239,6 +251,15 @@ func (self *CaseLedgers) Add(name string, unit string, read CaseLedgerRead) *Cas
 }
 
 func (self *CaseLedgers) read(ctx context.Context) (*CaseReading, error) {
+	return self.readStage(ctx, false)
+}
+
+func (self *CaseLedgers) readAfter(ctx context.Context) (*CaseReading, error) {
+	return self.readStage(ctx, true)
+}
+
+// Each stage counts every ledger, so a case with none is a finding, and reconciles its own.
+func (self *CaseLedgers) readStage(ctx context.Context, after bool) (*CaseReading, error) {
 	ledgers := func() []*CaseLedger {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -247,6 +268,9 @@ func (self *CaseLedgers) read(ctx context.Context) (*CaseReading, error) {
 	reading := NewCaseReading()
 	reading.Looked("ledgers", len(ledgers))
 	for _, ledger := range ledgers {
+		if ledger.after != after {
+			continue
+		}
 		if err := ledger.reconcile(ctx, reading); err != nil {
 			reading.Findf("the %s ledger did not read: %v", ledger.name, err)
 		}
@@ -344,6 +368,8 @@ type CaseRecord struct {
 	stateLock sync.Mutex
 	read      CaseRecordRead
 	wantNames []string
+	// why an entry the case does not cause may be there, by its kind
+	mayReasons map[string]string
 }
 
 // The next entry the record must hold, in the order the case says them.
@@ -355,6 +381,23 @@ func (self *CaseRecord) Holds(kind string, key string) {
 		self.wantNames = append(self.wantNames, name)
 	}()
 	self.log.Add(self.name+" record", "holds", name, nil)
+}
+
+// One entry of kind may be there or not, whoever made it, for reason: what a device writes on its own time, which a
+// short case ends before. A second one is a finding, and so is one whose evidence does not verify.
+func (self *CaseRecord) MayHold(kind string, reason string) {
+	var err error
+	if strings.TrimSpace(kind) == "" || strings.TrimSpace(reason) == "" {
+		// not taken, so the entry is a finding when it comes
+		err = &CaseUnscriptedError{Piece: self.name + " record", Call: "may hold", Why: "it needs a kind and a reason"}
+	} else {
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.mayReasons[kind] = reason
+		}()
+	}
+	self.log.Add(self.name+" record", "may hold", kind+": "+reason, err)
 }
 
 // The case's records (check 5). Safe for concurrent use.
@@ -371,7 +414,7 @@ func newCaseRecords(log *CaseLog) *CaseRecords {
 
 // A record named name: a person's vault, a team's record.
 func (self *CaseRecords) Add(name string, read CaseRecordRead) *CaseRecord {
-	record := &CaseRecord{name: name, log: self.log, read: read}
+	record := &CaseRecord{name: name, log: self.log, read: read, mayReasons: map[string]string{}}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.records = append(self.records, record)
@@ -387,10 +430,10 @@ func (self *CaseRecords) read(ctx context.Context) (*CaseReading, error) {
 	reading := NewCaseReading()
 	reading.Looked("records", len(records))
 	for _, record := range records {
-		wantNames := func() []string {
+		wantNames, mayReasons := func() ([]string, map[string]string) {
 			record.stateLock.Lock()
 			defer record.stateLock.Unlock()
-			return slices.Clone(record.wantNames)
+			return slices.Clone(record.wantNames), maps.Clone(record.mayReasons)
 		}()
 		reading.Looked(record.name+" entries the case made", len(wantNames))
 		entries, err := record.read(ctx)
@@ -400,7 +443,13 @@ func (self *CaseRecords) read(ctx context.Context) (*CaseReading, error) {
 		}
 		names := []string{}
 		for _, entry := range entries {
-			names = append(names, entry.name())
+			if reason, ok := mayReasons[entry.Kind]; ok {
+				// one, and the next is held to the case like any other
+				delete(mayReasons, entry.Kind)
+				reading.Note("on its own time, "+entry.name(), reason)
+			} else {
+				names = append(names, entry.name())
+			}
 			if entry.Verify == nil {
 				reading.Findf("the %s record's %s carries no evidence", record.name, entry.name())
 			} else if err := entry.Verify(ctx); err != nil {
