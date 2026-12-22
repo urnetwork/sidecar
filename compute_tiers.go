@@ -157,6 +157,21 @@ func (self *ComputeTiers) Upsell(action ComputeAction) *ComputeUpsell {
 	return answer
 }
 
+// What the plan this refusal suggests adds, "Compute Pro adds 15 compute credits each month": the refusal's own line,
+// there also while Not now keeps the sheet away (§48.15). Empty where no plan is offered to this person.
+func (self *ComputeTiers) PlanLine(action ComputeAction) string {
+	upsell := self.Upsell(action)
+	if upsell.Sheet != "tiers" && upsell.Sheet != "upgrade" {
+		return ""
+	}
+	for _, plan := range self.Plans {
+		if plan != nil && plan.Tier == upsell.Plan && 0 < plan.ComputeCredits {
+			return fmt.Sprintf("%s adds %d compute credits each month", plan.Name, plan.ComputeCredits)
+		}
+	}
+	return ""
+}
+
 // A control session's reviewed subscription (QD-1983). A change in the
 // current period, market or network also invalidates the confirmation.
 type ComputeTierReview struct {

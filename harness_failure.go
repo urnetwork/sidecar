@@ -48,6 +48,11 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 				switch {
 				case err == nil && mayBuy:
 					options = append(options, HarnessFailureAddCredit)
+					if plans, ok := self.harness.purchases.(HarnessPlans); ok {
+						if line, err := plans.PlanLine(ctx); err == nil && line != "" {
+							message += fmt.Sprintf(" %s.", line)
+						}
+					}
 				case err == nil && who != "":
 					message += fmt.Sprintf(" %s may add credit.", who)
 				}
