@@ -84,10 +84,15 @@ func (self *grokTuiConfigFile) nextEdit(content []byte, template *harnessTemplat
 	if err != nil {
 		return nil, err
 	}
+	value, _ := self.template(template)
+	return codexTablesEdit(content, tables, codexServerKeys, self.ownTables(template), value)
+}
+
+// Codex's server table without the tools.
+func (self *grokTuiConfigFile) ownTables(template *harnessTemplate) string {
 	copyTemplate := *template
 	copyTemplate.outwardTools = nil
-	value, _ := self.template(template)
-	return codexTablesEdit(content, tables, codexServerKeys, (&codexConfigFile{}).block(&copyTemplate), value)
+	return (&codexConfigFile{}).block(&copyTemplate)
 }
 
 // Read the same server table as the installation.
