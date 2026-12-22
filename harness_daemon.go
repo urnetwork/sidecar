@@ -5,9 +5,10 @@
 // desktop app in remote mode reaches the same Harness through the same methods (HARN-M11-10). Each acts on one network
 // (Network), that network's Sidecar's Harness behind it, and ur's daemon serves them through urDaemonMethodExtensions.
 //
-//	harness.agent       {agent?, name?, model?}: the open agent of that id, else the open one of that registered name,
-//	                    else a new agent of the local profile on model, the catalog's recommended local model where none
-//	                    is named. A model given for an open agent is a SetModel, the person's alone. Answers the agent's
+//	harness.agent       {agent?, name?, model?, instructions?}: the open agent of that id, else the open one of that
+//	                    registered name, else a new agent of the local profile on model, the catalog's recommended
+//	                    local model where none is named, its first message opening with instructions, the person's
+//	                    alone since the agent reads them as its person's words. A model given for an open agent is a SetModel, the person's alone. Answers the agent's
 //	                    id, name, run and model, whether it was made, and whether it runs a prompt now
 //	harness.prompt      {agent, text, mode}: mode prompt (the default), steer or follow_up. The daemon sets the origin,
 //	                    never the caller: the person's where the caller confirmed the call, ur having read the text from
@@ -95,15 +96,16 @@ type HarnessAgentParams struct {
 	Mentor                  string `json:"mentor,omitempty"`
 	MentorLabelAcknowledged bool   `json:"mentor_label_acknowledged,omitempty"`
 	Fallback                string `json:"fallback,omitempty"`
+	// What a new agent's first message opens with, the person's alone.
+	Instructions string `json:"instructions,omitempty"`
 	// Attend this run for the caller's session, when the session belongs to the person.
 	Watch bool `json:"watch,omitempty"`
 	// A new agent's budget for its run, in USD to the cent, as compute_budget_raise takes amounts; empty for none. It
 	// only narrows what the agent may spend (harness_run_budget.go). An open agent keeps its own: one named with
 	// another is refused, its budget raised only by kind 21.
 	RunBudgetUsd string `json:"run_budget_usd,omitempty"`
-	// A new agent's tools, which narrow its profile's, and its instructions: the person's to set, as the fields above.
-	Tools        []string `json:"tools,omitempty"`
-	Instructions string   `json:"instructions,omitempty"`
+	// A new agent's tools, which narrow its profile's, the person's to set as the fields above.
+	Tools []string `json:"tools,omitempty"`
 }
 
 // harness.agent's reply.

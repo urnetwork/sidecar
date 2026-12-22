@@ -1254,3 +1254,45 @@ func TestHarnessDaemonDeadlineRefusesStaleOrAgentActions(t *testing.T) {
 		t.Fatal("accepted a repeated extension")
 	}
 }
+
+// A new agent's first message opens with the instructions its person gave with it. No other caller may give any, since
+// the agent reads them as its person's words, and an agent already open keeps its own.
+func TestHarnessDaemonAgentTakesItsPersonsInstructions(t *testing.T) {
+	const instructions = "Fix the failing test, and touch nothing else."
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	methods := newTestHarnessDaemonMethods(world, map[int64]bool{200: true})
+	for _, caller := range []*testHarnessCaller{{pid: 200, confirmed: true}, {pid: 100}} {
+		params := &HarnessAgentParams{Name: "refused", Model: harnessTestModel, Instructions: instructions}
+		if err := caller.call(methods[HarnessDaemonMethodAgent], params, nil); !errors.Is(err, ErrHarnessPersonOnly) {
+			t.Fatalf("pid %d confirmed %t gave an agent instructions: %v", caller.pid, caller.confirmed, err)
+		}
+	}
+	if agent := world.harness.agentNamed("refused"); agent != nil {
+		t.Fatal("a refused call opened an agent")
+	}
+	person := &testHarnessCaller{pid: 100, confirmed: true}
+	agent, _ := testHarnessDaemonAgent(t, world, methods, person, &HarnessAgentParams{Name: "fix", Model: harnessTestModel, Instructions: instructions})
+	if err := person.call(methods[HarnessDaemonMethodAgent], &HarnessAgentParams{Name: "fix", Instructions: "Something else."}, nil); !errors.Is(err, ErrHarnessSpecInvalid) {
+		t.Fatalf("an open agent took other instructions: %v", err)
+	}
+	world.router.script(harnessTextCall("one"))
+	if err := person.call(methods[HarnessDaemonMethodPrompt], &HarnessPromptParams{Agent: agent.Id().String(), Text: "Start."}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	requests := world.router.made()
+	if len(requests) != 1 {
+		t.Fatalf("%d requests", len(requests))
+	}
+	for _, message := range requests[0].Messages {
+		if message.Role == InferRoleUser {
+			if !strings.Contains(message.Text(), instructions) {
+				t.Fatalf("the first message opens with %q", message.Text())
+			}
+			return
+		}
+	}
+	t.Fatal("the request has no user message")
+}
