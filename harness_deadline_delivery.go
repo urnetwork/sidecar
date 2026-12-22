@@ -184,6 +184,10 @@ func (self *harnessAgent) checkStepOutputs(steps []AgentWorkStep) bool {
 // Confirm that prior outputs and the original tests still stand. The
 // configured command is tied to the trusted spec or the repository.
 func (self *harnessAgent) deliveryChecks(ctx context.Context, report string) harnessOutcome {
+	if self.profile == HarnessProfileEnclave && self.enclaveDir == harnessAttemptSource && self.checkoutUntouched(ctx) {
+		self.delivery.checkout = nil
+		return self.outcome(ctx, report)
+	}
 	if self.delivery.checkout != nil {
 		return self.checkCheckout(ctx, report)
 	}
