@@ -443,28 +443,12 @@ func (self *MailClient) loadMailBlocks(ctx context.Context, state *AclState) {
 		return
 	}
 	store := deviceSealSidecarStore{sidecar: self.sidecar}
-	for repo, row := range state.repos {
-		if row.kind != protocol.RepoKind_REPO_KIND_SECRET || row.deleted {
-			continue
-		}
-		reader := state.ConsentedFor(self.sidecarId, row.ownerId)
-		for _, share := range row.shares {
-			if share.valid && share.subject == self.sidecarId && (share.expiresMs == 0 || self.clock.Now().UnixMilli() < share.expiresMs) {
-				reader = true
-			}
-		}
-		if !reader {
-			continue
-		}
-		mailbox, _, found := mailRepoOfKind(state, protocol.RepoKind_REPO_KIND_MAILBOX, func(record *protocol.AclRepo) bool { return mailRepoOwnedBy(record, row.ownerId) })
-		if !found {
-			continue
-		}
-		file, err := store.readFile(ctx, repo, mailBlockFile, self.settings.Vault.blockSettings().FileMaxByteCount)
+	for _, source := range mailBlockSources(state, self.sidecarId, self.clock.Now()) {
+		file, err := store.readFile(ctx, source.repo, mailBlockFile, self.settings.Vault.blockSettings().FileMaxByteCount)
 		if err != nil || file == nil {
 			continue
 		}
-		set, err := mailBlockOpen(self.settings.Vault.blockSettings(), sealer, self.sidecarId, repo, mailbox, file.Content)
+		set, err := mailBlockOpen(self.settings.Vault.blockSettings(), sealer, self.sidecarId, source.repo, source.mailbox, file.Content)
 		if err == nil {
 			_ = self.blocks.install(set)
 		}
@@ -485,10 +469,12 @@ func (self *MailClient) loadFirstMailBlocks(ctx context.Context) {
 	}
 }
 
-// Watch evs head-change pushes without doing storage work in the callback.
+// Watch evs head-change pushes without doing storage work in the callback: those of a mailbox this device reads, whose
+// owner's devices publish. The sets shared with this device are leased (mail_block_watch.go). The answer ends both.
 func (self *MailClient) watchMailBlocks(run *mailComponentRun) func() {
+	stop := func() { self.stopMailBlockWatches(run) }
 	if run.env == nil || run.env.Subprotocol == nil {
-		return func() {}
+		return stop
 	}
 	remove, err := run.env.Subprotocol.Subscribe(PushTopicEvsPrefix, func(notice PushNotice) {
 		if !notice.Resync && notice.Kind != uint32(protocol.MessageType_EVS_HEAD_CHANGED) {
@@ -503,12 +489,15 @@ func (self *MailClient) watchMailBlocks(run *mailComponentRun) func() {
 			return
 		}
 		row := state.repos[repo]
-		if row != nil && (row.kind == protocol.RepoKind_REPO_KIND_SECRET || (row.kind == protocol.RepoKind_REPO_KIND_MAILBOX && state.ConsentedFor(self.sidecarId, row.ownerId))) {
+		if row != nil && row.kind == protocol.RepoKind_REPO_KIND_MAILBOX && state.ConsentedFor(self.sidecarId, row.ownerId) {
 			self.changedMailBlocks()
 		}
 	})
 	if err != nil {
-		return func() {}
+		return stop
 	}
-	return remove
+	return func() {
+		remove()
+		stop()
+	}
 }
