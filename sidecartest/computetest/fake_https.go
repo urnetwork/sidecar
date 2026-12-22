@@ -23,6 +23,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/binary"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -77,6 +78,33 @@ func fakeP256Key(seed string, label string) (*ecdsa.PrivateKey, error) {
 		}
 	}
 	return nil, fmt.Errorf("computetest: no P-256 scalar in the stream for %q", label)
+}
+
+// The fakes that serve HTTPS under an authority of their own, by what each adds to its seed: identifiers.
+type FakeTlsService string
+
+const (
+	FakeTlsServiceWeb      FakeTlsService = "web"
+	FakeTlsServiceParallel FakeTlsService = "parallel"
+	FakeTlsServiceBase     FakeTlsService = "base"
+	FakeTlsServiceCalendar FakeTlsService = "calendar"
+	FakeTlsServiceProvider FakeTlsService = "provider"
+)
+
+// What an OAuth issuer that serves alone adds to its seed, issuer being its Issuer().
+func FakeTlsServiceOauth(issuer string) FakeTlsService {
+	return FakeTlsService("oauth " + issuer)
+}
+
+// The root, in PEM, of the authority the fake of service serves under when it is made with seed. A process that
+// drives a client which trusts the system's roots alone names the roots of its fakes in one file before anything
+// reads that file, which Go does once for the process, so it needs them before, and apart from, any one fake.
+func FakeTlsRootPem(seed string, service FakeTlsService) ([]byte, error) {
+	authority, err := newFakeTlsAuthority(seed + " " + string(service))
+	if err != nil {
+		return nil, err
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: authority.root.Raw}), nil
 }
 
 // Valid from 2000 to 2100, so a client checking against a fake clock or real time accepts it alike.

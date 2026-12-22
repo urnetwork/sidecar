@@ -134,10 +134,13 @@ type FakeWebSite struct {
 	Pages map[string]*FakeWebPage
 }
 
-// What a request reached: its site or internal service, its path and the address its connection dialed.
+// What a request reached: its method, its site or internal service, its path and query and the address its connection
+// dialed.
 type FakeWebRequest struct {
+	Method  string
 	Host    string
 	Path    string
+	Query   string
 	Address netip.AddrPort
 	// The internal service's address that answered it, invalid for a site's page.
 	Internal netip.Addr
@@ -312,7 +315,9 @@ func (self *FakeWeb) serveHttp(writer http.ResponseWriter, request *http.Request
 	page := func() *FakeWebPage {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		record := &FakeWebRequest{Host: host, Path: request.URL.Path, Header: request.Header.Clone()}
+		record := &FakeWebRequest{
+			Method: request.Method, Host: host, Path: request.URL.Path, Query: request.URL.RawQuery, Header: request.Header.Clone(),
+		}
 		self.requests = append(self.requests, record)
 		dial := self.connectionDials[request.RemoteAddr]
 		if dial != nil {
