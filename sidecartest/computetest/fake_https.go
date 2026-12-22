@@ -109,6 +109,7 @@ const (
 	FakeTlsServiceBase     FakeTlsService = "base"
 	FakeTlsServiceCalendar FakeTlsService = "calendar"
 	FakeTlsServiceProvider FakeTlsService = "provider"
+	FakeTlsServiceGitHost  FakeTlsService = "git host"
 )
 
 // What an OAuth issuer that serves alone adds to its seed, issuer being its Issuer().
@@ -120,7 +121,12 @@ func FakeTlsServiceOauth(issuer string) FakeTlsService {
 // drives a client which trusts the system's roots alone names the roots of its fakes in one file before anything
 // reads that file, which Go does once for the process, so it needs them before, and apart from, any one fake.
 func FakeTlsRootPem(seed string, service FakeTlsService) ([]byte, error) {
-	authority, err := newFakeTlsAuthority(seed + " " + string(service))
+	newAuthority := newFakeTlsAuthority
+	switch service {
+	case FakeTlsServiceProvider, FakeTlsServiceGitHost:
+		newAuthority = newFakeTlsAuthorityP384
+	}
+	authority, err := newAuthority(seed + " " + string(service))
 	if err != nil {
 		return nil, err
 	}

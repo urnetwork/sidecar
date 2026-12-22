@@ -13,8 +13,8 @@
 //	when     the caller hands the drop once its window passed by this device's clock, with no committed cancel and
 //	         evs not reporting it refused (SidecarExecutedDrop.Executed); a device offline at the drop applies it when
 //	         it syncs, and a second apply deletes nothing more
-//	seam     the client holds no Sidecar: SetDropApplier names the Sidecar's ApplyExecutedDrop, which a composition
-//	         sets; with none set nothing is deleted (ErrEvsDropApplierMissing), failing safe
+//	seam     the client holds no Sidecar: BindEvsFormat2 gives it the ApplyExecutedDrop of the Sidecar whose device it
+//	         is, and SetDropApplier names another; with none nothing is deleted (ErrEvsDropApplierMissing), failing safe
 //
 // On every leg but ios_extension. Package-level functions are safe for concurrent use.
 
@@ -53,6 +53,16 @@ func (self *EvsClient) SetDropApplier(apply func(ctx context.Context, drop *Side
 	drops.stateLock.Lock()
 	defer drops.stateLock.Unlock()
 	drops.applier = apply
+}
+
+// Sets apply where no applier is set, so the first host to bind the client keeps its drops.
+func (self *EvsClient) giveDropApplier(apply func(ctx context.Context, drop *SidecarExecutedDrop) error) {
+	drops := self.dropClient()
+	drops.stateLock.Lock()
+	defer drops.stateLock.Unlock()
+	if drops.applier == nil {
+		drops.applier = apply
+	}
 }
 
 // Hands an executed drop to the applier the composition set, ErrEvsDropApplierMissing with none.
