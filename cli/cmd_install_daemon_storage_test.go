@@ -274,3 +274,65 @@ func TestUrUninstallDaemonPurgeDeletesTheKeyStoreItem(t *testing.T) {
 		}
 	}
 }
+
+// A device that joined another's store still holds its island until its move: --purge names it with its size on disk and
+// offers the move, and a no deletes nothing. A move that ended, every repo freed, leaves nothing to name; a repo the
+// person skipped stays in it, and is named.
+func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
+	networkId, sidecarId, holderId, repoId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	migration := func(state sidecar.SidecarMigrationState, source *sidecar.Id, step sidecar.SidecarMigrationStep) *sidecar.DaemonStorageMigration {
+		return &sidecar.DaemonStorageMigration{MigrationId: sidecar.NewId(), State: string(state), Source: sidecar.DaemonStorageStore{Mode: "island", HolderId: source},
+			Repos: []*sidecar.DaemonStorageMigrationRepo{{RepoId: repoId, Step: string(step)}}}
+	}
+	skipped := migration(sidecar.SidecarMigrationDone, &sidecarId, sidecar.SidecarMigrationStepSkipped)
+	freed := migration(sidecar.SidecarMigrationDone, &sidecarId, sidecar.SidecarMigrationStepFreed)
+	for _, c := range []struct {
+		name   string
+		listed []*sidecar.DaemonStorageMigration
+		lines  []string
+		named  bool
+		purged bool
+	}{
+		{name: "waiting, a no", listed: []*sidecar.DaemonStorageMigration{{MigrationId: sidecar.NewId(), State: "pending", Source: sidecar.DaemonStorageStore{Mode: "island", HolderId: &sidecarId}}},
+			lines: []string{"n"}, named: true},
+		{name: "a skipped repo", listed: []*sidecar.DaemonStorageMigration{skipped}, lines: []string{"y", "y"}, named: true, purged: true},
+		{name: "moved", listed: []*sidecar.DaemonStorageMigration{freed}, lines: []string{"y"}, purged: true},
+		{name: "skipped, then moved", listed: []*sidecar.DaemonStorageMigration{skipped, freed}, lines: []string{"y"}, purged: true},
+		{name: "the holder's own", listed: []*sidecar.DaemonStorageMigration{migration(sidecar.SidecarMigrationPending, &holderId, "")}, lines: []string{"y"}, purged: true},
+	} {
+		runner := &testUnitRunner{}
+		target := &testStoreUrDaemonTarget{
+			testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner},
+			networks:                  []urNetworkStatus{{NetworkId: networkId, SidecarId: &sidecarId, State: "running"}},
+		}
+		daemon := startTestStoreUrDaemon(t, target, &testUrMigrations{
+			status: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "network", HolderId: &holderId}},
+			lists:  [][]*sidecar.DaemonStorageMigration{c.listed},
+		})
+		if err := daemon.daemon.AddSidecar(networkId, &sidecar.Sidecar{}); err != nil {
+			t.Fatal(err)
+		}
+		cli, tty, _ := newTestStoreUninstallCli(t, daemon.socketPath, runner, c.lines...)
+		state := filepath.Join(t.TempDir(), "state")
+		object := filepath.Join(state, "net", networkId.String(), "store", "synthetic", "object")
+		if err := os.MkdirAll(filepath.Dir(object), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(object, make([]byte, 3<<20), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cli.stateDirectory = func(string) (string, error) { return state, nil }
+		stdout, stderr := &strings.Builder{}, &strings.Builder{}
+		cli.stdout, cli.stderr = stdout, stderr
+		code := cli.main(context.Background(), []string{"ur", "--instance", "work", "uninstall-daemon", "--purge"})
+		if _, err := os.Stat(object); code != urExitOk || errors.Is(err, os.ErrNotExist) != c.purged {
+			t.Errorf("%s: exit %d %s, the island %v", c.name, code, stderr.String(), err)
+		}
+		named := strings.Contains(stdout.String(), "this device still holds the store it used before, 3 MiB, which has not moved whole") &&
+			strings.Contains(stdout.String(), "ur storage migrate --network="+networkId.String()) &&
+			strings.Contains(tty.written.String(), "Delete the 1 store(s) this device holds, 3 MiB of the network's data, for good?")
+		if named != c.named {
+			t.Errorf("%s: named %t: stdout %q, tty %q", c.name, named, stdout.String(), tty.written.String())
+		}
+	}
+}
