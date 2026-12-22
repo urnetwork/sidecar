@@ -34,7 +34,7 @@ func (self *HarnessRpcServer) manageExisting(ctx context.Context, link HarnessAt
 			row = harnessRequestedAgent(row)
 		}
 		response, err = NewHarnessRpcSuccess(cmd.Id, cmd.Type, row)
-	} else if harnessRemotePersonOperation(cmd.Type) {
+	} else if cmd.Type == HarnessRpcDeadline || cmd.Type == HarnessRpcQuestions {
 		if !harnessSponsorPerson(link) {
 			return nil, ErrHarnessRpcRefused
 		}
