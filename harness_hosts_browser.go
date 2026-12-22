@@ -3,4 +3,6 @@
 package sidecar
 
 // The browser has no daemon and never advertises native capacity.
-func (self *Sidecar) nativeHarnessHosts(harness *Harness) *HarnessHostPool { return nil }
+func (self *Sidecar) harnessHostsOpener(harness *Harness) func(*HarnessHostPool) *HarnessHostPool {
+	return nil
+}

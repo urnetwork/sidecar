@@ -40,7 +40,44 @@ func harnessStepCut(old agentWorkStepState, step AgentWorkStep, at time.Time) *H
 	if why == "" {
 		why = "The remaining first pass would miss the deadline."
 	}
-	return &HarnessPlanCut{Step: step.Id, Why: why, At: at}
+	return &HarnessPlanCut{Step: step.Id, Title: step.Title, Why: why, At: at}
+}
+
+// Stamp the forecast's miss on the steps the newest report cut. Its receipt
+// carries the same figure, so a replayed cut keeps it.
+func (self *agentWorkRun) markCuts(behind int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.current == nil || behind <= 0 {
+		return
+	}
+	for _, row := range self.current.steps {
+		if row.cut != nil && row.cut.BehindMinutes == 0 && row.cut.At.Equal(self.observedAt) {
+			row.cut.BehindMinutes = behind
+		}
+	}
+}
+
+// The first-pass steps of the plan before that a report cut, in its order.
+func (self *agentWorkRun) newCuts(before *AgentWorkPlan) []HarnessPlanCut {
+	if before == nil {
+		return nil
+	}
+	first := map[string]bool{}
+	for _, step := range before.Steps {
+		first[step.Id] = step.Pass != AgentWorkLater
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	var cuts []HarnessPlanCut
+	if self.current != nil {
+		for _, row := range self.current.steps {
+			if row.cut != nil && first[row.step.Id] {
+				cuts = append(cuts, *row.cut)
+			}
+		}
+	}
+	return cuts
 }
 
 // Only pending, unclaimed items can change position.
@@ -268,11 +305,18 @@ func (self *harnessAgent) movePlan(ctx context.Context, move HarnessPlanMove) er
 	if !work.commitWorkWithLock(&staged.work, settings) {
 		return errHarnessPlanMove
 	}
+	var back *HarnessPlanCut
 	state.lock.Lock()
 	if state.current.Requested.Equal(clock.Requested) {
 		state.scope = scope
 		if move.MoveBack {
-			state.cuts = slices.DeleteFunc(state.cuts, func(cut HarnessPlanCut) bool { return cut.Step == move.Step })
+			state.cuts = slices.DeleteFunc(state.cuts, func(cut HarnessPlanCut) bool {
+				if cut.Step != move.Step {
+					return false
+				}
+				back = &HarnessPlanCut{Step: cut.Step, Title: cut.Title, Why: "Moved back by the person.", Back: true, At: at}
+				return true
+			})
 			state.restored = append(state.restored, move.Step)
 		}
 		reading := state.current
@@ -282,6 +326,9 @@ func (self *harnessAgent) movePlan(ctx context.Context, move HarnessPlanMove) er
 		state.reviewNeeded = true
 	}
 	state.lock.Unlock()
+	if back != nil {
+		self.emitClockEvent(newHarnessEventOf(HarnessEventPlanCut, "cut", *back))
+	}
 	self.acceptDeadlinePlan(at)
 	self.workChanged()
 	return self.journalDeadlines(ctx)

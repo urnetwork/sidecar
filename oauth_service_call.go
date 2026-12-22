@@ -528,6 +528,10 @@ func (self *ServiceComponent) send(ctx context.Context, judgment *serviceJudgmen
 		return nil, false, err
 	}
 	filled, values, err := self.humanBody(ctx, call, target, arguments)
+	if errors.Is(err, ErrHumanInputRepeated) {
+		// no dialog opened this time, and the agent must read why, so that it stops asking (§37.20)
+		return nil, false, serviceRefusal(ServiceCodeRefused, err, "declined twice")
+	}
 	if err != nil {
 		return nil, false, serviceRefusal(ServiceCodeRefused, err, "human-only input was not approved")
 	}

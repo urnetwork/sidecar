@@ -469,6 +469,9 @@ func (self *pushAttempt) writeSlot(slotId sidecar.Id, body []byte, own EvsSlotOr
 		switch {
 		case err == nil:
 			return slotWritten
+		case errors.Is(err, sidecar.ErrBlobUnsent):
+			// the create never left this process, so a read would only join the queue that kept it
+			return slotUnwritten
 		case errors.Is(err, sidecar.ErrBlobPrecondition), errors.As(err, &unknown):
 		default:
 			return slotUnwritten
