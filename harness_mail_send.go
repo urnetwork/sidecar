@@ -179,7 +179,7 @@ func (self *harnessSendDraft) owner(ctx context.Context, call *HarnessCall) (har
 	if err != nil || mailbox == (Id{}) || ctx.Err() != nil || generation.ctx.Err() != nil {
 		return harnessMailOrigin{}, errHarnessMailSend
 	}
-	return harnessMailOrigin{generation: generation, member: member, client: client, binding: binding, mailbox: mailbox}, nil
+	return harnessMailOrigin{generation: generation, member: member, client: client, source: harnessMailSourceOf(binding), mailbox: mailbox}, nil
 }
 
 // The live sender re-plans each draft. Canonicalization cannot merge
@@ -194,7 +194,7 @@ func (self *harnessSendDraft) plan(ctx context.Context, call *HarnessCall, draft
 		return harnessMailOrigin{}, nil, nil, errHarnessMailSend
 	}
 	plan, err := origin.client.planSend(ctx, draft)
-	if err != nil || origin.binding != plan.binding || plan.fromAddress != draft.From || !slices.Equal(plan.recipients, draft.To) ||
+	if err != nil || plan.binding.Gate != self.device || origin.source != harnessMailSourceOf(plan.binding) || plan.fromAddress != draft.From || !slices.Equal(plan.recipients, draft.To) ||
 		len(plan.outsideRecipients()) > 0 && origin.client.mailWaits() {
 		return harnessMailOrigin{}, nil, nil, errHarnessMailSend
 	}

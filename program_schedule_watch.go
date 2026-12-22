@@ -46,8 +46,9 @@ func (self *programScheduleChanges) changed() {
 	}
 }
 
-// One terminal or skipped occurrence, or a refusal before a claim. The
-// host relays these to the person's UI and never to the support log.
+// One terminal or skipped occurrence, a refusal before a claim, or the first
+// of a series of reads that failed. The host relays these to the person's UI
+// and never to the support log.
 type ProgramScheduleNotice struct {
 	ScheduleId Id
 	Result     ProgramScheduleResult
@@ -82,6 +83,8 @@ func (self *ProgramScheduler) follow(ctx context.Context, id Id, watch *programS
 			send(ProgramScheduleNotice{ScheduleId: id, Result: result, Err: err})
 		}
 		return true
+	}, func(err error) {
+		send(ProgramScheduleNotice{ScheduleId: id, Err: err})
 	})
 	if err != nil && ctx.Err() == nil {
 		send(ProgramScheduleNotice{ScheduleId: id, Err: err})

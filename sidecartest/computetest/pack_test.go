@@ -123,8 +123,14 @@ func TestFakePacksReadAsTheDeviceReadsThem(t *testing.T) {
 		t.Fatalf("a tree with nothing it knows: %v", err)
 	}
 	reader = &packReader{files: newPack(t, computetest.FakePackHomoglyph, markers).Files}
-	if _, err := settings.DetectProgramImport(t.Context(), reader, reader, "fixtures/homoglyph", sidecar.ProgramImportOptions{}); err == nil {
-		t.Fatal("a look-alike letter was read as a skill's name")
+	// the skill is listed by its escaped name with why it is refused, and nothing a person turns on places it
+	review, err := settings.DetectProgramImport(t.Context(), reader, reader, "fixtures/homoglyph", sidecar.ProgramImportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(review.Items) != 1 || review.Items[0].Name != `r\u0435view` || review.Items[0].Enabled || !review.Items[0].Blocked ||
+		review.Items[0].Reason != "Refused: a skill's name holds only a to z, 0 to 9 and hyphens." {
+		t.Fatalf("a look-alike letter in a skill's name reads as %+v", review.Items)
 	}
 	if ran, err := computetest.FakePackMarkers(markers); err != nil || len(ran) != 0 {
 		t.Fatalf("a review ran %v: %v", ran, err)

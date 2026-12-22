@@ -75,6 +75,8 @@ type testDeviceSealWorld struct {
 	stateLock  sync.Mutex
 	devices    map[Id]*testDeviceSealDevice
 	consentIds map[Id][]Id
+	// the devices whose admission no writer has read yet, so a new value is not sealed for them unasked
+	unseenIds  map[Id]bool
 	repos      map[Id]*testDeviceSealRepo
 	writeCount int
 	// runs before each write is judged, with no lock held; nil for none
@@ -87,6 +89,7 @@ func newTestDeviceSealWorld(t testing.TB) *testDeviceSealWorld {
 		clock:      newTestEnvelopeClock(),
 		devices:    map[Id]*testDeviceSealDevice{},
 		consentIds: map[Id][]Id{},
+		unseenIds:  map[Id]bool{},
 		repos:      map[Id]*testDeviceSealRepo{},
 	}
 }
@@ -204,6 +207,25 @@ func (self *testDeviceSealWorld) withdraw(memberId Id, device Id) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.consentIds[memberId] = slices.DeleteFunc(self.consentIds[memberId], func(listed Id) bool { return listed == device })
+}
+
+// Leaves devices out of what a writer reads of its member's devices, as where they joined while it wrote: a value sealed
+// from here on reaches each by its ask alone.
+func (self *testDeviceSealWorld) unseen(devices ...Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, device := range devices {
+		self.unseenIds[device] = true
+	}
+}
+
+// Lets writers read devices again: a value sealed from here on is sealed for each that is consented.
+func (self *testDeviceSealWorld) seen(devices ...Id) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	for _, device := range devices {
+		delete(self.unseenIds, device)
+	}
 }
 
 // A new owner-bound secret repo of memberId's.
@@ -357,12 +379,17 @@ func (self *testDeviceSealDevice) erase(key *testDeviceSealKey) {
 	key.erased = true
 }
 
-// A new record in repoId holding one value of purpose and platform, sealed by this device alone, as a connection's
-// first write would be.
+// A new record in repoId holding one value of purpose and platform, sealed for this device alone, as a connection's
+// first write was before the member's other devices joined.
 func (self *testDeviceSealDevice) save(repoId Id, purpose string, platform DeviceSealPlatform, value []byte) {
 	secret := &DeviceSealedSecret{Purpose: purpose, Platform: platform}
 	if err := secret.Seal(context.Background(), self.sealer, repoId, value); err != nil {
 		self.world.t.Fatal(err)
+	}
+	for _, holder := range secret.Holders() {
+		if holder != self.id {
+			secret.dropEntry(holder)
+		}
 	}
 	self.world.putRecord(repoId, &testDeviceSealRecord{Label: "personal", Secrets: []*DeviceSealedSecret{secret}})
 }
@@ -410,6 +437,20 @@ func (self *testDeviceSealDevice) consented(device Id, memberId Id) (bool, error
 	self.world.stateLock.Lock()
 	defer self.world.stateLock.Unlock()
 	return slices.Contains(self.world.consentIds[memberId], device), nil
+}
+
+// The page Workers of a world are its page devices.
+func (self *testDeviceSealDevice) devices(memberId Id) ([]Id, error) {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	devices := []Id{}
+	for id, device := range self.world.devices {
+		if device.member != nil && *device.member == memberId && device.platform != DeviceSealPlatformPage && !device.readOnly && !self.world.unseenIds[id] {
+			devices = append(devices, id)
+		}
+	}
+	slices.SortFunc(devices, Id.Cmp)
+	return devices, nil
 }
 
 func (self *testDeviceSealDevice) identityKey(device Id) ([]byte, error) {
@@ -577,6 +618,61 @@ func (self *testDeviceSealDevice) write(ctx context.Context, repoId Id, writes [
 	return nil
 }
 
+// A value's first seal opens on every device of the member at once, asked or not, a desktop's token sealed for a phone as
+// well (§25.6), and on none beside them: not on another member's, a page Worker's, an unconsented one's or one whose
+// ReaderKey gkm does not hold. Where gkm does not answer, the first seal is the writer's alone, and a later one, which
+// would take a device its entry, is refused.
+func TestDeviceSealNewValueReachesEveryDevice(t *testing.T) {
+	world := newTestDeviceSealWorld(t)
+	ctx := context.Background()
+	member, other := NewId(), NewId()
+	desktop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
+	laptop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
+	phone := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true, platform: DeviceSealPlatformIos})
+	keyless := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
+	keyless.newestKey().uploaded = false
+	world.device(&testDeviceSealDeviceArgs{member: &member})
+	world.device(&testDeviceSealDeviceArgs{member: &member, consented: true, platform: DeviceSealPlatformPage, readOnly: true})
+	world.device(&testDeviceSealDeviceArgs{member: &other, consented: true})
+	repoId := world.newRepo(member)
+	value := []byte("the first refresh token")
+	secret := &DeviceSealedSecret{Purpose: "desktop-client.apps.example", Platform: DeviceSealPlatformDesktop}
+	if err := secret.Seal(ctx, desktop.sealer, repoId, value); err != nil {
+		t.Fatal(err)
+	}
+	want := []Id{desktop.id, laptop.id, phone.id}
+	slices.SortFunc(want, Id.Cmp)
+	if holders := secret.Holders(); !slices.Equal(holders, want) {
+		t.Fatalf("a new value sealed for %v, want %v", holders, want)
+	}
+	for _, device := range []*testDeviceSealDevice{desktop, laptop} {
+		if opened, _, err := secret.Open(ctx, device.sealer, repoId); err != nil || !bytes.Equal(opened, value) {
+			t.Errorf("%s opened %q: %v", device.id, opened, err)
+		}
+	}
+
+	unanswered := errors.New("gkm did not answer")
+	desktop.sealer.host = &testDeviceSealUnservedHost{deviceSealHost: desktop, err: unanswered}
+	alone := &DeviceSealedSecret{Purpose: "caldav", Platform: DeviceSealPlatformAny}
+	if err := alone.Seal(ctx, desktop.sealer, repoId, value); err != nil || !slices.Equal(alone.Holders(), []Id{desktop.id}) {
+		t.Errorf("with gkm unanswered a first value is sealed for %v: %v", alone.Holders(), err)
+	}
+	if err := secret.Seal(ctx, desktop.sealer, repoId, []byte("the second refresh token")); !errors.Is(err, unanswered) || !slices.Equal(secret.Holders(), want) {
+		t.Errorf("with gkm unanswered a later value is sealed for %v: %v", secret.Holders(), err)
+	}
+}
+
+// A device whose gkm serves no ReaderKeys.
+type testDeviceSealUnservedHost struct {
+	deviceSealHost
+	err error
+}
+
+// See deviceSealHost.
+func (self *testDeviceSealUnservedHost) servedReaderKeys(ctx context.Context, repoId Id, devices []Id) ([]*bridge.Signed, error) {
+	return nil, self.err
+}
+
 // A sealed value round-trips for the device that sealed it, a new value reaches every holder, and the info and aad bind
 // the repo, the purpose and the key: moved to another repo, renamed or relabeled to another key, an entry opens under
 // none.
@@ -586,6 +682,7 @@ func TestDeviceSealOpenRoundTrip(t *testing.T) {
 	member := NewId()
 	desktop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
 	laptop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
+	world.unseen(laptop.id)
 	repoId := world.newRepo(member)
 
 	first := []byte("refresh token one of the desktop client")
@@ -594,7 +691,7 @@ func TestDeviceSealOpenRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if holders := secret.Holders(); len(holders) != 1 || holders[0] != desktop.id {
-		t.Fatalf("a new value sealed for %v", holders)
+		t.Fatalf("a new value sealed for %v, before the laptop joined", holders)
 	}
 	opened, resealed, err := secret.Open(ctx, desktop.sealer, repoId)
 	if err != nil || resealed || !bytes.Equal(opened, first) {
@@ -892,6 +989,7 @@ func TestDeviceSealOtherPlatformHoldsButUsesNone(t *testing.T) {
 	member := NewId()
 	desktop := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true})
 	phone := world.device(&testDeviceSealDeviceArgs{member: &member, consented: true, platform: DeviceSealPlatformIos})
+	world.unseen(phone.id)
 	repoId := world.newRepo(member)
 	desktopToken := &DeviceSealedSecret{Purpose: "desktop-client.apps.example", Platform: DeviceSealPlatformDesktop}
 	if err := desktopToken.Seal(ctx, desktop.sealer, repoId, []byte("the desktop's refresh token")); err != nil {

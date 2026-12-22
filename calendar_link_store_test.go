@@ -383,8 +383,8 @@ func testCalendarLinksForMemberFencesGeneration(t *testing.T, change string) {
 	}
 }
 
-// A saved link is listed with its clear fields, opens to its secret on the device that saved it, and on another of the
-// member's devices once that device asked and the first device's keeper sealed it an entry; a save under a label that
+// A saved link is listed with its clear fields, opens to its secret on each of the member's devices at once, and on one
+// that joined meanwhile once that device asked and the first device's keeper sealed it an entry; a save under a label that
 // stands replaces the link in place, its repo and salt kept, its secret sealed anew for both; an ics link keeps its
 // scheme and host in the clear and opens to its whole address; an OAuth link opens to no secret of its own.
 func TestCalendarLinkStoreSaveListOpen(t *testing.T) {
@@ -393,6 +393,9 @@ func TestCalendarLinkStoreSaveListOpen(t *testing.T) {
 	member := NewId()
 	desktop := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
 	phone := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true, platform: DeviceSealPlatformIos}, nil)
+	laptop := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
+	// the phone joins as the links are saved
+	world.unseen(phone.id)
 
 	saved, err := desktop.store.Save(ctx, func() *CalendarLinkSaveArgs {
 		args := testCalendarLinkCaldavArgs("personal", "first app password")
@@ -406,9 +409,15 @@ func TestCalendarLinkStoreSaveListOpen(t *testing.T) {
 		saved.Link.Saved.SidecarId != desktop.id || saved.Version == 0 || desktop.pokes != 1 {
 		t.Fatalf("saved %+v at version %d after %d pokes", saved.Link, saved.Version, desktop.pokes)
 	}
-	if holders := saved.Link.Secret.Holders(); len(holders) != 1 || holders[0] != desktop.id {
+	if holders := saved.Link.Secret.Holders(); len(holders) != 2 || !slices.Contains(holders, desktop.id) || !slices.Contains(holders, laptop.id) {
 		t.Fatalf("a new link's secret sealed for %v", holders)
 	}
+	// the member's other device opens it at once
+	laptopOpened, err := laptop.store.Open(ctx, saved.RepoId)
+	if err != nil || string(laptopOpened.Secret()) != "first app password" {
+		t.Fatalf("the laptop opened the new link: %v", err)
+	}
+	laptopOpened.Clear()
 	if !bytes.Contains(world.file(saved.RepoId, calendarLinkFileName), []byte(`"label":"personal"`)) {
 		t.Fatal("link.json does not stand in the link's repo")
 	}
@@ -801,6 +810,8 @@ func TestCalendarLinkSecretNeverLogged(t *testing.T) {
 	member := NewId()
 	desktop := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
 	laptop := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
+	// the laptop joins as the links are saved, so it holds no entry
+	world.unseen(laptop.id)
 	canaryPassword := "canary-password-7f3a9c"
 	canaryToken := "canary-ics-token-91b2"
 	canaryAddress := "https://feeds.calendar.example/" + canaryToken + "/basic.ics"

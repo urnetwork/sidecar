@@ -2,13 +2,14 @@
 
 // computetest.FakeRegistry (INTEGRATION.md §10.8 item 15; IMP-4, TMPL-7): the package registries a tool comes from, npm's,
 // PyPI's and crates.io's, each at its own address and in its own form, on a FakeFileSite: a package published here is
-// real enough for npm, pip and cargo to install, and its digest is what a lockfile or a featured skill's signed step
-// pins.
+// real enough for npm, pip and cargo to install (the test container has npm alone; the small tests ask pip and cargo
+// where the machine has them), and its digest is what a lockfile or a featured skill's signed step pins.
 //
-// Publish makes a package and its metadata; PackageLock writes the npm lockfile that pins what it published; Tamper has
-// the registry send another build under the same version while its metadata keeps the first one's digest, or, with
-// Relabel, metadata that agrees with the tampered build, which only a pin made before it catches. An npm package's
-// install script leaves a marker as a pack's scripts do (FakePackMarkers), so a test shows it never ran.
+// Publish makes a package and its metadata, npm's latest the highest version that is no pre-release; PackageLock writes
+// the npm lockfile that pins what it published; Tamper has the registry send another build under the same version while
+// its metadata keeps the first one's digest, or, with Relabel, metadata that agrees with the tampered build, which only a
+// pin made before it catches. An npm package's install script leaves a marker as a pack's scripts do (FakePackMarkers),
+// so a test shows it never ran.
 //
 // The requests, their faults and what no test scripted are the site's (Requests, AddFault, Err). A package that was
 // never published answers 404, as a registry's does. Safe for concurrent use.
@@ -16,6 +17,7 @@
 package computetest
 
 import (
+	"cmp"
 	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
@@ -27,6 +29,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -115,6 +118,14 @@ func NewFakeRegistry(site *FakeFileSite) (*FakeRegistry, error) {
 		if err := site.Absent(address + "/"); err != nil {
 			return nil, err
 		}
+	}
+	// what cargo reads first: where a crate's file is, at the address Publish puts it
+	config, err := json.Marshal(map[string]string{"dl": FakeRegistryCrateUrl + "/crates/{crate}/{crate}-{version}.crate"})
+	if err != nil {
+		return nil, err
+	}
+	if err := site.Put(FakeRegistryCrateIndexUrl+"/config.json", &FakeFile{Body: config, ContentType: "application/json"}); err != nil {
+		return nil, err
 	}
 	return &FakeRegistry{Site: site, packages: map[string]*fakeRegistryEntry{}}, nil
 }
@@ -205,15 +216,47 @@ func (self *FakeRegistry) tamperedWithLock(channel FakeRegistryChannel, name str
 	return tampered, entry, nil
 }
 
-// Every published version of a name, in order.
+// Every published version of a name, the lowest first.
 func (self *FakeRegistry) versionsWithLock(channel FakeRegistryChannel, name string) []*fakeRegistryEntry {
 	entries := []*fakeRegistryEntry{}
-	for _, key := range slices.Sorted(maps.Keys(self.packages)) {
-		if entry := self.packages[key]; entry.published.Channel == channel && entry.published.Name == name {
+	for _, entry := range self.packages {
+		if entry.published.Channel == channel && entry.published.Name == name {
 			entries = append(entries, entry)
 		}
 	}
+	slices.SortFunc(entries, func(a *fakeRegistryEntry, b *fakeRegistryEntry) int {
+		return fakeVersionOrder(a.published.Version, b.published.Version)
+	})
 	return entries
+}
+
+// Orders two versions as their registries do: number by number, 1.10.0 after 1.9.0, and a pre-release before what it
+// leads to.
+func fakeVersionOrder(a string, b string) int {
+	numbersA, suffixA, preA := strings.Cut(a, "-")
+	numbersB, suffixB, preB := strings.Cut(b, "-")
+	partsA, partsB := strings.Split(numbersA, "."), strings.Split(numbersB, ".")
+	for i := range min(len(partsA), len(partsB)) {
+		numberA, errA := strconv.ParseUint(partsA[i], 10, 64)
+		numberB, errB := strconv.ParseUint(partsB[i], 10, 64)
+		order := cmp.Compare(numberA, numberB)
+		if errA != nil || errB != nil {
+			order = strings.Compare(partsA[i], partsB[i])
+		}
+		if order != 0 {
+			return order
+		}
+	}
+	if order := cmp.Compare(len(partsA), len(partsB)); order != 0 {
+		return order
+	}
+	if preA != preB {
+		if preA {
+			return -1
+		}
+		return 1
+	}
+	return strings.Compare(suffixA, suffixB)
 }
 
 // Writes a name's metadata over all its versions.
@@ -222,14 +265,19 @@ func (self *FakeRegistry) indexWithLock(channel FakeRegistryChannel, name string
 	switch channel {
 	case FakeRegistryNpm:
 		versions := map[string]any{}
+		latest := entries[len(entries)-1].published.Version
 		for _, entry := range entries {
+			// a pre-release is latest only where there is nothing else
+			if !strings.Contains(entry.published.Version, "-") {
+				latest = entry.published.Version
+			}
 			manifest := fakeNpmManifest(entry.published)
 			digest := sha1.Sum(entry.artifact.Body)
 			manifest["dist"] = map[string]any{"tarball": entry.artifact.Address, "integrity": entry.artifact.Integrity, "shasum": hex.EncodeToString(digest[:])}
 			versions[entry.published.Version] = manifest
 		}
 		body, err := json.Marshal(map[string]any{"name": name, "versions": versions,
-			"dist-tags": map[string]string{"latest": entries[len(entries)-1].published.Version}})
+			"dist-tags": map[string]string{"latest": latest}})
 		if err != nil {
 			return err
 		}
@@ -363,7 +411,8 @@ func fakeRegistryArtifact(published *FakeRegistryPackage) (*FakeRegistryArtifact
 }
 
 // An npm project that depends on the packages named, each `name@version`: its package.json, and the package-lock.json
-// that pins every file by its integrity, what those need included.
+// that pins every file by its integrity, what those need included. It holds one version of each: two of one package are
+// refused.
 func (self *FakeRegistry) PackageLock(project string, packages ...string) ([]byte, []byte, error) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -376,7 +425,10 @@ func (self *FakeRegistry) PackageLock(project string, packages ...string) ([]byt
 			return fmt.Errorf("%w: npm %s %s", ErrFakeRegistryUnscripted, name, version)
 		}
 		folder := "node_modules/" + name
-		if _, ok := locked[folder]; ok {
+		if row, ok := locked[folder].(map[string]any); ok {
+			if row["version"] != version {
+				return fmt.Errorf("%w: the project needs %s %s and %s", ErrFakeRegistryArgs, name, row["version"], version)
+			}
 			return nil
 		}
 		row := map[string]any{"version": version, "resolved": entry.artifact.Address, "integrity": entry.artifact.Integrity, "license": "MIT"}

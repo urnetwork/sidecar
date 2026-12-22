@@ -294,13 +294,21 @@ func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec 
 
 // The connection is pinned to the local harness, current component,
 // caller and target. The grant still needs rechecking after the reply.
-func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget, spec *HarnessLaunchSpec) (*HarnessRemoteChild, error) {
+func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget, spec *HarnessLaunchSpec) (launched *HarnessRemoteChild, refused error) {
+	// The agent learns only that it was refused, and this device's log why.
+	step := "the host is no longer the one it was offered"
+	defer func() {
+		if refused != nil && ctx.Err() == nil && self.log != nil {
+			self.log.Warningf("[harness]an agent for another device did not start: %s: %v", step, refused)
+		}
+	}()
 	network, ok := self.network.(*harnessSidecarNetwork)
 	if !ok || network == nil || network.sidecar == nil || target.scope == nil || !target.currentScope() ||
 		target.writer == (Id{}) || target.CallerId == (Id{}) || target.writer == target.CallerId || target.Name == "" ||
 		spec == nil || spec.Where != "" && spec.Where != target.Name {
 		return nil, ErrHarnessRpcRefused
 	}
+	step = "this device reaches no other"
 	component, err := sidecarComputeComponent[remoteHarnessComponent](network.sidecar, remoteHarnessComponentName)
 	if err != nil {
 		return nil, err
@@ -309,6 +317,7 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 	if host == nil || host.launch == nil {
 		return nil, ErrHarnessRpcRefused
 	}
+	step = "what it was asked for"
 	offer, err := self.childOffer(ctx, parent, spec)
 	if err != nil {
 		return nil, err
@@ -318,9 +327,15 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 		return nil, err
 	}
 	origin := HarnessRunOrigin(parent.run.Id(), parent.id, parent.run.Tainted())
-	if !self.childAncestry(ctx, offer, origin, target.CallerId) || !self.childGroupCurrent(ctx, offer, origin, target.CallerId, parent.spec.Program) {
+	step = "its parent's card and status"
+	if err := self.childAncestryRefusal(ctx, offer, origin, target.CallerId); err != nil {
+		return nil, err
+	}
+	step = "its parent's program"
+	if !self.childGroupCurrent(ctx, offer, origin, target.CallerId, parent.spec.Program) {
 		return nil, ErrHarnessRpcRefused
 	}
+	step = "its reach"
 	grant := &harnessChildGrant{owner: network.sidecar, target: target, parent: parent, offer: offer}
 	if err := grant.prepare(ctx); err != nil {
 		return nil, err
@@ -344,6 +359,7 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 			}
 		}
 	}()
+	step = "the link"
 	remote, err := host.launch(life, parent, target)
 	if err != nil {
 		return nil, err
@@ -367,15 +383,18 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 			}
 			return component.current() == host && target.currentScope() && link.grant.verify() == nil
 		}}
+	step = "the parent and the host as they are now"
 	cmd, err := offer.command()
 	if err != nil || !child.current(life) {
 		return nil, ErrHarnessRpcRefused
 	}
+	step = "the host's answer"
 	response, err := remote.call(life, cmd, HarnessRpcLaunchAgent)
 	if err != nil || !response.Success || jsonv2.Unmarshal(response.Data, &child.registration, jsonv2.RejectUnknownMembers(true)) != nil ||
 		!child.registration.valid() || !child.current(life) {
 		return nil, ErrHarnessRpcRefused
 	}
+	step = "its place in the parent's session"
 	registered := child.registration
 	event := &HarnessAgentLink{ChildId: registered.Agent, Name: registered.Name, Model: offer.Model, RunId: registered.Run, Where: target.Name}
 	entry := NewHarnessPiLinkEntry(NewHarnessPiEntryId(), offer.Leaf, self.clock.Now(), &HarnessPiLink{To: "child", AgentId: registered.Agent, RunId: registered.Run, Place: target.Name})

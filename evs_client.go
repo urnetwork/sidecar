@@ -411,6 +411,17 @@ type EvsCreateRepoArgs struct {
 	LabelMac []byte
 	// A person confirmed the creating command on /dev/tty or in an app's UI (§5.8).
 	Confirmed bool
+	// Files this create's statements in place of EvsClientArgs.FileStatement, nil for the client's own: a daemon's
+	// client files nothing by itself, and a command a person confirmed brings Sidecar.ConfirmedStatements.
+	FileStatement EvsFileStatementFunction
+}
+
+// What files the create's statements: its own, or the client's, nil for neither.
+func (self *EvsCreateRepoArgs) statements(client *EvsClient) EvsFileStatementFunction {
+	if self.FileStatement != nil {
+		return self.FileStatement
+	}
+	return client.args.FileStatement
 }
 
 // Uses the explicit inbox role when set, falling back to the legacy group-inbox flag.
@@ -449,7 +460,7 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 	if !aclRepoLabelMacFits(args.Kind, args.LabelMac) {
 		return nil, fmt.Errorf("%w: a keyed label on an agent repo alone, of %d bytes", errInvalidSettings, AgentRepoLabelMacByteCount)
 	}
-	if self.args.FileStatement == nil {
+	if args.statements(self) == nil {
 		return nil, ErrEvsNoStatementPoster
 	}
 	if args.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
@@ -542,7 +553,7 @@ func (self *EvsClient) placeRepo(ctx context.Context, args *EvsCreateRepoArgs) (
 			repoId = *args.proposedRepoId
 		}
 		create := &protocol.RepoCreate{RepoId: repoId.Bytes(), Kind: args.Kind, Inbox: args.inboxRole(), LabelMac: bytes.Clone(args.LabelMac)}
-		if err := self.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_CREATE, create); err != nil {
+		if err := args.statements(self)(ctx, bridge.SignedType_SIGNED_REPO_CREATE, create); err != nil {
 			return Id{}, fmt.Errorf("evs: RepoCreate: %w", err)
 		}
 		err := self.placeFiledRepo(ctx, repoId)

@@ -14,6 +14,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -64,6 +65,8 @@ type testSshDevices struct {
 	refuse   bool
 	editor   testHarnessFileReceiver
 	agent    *harnessAgent
+	// the calling device's own copy of the network's log, where a test's caller lists its harnesses from it
+	roster *testEnclaveNet
 }
 
 // Record only well-formed reach receipts on the connection's server.
@@ -358,4 +361,59 @@ func TestSshDeviceSessionCommand(t *testing.T) {
 			t.Errorf("accepted %q", rejected)
 		}
 	}
+}
+
+// A check that meets a configuration on its way waits for it and is judged by
+// it, so a change nobody meant for this link doesn't end it. A change that
+// never comes refuses, and so does one that takes the caller's key.
+func TestSshDeviceGrantFollowsConfig(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newTestSshDevices(t)
+		net, host := world.net, world.server.local
+		client := host.registry.client
+		client.position = NewMonitorValue(net.n)
+		client.stopped = NewMonitorValue[*ConfigForkError](nil)
+		grant := &sshDeviceGrant{
+			local: host, source: AclSidecarSubject(world.local.device), sourceKey: world.local.signer.PublicKey(),
+			target: host.device, targetKey: host.signer.PublicKey(),
+		}
+		if err := grant.verifyFollowed(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for _, change := range []struct {
+			name string
+			post func()
+			want error
+		}{
+			{name: "another device", post: func() { net.admitRemoteHarnessDevice("tablet") }},
+			{name: "nothing", want: ErrSshDeviceKeyRefused},
+			{name: "the caller's key revoked", post: func() {
+				net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{Header: net.header(), KeyId: testConfigId("phone ssh").Bytes()})
+			}, want: ErrSshDeviceKeyRefused},
+		} {
+			client.noteHint(net.n + 1)
+			if err := grant.verify(); !errors.Is(err, ErrSshDeviceKeyRefused) {
+				t.Fatalf("%s: a check behind the configuration gave %v", change.name, err)
+			}
+			begun := time.Now()
+			done := make(chan error, 1)
+			go func() { done <- grant.verifyFollowed(t.Context()) }()
+			synctest.Wait()
+			select {
+			case err := <-done:
+				t.Fatalf("%s: the check didn't wait for the configuration: %v", change.name, err)
+			default:
+			}
+			if change.post != nil {
+				change.post()
+				client.position.Set(net.n)
+			}
+			if err := <-done; !errors.Is(err, change.want) {
+				t.Fatalf("%s: the check gave %v, want %v", change.name, err, change.want)
+			}
+			if took := time.Since(begun); change.post == nil && took != host.settings.ConfigWaitTimeout || change.post != nil && took != 0 {
+				t.Fatalf("%s: the check took %s", change.name, took)
+			}
+		}
+	})
 }

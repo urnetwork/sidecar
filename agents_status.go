@@ -483,7 +483,7 @@ func (self *AgentsClient) writeStatus(ctx context.Context, write *AgentStatusWri
 		Writes: []*EvsPathWrite{{
 			Path:    agentStatusPath(write.Name),
 			Content: bytes.NewReader(data),
-			Options: &EvsWriteOptions{Versioning: EvsVersioningOff},
+			Options: &EvsWriteOptions{Versioning: agentStatusVersioning(place.agentsRepo)},
 		}},
 		AgentId: &agentId,
 		Tainted: write.Tainted,
@@ -494,6 +494,15 @@ func (self *AgentsClient) writeStatus(ctx context.Context, write *AgentStatusWri
 		return true, fmt.Errorf("%w: %w", ErrEvsVersionlessConflict, err)
 	}
 	return true, err
+}
+
+// How repo keeps a status: only the newest where the network admits format 2, else every version. A held store takes
+// format 1 alone, and its members' agents still show what they do.
+func agentStatusVersioning(repo AgentsRepoAccess) string {
+	if repo, ok := repo.(*EvsRepo); ok && !repo.Client().Format2Admitted() {
+		return EvsVersioningKeepSetting
+	}
+	return EvsVersioningOff
 }
 
 // One status path as a reader judged it.

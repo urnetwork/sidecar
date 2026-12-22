@@ -96,6 +96,9 @@ type HarnessSettings struct {
 	// Reserved before the enclave's Sidecar starts. The profile never
 	// changes, even while its agents' container is unavailable.
 	container HarnessContainer
+	// No measured boot started the container, which only a test's hook says. Its
+	// agents' runs then have no enclave a successor could be admitted for.
+	unmeasuredContainer bool
 	// This machine's counters, replaced only by a test's hook. Nil reads the platform.
 	hostMeter harnessHostMeter
 	// A test's clock for the Harness alone (SetClockForTest); nil for the device's.
@@ -107,7 +110,8 @@ type HarnessSettings struct {
 	MaxTurnCount int
 	// In weak harness, where a run budget the Harness's ledger enforces caps the run's calls, that budget is the run's
 	// limit and this the most turns one prompt runs before the run ends with stop reason max_turns, a backstop against
-	// loops: 1,000 (Q-HARN-32). A weak run with no such budget keeps MaxTurnCount. Non-positive sets no backstop.
+	// loops: 1,000 (Q-HARN-32). It is also a weak run's cap on a local model or a plan's, which spends no credit. A weak
+	// run that spends with no such budget keeps MaxTurnCount. Non-positive sets no backstop.
 	WeakMaxTurnCount int
 	// Turns without a new result for a strong harness, and the lower bound for the weak model's
 	// measured backstop. ProgressHistoryCount limits the number of retained result digests.

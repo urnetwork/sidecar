@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"fmt"
+	"time"
 )
 
 // The redaction list's and the live check's settings.
@@ -57,6 +58,8 @@ type ScrubSettings struct {
 	KeepNewValuesUntilAnswered bool
 	// The most detached local entries a history preview reads at once.
 	HistoryPageCount int
+	// How long a history preview waits for the vault's newest entries before it counts those held already: 10 s.
+	HistorySyncTimeout time.Duration
 	// The most entries the list keeps: 65,536, a bound on its file; a value met past it is asked about and redacted
 	// at seal, failing closed, and never remembered.
 	ListEntryCount int
@@ -88,6 +91,7 @@ func DefaultScrubSettings() *ScrubSettings {
 		ExactVariableSuffixes:      []string{"_TOKEN", "_KEY", "_SECRET", "_PASSWORD"},
 		KeepNewValuesUntilAnswered: false,
 		HistoryPageCount:           64,
+		HistorySyncTimeout:         10 * time.Second,
 		ListEntryCount:             65536,
 		ListByteCount:              32 * 1024 * 1024,
 		SeenAgainCount:             16,
@@ -137,6 +141,9 @@ func (self *ScrubSettings) validate() error {
 	}
 	if self.HistoryPageCount <= 0 {
 		return fmt.Errorf("%w: a redaction history page needs room for an entry", errInvalidSettings)
+	}
+	if self.HistorySyncTimeout <= 0 {
+		return fmt.Errorf("%w: a redaction history preview needs time to read the vault", errInvalidSettings)
 	}
 	if self.ListEntryCount <= 0 || self.ListByteCount <= 0 {
 		return fmt.Errorf("%w: the list needs room for an entry", errInvalidSettings)

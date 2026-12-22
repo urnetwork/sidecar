@@ -1,11 +1,12 @@
 //go:build sidecar_testhooks && !ios_extension && !sidecar_http
 
-// The seam through which a test release's featured list stands in for the one the package ships (computetest's
-// FakeFeaturedRelease). No release build has it.
+// The seams through which a test release's featured list stands in for the one the package ships (computetest's
+// FakeFeaturedRelease), and through which a device with no enclave provider holds an import. No release build has them.
 
 package sidecar
 
 import (
+	"context"
 	"maps"
 )
 
@@ -31,4 +32,15 @@ func SetProgramFeaturedReleaseForTest(data []byte, identities map[string]Program
 		return func() {}, err
 	}
 	return restore, nil
+}
+
+// Saves the import that a Get of reference makes, as the personal host does once enclave's snapshot is bound: the one
+// writer of an import's first version, and its checks.
+func SaveProgramImportForTest(ctx context.Context, store *ProgramStore, reference *ProgramImportReference, enclave Id, snapshot ProgramSha256) (*Program, error) {
+	state := &ProgramImportProgress{programId: NewId(), Phase: "ready", Seal: snapshot, Reference: reference.clone()}
+	state.Reference.Enclave, state.Reference.Snapshot = enclave.String(), snapshot.String()
+	if err := store.saveNewImport(ctx, state); err != nil {
+		return nil, err
+	}
+	return state.definition(state.programId, &store.settings)
 }

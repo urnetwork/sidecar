@@ -117,8 +117,12 @@ func (self *templateFixture) Check(ctx context.Context, check sidecar.ProgramTem
 		return []byte(`[{"filePath":"web.ts","messages":[]}]`), 0, nil
 	case "vitest":
 		return []byte(`{"testResults":[{"assertionResults":[{"fullName":"example","status":"passed"}]}]}`), 0, nil
-	case "junit":
+	case "junit", "nextest":
 		return []byte(`<testsuite><testcase name="example"/></testsuite>`), 0, nil
+	case "import-linter":
+		return []byte("Contracts: 1 kept, 0 broken.\n"), 0, nil
+	case "cargo-deny":
+		return []byte(`{"type":"summary","fields":{}}`), 0, nil
 	case "pyright":
 		return []byte(`{"generalDiagnostics":[]}`), 0, nil
 	case "json":
@@ -129,6 +133,8 @@ func (self *templateFixture) Check(ctx context.Context, check sidecar.ProgramTem
 		return []byte(`{"summary":{"violations":[]}}`), 0, nil
 	case "biome":
 		return []byte(`{"diagnostics":[]}`), 0, nil
+	case "sarif":
+		return []byte(`{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"a"}},"results":[]}]}`), 0, nil
 	}
 	return nil, 0, nil
 }
@@ -165,6 +171,13 @@ func (self *templateFixture) Close() error { return nil }
 func templateService(t *testing.T) (*testStandingWorld, *sidecar.ProgramStanding, *templateFixture, *sidecar.ProgramTemplateRequest) {
 	t.Helper()
 	world := newTestStandingWorld(t)
+	standing, host, request := templateServiceOn(t, world)
+	return world, standing, host, request
+}
+
+// The same service on a world that already stands.
+func templateServiceOn(t *testing.T, world *testStandingWorld) (*sidecar.ProgramStanding, *templateFixture, *sidecar.ProgramTemplateRequest) {
+	t.Helper()
 	host := &templateFixture{gate: world.gate, receipts: map[sidecar.Id]sidecar.ProgramTemplateResult{}, snapshot: sidecar.ProgramTemplateRepository{
 		ReleaseTool: func(tool, version string) (sidecar.ProgramSha256, bool) {
 			return sha256.Sum256([]byte(tool + " " + version)), true
@@ -179,7 +192,7 @@ func templateService(t *testing.T) (*testStandingWorld, *sidecar.ProgramStanding
 		t.Fatal(err)
 	}
 	sidecar.StandingReviewersForTest(standing)
-	return world, standing, host, &sidecar.ProgramTemplateRequest{Template: "guardrails", Repository: "acme/service"}
+	return standing, host, &sidecar.ProgramTemplateRequest{Template: "guardrails", Repository: "acme/service"}
 }
 
 // A preview is a pure read. Repeating an install after the tap must present identical bytes.

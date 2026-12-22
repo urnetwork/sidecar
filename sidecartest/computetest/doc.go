@@ -55,15 +55,17 @@
 //     under a test root chain with Apple's policy extensions) and stores_play.go's FakePlay (the Android Publisher
 //     API's purchases, subscriptionsv2, voided purchases and order refunds, RTDN pushes under an id token its tokeninfo
 //     answers); each market's notifications wait until the test delivers them, once, twice, out of order or never.
-//     stores_stripe_paygo.go is Stripe's metered compute subscription (TIER-7, TIER-14, TIER-22): usage by meter event,
-//     the invoice the threshold makes and the period's own, a Team's base price and seats on it, and an invoice that
-//     fails, is retried, paid, voided or given up. stores_traffic.go keeps every market's calls and fails them on demand
-//     (FakeStoreFault), counting where it acted.
+//     stores_stripe_paygo.go is Stripe's metered compute subscription (TIER-16, TIER-17, TIER-27, TIER-30): usage by
+//     meter event, the invoice the threshold makes and the period's own, a Team's base price and seats on it, and an
+//     invoice that fails, is retried, paid, voided or given up. stores_traffic.go keeps every market's calls and fails
+//     them on demand (FakeStoreFault), counting where it acted.
 //   - crypto_rail.go, FakeCryptoRail, and crypto_rail_zcash.go, FakeZcashRail: the wallet daemon and node a coin payment
 //     is watched through (§9.5; TIER-6), blocks the test mines, one payment paid once or twice and a reorg that orphans
-//     it; crypto_rail_rates.go, FakeCryptoRates, the price pages a quote needs two of to agree; crypto_rail_usdc.go,
-//     FakeUsdcRail, a Solana USDC payment and its webhook, delivered once or twice. crypto_rail_rpc.go keeps the daemons'
-//     requests, names one no test scripted (ErrFakeCryptoRailUnscripted) and fails them on demand.
+//     it; crypto_rail_bitcoin.go, FakeBitcoinRail, the node a Bitcoin payment is watched through and the Coinbase
+//     account that makes its address; crypto_rail_rates.go, FakeCryptoRates, the price pages a quote needs two of to
+//     agree; crypto_rail_usdc.go, FakeUsdcRail, a Solana USDC payment and its webhook, delivered once or twice.
+//     crypto_rail_rpc.go keeps the rails' requests, names one no test scripted (ErrFakeCryptoRailUnscripted) and fails
+//     them on demand.
 //   - stored_count.go, FakeStoredCount: the hosted store's hourly stored count (TIER-19, TIER-23 to TIER-29), scripted
 //     by a test or recorded from server's own sampler, with the faults that fail or reorder a page.
 //   - reserve_recorder.go, ComputeReserveRecorder: every move of the credit the ledger sets aside, for an enclave's
@@ -165,11 +167,12 @@
 //     ComputePrivacyScenario, which an area's test runs its flow under (a call, a search, an enclave) as its handlers
 //     land.
 //   - release_packages.go, NewFakeReleasePackage: a release's deb, rpm and pacman packages as the real tools read them,
-//     made on any machine but for the rpm, which rpmbuild makes; with a stub ur that answers --version and leaves a
-//     marker for everything else.
+//     made on any machine but for the rpm, which rpmbuild makes; with a stub ur that answers --version and may fail at
+//     its start or its self-test.
 //   - release_ur.go, FakeReleaseUr: the real ur in a release's shape. sidecartest/cmd/releaseur builds it once on the
-//     host with six declarations read from a region of the file, and a test stamps a version, test release keys and a
-//     featured list into a copy, so no test builds ur per version and no production key or shipped list is touched.
+//     host with a release's own declarations read from a region of the file, and a test stamps a version, test release
+//     keys and a featured list into a copy, so no test builds ur per version and no production key or shipped list is
+//     touched.
 //   - pack.go and pack_fixtures.go, FakePack: the packs people import, one for each form §43.6 names and each refusal
 //     IMP tests, as files, a git tree, a tar or a zip. Nothing in one may run: each program in it leaves a marker
 //     (FakePackMarkers) if anything runs it.

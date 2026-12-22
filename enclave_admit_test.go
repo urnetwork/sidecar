@@ -480,3 +480,90 @@ func TestEnclaveBundleOpensOnlyWithP(t *testing.T) {
 		t.Errorf("a refused seal kept its key")
 	}
 }
+
+// The provisioning device's clock at the log's time: each poll calls polled, and the attesting timeout passes once that
+// answers true.
+type testEnclaveAdmitClock struct {
+	Clock
+	now     time.Time
+	poll    time.Duration
+	polled  func() bool
+	timeout chan time.Time
+}
+
+func (self *testEnclaveAdmitClock) Now() time.Time {
+	return self.now
+}
+
+func (self *testEnclaveAdmitClock) After(timeout time.Duration) <-chan time.Time {
+	if timeout != self.poll {
+		return self.timeout
+	}
+	fired := make(chan time.Time, 1)
+	if self.polled() {
+		self.timeout <- self.now
+	} else {
+		fired <- self.now
+	}
+	return fired
+}
+
+// The device's authority with the state its follower last verified.
+type testEnclaveAdmitAuthority struct {
+	*testActAuthority
+	state *ConfigState
+}
+
+func (self *testEnclaveAdmitAuthority) configVerifiedState() *ConfigState {
+	return self.state
+}
+
+// The device that provisions a room reads its admission in its own verified state, which follows api's answer: it waits
+// for the entry, no longer than the attesting timeout, and refuses the row of another key. An expired proposal ends the
+// wait at once.
+func TestEnclaveProvisionWaitsForItsAdmission(t *testing.T) {
+	for _, row := range []struct {
+		name      string
+		admission EnclaveAdmission
+		another   bool
+		lost      bool
+		polls     int
+		want      error
+	}{
+		{name: "an entry api answered", polls: 2},
+		{name: "an entry that never comes", lost: true, polls: 2, want: ErrEnclaveLaunchPending},
+		{name: "another key's row", another: true, polls: 2, want: ErrEnclaveAdmitSigner},
+		{name: "an expired proposal", admission: EnclaveAdmission{ProposalId: []byte("proposal")}, want: ErrEnclaveAdmitSigner},
+	} {
+		net := newTestEnclaveNet(t)
+		device, acts, _ := newActTestSidecar(t)
+		authority := &testEnclaveAdmitAuthority{testActAuthority: acts, state: net.log.State()}
+		t.Cleanup(device.InstallAuthority(authority))
+		incarnation, enclaveId := net.incarnation("a provisioned incarnation"), testConfigId("a provisioned enclave")
+		settings := DefaultEnclaveSettings()
+		polls := 0
+		device.clock = &testEnclaveAdmitClock{Clock: device.clock, now: time.UnixMilli(net.timeMs), poll: settings.ReadinessPollInterval,
+			timeout: make(chan time.Time, 1), polled: func() bool {
+				polls += 1
+				if polls == 2 && !row.lost {
+					net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(incarnation, net.member, enclaveId))
+					authority.state = net.log.State()
+				}
+				return polls == 2 && row.lost
+			}}
+		key := incarnation.publicKey()
+		if row.another {
+			key = net.incarnation("another incarnation").publicKey()
+		}
+		hash := bridge.SigningKeyHash(key)
+		attempt := &enclaveAttempt{
+			host:   &EnclaveProvisioner{device: device, store: &EnclaveSettingsStore{settings: settings}},
+			review: EnclaveLaunchReview{NetworkId: net.log.State().NetworkId(), MemberId: net.member, Role: "agents"},
+			keys:   &protocol.EnclavePublicKeys{IdentityPublicKey: hash[:]},
+			target: EnclaveLifecycleTarget{EnclaveId: enclaveId, SidecarId: incarnation.sidecarId},
+		}
+		if err := attempt.awaitAdmitted(context.Background(), &row.admission); !errors.Is(err, row.want) || polls != row.polls {
+			t.Errorf("%s: %v after %d polls, want %v after %d", row.name, err, polls, row.want, row.polls)
+		}
+	}
+}

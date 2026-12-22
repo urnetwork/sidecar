@@ -165,6 +165,29 @@ func TestEnclaveLaunchBalanceRefusalNeedsCompute(t *testing.T) {
 	}
 }
 
+// A launch and an import's Get both say what stopped a start that never happened, and are pending only where the effect
+// isn't known, with what kept it from being known (IMP-4).
+func TestEnclaveLaunchOutcome(t *testing.T) {
+	stopped := errors.Join(ErrSidecarEffectNotDone, ErrProgramImportChanged)
+	for _, c := range []struct {
+		outcome *SidecarOutcome
+		want    error
+		says    string
+	}{
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeDone}},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeNotDone, Err: stopped}, want: stopped, says: stopped.Error()},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeNotDone}, want: ErrEnclaveLaunchPending, says: ErrEnclaveLaunchPending.Error()},
+		{outcome: &SidecarOutcome{State: ApprovalOutcomeUncertain, Err: ErrComputeServiceAnswer}, want: ErrEnclaveLaunchPending,
+			says: ErrEnclaveLaunchPending.Error() + ": " + ErrComputeServiceAnswer.Error()},
+		{want: ErrEnclaveLaunchPending, says: ErrEnclaveLaunchPending.Error()},
+	} {
+		err := enclaveLaunchOutcome(c.outcome)
+		if !errors.Is(err, c.want) || errors.Is(err, ErrComputeServiceAnswer) || err != nil && err.Error() != c.says {
+			t.Errorf("%+v: %v, want %q", c.outcome, err, c.says)
+		}
+	}
+}
+
 // A real test config and the existing in-memory member settings world.
 func newTestEnclaveLaunch(t *testing.T, owner bool) *testEnclaveLaunch {
 	t.Helper()

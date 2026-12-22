@@ -12,7 +12,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"strings"
 	"testing"
 	"testing/synctest"
 )
@@ -139,6 +138,40 @@ func TestIslandBootstrapAsksTheTierBeforeAnyGenesis(t *testing.T) {
 		if request.URL.Path != "/sidecar/limits" {
 			t.Fatalf("api was asked %s %s", request.Method, request.URL.Path)
 		}
+	}
+}
+
+// Where the storage component asks api at each generation, the first use takes its answer and sends no ask beside it, and
+// sends its own once that one failed.
+func TestIslandFirstUseTakesTheComponentsAsk(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		synctest.Test(t, func(t *testing.T) {
+			instance, _, _ := enrolledInstance(t)
+			device := newTestStorageSidecar(t, instance, NewId())
+			api := &scriptedApiTransport{answer: func(request *http.Request, _ []byte) (*http.Response, error) {
+				return syntheticResponse(request, http.StatusOK, `{"tier": "free", "limits": {}}`, nil), nil
+			}}
+			device.sidecarApi = newTestSidecarApi(t, api)
+			device.expectStorageLimits()
+			learned := make(chan error, 1)
+			go func() { learned <- device.learnStorageMode(t.Context()) }()
+			synctest.Wait()
+			if asked := len(api.requests); asked != 0 {
+				t.Fatalf("the first use asked %d times before the component's ask ended", asked)
+			}
+			if !fails {
+				if err := device.refreshStorageLimits(t.Context(), device.sidecarApi); err != nil {
+					t.Fatal(err)
+				}
+			}
+			device.storageLimitsAsked()
+			if err := <-learned; err != nil {
+				t.Fatal(err)
+			}
+			if mode := device.StorageMode(); mode != StorageModeIsland || len(api.requests) != 1 {
+				t.Fatalf("mode %s after %d asks", mode, len(api.requests))
+			}
+		})
 	}
 }
 

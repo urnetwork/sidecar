@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -21,6 +22,7 @@ func testHarnessRemoteControl(t *testing.T) (*Sidecar, *testSshDevices, string, 
 	testHarnessManagementHost(t, devices, false)
 	core.settings = DefaultSidecarSettings()
 	core.networkId = &network.networkId
+	devices.roster = network
 	desktop := network.admitRemoteHarnessDevice("desktop")
 	network.registerRemoteHarnessKey(desktop, "desktop ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)
 	if devices.local.device != network.sponsorDevice.sidecarId || desktop.sidecarId != devices.desktop.sidecarId {
@@ -112,6 +114,135 @@ func TestHarnessRemoteControlOwnership(t *testing.T) {
 	if _, err := b.Call(t.Context(), manage); err == nil || count.Load() != 1 {
 		t.Fatal("closed view reopened")
 	}
+}
+
+// DUE-19 to DUE-25. A device that watches everything on another starts an agent
+// there. The link it watches by stays up, and brings the new agent's events.
+func TestHarnessRemoteControlLaunchWatched(t *testing.T) {
+	core, devices, name, count, _ := testHarnessRemoteControl(t)
+	host := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: testHarnessOpenRuns(t)})
+	devices.server.target = host.harness
+	host.router.script(harnessTextCall("Standing by."))
+	view, err := core.OpenHarnessManagement(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	events := make(chan *HarnessEvent, 256)
+	if err := view.Watch(t.Context(), &HarnessWatchOptions{Level: "all"}, func(event *HarnessEvent) { events <- event }); err != nil {
+		t.Fatal(err)
+	}
+	link := view.host.link
+	id, err := view.Launch(t.Context(), &HarnessAgentSpec{Name: "watched", Model: harnessTestModel, Instructions: "Stand by."})
+	if err != nil {
+		t.Fatalf("launch: %v, the link: %v", err, link.codec.endedErr())
+	}
+	agent, ok := host.harness.agentOf(id)
+	if !ok {
+		t.Fatal("the launched agent is not on its host")
+	}
+	harnessPromptIdle(t, agent, "Say so.")
+	for settled := false; !settled; {
+		select {
+		case event := <-events:
+			if event.Agent != id.String() || event.Enclave != name {
+				t.Fatalf("an event of %s on %s", event.Agent, event.Enclave)
+			}
+			settled = event.Type == HarnessEventAgentSettled
+		case <-link.closed:
+			t.Fatalf("the link ended: %v", link.codec.endedErr())
+		}
+	}
+	rows, err := view.Agents(t.Context())
+	if err != nil || len(rows) != 1 || rows[0].Id != id || count.Load() != 1 {
+		t.Fatalf("after the launch: %+v, %v, %d dials", rows, err, count.Load())
+	}
+}
+
+// DUE-19 to DUE-25. A link to a host stays up while another device joins, and
+// ends once the host is no longer one of the person's devices with a live key.
+func TestHarnessRemoteControlLinkFollowsConfig(t *testing.T) {
+	core, devices, name, count, _ := testHarnessRemoteControl(t)
+	view, err := core.OpenHarnessManagement(t.Context(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	if err := view.Watch(t.Context(), &HarnessWatchOptions{Level: "all"}, func(*HarnessEvent) {}); err != nil {
+		t.Fatal(err)
+	}
+	link := view.host.link
+	devices.roster.admitRemoteHarnessDevice("tablet")
+	rows, err := view.Agents(t.Context())
+	if err != nil || len(rows) != 1 || view.host.link != link || link.down() || count.Load() != 1 {
+		t.Fatalf("while a tablet joined: %+v, %v, the link: %v, %d dials", rows, err, link.codec.endedErr(), count.Load())
+	}
+	devices.roster.mustPost(devices.desktop, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{
+		Header: devices.roster.header(), KeyId: testConfigId("desktop ssh").Bytes(),
+	})
+	if rows, err := view.Agents(t.Context()); err == nil {
+		t.Fatalf("a host with no live key answered %+v", rows)
+	}
+}
+
+// DUE-19 to DUE-25. What a person does on a host whose link is down dials it
+// first, and an answer the host gave stands when the link ends after it. A
+// lost right refuses both.
+func TestHarnessRemoteControlActsOnEndedLink(t *testing.T) {
+	core, devices, name, count, _ := testHarnessRemoteControl(t)
+	host := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: testHarnessOpenRuns(t)})
+	devices.server.target = host.harness
+	control := core.NewHarnessRemoteControl(t.Context())
+	defer control.Close()
+	opened, err := control.Call(t.Context(), &HarnessRemoteParams{Operation: "manage", Harness: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := harnessWatchId(opened.View)
+	view := control.views[id]
+	end := func() {
+		view.link.host.lock.Lock()
+		link := view.link.host.link
+		view.link.host.lock.Unlock()
+		link.Close()
+	}
+	act := func(operation, body string) (*HarnessRemoteReply, error) {
+		return control.Call(t.Context(), &HarnessRemoteParams{Operation: operation, Harness: name, View: opened.View, Body: json.RawMessage(body)})
+	}
+	launch := `{"name":"again","model":"` + harnessTestModel + `","instructions":"Stand by."}`
+	end()
+	reply, err := act("launch", launch)
+	if err != nil || count.Load() != 2 || len(host.harness.Agents()) != 1 {
+		t.Fatalf("a launch on a host whose link had ended: %v after %d dials", err, count.Load())
+	}
+	end()
+	if listed, err := act("manage", `{}`); err != nil || count.Load() != 3 || len(listed.Agents) != 1 || listed.Agents[0].Id.String() != reply.Agent {
+		t.Fatalf("a list from a host whose link had ended: %+v, %v after %d dials", listed, err, count.Load())
+	}
+
+	end()
+	if reading, err := act("events", `{}`); err != nil || !reading.Reconnecting || count.Load() != 3 {
+		t.Fatalf("a view that only reads: %+v, %v after %d dials", reading, err, count.Load())
+	}
+	if !view.answered(t.Context()) {
+		t.Fatal("an answer was taken back because the link ended after it")
+	}
+	devices.local.active = func() bool { return false }
+	if view.answered(t.Context()) {
+		t.Fatal("an answer was given after the right to it ended")
+	}
+	if _, err := act("launch", launch); !errors.Is(err, ErrHarnessRpcRefused) || count.Load() != 3 || len(host.harness.Agents()) != 1 {
+		t.Fatalf("a launch without the right to it: %v after %d dials", err, count.Load())
+	}
+}
+
+// A registry of launches in memory.
+func testHarnessOpenRuns(t *testing.T) *harnessStoreOpenRuns {
+	t.Helper()
+	instance, _, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
+	return &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
+		return instance.Store(&testNetworkId).Directory(harnessComponentName, harnessComponentName)
+	}}
 }
 
 // A watch can expose only the chosen agent. Declining a disclosure

@@ -146,7 +146,7 @@ func (self *harnessAgent) changeSelection(ctx context.Context, selection *InferC
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	self.model = selection.Name
+	self.model, self.spends = selection.Name, harnessRunBudgetBinds(selection.Entry)
 	if !inBand {
 		self.noteCacheBreakWithLock(cacheBreak)
 	}

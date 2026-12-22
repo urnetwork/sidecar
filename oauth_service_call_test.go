@@ -500,6 +500,20 @@ func TestServiceCallHostOutsideRefused(t *testing.T) {
 	calls.must(`{"connection":"work","method":"GET","path":"https://graph.microsoft.example/v1.0/me/notes/1"}`)
 }
 
+// A device with no private dialog says what the person can use instead, and sends nothing (HUMAN-7, DESIGN-COMPUTE 37.15).
+func TestServiceCallNoPrivateDialog(t *testing.T) {
+	calls := newTestServiceCalls(t, nil)
+	for _, standIn := range []string{"⟦ask:password:Registry⟧", "⟦secret:registry⟧"} {
+		_, err := calls.call(fmt.Sprintf(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":%q}}`, standIn))
+		if !errors.Is(err, sidecar.ErrHumanInputUnavailable) {
+			t.Errorf("%s on a device with no private dialog: %v", standIn, err)
+		}
+	}
+	if taken := calls.api.taken(); len(taken) != 0 {
+		t.Fatalf("a call with a stand-in reached the API: %+v", taken)
+	}
+}
+
 // A path that is not canonical is refused; one that is written another way is matched and sent in its canonical form, the
 // query encoded by the daemon.
 func TestServiceCallInvalidPath(t *testing.T) {

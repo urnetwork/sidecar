@@ -24,6 +24,8 @@ func TestAclEvsAgentsVaultBinding(t *testing.T) {
 	tier.AclCompile = sidecartest.AclAdmissionCompile
 	network := sidecartest.NewAdmissionNet(t, tier)
 	t.Cleanup(network.Close)
+	// an admission within a second, as almost every one is
+	network.Wait(network.Clock().Now().Truncate(time.Second).Add(1400 * time.Millisecond).Sub(network.Clock().Now()))
 	vaultId, runner := network.AdmitVaultRunner()
 	states := sidecartest.NewFakeAclContractStates()
 	install := func() {
@@ -50,7 +52,12 @@ func TestAclEvsAgentsVaultBinding(t *testing.T) {
 		gate.HonorScope(principal, vaultId, sidecar.AclEvsAdmin, at) != EvsAuthDenied {
 		t.Fatal("wrong vault binding or scope on the signed state")
 	}
-	principal.IssuedAt = time.UnixMilli(row.GetAdmittedTimeMs() - 1)
+	admitted := time.UnixMilli(row.GetAdmittedTimeMs())
+	principal.IssuedAt = admitted.Truncate(time.Second)
+	if !principal.IssuedAt.Before(admitted) || gate.MatchBinding(principal) != EvsAuthAllowed {
+		t.Fatal("refused a token issued in the admission's own second, which it tells as the second's start")
+	}
+	principal.IssuedAt = admitted.Truncate(time.Second).Add(-time.Second)
 	if gate.MatchBinding(principal) != EvsAuthDenied {
 		t.Fatal("accepted a binding before the signed admission")
 	}

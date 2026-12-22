@@ -146,6 +146,13 @@ func TestDaemonPicksEachHostedNetworkByItsLabel(t *testing.T) {
 		t.Fatalf("a label another network's table holds: %v", err)
 	}
 
+	// each one's name for a person is its own label, which .ur takes, and none for a network another's table holds
+	for networkId, want := range map[Id]string{networkA: testDaemonLabelA, networkB: testDaemonLabelB, unhosted: ""} {
+		if name := daemon.NetworkName(networkId); name != want || !daemon.NamesNetworks() {
+			t.Errorf("the daemon names network %s %q, want %q", networkId, name, want)
+		}
+	}
+
 	served := &testLabelGitSessions{}
 	git := NewDaemonGitMode(daemon, served.serve)
 	for _, remote := range []struct {
@@ -225,6 +232,9 @@ func TestDaemonResolvesNoNameWithoutARoot(t *testing.T) {
 	}
 	if _, _, err := daemon.labels().ResolveNetworkLabel("", testDaemonLabelA, true); !errors.Is(err, ErrNetworkLabelUnknown) {
 		t.Fatalf("the hosted tables with no root: %v", err)
+	}
+	if name := daemon.NetworkName(networkId); name != "" || daemon.NamesNetworks() {
+		t.Fatalf("a daemon with no root names its network %q", name)
 	}
 }
 

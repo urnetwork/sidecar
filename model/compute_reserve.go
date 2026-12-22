@@ -19,6 +19,7 @@
 //	ComputeEnclaveReserveEndInTx        its end, what it hasn't paid for returned
 //	ComputeEnclaveReserveRenewSetInTx   whether it renews at its period's end
 //	ComputeEnclaveReservePendingInTx    what the enclave's unbooked intervals in its period will still draw
+//	ComputeEnclaveReserveEndPendingInTx the same for a month about to end
 //	ComputeEnclaveReservesOfNetworkInTx the network's months, open and those still owed a draw, for a chargeback's cut
 //	ComputeEnclaveReservesDue           one renewal page, including unfunded months after credit arrives
 //	ComputeEnclaveReserveLatestInTx     the enclave's newest month, open or ended, locked: what a tier's month follows
@@ -451,10 +452,22 @@ func ComputeEnclaveReserveRenewSetInTx(env operator.Env, ctx context.Context, tx
 // What month reserve's enclave's unbooked intervals within its period, open or settled, will still draw: the settled
 // ones' amounts and the open ones' holds.
 func ComputeEnclaveReservePendingInTx(env operator.Env, ctx context.Context, tx operator.DbTx, reserve *ComputeReserve) (settled int64, open int64, err error) {
+	return computeEnclaveReservePendingInTx(ctx, tx, reserve, nil)
+}
+
+// The same for a month about to end at endTime, so that its end and what it returns are one update: an interval that
+// started at endTime or later never draws it.
+func ComputeEnclaveReserveEndPendingInTx(env operator.Env, ctx context.Context, tx operator.DbTx, reserve *ComputeReserve, endTime time.Time) (settled int64, open int64, err error) {
+	return computeEnclaveReservePendingInTx(ctx, tx, reserve, &endTime)
+}
+
+// The pending sums of reserve, an open one read as ended at endTime where that is given.
+func computeEnclaveReservePendingInTx(ctx context.Context, tx operator.DbTx, reserve *ComputeReserve, endTime *time.Time) (settled int64, open int64, err error) {
 	rows, err := tx.Query(ctx, `SELECT `+computeEnclaveReservePendingSql+`
-		FROM compute_reserve r WHERE r.reserve_id = $1`,
+		FROM (SELECT network_id, enclave_id, period_start, period_end, coalesce(end_time, $6::timestamptz) AS end_time
+			FROM compute_reserve WHERE reserve_id = $1) r`,
 		reserve.ReserveId, int16(ComputeOpStateSettled), int16(ComputeOpStateOpen),
-		int16(ComputeChargeKindEnclaveRun), int16(ComputeChargeKindEnclaveDisk))
+		int16(ComputeChargeKindEnclaveRun), int16(ComputeChargeKindEnclaveDisk), computeReserveTimeArg(endTime))
 	if err != nil {
 		return 0, 0, err
 	}

@@ -18,8 +18,8 @@
 // A prompt, and each follow-up taken up once no work remained, is counted on the run (HarnessRun.PromptCount), and
 // opens with the situation note, journaled before the person's words (harness_situation_prompt.go).
 //
-// MaxTurnCount turns per prompt end the run with stop reason max_turns; a weak run whose run budget is enforced takes
-// that budget and WeakMaxTurnCount's backstop instead (harness_run_budget.go's turnCap). On a phone the loop starts no
+// MaxTurnCount turns per prompt end the run with stop reason max_turns; a weak run whose run budget is enforced, or
+// that spends nothing, takes WeakMaxTurnCount's backstop instead (harness_run_budget.go's turnCap). On a phone the loop starts no
 // model call and no tool call while the app is in the background, settling with stop reason backgrounded at the item
 // boundary, and Resume takes it up again from what it left.
 
@@ -502,6 +502,12 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				}
 			}
 			first = false
+			if !resuming {
+				// before the messages that wait for this turn, which a fresh session would otherwise leave behind
+				if err := self.rotateIfDue(ctx, newMessages); err != nil {
+					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+				}
+			}
 			if err := self.deliver(ctx, pending, newMessages, followUp); err != nil {
 				return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 			}
@@ -530,9 +536,6 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				if end := self.beforeDeadlineCall(ctx, newMessages); end != nil {
 					return end
 				}
-				if err := self.rotateIfDue(ctx, newMessages); err != nil {
-					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
-				}
 				if err := self.startReadySteps(ctx); err != nil {
 					if ctx.Err() != nil {
 						return self.aborted()
@@ -556,8 +559,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			}
 			toolCtx, reopenedQuestion := harnessQuestionBatchTurn(ctx, message, self.questionPrompt, self.contextStrength(), self.controls.QuestionCap, turnCount, recoveredQuestion)
 			var meter *HarnessTurnMeter
+			response := harnessResponseUsageOf(message)
+			self.lastResponse, self.lastTurn = response, turnCount
 			if 0 < len(toolCalls) {
-				response := harnessResponseUsageOf(message)
 				settleMeter := func() *HarnessTurnMeter {
 					self.progress.settle()
 					meter = self.settleMeter(ctx, response, turnCount)
@@ -955,6 +959,30 @@ type harnessTurnCall struct {
 	receipt   *harnessTurnReceipt
 }
 
+// The native journal whose calls keep receipts, nil where the journal or the router is not the native one.
+func (self *harnessAgent) receiptJournal() *harnessSessionJournal {
+	journal, nativeJournal := self.harness.journal.(*harnessSessionJournal)
+	router, nativeRouter := self.harness.router.(*harnessSidecarRouter)
+	if runtime.GOARCH == "wasm" || !nativeRouter || router == nil || !nativeJournal || journal.recorder == nil ||
+		journal.recorder.harness.Load() != self.harness || self.harness.observer == nil {
+		return nil
+	}
+	return journal
+}
+
+// Renders one of the agent's own calls, with the receipt its signed model_call is written from, nil where the run keeps
+// none.
+func (self *harnessAgent) renderReceipted(ctx context.Context, args *HarnessRenderArgs, advisory bool) (*InferRequest, *harnessTurnReceipt, error) {
+	journal := self.receiptJournal()
+	if journal == nil {
+		request, err := self.harness.journal.Render(ctx, args)
+		return request, nil, err
+	}
+	receipt := &harnessTurnReceipt{journal: journal, runId: args.RunId, agentId: self.id, advisory: advisory}
+	request, err := journal.renderTurn(args, receipt)
+	return request, receipt, err
+}
+
 // Resolves the current model and renders one request from the turn's journaled context.
 func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall, *InferError, error) {
 	if err := self.deliverFileNotices(ctx); err != nil {
@@ -981,17 +1009,8 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 	}
 	args := &HarnessRenderArgs{RunId: runId, InputNodeId: leafNodeId,
 		SystemNodeId: systemNodeId, Model: model, AgentId: &agentId, Budget: budget}
-	journal, nativeJournal := self.harness.journal.(*harnessSessionJournal)
-	router, nativeRouter := self.harness.router.(*harnessSidecarRouter)
-	var receipt *harnessTurnReceipt
-	var request *InferRequest
-	if runtime.GOARCH != "wasm" && nativeRouter && router != nil && nativeJournal && journal.recorder != nil &&
-		journal.recorder.harness.Load() == self.harness && self.harness.observer != nil {
-		receipt = &harnessTurnReceipt{journal: journal, runId: runId, agentId: agentId}
-		request, err = journal.renderTurn(args, receipt)
-	} else {
-		request, err = self.harness.journal.Render(ctx, args)
-	}
+	_, nativeJournal := self.harness.journal.(*harnessSessionJournal)
+	request, receipt, err := self.renderReceipted(ctx, args, false)
 	if err != nil {
 		return nil, nil, fmt.Errorf("the context did not render, so nothing was sent: %w", err)
 	}
@@ -1029,7 +1048,7 @@ func (self *harnessAgent) callOnce(ctx context.Context) (*HarnessPiMessage, *Inf
 // callOnce, taking a pending model change first only where applyPending: a retry of a call whose selection changed
 // before admission stays on its model, and a later change waits for the next call.
 func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*HarnessPiMessage, *InferError, error) {
-	if self.lease != nil && !self.lease.verify(ctx) {
+	if !self.lease.holds() {
 		return nil, nil, ErrSessionClaimUnavailable
 	}
 	if applyPending {
@@ -1056,19 +1075,11 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	self.stateLock.Lock()
 	self.clearCacheHeadWithLock()
 	self.stateLock.Unlock()
-	var engine *harnessHostLease
-	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hostPool() != nil {
-		var err error
-		engine, err = self.localLease(ctx, harnessHostWork{kind: "model/" + resolution.Name, model: true, localEngine: true, waiting: self.parent == nil,
-			on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "local model host"}})
-		if err != nil {
-			return nil, nil, err
-		}
-		defer engine.completed(false)
-		if harnessHostLater <= engine.request.work.rank {
-			ctx = withInferLaterCall(ctx)
-		}
+	ctx, engine, err := self.engineLease(ctx, resolution)
+	if err != nil {
+		return nil, nil, err
 	}
+	defer engine.completed(false)
 	var lastToken time.Time
 	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(resolution)

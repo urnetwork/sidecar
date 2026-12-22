@@ -95,15 +95,20 @@ func (self *ProgramImportProgress) definition(id Id, settings *ProgramSettings) 
 	if self == nil || self.Phase != "ready" || self.Seal == (ProgramSha256{}) || !self.Reference.installed() || self.Reference.Removed {
 		return nil, ErrProgramImportChanged
 	}
-	ref := self.Reference.clone()
-	program := &Program{
-		Id: id, Kind: ProgramKindImport, Name: ref.Name, Source: ref.Fields.Source, Import: ref, Entry: ref.Fields.Harness,
-		Agents: []ProgramAgent{{Spec: HarnessAgentSpec{Name: ref.Fields.Harness, Model: ref.Fields.Model, Profile: HarnessProfileEnclave}}},
-	}
+	program := self.Reference.program(id)
 	if err := program.Validate(settings); err != nil {
 		return nil, err
 	}
 	return program, nil
+}
+
+// The program a reference describes: its harness, the one agent, on its model. Only an installed one's is valid to store.
+func (self *ProgramImportReference) program(id Id) *Program {
+	ref := self.clone()
+	return &Program{
+		Id: id, Kind: ProgramKindImport, Name: ref.Name, Source: ref.Fields.Source, Import: ref, Entry: ref.Fields.Harness,
+		Agents: []ProgramAgent{{Spec: HarnessAgentSpec{Name: ref.Fields.Harness, Model: ref.Fields.Model, Profile: HarnessProfileEnclave}}},
+	}
 }
 
 // The personal host calls this for a newly confirmed Get only. Refuse an

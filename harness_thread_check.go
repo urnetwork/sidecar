@@ -9,7 +9,8 @@
 //	          the run's workspace (thread_scan.go)
 //	strong    a strong agent with a finding nobody filed gets one follow-up naming what is left, and after its next
 //	          reply the Harness files whatever is still unfiled, marked found
-//	weak      a weak agent's findings are filed by the Harness at once, marked found, with no follow-up (Q-HARN-33)
+//	weak      a weak agent's findings are filed by the Harness at once, marked found, with no follow-up (Q-HARN-33);
+//	          so are those of an agent launched with tools that leave out thread_file, which has nothing to file with
 //	never     the check never tells the agent to run a git action and never loops: one follow-up at most a prompt; a
 //	          repository it cannot read is filed unverified
 //	result    agent_end carries leftOpen, the run's threads still counted (§7.6); a run that leaves nothing says
@@ -63,7 +64,7 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 	checkCtx, cancel := context.WithTimeout(ctx, settings.EndCheckTimeout)
 	defer cancel()
 	gathered := self.threadsGather(checkCtx, *newMessages, false)
-	if self.controls.RequireAsks.enabled(!self.weakHarness()) && !self.threadCheck.followUpSent {
+	if self.controls.RequireAsks.enabled(!self.weakHarness()) && !self.threadCheck.followUpSent && self.filesThreads() {
 		if named := self.threadsUnfiled(checkCtx, gathered); 0 < len(named) {
 			if self.deliverThreadsFollowUp(ctx, harnessThreadsFollowUpText(named), newMessages) {
 				self.threadCheck.followUpSent = true
@@ -75,6 +76,14 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 	self.threadCheck.leftOpen = self.threadsFile(checkCtx, gathered)
 	self.threadCheck.ran = true
 	return false
+}
+
+// Whether the agent has thread_file, the call the follow-up asks for.
+func (self *harnessAgent) filesThreads() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	_, _, ok := self.toolSet.tool(HarnessToolThreadFile)
+	return ok
 }
 
 // What agent_end lists: the natural end's check, or for a run that ended otherwise, a check now that files at once.
