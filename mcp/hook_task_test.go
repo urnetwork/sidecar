@@ -6,9 +6,12 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -199,6 +202,62 @@ func TestAttachedHookWithNoTaskIsNotHeld(t *testing.T) {
 		t.Error("the turn's end waited for the registration")
 	}
 	close(release)
+}
+
+// What the server warns of.
+type testHookWarnings struct {
+	sidecar.Logger
+	stateLock sync.Mutex
+	lines     []string
+}
+
+func (self *testHookWarnings) Warningf(format string, args ...any) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lines = append(self.lines, fmt.Sprintf(format, args...))
+}
+
+// A turn's end that asks for no task, its question unanswered in time, still ends the task that ran in the turn. The
+// host here has no session to end it in, which the server warns of: once for the running task's own turn, and never for
+// a task that waits, another session's turn or a subagent's.
+func TestAttachedHookEndsTheTurnsTask(t *testing.T) {
+	env := newHookTestEnv(t)
+	log := &testHookWarnings{Logger: sidecar.NewNoopLogger()}
+	env.server.log = log
+	env.server.SetHookCapture(func(ctx context.Context, captured *HookCaptured) error {
+		captured.Event.attached = &attachedRecordTarget{run: &ingestRun{threadAssistant: "checked"}}
+		return nil
+	})
+	harness := env.harness(claudeHookHarness)
+	queue := testAttachedHookRelay(env, harness, func() bool { return false })
+	check := func(when, session, event string, want int) {
+		t.Helper()
+		if err := harness.Hook(harness.Payload(session, event, nil)); err != nil {
+			t.Fatal(err)
+		}
+		log.stateLock.Lock()
+		defer log.stateLock.Unlock()
+		if len(log.lines) != want {
+			t.Fatalf("%s: warned %q, want %d", when, log.lines, want)
+		}
+	}
+	id := sidecar.NewId()
+	facts := sidecar.HarnessSessionFacts{Session: env.networkId.String() + "/" + claudeHookHarness + "/ours", Busy: true}
+	if _, err := queue.Offer(facts, sidecar.HarnessSessionRequest{Id: id, WhenBusy: sidecar.HarnessWhenBusyQueue}); err != nil {
+		t.Fatal(err)
+	}
+	check("a waiting task", "ours", "Stop", 0)
+	if _, ok := queue.Idle(facts.Session); !ok {
+		t.Fatal("the task did not start")
+	}
+	if _, err := queue.Take(id); err != nil {
+		t.Fatal(err)
+	}
+	check("another session's turn", "another", "Stop", 0)
+	check("a subagent's turn", "ours", "SubagentStop", 0)
+	check("the task's turn", "ours", "Stop", 1)
+	queue.Finish(id)
+	check("a finished task", "ours", "Stop", 1)
 }
 
 // No task reply overrides an outward permission check or grants standing access.

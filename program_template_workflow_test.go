@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 // A job as a forge reads it.
 type testTemplateJob struct {
+	Name  string
 	If    string
 	Needs []string
 	Steps []struct{ Run string }
@@ -229,6 +231,7 @@ func TestProgramTemplateAdvisoryWorkflow(t *testing.T) {
 	survivor := `[ "$*" = "unleash --output=mutants.json --diff=origin/main" ] || exit 64
 echo "      KILLED INCREMENT_DECREMENT at queue.go:20:3"
 echo "       LIVED CONDITIONALS_BOUNDARY at queue.go:12:7"
+echo "       LIVED CONDITIONALS_NEGATION at queue.go:12:7"
 exit 10`
 	for _, holds := range []bool{false, true} {
 		preview := &ProgramTemplatePreview{Template: "mutation", Checks: []ProgramTemplateCheck{
@@ -254,7 +257,18 @@ exit 10`
 	}
 	for _, row := range ProgramTemplates() {
 		preview := &ProgramTemplatePreview{Template: row.Id, Checks: releaseTemplate(row.Id).Template.Checks}
-		steps := testTemplateWorkflowJobs(t, templateWorkflow(preview))["checks"].Steps
+		jobs := testTemplateWorkflowJobs(t, templateWorkflow(preview))
+		steps := jobs["checks"].Steps
+		// a host asks for a required check by its job's name, or by its id where it has none
+		required := 0
+		for id, job := range jobs {
+			if cmp.Or(job.Name, id) == preview.requiredCheck() {
+				required++
+			}
+		}
+		if required != 1 {
+			t.Errorf("%s's workflow has %d jobs named %s", row.Id, required, preview.requiredCheck())
+		}
 		command := exec.Command("bash", "-n")
 		command.Stdin = strings.NewReader(steps[len(steps)-1].Run)
 		if output, err := command.CombinedOutput(); err != nil {

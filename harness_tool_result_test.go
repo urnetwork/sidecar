@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -128,7 +129,9 @@ func TestHarnessResultCapReadsACommandsLines(t *testing.T) {
 func TestHarnessResultCapLongOutputReadsBack(t *testing.T) {
 	var log string
 	logTool := &harnessTestTool{name: "test_log", execute: func(context.Context, string, []byte, func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
-		return &HarnessToolResult{Text: log, Trust: HarnessToolUntrusted}, nil
+		// as a command's result does, the details repeat the output
+		details, err := json.Marshal(map[string]string{"stdout": log})
+		return &HarnessToolResult{Text: log, Details: details, Trust: HarnessToolUntrusted}, err
 	}}
 	world := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{
 		"test_log":            harnessTestSpec(logTool, true, HarnessProfileLocal),
@@ -177,6 +180,10 @@ func TestHarnessResultCapLongOutputReadsBack(t *testing.T) {
 	}
 	if recorded == nil || recorded.Message().Text() != log {
 		t.Fatal("the record does not keep the whole log")
+	}
+	// the context is measured by what the requests carry, else one long log would call for a summary
+	if tokens := agent.entryTokens(recorded); harnessEstimateTokens(world.harness.settings, 2*capByteCount) < tokens {
+		t.Fatalf("the log counts for %d tokens of the context, its view being %d bytes", tokens, capByteCount)
 	}
 	cut := harnessResultCapRead(recorded.Message())
 	if cut == nil || !strings.Contains(string(result), fmt.Sprintf(`result_read with id \"%s\" and from %d`, recorded.Id(), cut.FromLine)) {

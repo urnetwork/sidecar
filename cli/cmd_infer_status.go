@@ -1,8 +1,9 @@
 // `ur status`'s inference lines (DESIGN-COMPUTE §6.7; INFER-M12-06): each charge_mismatch a hosted network's Sidecar
-// kept (sidecar.InferChargeMismatches), the model, the request id, the charged and the counted usage, and whether the
-// broker recorded the dispute, through status.infer, a daemon method this file registers. A network with no mismatch,
-// or whose Sidecar keeps no charge watch, prints nothing; a daemon that does not answer the method prints nothing more,
-// since status already said why it did not answer. The lines carry ids, a model's name and counts only (I-13).
+// kept (sidecar.InferChargeMismatches), the model or web_search, the request id, the charged and the counted usage,
+// and whether the broker recorded the dispute, through status.infer, a daemon method this file registers. A network
+// with no mismatch, or whose Sidecar keeps no charge watch, prints nothing; a daemon that does not answer the method
+// prints nothing more, since status already said why it did not answer. The lines carry ids, a model's name and counts
+// only (I-13).
 
 package main
 
@@ -31,14 +32,16 @@ type urInferStatusUsage struct {
 
 // One charge_mismatch as the daemon answers it.
 type urInferMismatch struct {
-	RequestId    sidecar.Id         `json:"request_id"`
-	Name         string             `json:"name"`
-	Provider     string             `json:"provider"`
-	Charged      urInferStatusUsage `json:"charged"`
-	Device       urInferStatusUsage `json:"device"`
-	At           time.Time          `json:"at"`
-	Disputed     bool               `json:"disputed,omitempty"`
-	DisputeError string             `json:"dispute_error,omitempty"`
+	RequestId sidecar.Id         `json:"request_id"`
+	Name      string             `json:"name"`
+	Provider  string             `json:"provider"`
+	Charged   urInferStatusUsage `json:"charged"`
+	Device    urInferStatusUsage `json:"device"`
+	// For a web search charge, which counts no tokens: the searches charged with none in the member's records.
+	ChargedSearches uint64    `json:"charged_searches,omitempty"`
+	At              time.Time `json:"at"`
+	Disputed        bool      `json:"disputed,omitempty"`
+	DisputeError    string    `json:"dispute_error,omitempty"`
 }
 
 // One hosted network's mismatches.
@@ -84,14 +87,15 @@ func urStatusInferOf(hosted []sidecar.DaemonNetwork, mismatches func(running *si
 		networkInfer := &urNetworkInfer{NetworkId: network.NetworkId}
 		for _, mismatch := range kept {
 			networkInfer.Mismatches = append(networkInfer.Mismatches, &urInferMismatch{
-				RequestId:    mismatch.RequestId,
-				Name:         mismatch.Name,
-				Provider:     mismatch.Provider,
-				Charged:      usage(mismatch.Charged),
-				Device:       usage(mismatch.Device),
-				At:           mismatch.At,
-				Disputed:     mismatch.Disputed,
-				DisputeError: mismatch.DisputeError,
+				RequestId:       mismatch.RequestId,
+				Name:            mismatch.Name,
+				Provider:        mismatch.Provider,
+				Charged:         usage(mismatch.Charged),
+				Device:          usage(mismatch.Device),
+				ChargedSearches: mismatch.ChargedSearches,
+				At:              mismatch.At,
+				Disputed:        mismatch.Disputed,
+				DisputeError:    mismatch.DisputeError,
 			})
 		}
 		reply.Networks = append(reply.Networks, networkInfer)
@@ -118,6 +122,11 @@ func printUrInferReply(cli *urCli, reply *urStatusInferReply) {
 			outcome := "disputed: the charge is held for review"
 			if !mismatch.Disputed {
 				outcome = "not disputed yet: " + mismatch.DisputeError
+			}
+			if 0 < mismatch.ChargedSearches {
+				fmt.Fprintf(cli.stdout, "inference:  charge_mismatch on %s, request %s: %d charged, none in your records; %s\n",
+					mismatch.Name, mismatch.RequestId, mismatch.ChargedSearches, outcome)
+				continue
 			}
 			fmt.Fprintf(cli.stdout, "inference:  charge_mismatch on %s, request %s: charged %s; this device counted %s; %s\n",
 				mismatch.Name, mismatch.RequestId, counts(mismatch.Charged), counts(mismatch.Device), outcome)

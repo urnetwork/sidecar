@@ -133,6 +133,25 @@ func (self *AttachedHarnessHost) completeWithLock(ctx context.Context, relay *At
 	return err
 }
 
+// Finish task with the turn it ran in, whose hook did not stay for the next.
+// A stop that came first is what ended it. A follow-up has no hook to go to, so
+// it ends unanswered with the run. An app server reports its own turns' ends.
+func (self *AttachedHarnessHost) EndTurn(ctx context.Context, relay *AttachedHarnessRelay, name string, task AgentThreadId, text string) error {
+	route, err := self.Route(ctx, relay, name)
+	if err != nil {
+		return err
+	}
+	if route.Path == "app-server" || task == (AgentThreadId{}) || route.Active != task {
+		return nil
+	}
+	reason := "done"
+	// a control that cannot be read or answered leaves the result as it is
+	if action, err := self.Control(ctx, relay, name, route.Path, true); err == nil && action != nil && action.Op == "stop" {
+		reason = "stopped"
+	}
+	return self.Complete(ctx, relay, name, route.Path, task, text, reason, "")
+}
+
 // An adapter may report a single permission without supplying any answer.
 // The requesting device receives only the session's actual prompt.
 func (self *AttachedHarnessHost) prompt(ctx context.Context, relay *AttachedHarnessRelay, name, path string, task AgentThreadId, tool, text string, canRelay bool) (*attachedReservation, AgentMessageId, time.Time, error) {

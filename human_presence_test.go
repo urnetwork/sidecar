@@ -216,6 +216,70 @@ func TestHumanInputDeviceCannotSignDirectly(t *testing.T) {
 	}
 }
 
+// A device says before anything is asked whether its person can answer, and
+// one that cannot refuses with the plain words where it knows no other.
+func TestHumanInputDeviceReady(t *testing.T) {
+	device, world, request := newTestHumanDevice(t)
+	broker := &HumanInput{settings: HumanInputSettings{Host: device}}
+	if !broker.ready() {
+		t.Fatal("a device with a registered presence key cannot ask")
+	}
+	if (*HumanInput)(nil).ready() {
+		t.Fatal("a device with no dialog can ask")
+	}
+	setCapabilities := func(capabilities uint32) {
+		world.authority.stateLock.Lock()
+		defer world.authority.stateLock.Unlock()
+		world.authority.sidecars[request.DeviceId].Row.Capabilities = capabilities
+	}
+	setCapabilities(uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY))
+	if broker.ready() {
+		t.Fatal("a read-only device can ask")
+	}
+	setCapabilities(0)
+	if !broker.ready() {
+		t.Fatal("the device's capability did not come back")
+	}
+	world.authority.stateLock.Lock()
+	world.authority.liveKeys = nil
+	world.authority.stateLock.Unlock()
+	if broker.ready() {
+		t.Fatal("a device with no presence key can ask")
+	}
+	if err := world.sidecar.humanInputRefusal(t.Context()); err != ErrHumanInputUnavailable {
+		t.Fatalf("a member with no other device was told %v", err)
+	}
+}
+
+// The refusal offers the member's own named device whose presence key is
+// the newest, and none where no device qualifies (§37.15).
+func TestHumanInputDeviceName(t *testing.T) {
+	memberId, phone, tablet, desktop := NewId(), NewId(), NewId(), NewId()
+	key := func(owner Id, purpose bridge.KeyPurpose, at uint64, revokedAt uint64) *bridge.KeyRow {
+		return &bridge.KeyRow{MemberId: owner.Bytes(), Purpose: purpose, Alg: bridge.KeyAlg_KEY_ALG_ECDSA_P256_SHA256, At: at, RevokedAt: revokedAt}
+	}
+	const presence = bridge.KeyPurpose_KEY_PURPOSE_PRESENCE
+	names := map[Id]string{phone: "dana-phone", tablet: "dana-tablet"}
+	for i, test := range []struct {
+		keys map[Id][]*bridge.KeyRow
+		want string
+	}{
+		{want: ""},
+		{keys: map[Id][]*bridge.KeyRow{phone: {key(memberId, presence, 7, 0)}}, want: "dana-phone"},
+		{keys: map[Id][]*bridge.KeyRow{phone: {key(memberId, presence, 7, 0)}, tablet: {key(memberId, presence, 9, 0)}}, want: "dana-tablet"},
+		{keys: map[Id][]*bridge.KeyRow{phone: {key(memberId, presence, 7, 0)}, tablet: {key(memberId, presence, 9, 11)}}, want: "dana-phone"},
+		{keys: map[Id][]*bridge.KeyRow{phone: {key(NewId(), presence, 7, 0)}}, want: ""},
+		{keys: map[Id][]*bridge.KeyRow{phone: {key(memberId, bridge.KeyPurpose_KEY_PURPOSE_SSHSIG, 7, 0)}}, want: ""},
+		// a device with no name in the config cannot be told apart by one
+		{keys: map[Id][]*bridge.KeyRow{desktop: {key(memberId, presence, 12, 0)}}, want: ""},
+	} {
+		keysOf := func(deviceId Id) []*bridge.KeyRow { return test.keys[deviceId] }
+		if got := humanInputDeviceName([]Id{phone, tablet, desktop}, names, keysOf, memberId); got != test.want {
+			t.Errorf("case %d names %q, want %q", i, got, test.want)
+		}
+	}
+}
+
 // Refuse a UI which changed a field or destination before returning the
 // user's choice. The original request is never shared with a dialog.
 func TestHumanInputDeviceDialogMutation(t *testing.T) {

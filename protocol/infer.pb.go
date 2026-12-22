@@ -1651,8 +1651,11 @@ type InferSettleAnswer struct {
 	RetryAfterMs int64 `protobuf:"varint,7,opt,name=retry_after_ms,json=retryAfterMs,proto3" json:"retry_after_ms,omitempty"`
 	// Part of the network's direct charge past the call's budget reservation.
 	OverrunNanoUsd int64 `protobuf:"varint,8,opt,name=overrun_nano_usd,json=overrunNanoUsd,proto3" json:"overrun_nano_usd,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// Which budget that part ran past, by category and period (agent_day, ceiling_month); empty with no overrun, and for
+	// a row kept before budgets were named (§44.4, QD-1979).
+	BindingBudget string `protobuf:"bytes,9,opt,name=binding_budget,json=bindingBudget,proto3" json:"binding_budget,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *InferSettleAnswer) Reset() {
@@ -1739,6 +1742,13 @@ func (x *InferSettleAnswer) GetOverrunNanoUsd() int64 {
 		return x.OverrunNanoUsd
 	}
 	return 0
+}
+
+func (x *InferSettleAnswer) GetBindingBudget() string {
+	if x != nil {
+		return x.BindingBudget
+	}
+	return ""
 }
 
 // POST compute/v1/infer/dispute's request (§6.7; INFER-M12-06): a charge_mismatch, compute-8's fields alone. A claim the
@@ -2541,7 +2551,7 @@ const file_protocol_infer_proto_rawDesc = "" +
 	"\rcached_tokens\x18\x03 \x01(\x04R\fcachedTokens\x12)\n" +
 	"\x10reasoning_tokens\x18\x04 \x01(\x04R\x0freasoningTokens\x12,\n" +
 	"\x12cache_write_tokens\x18\x05 \x01(\x04R\x10cacheWriteTokens\x125\n" +
-	"\x17cache_write_long_tokens\x18\x06 \x01(\x04R\x14cacheWriteLongTokens\"\x87\x03\n" +
+	"\x17cache_write_long_tokens\x18\x06 \x01(\x04R\x14cacheWriteLongTokens\"\xae\x03\n" +
 	"\x11InferSettleAnswer\x129\n" +
 	"\x05state\x18\x01 \x01(\x0e2#.urnetwork.sidecar.InferSettleStateR\x05state\x129\n" +
 	"\x05usage\x18\x02 \x01(\v2#.urnetwork.sidecar.InferSettleUsageR\x05usage\x12!\n" +
@@ -2550,7 +2560,8 @@ const file_protocol_infer_proto_rawDesc = "" +
 	"\x0fcharge_nano_usd\x18\x05 \x01(\x03R\rchargeNanoUsd\x12(\n" +
 	"\x10covered_nano_usd\x18\x06 \x01(\x03R\x0ecoveredNanoUsd\x12$\n" +
 	"\x0eretry_after_ms\x18\a \x01(\x03R\fretryAfterMs\x12(\n" +
-	"\x10overrun_nano_usd\x18\b \x01(\x03R\x0eoverrunNanoUsd\"\xfc\x01\n" +
+	"\x10overrun_nano_usd\x18\b \x01(\x03R\x0eoverrunNanoUsd\x12%\n" +
+	"\x0ebinding_budget\x18\t \x01(\tR\rbindingBudget\"\xfc\x01\n" +
 	"\fInferDispute\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\fR\trequestId\x12\x1a\n" +

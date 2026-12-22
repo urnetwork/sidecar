@@ -486,17 +486,24 @@ func TestUrComputeSpendShowsTheThirtyDayResult(t *testing.T) {
 	}
 }
 
-// A direct call's charge prints whole, the part past its budget reservation beside it as charged past the budget's
-// room (QD-1678, QD-1713), and no charge says URnetwork covered any of it; a charge within its reservation says
-// nothing more.
-func TestUrComputeChargesSayWhatRanPastTheBudgetsRoom(t *testing.T) {
+// A direct call's charge prints whole, with the budget it ran past, by how much, and the models served and declared
+// (QD-1678, §44.8), and no charge says URnetwork covered any of it. One within its reservation names only another model
+// that served, and an ordinary one says nothing more.
+func TestUrComputeChargesSayWhatRanPastTheBudget(t *testing.T) {
 	stand := newTestUrComputeStand()
 	start := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
 	name := &sidecar.ComputeDisplayName{Text: "engy-glm-5.2", Trust: sidecar.ComputeNamePlain}
 	names := &sidecar.ComputeRowNames{Model: name, Provider: name}
+	agentId := sidecar.NewId()
+	helped := &sidecar.ComputeRowNames{Model: name, Provider: name, Agent: &sidecar.ComputeDisplayName{Text: "build-helper", Trust: sidecar.ComputeNamePlain}}
 	stand.replies[sidecar.DaemonMethodComputeCharges] = []any{&sidecar.ComputeChargesView{Charges: []*sidecar.ComputeChargeViewRow{
+		{Names: helped, Charge: &sidecar.ComputeChargeRow{ChargeId: sidecar.NewId(), Kind: sidecar.ComputeChargeKindInference, SidecarId: sidecar.NewId(),
+			AgentId: &agentId, CatalogId: "saygm-deepseek-r2", DeclaredId: "saygm-deepseek-v4.1-flash", BindingBudget: "agent_day",
+			Provider: 3, AmountNanoUsd: 2_000_000_000, OverrunNanoUsd: 1_950_000_000, StartTime: start}},
 		{Names: names, Charge: &sidecar.ComputeChargeRow{ChargeId: sidecar.NewId(), Kind: sidecar.ComputeChargeKindInference, SidecarId: sidecar.NewId(),
 			CatalogId: "engy-glm-5.2", Provider: 2, AmountNanoUsd: 2_400_000_000, OverrunNanoUsd: 2_150_000_000, StartTime: start}},
+		{Names: names, Charge: &sidecar.ComputeChargeRow{ChargeId: sidecar.NewId(), Kind: sidecar.ComputeChargeKindInference, SidecarId: sidecar.NewId(),
+			CatalogId: "other", DeclaredId: "engy-glm-5.2", Provider: 2, AmountNanoUsd: 30_000_000, StartTime: start}},
 		{Names: names, Charge: &sidecar.ComputeChargeRow{ChargeId: sidecar.NewId(), Kind: sidecar.ComputeChargeKindInference, SidecarId: sidecar.NewId(),
 			CatalogId: "engy-glm-5.2", Provider: 2, AmountNanoUsd: 20_000_000, StartTime: start.Add(-time.Minute)}},
 	}}}
@@ -505,8 +512,16 @@ func TestUrComputeChargesSayWhatRanPastTheBudgetsRoom(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, output.stderr.String())
 	}
 	printed := output.stdout.String()
-	if !strings.Contains(printed, "$2.40\n") || strings.Count(printed, "  includes $2.15 charged past the budget's room\n") != 1 ||
-		strings.Count(printed, "charged past the budget's room") != 1 || strings.Contains(printed, "URnetwork covered") {
+	for _, line := range []string{
+		"  SayGM charged $2.00: $1.95 past build-helper's daily budget. It served deepseek-r2, not deepseek-v4.1-flash.\n",
+		"  Engy charged $2.40: $2.15 past its budget.\n",
+		"  Engy charged $0.03. It served another model, not glm-5.2.\n",
+	} {
+		if strings.Count(printed, line) != 1 {
+			t.Errorf("the charges lack %q", line)
+		}
+	}
+	if strings.Count(printed, " charged $") != 3 || strings.Contains(printed, "URnetwork covered") {
 		t.Errorf("charges printed:\n%s", printed)
 	}
 }

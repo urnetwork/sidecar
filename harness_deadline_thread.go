@@ -44,7 +44,7 @@ func (self *harnessAgent) fileLaterList(ctx context.Context) *HarnessThreadView 
 			thread.Where.Branch = result.Branch
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, settings.EndCheckTimeout)
+	ctx, cancel := context.WithTimeout(threadRunContext(ctx, settings), settings.EndCheckTimeout)
 	defer cancel()
 	filing, err := threads.store.File(ctx, &ThreadFileArgs{Thread: thread, Source: RecordSourceObserved})
 	if err != nil {

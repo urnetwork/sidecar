@@ -249,14 +249,14 @@ func (self *EnclaveBroker) evidence(req *ComputeRequest, row *EnclaveRecord) {
 			req.Unavailable()
 			return
 		case <-timeout:
-			req.Unavailable()
+			self.unanswered(req, row)
 			return
 		case <-changed:
 		}
 		r.lock.Lock()
 		if r.rooms[row.Ref] != room {
 			r.lock.Unlock()
-			req.Unavailable()
+			self.unanswered(req, row)
 			return
 		}
 	}
@@ -284,6 +284,16 @@ func (self *EnclaveBroker) evidence(req *ComputeRequest, row *EnclaveRecord) {
 		return
 	}
 	req.write(http.StatusOK, computeContentTypeProtobuf, nil, answer)
+}
+
+// A room that never answered its sponsor can't be verified anymore, so it
+// ends as failed before the sponsor hears of it. The sponsor's own stop, which
+// follows, would leave a room that never booted as an ordinary stopped one.
+func (self *EnclaveBroker) unanswered(req *ComputeRequest, row *EnclaveRecord) {
+	// One that already ended keeps its state, and one that can't end now is
+	// left to the sponsor's stop and to its state's timeout.
+	_, _ = self.rooms.Transition(req.Ctx, row.Ref, enclaveFailed)
+	req.Unavailable()
 }
 
 // The same device must verify the exact incarnation, then report its

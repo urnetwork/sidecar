@@ -210,6 +210,68 @@ func TestAttachedStartUndelivered(t *testing.T) {
 	}
 }
 
+// A task ends with the turn it ran in, though the turn's hook stayed for no
+// other: the asking device reads the result, or that its stop ended the run, and
+// the task behind it keeps its place. A turn some other task ran in ends nothing.
+func TestAttachedTurnEndsWithoutItsHook(t *testing.T) {
+	for _, stopping := range []bool{false, true} {
+		ctx := t.Context()
+		d := newTestAttachedDispatch(t)
+		if err := d.host.publish(ctx); err != nil {
+			t.Fatal(err)
+		}
+		task := d.next(t, true)
+		if task == nil {
+			t.Fatal("missing delivery")
+		}
+		started := d.sent
+		request := *started.Message.Run
+		waiting, err := d.sender.postPerson(ctx, "fix", nil, &request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.next(t, false) != nil {
+			t.Fatal("a busy session started a second task")
+		}
+		if id := d.relay.RunningTask(d.host.queue, "session"); id != task.Thread {
+			t.Fatalf("the session runs %v, want %v", id, task.Thread)
+		}
+		if stopping {
+			if _, err := d.sender.postPerson(ctx, "", d.card(t), &AgentAttachedRun{Op: "stop"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		end := func(task AgentThreadId) {
+			t.Helper()
+			if err := d.host.EndTurn(ctx, d.relay, "session", task, "checked"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		end(waiting.Message.Thread)
+		if card := d.card(t); card.finished() {
+			t.Fatalf("another task's turn ended the run: %+v", card)
+		}
+		end(task.Thread)
+		state, stopped := "finished", "done"
+		if stopping {
+			state, stopped = "stopped", "stopped"
+		}
+		if card := d.card(t); card.State != state || card.Stopped != stopped || card.Result != "checked" {
+			t.Fatalf("the ended run reads %+v", card)
+		}
+		if id := d.relay.RunningTask(d.host.queue, "session"); id != (AgentThreadId{}) || !d.relay.HasTask(d.host.queue, "session") {
+			t.Fatalf("the session runs %v once its turn ended", id)
+		}
+		d.sent = waiting
+		if card := d.card(t); card.finished() || card.started {
+			t.Fatalf("the run that waited behind it reads %+v", card)
+		}
+		if next := d.next(t, true); next == nil || next.Thread != waiting.Message.Thread {
+			t.Fatalf("the session's next turn takes %+v", next)
+		}
+	}
+}
+
 // A later permission supersedes the previous one. Only the live original
 // message may authorize one answer, and only before its exact deadline.
 func TestAttachedRelayPromptOnce(t *testing.T) {
