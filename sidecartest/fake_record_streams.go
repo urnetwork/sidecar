@@ -645,7 +645,10 @@ func (self *fakeRecordStreamsClient) appendWithLock(repo *fakeRecordRepo, push *
 	if repo.gateClosed {
 		return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_GATE_CLOSED)
 	}
-	if len(push.Entries) == 0 || self.world.settings.SlotRowCount < len(push.SlotRows) {
+	// held bodies may go alone, with no slot
+	bodiesAlone := len(push.Entries) == 0
+	if bodiesAlone && (len(push.Bodies) == 0 || len(push.SlotRows) != 0 || push.SlotId != (sidecar.Id{})) ||
+		self.world.settings.SlotRowCount < len(push.SlotRows) {
 		return nil, repo.refuseWithLock(push.PushId, statement, protocol.EvsRefusalCode_EVS_REFUSAL_INVALID)
 	}
 	for i, row := range push.SlotRows {
@@ -709,7 +712,9 @@ func (self *fakeRecordStreamsClient) appendWithLock(repo *fakeRecordRepo, push *
 	for _, row := range push.SlotRows {
 		rows[row.KeyIndex] = bytes.Clone(row.Row)
 	}
-	repo.slots[push.SlotId] = rows
+	if !bodiesAlone {
+		repo.slots[push.SlotId] = rows
+	}
 	repo.raiseWithLock(target.ref)
 	return repo.commitWithLock(push.PushId, statement, commit), nil
 }

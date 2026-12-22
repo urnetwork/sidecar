@@ -1641,6 +1641,12 @@ func (self *recordWriter) load() error {
 			}
 		}
 	}
+	committedBodies := map[*recordPushPlan]bool{}
+	for _, plan := range plans {
+		if committedBodies[plan], err = self.bodiesCommitted(plan); err != nil {
+			return err
+		}
+	}
 	// Only the queue's durable answer can distinguish a partial acknowledgement from a missing journal
 	// file on restore. Check before adopting or discarding anything in memory.
 	for _, plan := range plans {
@@ -1654,7 +1660,7 @@ func (self *recordWriter) load() error {
 		for _, entry := range pendingLogEntries[plan.LogId] {
 			delete(missing, entry.Seq)
 		}
-		if len(missing) != 0 {
+		if len(missing) != 0 || committedBodies[plan] {
 			binding, ok := self.boundStreams().(recordQueueBinding)
 			if !ok {
 				return ErrRecordStreamsUnavailable
@@ -1694,8 +1700,8 @@ func (self *recordWriter) load() error {
 		}
 		for _, plan := range plans {
 			queue := self.queueWithLock(plan.LogId)
-			if !queue.adoptPlanWithLock(plan) {
-				// a plan naming a seq no longer journaled committed before the kill
+			if committedBodies[plan] || !queue.adoptPlanWithLock(plan) {
+				// a plan naming a seq no longer journaled, or a held body no longer held, committed before the kill
 				committedPlans = append(committedPlans, plan)
 			}
 		}

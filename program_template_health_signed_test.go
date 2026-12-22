@@ -172,7 +172,7 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	observed := fixture.add(runner, NewId(), RecordKindProgram, RecordSourceObserved, testConfigMarshal(t, body), nil, &protocol.ContentRef{RepoId: vault.Bytes(), ObjectId: installed.EntryId.Bytes(), Commitment: installed.Header.Header.GetBodyCommitment()})
 	schedule.Replaces = claim.EntryId.Bytes()
 	schedule.LastOutcome = ProgramScheduleCompleted
-	fixture.add(runner, NewId(), RecordKindProgramSchedule, RecordSourceObserved, testConfigMarshal(t, schedule), nil)
+	settled := fixture.add(runner, NewId(), RecordKindProgramSchedule, RecordSourceObserved, testConfigMarshal(t, schedule), nil)
 	prefix, err := proof.prefix(log, templateHealthPosition{writer: runner.sidecarId, sequence: observed.Header.Header.GetSeq()})
 	if err != nil {
 		t.Fatal("prefix", err)
@@ -194,6 +194,14 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	history.verifyHealth(log, auth, settings)
 	if history.unavailable[program.Id] || !history.currentHealthVersion(next) {
 		t.Fatal("lost signed historical observation")
+	}
+	// the sponsor's own device changes the schedule once the run is over, as an update does
+	schedule.Replaces = settled.EntryId.Bytes()
+	schedule.State = programScheduleStateOff
+	fixture.add(sponsor, NewId(), RecordKindProgramSchedule, RecordSourceApprover, testConfigMarshal(t, schedule), nil)
+	history.verifyHealth(log, auth, settings)
+	if history.unavailable[program.Id] {
+		t.Fatal("a later change of the schedule erased the observation")
 	}
 	original := prefix.decision.Body
 	forged := &bridge.Signed{}
