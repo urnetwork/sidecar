@@ -404,5 +404,5 @@ func (self RemoteHarnessTarget) currentScope() bool {
 	}
 	ctx, cancel := context.WithTimeout(self.scope.host.ctx, settings.ScopeBusyTimeout)
 	defer cancel()
-	return self.scope.SettledCurrent(ctx)
+	return remoteHarnessScopeStands(ctx, self.scope)
 }
