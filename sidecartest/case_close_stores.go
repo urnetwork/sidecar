@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
+	"strings"
 )
 
 type CasePrivacySettings struct {
@@ -106,11 +108,48 @@ func (self *CaseClose) ScanPrivacyAfter(name string, capture *PrivacyCapture, re
 	})
 }
 
+// A Redis family no row of metadata_list.yml names by its key, and what stands for the row: exactly one of Row with
+// Says, Earlier and Open.
+type CaseRedisFamily struct {
+	// The whole of a key.
+	Pattern *regexp.Regexp
+	// The live row that covers the family in words, and those words, which its store or sees must still say.
+	Row  string
+	Says string
+	// What of the platform writes it, for a family the platform had apart from Sidecar, which the list does not cover.
+	Earlier string
+	// The question that asks for a row: a gap in the list, noted on every receipt whose stores hold it.
+	Open string
+}
+
+// What stands for the family's row in guard's list, or the finding that nothing does.
+func (self *CaseRedisFamily) problem(guard *SchemaGuard) string {
+	settled := 0
+	for _, set := range []bool{self.Row != "", self.Earlier != "", self.Open != ""} {
+		if set {
+			settled += 1
+		}
+	}
+	if self.Pattern == nil || settled != 1 || (self.Row != "") != (self.Says != "") {
+		return "needs a key pattern and one of a row with its words, an earlier writer and an open question"
+	}
+	if self.Row == "" {
+		return ""
+	}
+	if problem := guard.rowTargetProblem(self.Row); problem != "" {
+		return "maps to " + problem
+	}
+	if row := guard.list.Row(self.Row); !strings.Contains(row.Store, self.Says) && !strings.Contains(row.Sees, self.Says) {
+		return fmt.Sprintf("quotes %q, and row %s no longer says that", self.Says, self.Row)
+	}
+	return ""
+}
+
 // Turns the metadata check on over the stores read gives while the world stands: every object and Redis key belongs to
-// a family metadata_list.yml has a row for. communities are the networks among them that keep no hosted store, whose
-// ids no content row may carry. The guard's other half, every field of every message and route the wire carries, reads
-// the source and runs in Sidecar's rules (TestSchemaGuard).
-func (self *CaseClose) GuardStores(name string, read func(ctx context.Context) (*SchemaGuardStores, []*SchemaGuardCommunityNetwork, error)) {
+// a family metadata_list.yml has a row for, or to one of families. communities are the networks among them that keep no
+// hosted store, whose ids no content row may carry. The guard's other half, every field of every message and route the
+// wire carries, reads the source and runs in Sidecar's rules (TestSchemaGuard).
+func (self *CaseClose) GuardStores(name string, families []*CaseRedisFamily, read func(ctx context.Context) (*SchemaGuardStores, []*SchemaGuardCommunityNetwork, error)) {
 	self.reporter.Helper()
 	self.Probe(CaseCheckMetadata, name, func(ctx context.Context) (*CaseReading, error) {
 		guard, err := LoadSchemaGuard()
@@ -140,9 +179,29 @@ func (self *CaseClose) GuardStores(name string, read func(ctx context.Context) (
 			reading.Looked("objects", objectCount)
 		}
 		reading.Looked("Redis keys", len(stores.RedisKeys))
-		findings, err := guard.CheckStores(inspect, stores)
-		if err != nil {
-			return nil, err
+		for _, family := range families {
+			if problem := family.problem(guard); problem != "" {
+				reading.Findf("the Redis family %v %s", family.Pattern, problem)
+			}
+		}
+		listed := *stores
+		listed.RedisKeys = slices.DeleteFunc(slices.Clone(stores.RedisKeys), func(key string) bool {
+			index := slices.IndexFunc(families, func(family *CaseRedisFamily) bool {
+				return family.Pattern != nil && family.Pattern.FindString(key) == key
+			})
+			if index < 0 {
+				return false
+			}
+			if family := families[index]; family.Open != "" {
+				reading.Note("no row yet for "+schemaGuardRedisFamily(key).Name, family.Open)
+			}
+			return true
+		})
+		findings := []string{}
+		if listed.Blobs != nil || 0 < len(listed.RedisKeys) || len(stores.RedisKeys) == 0 {
+			if findings, err = guard.CheckStores(inspect, &listed); err != nil {
+				return nil, err
+			}
 		}
 		if 0 < len(communities) {
 			reading.Note("Community networks", fmt.Sprint(len(communities)))

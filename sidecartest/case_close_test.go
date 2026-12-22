@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -368,16 +369,35 @@ func TestPrivacyCredentialPassesInItsOwnServersTrafficAlone(t *testing.T) {
 }
 
 func TestCaseCloseMetadataFindsAFamilyWithNoRow(t *testing.T) {
+	const id = "01a29b4c-e726-ac15-3eca-d3e8115fed93"
+	enrollKeys := regexp.MustCompile(`network_enroll\..*`)
+	inWords := func(row string, says string) *CaseRedisFamily {
+		return &CaseRedisFamily{Pattern: enrollKeys, Row: row, Says: says}
+	}
 	for _, check := range []struct {
-		name  string
-		keys  []string
-		wants []string
+		name     string
+		families []*CaseRedisFamily
+		keys     []string
+		wants    []string
 	}{
-		{"no store", nil, []string{"no store to read"}},
-		{"a family with no row", []string{"{weather_report}today"}, []string{"is in no row of metadata_list.yml"}},
+		{"no store", nil, nil, []string{"no store to read"}},
+		{"a family with no row", nil, []string{"{weather_report}today"}, []string{"is in no row of metadata_list.yml"}},
+		{"two ids of a family with no tag", nil, []string{"weather_" + id, "weather_01a29b4c-e713-e67f-19c8-2ee696fe7e9e"},
+			[]string{"redis family weather_<id> is in no row"}},
+		{"a family its row covers in words", []*CaseRedisFamily{inWords("api-11", "Redis enrollment attempt histories")},
+			[]string{"network_enroll.{enroll_key_" + id + "}.global"}, nil},
+		{"a key past the family's pattern", []*CaseRedisFamily{{Pattern: regexp.MustCompile(`network_enroll`), Earlier: "server"}},
+			[]string{"network_enroll.{a}"}, []string{"is in no row of metadata_list.yml"}},
+		{"words the row does not say", []*CaseRedisFamily{inWords("api-11", "the weather")}, []string{"network_enroll.{a}"},
+			[]string{"row api-11 no longer says that"}},
+		{"a row that is gone", []*CaseRedisFamily{inWords("api-999", "the weather")}, []string{"network_enroll.{a}"},
+			[]string{"metadata_list.yml does not hold"}},
+		{"a family that says nothing for itself", []*CaseRedisFamily{{Pattern: enrollKeys}}, []string{"network_enroll.{a}"},
+			[]string{"needs a key pattern and one of"}},
+		{"a family whose row is still asked for", []*CaseRedisFamily{{Pattern: enrollKeys, Open: "which row holds it"}}, []string{"network_enroll.{a}"}, nil},
 	} {
 		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckMetadata, func(caseClose *CaseClose) {
-			caseClose.GuardStores("world", func(ctx context.Context) (*SchemaGuardStores, []*SchemaGuardCommunityNetwork, error) {
+			caseClose.GuardStores("world", check.families, func(ctx context.Context) (*SchemaGuardStores, []*SchemaGuardCommunityNetwork, error) {
 				return &SchemaGuardStores{RedisKeys: check.keys}, nil, nil
 			})
 		})
