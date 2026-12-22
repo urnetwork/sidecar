@@ -516,6 +516,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	reviews := newHarnessStepReviews(ctx, self.harness.settings.MentorConsultCount)
 	defer func() { reviews.close() }()
 	defer self.closePlanCard()
+	defer self.endIdleHelp(ctx)
 	first := paused == nil
 	if first {
 		self.progress = harnessProgress{}
@@ -583,6 +584,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				err := self.settleLaterItems(ctx)
 				if err == nil {
 					err = self.startReadySteps(ctx)
+				}
+				if err == nil {
+					err = self.helpWhileIdle(ctx, newMessages)
 				}
 				if err != nil {
 					if ctx.Err() != nil {

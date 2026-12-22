@@ -63,6 +63,7 @@ var Exceptions = map[string]string{
 	"harness_turn_route.go:race:<-first.events":                                "Relay first-provider stream events into the K-5 decision.",
 	"harness_turn_route.go:race:<-competing":                                   "Relay second-provider stream events into the K-5 decision.",
 	"harness_hosts_run.go:close:self.workers.Wait()":                           "Join scheduled host samples after cancelling the prompt and stopping its timer.",
+	"harness_deadline_idle.go:close:self.active.Wait()":                        "Join the canceled helper of idle cores before its clones go.",
 	"harness_host_prefetch.go:prefetchBuild:worker.Wait()":                     "Join cancelled read-only cache advice after reaping the one authorized build.",
 	"harness_host_help.go:helpWhileWaiting:worker.Wait()":                      "Join the canceled read of the agent's own files, at most one block, once the model has answered.",
 	"harness_priority.go:harnessPriorityWorker:worker.Wait()":                  "Join the disposable priority thread within the existing tool or inference invocation. K-97 admission has already completed.",
