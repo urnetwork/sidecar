@@ -324,7 +324,7 @@ func TestScheduledBudgetReachedStops(t *testing.T) {
 func TestScheduledChildDisclosureStopLeavesTheRunGoing(t *testing.T) {
 	refused := &harnessScriptedCall{refuse: &InferError{Code: InferErrorDisclosureRequired, Reason: InferDisclosureReasonUnacknowledged,
 		Model: harnessTestModel, DisclosureId: "inference:none", DisclosureVersion: 2, Message: "acknowledge first"}}
-	world := newHarnessTestWorld(t, nil, nil, nil)
+	world := newHarnessLaunchTestWorld(t, newHarnessScriptedRouter(t), nil)
 	run, entry := testScheduledExitAgent(t, world, 10*harnessRunBudgetTestWorstCase, HarnessToolAgentWait)
 	// the approval names the entry's model and disclosure for the child as well: a run whose terms are not its
 	// approval's is refused whole
