@@ -138,6 +138,40 @@ func TestHumanInputRecordTellsHowFilled(t *testing.T) {
 	}
 }
 
+// A run's end leaves nothing of what the person typed for it: not the sealed value, its key, or the list that knows an
+// echo of it. A later run has a list of its own, so only the ended run's own state shows this (§37.17, §37.18).
+func TestHumanInputRunEndErases(t *testing.T) {
+	world, agent, host, effects := newTestHumanAgent(t, "synthetic-private-erased-test", HumanInputUseRun)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"first", "write", `{"path":"a"}`}), harnessTextCall("waiting"), harnessTextCall("closed"))
+	harnessPromptIdle(t, agent, "perform one synthetic call")
+	log.until(t, HarnessEventAgentSettled)
+	close(host.release)
+	log.until(t, HarnessEventAgentSettled)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	runId, input := agent.Run().Id(), agent.Run().humanInput.Load()
+	run, sealed := func() (*humanInputRun, [][]byte) {
+		input.stateLock.Lock()
+		defer input.stateLock.Unlock()
+		sealed := [][]byte{}
+		for _, held := range input.runs[runId].held {
+			sealed = append(sealed, held.sealed)
+		}
+		return input.runs[runId], sealed
+	}()
+	if *effects != 1 || len(sealed) != 1 || input.echoesForRun(runId) == nil {
+		t.Fatalf("%d calls ran, and the open run holds %d values", *effects, len(sealed))
+	}
+	agent.Close()
+	input.stateLock.Lock()
+	defer input.stateLock.Unlock()
+	if len(input.runs) != 0 || len(run.held) != 0 || run.ctx.Err() == nil || slices.ContainsFunc(slices.Concat(sealed[0], run.key), func(b byte) bool { return b != 0 }) {
+		t.Fatalf("the ended run left %d runs and %d values", len(input.runs), len(run.held))
+	}
+}
+
 // An answer that does not record fills nothing, and no view is told it was used.
 func TestHumanInputUnrecordedAnswerFillsNothing(t *testing.T) {
 	world, agent, host, effects := newTestHumanAgent(t, "synthetic-private-unrecorded-test", "")
