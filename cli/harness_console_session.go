@@ -20,6 +20,10 @@ type urHarnessConsoleSettings struct {
 	escapeTimeout time.Duration
 	// A failed review cannot be displayed as zero. Space reconnect attempts while a daemon restarts.
 	threadRetry time.Duration
+	// How often the providers' overrun questions are read again: where none is open, and while one is, so an answer
+	// given on another device closes it here.
+	overrunRefresh     time.Duration
+	overrunOpenRefresh time.Duration
 	// Maximum UTF-8 bytes per draft, including pasted text. Nonpositive disables editing.
 	draftBytes int
 }
@@ -27,8 +31,10 @@ type urHarnessConsoleSettings struct {
 // Default local limits and the terminal Escape interval.
 func defaultUrHarnessConsoleSettings() urHarnessConsoleSettings {
 	return urHarnessConsoleSettings{
-		escapeTimeout: 40 * time.Millisecond,
-		threadRetry:   5 * time.Second,
-		draftBytes:    sidecar.DefaultHarnessConsoleSettings().DraftByteCount,
+		escapeTimeout:      40 * time.Millisecond,
+		threadRetry:        5 * time.Second,
+		overrunRefresh:     60 * time.Second,
+		overrunOpenRefresh: 5 * time.Second,
+		draftBytes:         sidecar.DefaultHarnessConsoleSettings().DraftByteCount,
 	}
 }
