@@ -50,6 +50,12 @@ type HarnessHostSettings struct {
 	WriterFraction float64
 	// Writer copies on a host stay fewer than this positive number.
 	WriterLimit int
+	// The first pass's quick calls that may run at once on cores its long
+	// jobs keep busy (§35.13). Zero holds them like other work.
+	QuickCount int
+	// Time a quick call keeps its place among those. Later it is a long job.
+	// Must be positive with a count.
+	QuickInterval time.Duration
 	// Time since desktop input before yielding is optional.
 	PersonIdle time.Duration
 	// Extra first-token latency fraction allowed beside a first pass.
@@ -259,7 +265,8 @@ func NewHarnessHostPool(settings HarnessHostSettings, clock Clock, sources ...Ha
 		settings.LocalityWait <= 0 || settings.PeakInterval <= 0 || settings.PeakHistory < settings.PeakInterval ||
 		settings.CpuTarget <= 0 || settings.CpuTarget > 1 || settings.LowerTarget <= 0 || settings.LowerTarget > settings.CpuTarget ||
 		settings.MemoryMargin < 0 || settings.MemoryMargin >= 1 || settings.StorageMargin < 0 || settings.StorageMargin >= 1 ||
-		settings.PeakMargin < 0 || settings.OomMargin <= 0 || settings.OomExtraBytes <= 0 || settings.WriterLimit < 1 || settings.WriterFraction <= 0 {
+		settings.PeakMargin < 0 || settings.OomMargin <= 0 || settings.OomExtraBytes <= 0 || settings.WriterLimit < 1 || settings.WriterFraction <= 0 ||
+		settings.QuickCount < 0 || settings.QuickCount > 0 && settings.QuickInterval <= 0 {
 		return nil, errors.New("invalid host capacity settings")
 	}
 	pool := &HarnessHostPool{settings: settings, clock: clockOrReal(clock), sources: map[Id]HarnessHostSource{}, hosts: map[Id]*harnessHost{}, changed: make(chan struct{})}

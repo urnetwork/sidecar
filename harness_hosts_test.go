@@ -673,6 +673,116 @@ func TestHarnessHostsPreemptMeasuredLoad(t *testing.T) {
 	}
 }
 
+// DUE-13. The first pass's quick calls keep a short queue of their own: a few
+// start at once on cores a long job of the first pass keeps busy, and none waits
+// behind that job in the queue. Later calls, long ones, and quick ones beside
+// another program's load wait as before, and later work still gives its cores up.
+func TestHarnessHostsQuickCalls(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	h := testHarnessHostPool(t, clock, &sample)
+	pool, id := h.hosts, sample.SidecarId
+	observe := func(load float64) {
+		t.Helper()
+		clock.Advance(pool.settings.SampleInterval)
+		sample.At, sample.Load = clock.Now(), load
+		if _, err := pool.refresh(t.Context(), pool.sources[id], false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for kind, cores := range map[string]float64{"build": sample.cores(pool.settings), "grep": sample.cores(pool.settings), "read": .1} {
+		if err := pool.measure(id, kind, 1<<20, cores, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	try := func(work harnessHostWork) *harnessHostLease {
+		t.Helper()
+		answer, err := h.tryHost(t.Context(), pool, &harnessHostRequest{work: work})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if answer.lease == nil && !answer.behind && !strings.HasSuffix(answer.on, ": CPU") {
+			t.Fatalf("a call waits on %q, want the CPU", answer.on)
+		}
+		return answer.lease
+	}
+	quick := testHarnessHostWork(id, "read")
+	quick.short, quick.bounded, quick.quick = true, true, true
+	plain, later := quick, quick
+	plain.quick, later.rank = false, harnessHostLater
+
+	// the queue: a long job that has room stands before other work and not before a quick call
+	job := testHarnessHostWork(id, "build")
+	pool.queue = []*harnessHostRequest{{work: job}}
+	if try(plain) != nil {
+		t.Fatal("a call went before one that asked first")
+	}
+	read := try(quick)
+	if read == nil {
+		t.Fatal("a quick call waits behind a long job in the queue")
+	}
+	read.close()
+	pool.queue = nil
+
+	// the cores
+	observe(1)
+	if try(quick) != nil {
+		t.Fatal("a quick call took the cores another program holds")
+	}
+	observe(.1)
+	build := try(job)
+	if build == nil {
+		t.Fatal("an idle host has no room for the job")
+	}
+	defer build.close()
+	observe(1)
+	if try(plain) != nil || try(later) != nil {
+		t.Fatal("a call that is not the first pass's quick kind started over the target")
+	}
+	fill := func() []*harnessHostLease {
+		t.Helper()
+		var reads []*harnessHostLease
+		for range pool.settings.QuickCount {
+			read := try(quick)
+			if read == nil {
+				t.Fatalf("quick call %d waits behind a long job", len(reads)+1)
+			}
+			reads = append(reads, read)
+		}
+		if try(quick) != nil {
+			t.Fatalf("more than %d quick calls started over the target", pool.settings.QuickCount)
+		}
+		return reads
+	}
+	reads := fill()
+	// one that outlives its time is a long job, and holds no quick call up either
+	clock.Advance(pool.settings.QuickInterval)
+	observe(1)
+	reads = append(reads, fill()...)
+	if build.interrupted() {
+		t.Fatal("a quick call stopped a job of the first pass")
+	}
+	for _, read := range reads {
+		read.close()
+	}
+	build.close()
+
+	// a later search: the call starts at once, and the search gives its cores back
+	observe(.1)
+	later.kind, later.restartable = "grep", true
+	search := try(later)
+	if search == nil {
+		t.Fatal("an idle host has no room for the search")
+	}
+	defer search.close()
+	observe(1)
+	read = try(quick)
+	if read == nil || !search.interrupted() {
+		t.Fatalf("beside a later search the quick call started %t and stopped it %t", read != nil, search.interrupted())
+	}
+	read.close()
+}
+
 // DUE-21. Even a first pass cannot preempt a writer or discard work
 // that will not resolve the shortage.
 func TestHarnessHostsPreemptionLimits(t *testing.T) {
