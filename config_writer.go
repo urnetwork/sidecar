@@ -941,7 +941,7 @@ func (self *ConfigWriter) PendingHead() (uint64, time.Time) {
 // entry. An ordinary 409 is ErrConfigTipMoved and a 403 is ErrConfigRefused. A moved Store's 409
 // remains a *SidecarApiError, so the writer does not retry it as a moved tip.
 func (self *SidecarApi) PostConfigProjection(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
-	route := "POST /network/config/projection"
+	route := sidecarApiConfigBaseRoute
 	if base == nil || len(base.SignedHeader) == 0 || len(base.Rows) == 0 {
 		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
 	}
@@ -977,6 +977,9 @@ func (self *SidecarApi) PostConfigProjection(ctx context.Context, base *ConfigBa
 	}
 	return &bridge.AuthPin{Version: reply.N, Chain: reply.Chain}, nil
 }
+
+// The route a base is published on, which a refusal of one names: an identifier.
+const sidecarApiConfigBaseRoute = "POST /network/config/projection"
 
 // ConfigBasePublisher over SidecarApi.
 func (self *SidecarApi) PublishConfigBase(ctx context.Context, base *ConfigBasePublish) (*bridge.AuthPin, error) {
