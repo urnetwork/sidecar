@@ -575,6 +575,13 @@ func (self *FakeInferenceProvider) SetBalance(hotkey string, microUsd int64) {
 	self.balances[hotkey] = microUsd
 }
 
+// Adds microUsd to hotkey's balance, as a payment credited to its account does.
+func (self *FakeInferenceProvider) AddBalance(hotkey string, microUsd int64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.balances[hotkey] += microUsd
+}
+
 // hotkey's balance, in micro-USD.
 func (self *FakeInferenceProvider) Balance(hotkey string) int64 {
 	self.stateLock.Lock()
