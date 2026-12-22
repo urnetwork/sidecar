@@ -28,7 +28,7 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 		return ErrSidecarNoIdentity
 	}
 	if !self.admitsFor(authority, request.SidecarId, request.MemberId, request.browser) {
-		return ErrSidecarApprovalAuthority
+		return self.admissionRefusal(authority, request.MemberId)
 	}
 	if request.browser != nil {
 		confirmed, _ := ctx.Value(browserAdmissionConfirmation{}).(*BrowserAdmissionTerms)
