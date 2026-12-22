@@ -72,7 +72,7 @@ func newTestHumanAgent(t *testing.T, sample string, use string) (*harnessTestWor
 		}),
 	}, nil)
 	settings := DefaultHumanInputSettings()
-	settings.DeviceId = NewId()
+	settings.DeviceId, settings.MemberId = NewId(), NewId()
 	settings.Host = host
 	settings.Clock = world.clock
 	// the person renames the device after it first asks
@@ -118,17 +118,25 @@ func TestHumanInputRecordTellsHowFilled(t *testing.T) {
 		{call: "second", filled: HarnessHumanFilledRun, device: "dana-new-phone"}} {
 		recorded := testHumanInputEntry(t, entries[i])
 		if recorded.State != HarnessHumanInputAnswered || recorded.CallId != wanted.call || len(recorded.Fields) != 1 ||
-			recorded.Fields[0].Label != "synthetic field" || recorded.Fields[0].Kind != "text" || recorded.Fields[0].Filled != wanted.filled ||
-			recorded.DeviceId != host.prompt.DeviceId || recorded.DeviceName != wanted.device || !recorded.At.Equal(world.clock.Now()) ||
-			recorded.Destination != (HumanDestination{Origin: "https://first.example:443"}) {
+			recorded.Fields[0].Filled != wanted.filled || recorded.MemberId != host.prompt.MemberId || recorded.MemberId == (Id{}) ||
+			recorded.DeviceId != host.prompt.DeviceId || recorded.DeviceName != wanted.device || !recorded.At.Equal(world.clock.Now()) {
 			t.Fatalf("the record of %s: %+v", wanted.call, recorded)
 		}
-		if live := shown[i+1]; live.State != recorded.State || live.CallId != recorded.CallId || live.Fields[0].Filled != wanted.filled {
+		if live := shown[i+1]; live.State != recorded.State || live.CallId != recorded.CallId || live.MemberId != recorded.MemberId || live.Fields[0].Filled != wanted.filled {
 			t.Fatalf("the event of %s: %+v", wanted.call, live)
 		}
 		line, err := entries[i].Entry.Json()
 		if err != nil || bytes.Contains(line, []byte(sample)) || bytes.Contains(line, []byte(host.prompt.RequestId.String())) {
 			t.Fatal("the record holds the value, or what a dialog answers by")
+		}
+		event, err := json.Marshal(shown[i+1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, private := range []string{"synthetic field", "first.example", "synthetic warning"} {
+			if bytes.Contains(line, []byte(private)) || bytes.Contains(event, []byte(private)) {
+				t.Fatalf("the record or the event of %s says %q", wanted.call, private)
+			}
 		}
 		for _, node := range agent.(*harnessAgent).turnPoint().nodes {
 			if node.entry.Id() == entries[i].Entry.Id() {
@@ -233,22 +241,22 @@ func TestHumanInputRecordIsNoReopenedLeaf(t *testing.T) {
 	}
 }
 
-// Only the Harness says how a stand-in stands, a view without the person's authorization learns nothing of it, and a
-// label cannot draw on the terminal.
+// Only the Harness says how a stand-in stands, a view without the person's authorization learns nothing of it, a device's
+// name cannot draw on the terminal, and no view is told the field's label or where the value goes.
 func TestHumanInputEventAuthorityAndRendering(t *testing.T) {
 	world := newHarnessTestWorld(t, nil, nil, nil)
 	agent := world.agent(t, nil)
 	input := newHarnessHumanInput(HarnessHumanInputWaiting, "first", &HumanInputRequest{
 		RunId: agent.Run().Id(), Tool: "service_call", DeviceId: NewId(), Tainted: true,
 		Destination: HumanDestination{Origin: "https://first.example:443"},
-		Fields:      []HumanInputField{{Kind: "code", Label: "synthetic\x1b[2J field"}},
+		Fields:      []HumanInputField{{Kind: "code", Label: "synthetic field"}, {Kind: "text", Label: "another field"}},
 	}, time.Date(2026, 1, 2, 10, 42, 0, 0, time.UTC))
 	event := func() *HarnessEvent { return newHarnessEventOf(HarnessEventHumanInput, "input", input) }
 	if err := world.harness.Emit(agent.Id(), event()); !errors.Is(err, ErrHarnessEventInvalid) {
 		t.Fatalf("a tool or a client said a stand-in waits: %v", err)
 	}
 	withheld, err := json.Marshal(event().WithholdWork())
-	if err != nil || bytes.Contains(withheld, []byte("field")) || bytes.Contains(withheld, []byte("first.example")) || event().WithholdWork().HumanInput() != nil {
+	if err != nil || bytes.Contains(withheld, []byte(input.DeviceId.String())) || event().WithholdWork().HumanInput() != nil {
 		t.Fatalf("an unauthorized view read %s", withheld)
 	}
 	for _, c := range []struct {
@@ -258,7 +266,7 @@ func TestHumanInputEventAuthorityAndRendering(t *testing.T) {
 		device string
 		wants  []string
 	}{
-		{state: HarnessHumanInputWaiting, wants: []string{"This run read outside content", "service_call waits for your private input", "(code)", "https://first.example:443"}},
+		{state: HarnessHumanInputWaiting, wants: []string{"This run read outside content", "service_call waits for your private input (2 fields)"}},
 		{state: HarnessHumanInputAnswered, filled: HarnessHumanFilledTyped, wants: []string{"service_call was given your private input", input.DeviceId.String(), "10:42", "typed"}},
 		{state: HarnessHumanInputAnswered, filled: HarnessHumanFilledTyped, device: "dana\x1b[2J-phone", wants: []string{" on dana", "-phone at 10:42"}},
 		{state: HarnessHumanInputDeclined, why: harnessHumanWhyDeclined, wants: []string{"service_call was given no private input", "declined"}},
@@ -266,7 +274,7 @@ func TestHumanInputEventAuthorityAndRendering(t *testing.T) {
 		input.State, input.Fields[0].Filled, input.Why, input.DeviceName = c.state, c.filled, c.why, c.device
 		lines, err := renderHarnessHumanInput(event())
 		text := strings.Join(lines, "\n")
-		if err != nil || strings.Contains(text, "\x1b") {
+		if err != nil || strings.Contains(text, "\x1b") || strings.Contains(text, "synthetic") || strings.Contains(text, "first.example") {
 			t.Fatalf("%s rendered as %q: %v", c.state, text, err)
 		}
 		for _, want := range c.wants {

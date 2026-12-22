@@ -3030,7 +3030,7 @@ The events are Pi's, so a component that renders a Pi or PiG session renders the
 | `hosts` | sidecar | each host the run has work on: its CPU, memory, storage, accelerators, power and thermal state, and the run's use of each, at most one update every 5 s; never to a server (§35.14) | each host's CPU, memory and storage in use by the run, on the program's page and in T2 |
 | `thread` | sidecar | an open thread filed, changed or closed: its id, kind, title, next step, where, source, what it waits on, its last activity and state, and at its close who closed it, when and the evidence; never a file's contents (§36.5, §36.9) | the indicator's counts and the review's rows (DESIGN-UI.md T35, CN9) |
 | `redaction` | sidecar | a value found, asked about, decided or redacted: its kind, the last 4 characters of a token of at least 20, where it was found, how many places hold it, the holders still to confirm, and where it already went (§37.10); never the value | the ask's card in its run, `redact`'s count and result, and Settings › Privacy (DESIGN-UI.md T38 to T40, CN10) |
-| `human_input` | sidecar | a stand-in waiting, answered or declined: its label and kind, the call it fills, where the value goes, the run, its agent and taint, and how it was filled; never the value (§37.15, §37.17) | ur's own human-only dialog on the device the person is at, which the sdk's `HumanInputs()` answers, never a `ui_response`; an item in Needs you (DESIGN-UI.md T42, CN11) |
+| `human_input` | sidecar | a stand-in waiting, answered or declined: the call it fills, the run, its agent and taint, and once answered who answered, on which device, when and how, typed or picked; never the value, the field's label or where it goes (§37.15, §37.17) | ur's own human-only dialog on the device the person is at, which the sdk's `HumanInputs()` answers, never a `ui_response`; an item in Needs you (DESIGN-UI.md T42, CN11) |
 | `file` | sidecar | a card shown, a file opened, saved, merged, conflicting, kept as a draft, shared or exported, with its path, where it lives, its version and who; the agents told of a save; never the file's text (§39.13 to §39.19) | the card in the run and its state (DESIGN-UI.md T43 to T45, CN15 to CN17); a draft in the indicator's count |
 
 **Disclosure lines.** Every search card, every model's badge, in the picker and on each assistant message, every enclave card, kind 19's approval card, and each connection's row and kind-26 card carries its disclosure's summary line, which opens the full text; the renderer takes both from the signed policy by id (§2.8), so no model, tool, remote Harness or server can change what the person reads.
@@ -15125,9 +15125,10 @@ never     a human-only value reaches those alone: never a model, a record, a log
 The value is "scrubben from audit logs and session logs" (R-HUMAN-3; D-HUMAN-4):
 
 ```text
-records   the audit log, the session entries, EVS, transcripts and Coverage keep the stand-in as the agent
-          wrote it, and that the person answered: the label, kind, time, device and how it was filled, typed,
-          the run's or saved; never the value
+records   the audit log, the session entries, EVS and transcripts keep the stand-in as the agent wrote it in
+          its call, and beside the run an entry that the person answered or declined: who, on which device,
+          when, and how each field was filled, typed or picked, a picked one being the run's or saved; never
+          the value, the field's label or its destination. Coverage keeps the counts alone (37.22)
 list      for the length of the run, the value's HMAC, length and fingerprint join the run's own list (37.6),
           so an echo in a result, as written or in any form 37.5 decodes, is redacted before the model, the
           record or the screen sees it; an echo transformed past those forms, split or rotated, can still
