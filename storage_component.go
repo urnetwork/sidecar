@@ -17,7 +17,7 @@
 //	         island on Community with no store indexer, or the network store where this device is the store indexer,
 //	         which only a daemon host holds; an app's or a browser's role holds only its island, and refuses a network
 //	         store. Pro and Team, and a Community network whose store another device holds, open nothing. The person's
-//	         cap in storage.state is the service's cap. A storage.state that reads Failed opens nothing. A network
+//	         cap in storage.state is the service's cap, and their choice of format 2 its gates' (storage_format2.go). A storage.state that reads Failed opens nothing. A network
 //	         that moves to a hosted plan keeps the store this device holds open while its clients use it (InUse), until
 //	         its move completes (D-EVS-80)
 //	Attach   asks api for the limits now and each Storage.Device.LimitsRefreshInterval on the generation's api, on
@@ -384,6 +384,8 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 	}
 	settings := *self.sidecar.storageSettings()
 	settings.CapByteCount = record.capByteCount(self.sidecar.storageSettings())
+	format2 := record.format2(self.sidecar.storageSettings())
+	settings.Format2, settings.Format2Purge, settings.Format2Drop = format2.On, format2.Purge, format2.Drop
 	stateDirectory := ""
 	if self.fs == nil {
 		stateDirectory = self.sidecar.storageStateDirectory()
@@ -456,6 +458,8 @@ func (self *storageComponent) openStore(networkId Id, network bool) error {
 		state.DiskBytes = status.DiskBytes
 		state.FreeBytes = status.FreeBytes
 		state.Full = status.Full
+		format2 := service.Format2()
+		state.Format2, state.Format2Purge, state.Format2Drop = format2.On, format2.Purge, format2.Drop
 		// A migration can appear in both sources. Keep the larger count whichever source registered first.
 		state.Migrations = max(state.Migrations, len(status.Migrations))
 		state.HolderReachable = true
