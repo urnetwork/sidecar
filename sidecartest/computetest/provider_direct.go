@@ -345,6 +345,12 @@ func (self *FakeInferenceProvider) serveCall(writer http.ResponseWriter, request
 		return
 	}
 	zeroRetentionAsked := chat.Provider != nil && chat.Provider.Zdr
+	var responded *FakeInferenceTurn
+	if self.respond != nil {
+		responded = self.respond(&FakeInferenceCall{Hotkey: signer.Hotkey(), Nonce: nonce, BodySha256: FakeBtauthBodySha256(body),
+			Method: request.Method, Target: request.RequestURI, DeclaredModel: chat.Model, Stream: chat.Stream,
+			MaxTokens: chat.MaxTokens, ZeroRetentionAsked: zeroRetentionAsked, User: chat.User, Body: slices.Clone(body), Started: self.clock.Now()})
+	}
 	call, turn, served, refusalStatus, refusalWord := func() (*FakeInferenceCall, *FakeInferenceTurn, *FakeInferenceModel, int, string) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -364,11 +370,15 @@ func (self *FakeInferenceProvider) serveCall(writer http.ResponseWriter, request
 		if self.balances[signer.Hotkey()] < worstCase {
 			return nil, nil, nil, http.StatusPaymentRequired, fakeProviderErrorInsufficientBalance
 		}
-		if len(self.turns) == 0 {
+		scripted := slices.IndexFunc(self.turns, func(turn *FakeInferenceTurn) bool { return bytes.Contains(body, []byte(turn.Match)) })
+		turn := responded
+		if 0 <= scripted {
+			turn = self.turns[scripted]
+			self.turns = slices.Delete(slices.Clone(self.turns), scripted, scripted+1)
+		}
+		if turn == nil {
 			return nil, nil, nil, http.StatusInternalServerError, ErrFakeProviderUnscripted.Error()
 		}
-		turn := self.turns[0]
-		self.turns = self.turns[1:]
 		served := declared
 		servedId := declared.ModelId
 		if turn.ServedModel != "" {
@@ -556,6 +566,20 @@ func (self *FakeInferenceProvider) answerCall(writer http.ResponseWriter, call *
 	writer.Write(body)
 }
 
+// The turn's tool calls in Chat Completions' stream shape, each whole at its index.
+func fakeProviderToolCallsJson(call *FakeInferenceCall, turn *FakeInferenceTurn) []map[string]any {
+	calls := []map[string]any{}
+	for index, toolCall := range turn.ToolCalls {
+		id := toolCall.Id
+		if id == "" {
+			id = fmt.Sprintf("call_%s_%d", call.RequestId, index+1)
+		}
+		calls = append(calls, map[string]any{"index": index, "id": id, "type": "function",
+			"function": map[string]any{"name": toolCall.Name, "arguments": toolCall.Arguments}})
+	}
+	return calls
+}
+
 // A streaming answer: a chunk a delta, flushed each, then the usage chunk, the receipt comment and [DONE]; held at a
 // stall, ended early at a cut, and billing nothing for a client that closes first.
 func (self *FakeInferenceProvider) streamCall(writer http.ResponseWriter, request *http.Request, call *FakeInferenceCall, turn *FakeInferenceTurn, chargeMicro int64) {
@@ -623,7 +647,15 @@ func (self *FakeInferenceProvider) streamCall(writer http.ResponseWriter, reques
 	if self.kind == FakeInferenceProviderEngy {
 		engy = &fakeProviderEngyJson{RequestId: call.RequestId, ChargedMicro: chargeMicro}
 	}
-	if !write(chunk(map[string]any{}, "stop", fakeProviderUsageOf(call.Usage), engy)) {
+	finishReason := "stop"
+	if toolCalls := fakeProviderToolCallsJson(call, turn); 0 < len(toolCalls) {
+		finishReason = "tool_calls"
+		if !write(chunk(map[string]any{"tool_calls": toolCalls}, nil, nil, nil)) {
+			self.endCall(call, FakeInferenceCallClosed, 0)
+			return
+		}
+	}
+	if !write(chunk(map[string]any{}, finishReason, fakeProviderUsageOf(call.Usage), engy)) {
 		self.endCall(call, FakeInferenceCallClosed, 0)
 		return
 	}

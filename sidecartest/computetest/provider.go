@@ -220,11 +220,16 @@ const (
 
 // One scripted answer to one accepted call.
 type FakeInferenceTurn struct {
+	// Text the request's body holds, so calls made at once each take their own turn: the first turn left whose text
+	// the body holds answers it. Empty answers any call.
+	Match string
 	// The model id the provider serves and reports: empty serves the declared one; an alias of it, or another
 	// model's id, for the mismatch cases (§6.6).
 	ServedModel string
 	// The answer's text deltas, in order; a non-streaming answer joins them.
 	Deltas []string
+	// The tools a streamed answer calls after its text, each whole; an empty id takes one of the call's own.
+	ToolCalls []*ScriptedToolCall
 	// The usage the provider counts and bills.
 	Usage *FakeInferenceUsage
 	// An error answer in place of a call: 400, 402, 429, 500 or 503 with ErrorBody, nothing billed. 0: an answer.
@@ -339,6 +344,9 @@ type FakeInferenceProviderArgs struct {
 	// A prompt cache of the provider's own (provider_cache.go): where set, each call's input, cache reads and writes
 	// come from it, read from the request's bytes, and the scripted turn gives only the output. Nil for none.
 	Cache *FakePrefixCache
+	// Answers a call the script holds no turn for, by the request it made; nil, or a nil turn, leaves it unscripted.
+	// Called outside the provider's lock.
+	Respond func(call *FakeInferenceCall) *FakeInferenceTurn
 }
 
 // See the file header.
@@ -354,6 +362,7 @@ type FakeInferenceProvider struct {
 	receiptKey     ed25519.PrivateKey
 	https          *fakeHttpsServer
 	cache          *FakePrefixCache
+	respond        func(call *FakeInferenceCall) *FakeInferenceTurn
 
 	stateLock sync.Mutex
 	models    []*FakeInferenceModel
@@ -447,6 +456,7 @@ func NewFakeInferenceProvider(args *FakeInferenceProviderArgs) (*FakeInferencePr
 		receiptKey:     ed25519.NewKeyFromSeed(fakeBytes(seed, "provider receipt key", ed25519.SeedSize)),
 		https:          https,
 		cache:          args.Cache,
+		respond:        args.Respond,
 		models:         slices.Clone(models),
 		senders:        map[string]*FakeBtauthSigner{},
 		balances:       map[string]int64{},
