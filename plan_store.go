@@ -367,6 +367,8 @@ func (self *PlanStore) Save(ctx context.Context, args *PlanSaveArgs) (*Connectio
 		}
 	}
 	if err != nil {
+		// the person is told only that the sign-in did not hold (PlanControlError)
+		store.log.Warningf("[plans]a new login in %s is not kept: %s", repoId, err)
 		if deleteErr := store.repos.deleteRepo(ctx, repoId); deleteErr != nil {
 			store.log.Warningf("[plans]a plan login's repo %s left behind was not deleted: %s", repoId, deleteErr)
 		}
