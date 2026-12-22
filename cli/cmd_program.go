@@ -400,6 +400,35 @@ func urProgramChecklist(plan *sidecar.AgentWorkSnapshot) []string {
 	if 0 < plan.OmittedSteps {
 		lines = append(lines, fmt.Sprintf("  %d steps omitted", plan.OmittedSteps))
 	}
+	return append(lines, urProgramGraph(plan)...)
+}
+
+// The plan's graph by step id: the steps of each lane, which can run at once, what each step needs or is blocked by,
+// and the critical path with its estimate. Empty for a plan whose steps say nothing of when they can run.
+func urProgramGraph(plan *sidecar.AgentWorkSnapshot) []string {
+	graph := plan.Graph
+	if graph == nil {
+		return nil
+	}
+	lines := []string{}
+	for i, lane := range graph.Lanes {
+		lines = append(lines, fmt.Sprintf("Lane %d · %s", i+1, sidecar.HarnessSanitizeLine(strings.Join(lane, " · "))))
+	}
+	for _, step := range plan.Steps {
+		if 0 < len(step.After) {
+			lines = append(lines, "  "+sidecar.HarnessSanitizeLine(step.Id+" needs "+strings.Join(step.After, ", ")))
+		}
+		if blocker := graph.BlockedBy[step.Id]; blocker != "" {
+			lines = append(lines, "  "+sidecar.HarnessSanitizeLine(step.Id+" is blocked by "+blocker))
+		}
+	}
+	if 0 < len(graph.CriticalPath) {
+		line := "Critical path · " + sidecar.HarnessSanitizeLine(strings.Join(graph.CriticalPath, " → "))
+		if 0 < graph.Estimate {
+			line += fmt.Sprintf(" · %d min", graph.Estimate)
+		}
+		lines = append(lines, line)
+	}
 	return lines
 }
 

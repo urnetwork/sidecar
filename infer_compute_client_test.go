@@ -276,6 +276,30 @@ func TestComputeClientPaused(t *testing.T) {
 	}
 }
 
+// A budget's refusal keeps the budget and period the broker named, so the Harness can offer that budget's raise
+// (§6.6, §7.4). Words that are not code words carry nothing into the error.
+func TestComputeClientBudgetRefusalNamesItsLine(t *testing.T) {
+	clock := newTestEnvelopeClock()
+	bodies := []string{
+		`{"code":"insufficient_quota","reason":"budget","budget":"agent","period":"day"}`,
+		`{"code":"insufficient_quota","reason":"budget","budget":"The Agent","period":"day"}`,
+	}
+	broker := newTestComputeBroker(t, func(index int, request *testComputeRequest, writer http.ResponseWriter) {
+		testComputeRefuse(writer, http.StatusPaymentRequired, bodies[index])
+	})
+	client := newTestComputeServiceClient(t, broker, &testComputeCredentials{tokens: []string{"token"}}, DefaultInferSettings(), clock)
+	call := &InferCall{Name: "test"}
+	named := inferDirectBrokerError(call, client.Get(t.Context(), "/v1/held", &protocol.InferCatalogAnswer{}, 0), clock.Now())
+	if named.Code != InferErrorInsufficientQuota || named.Reason != InferQuotaReasonBudget || named.Budget != ComputeBudgetNameAgent ||
+		named.Period != ComputeBudgetPeriodDay.String() || !strings.Contains(named.Message, "the agent budget for the day ran out") {
+		t.Errorf("a refusal of the agent's day: %+v", named)
+	}
+	unnamed := inferDirectBrokerError(call, client.Get(t.Context(), "/v1/held", &protocol.InferCatalogAnswer{}, 0), clock.Now())
+	if unnamed.Reason != InferQuotaReasonBudget || unnamed.Budget != "" || unnamed.Period != "" {
+		t.Errorf("a refusal whose budget is no code word: %+v", unnamed)
+	}
+}
+
 // A paid refusal is terminal for that call. The device can still take a local model chosen by the person.
 func TestPausedLocalAndPlanGoOn(t *testing.T) {
 	world := newTestInferRouterWorld(t, nil)

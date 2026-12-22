@@ -80,7 +80,7 @@ func init() {
 		if !mcpAgentsToolsDesigned() {
 			return
 		}
-		addAgentsTools(catalog)
+		addAgentsTools(catalog, server.agentsSessions())
 	})
 }
 
@@ -112,6 +112,16 @@ type mcpAgentsSessions struct {
 
 func newMcpAgentsSessions() *mcpAgentsSessions {
 	return &mcpAgentsSessions{names: map[weak.Pointer[McpSession]]sidecar.AgentName{}}
+}
+
+// The server's sessions' registered names, one store for every tool that acts as a session's agent.
+func (self *McpServer) agentsSessions() *mcpAgentsSessions {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.sessionAgents == nil {
+		self.sessionAgents = newMcpAgentsSessions()
+	}
+	return self.sessionAgents
 }
 
 // The name session registered, "" for none.
@@ -160,6 +170,11 @@ func mcpAgentsOf(call *McpCall, result *McpResult, sessions *mcpAgentsSessions) 
 	if err != nil || tools == nil {
 		return nil, nil, errMcpAgentsUnavailable
 	}
+	return tools, mcpAgentsCaller(call, result, sessions), nil
+}
+
+// The caller of the call's session, as mcpAgentsOf answers it.
+func mcpAgentsCaller(call *McpCall, result *McpResult, sessions *mcpAgentsSessions) *sidecar.AgentsToolCaller {
 	caller := &sidecar.AgentsToolCaller{Tainted: call.Tainted, Taint: result.Untrusted}
 	session := call.Session
 	if session != nil {
@@ -175,7 +190,7 @@ func mcpAgentsOf(call *McpCall, result *McpResult, sessions *mcpAgentsSessions) 
 		}
 		caller.Registered = func(name sidecar.AgentName) { sessions.set(session, name) }
 	}
-	return tools, caller, nil
+	return caller
 }
 
 // A root refusal as the tool answers it: constant text, never a name or an argument.
@@ -236,10 +251,9 @@ func mcpAgentsFenceEntry(result *McpResult, entry *sidecar.AgentListEntry) {
 	}
 }
 
-// Registers the tools on catalog.
-func addAgentsTools(catalog *McpCatalog) {
-	sessions := newMcpAgentsSessions()
-	addAttachedTools(catalog, sessions)
+// Registers the tools on catalog. sessions holds the names of sessions with no agent, which the run tools share
+// (tools_harness_run.go): one session acts as one agent in both.
+func addAgentsTools(catalog *McpCatalog, sessions *mcpAgentsSessions) {
 	mayAct := func(name string) bool {
 		row, _ := mcpAgentsDesignRow(name)
 		return row.mayAct

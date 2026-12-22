@@ -76,11 +76,12 @@ func (self *Harness) serveRemoteAttach(ctx context.Context, args *HarnessRemoteS
 		if sshJoinedRun(args.Link) == (Id{}) && args.target != (Id{}) && (header.Origin.Kind == HarnessOriginPerson || sshDeviceRunHosts(args.Link, header.Origin)) {
 			id := args.target
 			server.AllowHosts(func(ctx context.Context, link HarnessAttachLink, peer Id, target *Harness) error {
-				if target != self || self.hosts == nil || link != args.Link || peer != header.SidecarId ||
+				pool := self.hostPool()
+				if target != self || pool == nil || link != args.Link || peer != header.SidecarId ||
 					args.Authorize(ctx, link, peer) != nil {
 					return ErrHarnessRpcRefused
 				}
-				source, ok := self.hosts.sources[id]
+				source, ok := pool.sources[id]
 				if !ok || !source.Local || !source.Allowed(ctx) {
 					return ErrHarnessRpcRefused
 				}

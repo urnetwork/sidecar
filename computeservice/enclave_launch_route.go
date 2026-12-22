@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar"
+	"github.com/urnetwork/sidecar/controller"
 	"github.com/urnetwork/sidecar/protocol"
 )
 
@@ -177,10 +178,34 @@ func (self *EnclaveBroker) dispatch(req *ComputeRequest, launch *EnclaveLaunchRe
 			req.Refuse(&ComputeRefusal{Code: ComputeRefusalPaused, RetryAfter: req.engine.settings.PausedRetryAfter})
 			return
 		}
+		if refusal := enclaveFundsRefusal(err); refusal != nil {
+			req.Refuse(refusal)
+			return
+		}
 		req.Unavailable()
 		return
 	}
 	req.Reply(self.view(row))
+}
+
+// Why the ledger would not fund a start: its month or first interval past the balance, or money that open holds stand
+// in front of, which waits. The device offers a plan for the first alone (DESIGN-COMPUTE.md §48.15). Nil for any
+// other failure.
+func enclaveFundsRefusal(err error) *ComputeRefusal {
+	if errors.Is(err, ErrEnclaveReserveUnfunded) {
+		return &ComputeRefusal{Code: ComputeRefusalInsufficientQuota, Reason: string(controller.ComputeRefusalBalance)}
+	}
+	var refused *enclaveHoldRefusedError
+	if !errors.As(err, &refused) {
+		return nil
+	}
+	switch refused.refusal.Reason {
+	case controller.ComputeRefusalBalance:
+		return &ComputeRefusal{Code: ComputeRefusalInsufficientQuota, Reason: string(controller.ComputeRefusalBalance)}
+	case controller.ComputeRefusalHeld:
+		return &ComputeRefusal{Code: ComputeRefusalHeld, RetryAfter: refused.refusal.RetryAfter}
+	}
+	return nil
 }
 
 // Replay never mixes approval and personal or keeper authority.

@@ -88,6 +88,9 @@ type FakeHomeArgs struct {
 	CodexHome string
 	// Folders added to PATH after the test's own.
 	Path []string
+	// Root is the root of a computer of the package computer: every path the home's files, links and environment hold is
+	// then the computer's, and the markers go in its /tmp.
+	Inside bool
 }
 
 // See the file header.
@@ -98,11 +101,13 @@ type FakeHome struct {
 	Home    string
 	Bin     string
 	Markers string
-	// Every program by harness, in the order they were given.
+	// Every program by harness, in the order they were given, as the computer's programs name it.
 	Programs map[string][]string
 
-	path []string
-	env  map[string]string
+	inside    bool
+	codexHome string
+	path      []string
+	env       map[string]string
 }
 
 // The configuration folders and what a person's own settings in each look like.
@@ -130,7 +135,10 @@ func NewFakeHome(args *FakeHomeArgs) (*FakeHome, error) {
 	if person == "" {
 		person = "dana"
 	}
-	self := &FakeHome{Layout: args.Layout, Root: args.Root, Programs: map[string][]string{}, Markers: filepath.Join(args.Root, "ran")}
+	self := &FakeHome{Layout: args.Layout, Root: filepath.Clean(args.Root), Programs: map[string][]string{}, Markers: filepath.Join(args.Root, "ran"), inside: args.Inside}
+	if args.Inside {
+		self.Markers = filepath.Join(args.Root, "tmp", "ran")
+	}
 	switch args.Layout {
 	case FakeHomeMacos:
 		self.Home = filepath.Join(args.Root, "Users", person)
@@ -142,8 +150,8 @@ func NewFakeHome(args *FakeHomeArgs) (*FakeHome, error) {
 		return nil, fmt.Errorf("%w: no layout %q", ErrFakeHomeArgs, args.Layout)
 	}
 	self.Bin = filepath.Join(args.Root, "tools", "bin")
-	self.path = append([]string{self.Bin}, args.Path...)
-	self.env = map[string]string{"HOME": self.Home, "USER": person, "LOGNAME": person}
+	self.path = append([]string{self.seen(self.Bin)}, args.Path...)
+	self.env = map[string]string{"HOME": self.seen(self.Home), "USER": person, "LOGNAME": person}
 	if args.Layout == FakeHomeWindows {
 		self.env = map[string]string{"USERPROFILE": self.Home, "USERNAME": person,
 			"APPDATA": filepath.Join(self.Home, "AppData", "Roaming"), "LOCALAPPDATA": filepath.Join(self.Home, "AppData", "Local")}
@@ -154,8 +162,9 @@ func NewFakeHome(args *FakeHomeArgs) (*FakeHome, error) {
 		}
 	}
 	if args.CodexHome != "" {
-		self.env["CODEX_HOME"] = filepath.Join(self.Home, args.CodexHome)
-		if err := os.MkdirAll(self.env["CODEX_HOME"], 0o755); err != nil {
+		self.codexHome = filepath.Join(self.Home, args.CodexHome)
+		self.env["CODEX_HOME"] = self.seen(self.codexHome)
+		if err := os.MkdirAll(self.codexHome, 0o755); err != nil {
 			return nil, err
 		}
 	}
@@ -179,6 +188,14 @@ func FakeHomeHarnesses() []*FakeHomeHarness {
 		{Name: "opencode", Form: FakeHomeOnPath, Version: "1.9.0"},
 		{Name: "later", Form: FakeHomeOnPath, Version: "0.1.0"},
 	}
+}
+
+// A path as the computer's programs name it.
+func (self *FakeHome) seen(name string) string {
+	if !self.inside {
+		return name
+	}
+	return filepath.Join("/", strings.TrimPrefix(name, self.Root))
 }
 
 // Writes a file of the home's, by its path below the root.
@@ -206,7 +223,7 @@ func (self *FakeHome) program(harness *FakeHomeHarness, name string) ([]byte, er
 			self.Markers, self.Markers, filepath.Join(self.Markers, harness.Name), harness.Name, name), nil
 	}
 	return fmt.Appendf(nil, "#!/bin/sh\nmkdir -p '%s'\nprintf '%%s\\t%%s\\t%%s\\n' '%s' '%s' \"$*\" >> '%s'\necho 'a stand-in for %s ran' >&2\nexit 97\n",
-		self.Markers, harness.Name, name, filepath.Join(self.Markers, harness.Name), harness.Name), nil
+		self.seen(self.Markers), harness.Name, self.seen(name), self.seen(filepath.Join(self.Markers, harness.Name)), harness.Name), nil
 }
 
 // Puts one harness more on the computer.
@@ -247,7 +264,7 @@ func (self *FakeHome) Install(harness *FakeHomeHarness) error {
 				}
 			}
 			found += ".cmd"
-		} else if err := self.link(target, found); err != nil {
+		} else if err := self.link(self.seen(target), found); err != nil {
 			return err
 		}
 	case FakeHomeNpm:
@@ -336,7 +353,7 @@ func (self *FakeHome) Install(harness *FakeHomeHarness) error {
 				return err
 			}
 		}
-		if err := self.link(filepath.Join(folder, "bin", harness.Name), found); err != nil {
+		if err := self.link(self.seen(filepath.Join(folder, "bin", harness.Name)), found); err != nil {
 			return err
 		}
 	case FakeHomeConfigOnly:
@@ -344,7 +361,7 @@ func (self *FakeHome) Install(harness *FakeHomeHarness) error {
 		return fmt.Errorf("%w: no form %q", ErrFakeHomeArgs, harness.Form)
 	}
 	if found != "" {
-		self.Programs[harness.Name] = append(self.Programs[harness.Name], found)
+		self.Programs[harness.Name] = append(self.Programs[harness.Name], self.seen(found))
 	}
 	if harness.Configured || harness.Form == FakeHomeConfigOnly || harness.Form == FakeHomeDangling {
 		return self.configure(harness.Name)
@@ -380,8 +397,8 @@ func (self *FakeHome) configure(harness string) error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(files)) {
 		target := filepath.Join(self.Home, filepath.FromSlash(name))
-		if folder := self.env["CODEX_HOME"]; harness == "codex" && folder != "" {
-			target = filepath.Join(folder, path.Base(name))
+		if harness == "codex" && self.codexHome != "" {
+			target = filepath.Join(self.codexHome, path.Base(name))
 		}
 		if err := self.write(target, []byte(files[name]), 0o600); err != nil {
 			return err

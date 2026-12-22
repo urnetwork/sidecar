@@ -356,6 +356,8 @@ func (self *testListenersToolRuns) TaintReasons(runId Id) []RunTaintReason {
 }
 func (self *testListenersToolRuns) Mark(ctx context.Context, runId Id, mark string) error { return nil }
 func (self *testListenersToolRuns) Marks(runId Id) ([]string, error)                      { return nil, nil }
+func (self *testListenersToolRuns) FlagAuto(ctx context.Context, runId Id) error          { return nil }
+func (self *testListenersToolRuns) AutoFlagged(runId Id) (bool, error)                    { return false, nil }
 
 // The Harness's form: R and parallel with §26.9's schema; a local run's default call untainted and trusted, its model
 // text marking each token; include tainting the run first and the result untrusted; an enclave run held to
