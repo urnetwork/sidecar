@@ -191,6 +191,14 @@ func DefaultSupportSettings() *SupportSettings {
 	return &SupportSettings{}
 }
 
+// DESIGN-COMPUTE §30's, which these legs do not run (plan_settings.go on the others).
+type PlanSettings struct{}
+
+// Nothing: these legs run no such component.
+func DefaultPlanSettings() *PlanSettings {
+	return &PlanSettings{}
+}
+
 // What a component writes the support log through (support_log.go on the others): these legs keep no support log,
 // so nothing here writes one, and a write is refused at compile time.
 type SupportLogWriter interface{}
