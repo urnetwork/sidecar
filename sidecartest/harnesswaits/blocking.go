@@ -1,0 +1,209 @@
+// The Harness's wait checks (DESIGN-COMPUTE §34.5, §28.7; INTEGRATION.md's PAR-14), over sources and design text the
+// caller read, so check/'s vet suite, the root package's register test and the end-to-end test hold the code to one
+// reading: BlockingFindings is the vet analyzer, Rows reads Appendix K, ReadCode the code's waits, and RowFindings,
+// CallFindings and StaleFindings hold one to the other. It imports nothing of ur's.
+package harnesswaits
+
+import (
+	"fmt"
+	"go/ast"
+	"go/format"
+	"go/token"
+	"slices"
+	"strings"
+)
+
+// Exceptions bind one operation to a specific file and function. A second receive
+// added to the function still needs its own reason.
+var Exceptions = map[string]string{
+	"harness_attached_daemon.go:DaemonRunsMethods:<-call.SessionDone":              "Revoke the app control when its daemon session disconnects.",
+	"harness_attached_daemon.go:DaemonRunsMethods:<-ctx.Done()":                    "A completed control call releases its disconnect watcher.",
+	"harness_plan_first.go:reviewPlan:<-self.planCard.answered":                    "Join the plan card's own K-18 wait, which its answer, Stop or the run's deadline ends.",
+	"harness_session_lease.go:maintain:<-self.ctx.Done()":                          "Stop the lease service on cancellation even while the session is idle.",
+	"harness_session_lease.go:maintain:<-self.vault.swapped":                       "An enrollment change terminates the former lease writer.",
+	"harness_session_lease.go:maintain:<-ClockAfterAt(self.claims.clock, renewAt)": "Wake the independent lease writer before its expiry.",
+	"harness_session_lease.go:release:<-self.done":                                 "Join the canceled writer before releasing its last signed version.",
+	"harness_subagent.go:Wait:<-ctx.Done()":                                        "An MCP caller's bounded poll of its run ends with the caller. A Harness agent's own harness_run_wait is K-40.",
+	"harness_subagent.go:Wait:<-changed":                                           "The MCP caller reads the run's next progress; the run's own waits have their rows.",
+	"harness_subagent.go:Wait:<-clockOrReal(self.clock).After(timeout)":            "The MCP caller's poll answers the progress so far.",
+	"harness_tool_evs.go:harnessReadForJob:<-readCtx.Done()":                       "A stopped K-28 read asks the store no more.",
+	"harness_tool_evs.go:harnessReadForJob:<-harness.clock.After(interval)":        "Pace a K-28 read's attempts at a hosted store.",
+	"harness_tool_evs.go:harnessReadForJob:<-answered":                             "Join the K-28 read, answered or canceled, before its bytes are read.",
+	"harness_serve.go:start:service.reopening.Wait()":                              "Join the canceled enclave service's recovery worker after detaching its role.",
+	"harness_session_claim_e2e.go:Interrupt:<-self.held.done":                      "The isolated DEC-6 fixture joins the interrupted renewal service.",
+	"harness_session_claim_e2e.go:Interrupt:<-ctx.Done()":                          "The fixture can cancel teardown without publishing a release.",
+	"harness_compact_testhooks.go:HarnessAwaitSummaryForTest:<-running.ahead.done": "A case joins the prepared summary between prompts, when no turn waits.",
+	"harness_compact_testhooks.go:HarnessAwaitSummaryForTest:<-ctx.Done()":         "The case's own bound on that join.",
+
+	"harness_agent.go:closeAgent:self.jobs.workers.Wait()":                     "Join tool workers after lifetime cancellation before reclaiming the workspace.",
+	"harness_agent.go:closeAgent:self.summaries.Wait()":                        "Join the canceled provisional summary after the owning turn has stopped.",
+	"harness_cache_pause.go:renewWhileParked:<-ctx.Done()":                     "A background renewal of a settled run hears that its parked K-29 approval ended.",
+	"harness_outcome.go:outcome:checks.Wait()":                                 "Join the checks once K-93 settles, before the workspace can be reclaimed.",
+	"harness.go:Close:self.hostSaves.Wait()":                                   "Join canceled host status writes before the Harness releases its jobserver.",
+	"harness_job.go:runJobCall:<-job.foreground":                               "Receive the single tool result or K-21 and K-23 job receipt after admission.",
+	"harness_agent_wait.go:harnessAwaitTargets:group.Wait()":                   "Join K-32 target listeners after cancellation.",
+	"harness_agent_wait.go:harnessAwaitTargets:<-watches.Done()":               "Cancel a detached K-32 listener when the waiter settles.",
+	"harness_agent_wait.go:harnessAwaitTargets:<-target.idle":                  "Relay one target into the aggregate K-32 condition.",
+	"harness_turn_route.go:startHedge:<-hedgeCtx.Done()":                       "Release a separately admitted hedge if its original stream won.",
+	"harness_turn_route.go:race:<-ctx.Done()":                                  "Cancel the K-5 stream and its pending alternate admission.",
+	"harness_turn_route.go:race:<-alarm":                                       "Relay the K-5 deadline action to the first token race.",
+	"harness_turn_route.go:race:<-pending":                                     "Join the alternate admission while relaying K-5 first tokens.",
+	"harness_turn_route.go:race:<-first.events":                                "Relay first-provider stream events into the K-5 decision.",
+	"harness_turn_route.go:race:<-competing":                                   "Relay second-provider stream events into the K-5 decision.",
+	"harness_hosts_run.go:close:self.workers.Wait()":                           "Join scheduled host samples after cancelling the prompt and stopping its timer.",
+	"harness_host_prefetch.go:prefetchBuild:worker.Wait()":                     "Join cancelled read-only cache advice after reaping the one authorized build.",
+	"harness_priority.go:harnessPriorityWorker:worker.Wait()":                  "Join the disposable priority thread within the existing tool or inference invocation. K-97 admission has already completed.",
+	"harness_pressure.go:close:self.workers.Wait()":                            "Join the interrupted local memory monitor before releasing its operating system handles.",
+	"harness_thread.go:close:<-monitor.done":                                   "Join the folder monitor after cancellation during teardown.",
+	"agents_work_activity.go:relayInferenceWork:range events":                  "Relay the provider or summary stream until its terminal receipt.",
+	"agents_work_activity.go:relayInferenceWork:relay.Wait()":                  "Join the provider or summary stream before reading the terminal receipt.",
+	"harness_turn.go:call:stream.waitingCalls.Wait()":                          "Join K-20 event publications after receiving the response.",
+	"harness_agent.go:closeAgent:self.parkedWorkers.Wait()":                    "Join approved actions before deleting the workspace.",
+	"harness_wait.go:renderHarnessWait:event.Wait()":                           "Decode the event record without waiting.",
+	"harness.go:run:<-self.queue":                                              "The event dispatcher sleeps between publications.",
+	"harness.go:run:<-self.done":                                               "Unsubscribe ends the dispatcher.",
+	"harness.go:run:<-self.graceful":                                           "Drain publications at shutdown.",
+	"harness_agent.go:WaitForIdle:<-idle":                                      "The public observer waits for a prompt. Native agent_wait has its own row.",
+	"harness_agent.go:WaitForIdle:<-ctx.Done()":                                "Caller cancellation of the public observer.",
+	"harness_agent.go:closeAgent:<-idle":                                       "Teardown joins the agent before deleting its workspace.",
+	"harness_agent.go:waitWorkClosed:<-done":                                   "Teardown joins the final work publication.",
+	"harness_daemon.go:harnessDaemonMethods:<-read.changed":                    "An external listener long-polls its event cursor.",
+	"harness_daemon.go:harnessDaemonMethods:<-timeout":                         "Long-poll expiry returns the current cursor.",
+	"harness_daemon.go:harnessDaemonMethods:<-call.SessionDone":                "The client closed its subscription.",
+	"harness_daemon.go:harnessDaemonMethods:<-ctx.Done()":                      "The listener canceled its long poll.",
+	"harness_enclave_timeout.go:own:process.Wait()":                            "The process reaper owns operating-system cleanup, even after cancellation.",
+	"harness_enclave_timeout.go:own:<-exited":                                  "Reap the exited command and both streams.",
+	"harness_enclave_timeout.go:own:<-self.stop":                               "The process owner must kill the command before reaping.",
+	"harness_instructions.go:harnessInstructionsContext:<-instanceChanged":     "Revocation cancels a read.",
+	"harness_instructions.go:harnessInstructionsContext:<-followerChanged":     "Revocation cancels a read.",
+	"harness_instructions.go:harnessInstructionsContext:<-lifetime.Done()":     "The replica closed.",
+	"harness_instructions.go:harnessInstructionsContext:<-self.ctx.Done()":     "The device closed.",
+	"harness_instructions.go:harnessInstructionsContext:<-operationCtx.Done()": "A finished read releases its watcher.",
+	"harness_launch.go:releaseWorkSlot:<-slots":                                "The caller owns a slot, so this receive never blocks.",
+	"harness_rpc.go:read:<-changed":                                            "Backpressure in the in-process attach pipe.",
+	"harness_rpc.go:write:<-changed":                                           "Backpressure in the in-process attach pipe.",
+	"harness_rpc_server.go:ServeManage:<-closed":                               "Close the management transport before returning.",
+	"harness_view_log.go:attachSession:<-session":                              "The background watcher detaches views on session close.",
+	"harness_work.go:wait:<-active":                                            "Teardown joins the final publication.",
+	"harness_tool_early.go:keepAside:self.finished.Wait()":                     "Join the read worker before preserving its output.",
+	"harness_tools_run.go:runTools:group.Wait()":                               "Join all dispatched workers before recording results.",
+	"harness_tools_run.go:runTools:read.finished.Wait()":                       "Join reads started during streaming.",
+	"harness_tools_run.go:runTools:early[i].finished.Wait()":                   "Join early reads before recording ordered turn edits.",
+}
+
+// Whether the analyzer reads the root package's file of this name: the Harness's own files and the work activity
+// that carries its model streams. A test file is never one.
+func IsHarnessFile(name string) bool {
+	return strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go") &&
+		(strings.HasPrefix(name, "harness") || name == "agents_work_activity.go")
+}
+
+// A nonblocking select's communication clauses poll readiness. Receives inside
+// their bodies and nested operands are still checked.
+func BlockingFindings(path string, fileSet *token.FileSet, file *ast.File) []string {
+	var findings []string
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Body == nil || path == "harness_wait.go" && fn.Name.Name == "Wait" {
+			continue
+		}
+		lifecycle := lifecycleWaits(path, fileSet, fn)
+		polls := map[ast.Node]bool{}
+		// A range over a channel contains an implicit receive. Inspect the
+		// declaration too, so this covers both parameters and local channels.
+		channels := map[string]bool{}
+		ast.Inspect(fn, func(node ast.Node) bool {
+			var expression string
+			switch typed := node.(type) {
+			case *ast.Field:
+				if _, channel := typed.Type.(*ast.ChanType); channel {
+					for _, name := range typed.Names {
+						channels[name.Name] = true
+					}
+				}
+				return true
+			case *ast.ValueSpec:
+				if _, channel := typed.Type.(*ast.ChanType); channel {
+					for _, name := range typed.Names {
+						channels[name.Name] = true
+					}
+				}
+				return true
+			case *ast.AssignStmt:
+				for i, value := range typed.Rhs {
+					call, ok := value.(*ast.CallExpr)
+					if !ok || calledName(call.Fun) != "make" || len(call.Args) == 0 {
+						continue
+					}
+					if _, channel := call.Args[0].(*ast.ChanType); channel {
+						channels[ExpressionText(fileSet, typed.Lhs[i])] = true
+					}
+				}
+				return true
+			case *ast.RangeStmt:
+				name := ExpressionText(fileSet, typed.X)
+				if !channels[name] {
+					return true
+				}
+				expression = "range " + name
+			case *ast.SelectStmt:
+				if slices.ContainsFunc(typed.Body.List, func(stmt ast.Stmt) bool { return stmt.(*ast.CommClause).Comm == nil }) {
+					for _, stmt := range typed.Body.List {
+						switch operation := stmt.(*ast.CommClause).Comm.(type) {
+						case *ast.ExprStmt:
+							polls[operation.X] = true
+						case *ast.AssignStmt:
+							polls[operation.Rhs[0]] = true
+						}
+					}
+				}
+				return true
+			case *ast.UnaryExpr:
+				if typed.Op != token.ARROW || polls[node] {
+					return true
+				}
+			case *ast.CallExpr:
+				name := calledName(typed.Fun)
+				if name != "Sleep" && name != "Wait" {
+					return true
+				}
+				if name == "Wait" && len(typed.Args) == 4 {
+					return true
+				}
+			default:
+				return true
+			}
+			if expression == "" {
+				expression = ExpressionText(fileSet, node)
+			}
+			key := path + ":" + fn.Name.Name + ":" + expression
+			if !lifecycle[node] && Exceptions[key] == "" {
+				findings = append(findings, fmt.Sprintf("%s:%d: %s in %s must use Harness.Wait", path, fileSet.Position(node.Pos()).Line, expression, fn.Name.Name))
+			}
+			return true
+		})
+	}
+	return findings
+}
+
+// ExpressionText prints a canonical expression so lines moving in a file cannot invalidate the reason.
+func ExpressionText(fileSet *token.FileSet, node ast.Node) string {
+	var b strings.Builder
+	if err := format.Node(&b, fileSet, node); err != nil {
+		return ""
+	}
+	return b.String()
+}
+
+// The called function's or method's own name, without its receiver.
+func calledName(expression ast.Expr) string {
+	switch typed := expression.(type) {
+	case *ast.Ident:
+		return typed.Name
+	case *ast.SelectorExpr:
+		return typed.Sel.Name
+	case *ast.ParenExpr:
+		return calledName(typed.X)
+	}
+	return ""
+}

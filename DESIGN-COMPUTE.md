@@ -3139,6 +3139,8 @@ commands   Pi's prompt, steer, follow_up, abort, get_state and get_messages, eac
            ur_deadline {agent, params}     the run's deadline and card as its own person reads and changes
                                            them on the device it runs on (§35.5): each change names the run
                                            and the clock revision it saw; from the sponsor's own person only
+           ur_questions {agent, params}    what the agent's run still asks its person (§34.7), so a device
+                                           opened after the question shows it; from the same person only
            ur_answer_question {agent, run, response}
                                            the person's answer to a question their watched run asked
                                            (§34.7), taken once; from the same person only
@@ -3405,7 +3407,7 @@ refused  the reason in words: not one of the person's own devices, no such offer
 | Operation | Members and meaning |
 |---|---|
 | `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. |
-| `queued` | `device`, `label`, `place`. Show why the run queued under §34.11. |
+| `queued` | `device`, `label`, `place`, optional `reason`. Show why the run queued under §34.11. Omit `reason` where its sender chose Queue. |
 | `started` | `path`. Show why that delivery was chosen under §34.11. |
 | `progress` | `state` (working or waiting), optional `tool`, `text` and `notice` (cannot stop, after the turn, starts after the next turn). Keep tool output out of progress. |
 | `prompt` | `tool`, `text` and `at` (relay or session). |
@@ -5719,7 +5721,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 |---|---|
 | `ur harness [--agent <name>] [--model <name>] [--task <type>] [--enclave <name>] [--json]` | a Harness in the terminal, or attached to an enclave's (§7.11); `--model` takes a model or a combination id, a worker with its mentor or fallback (§40.7), and `--task` the run's task type, else the console's For row, which starts on the type last chosen on this device (§40.6) |
 | `ur harness rpc [--session <id>\|--new]` | Pi's RPC on stdio; what attach runs over SSH (§7.10) |
-| `ur harness rpc --manage` | the whole Harness on stdio: Pi's prompt, steer, follow_up, abort, get_state and get_messages, each naming its agent, and `ur_list_agents`, `ur_launch_agent`, `ur_subscribe`, `ui_response`, `ur_deadline`, `ur_answer_question` and `ur_continue`; what management runs over SSH, which the enclave's SSH server joins to the Harness outside the agents' container (§7.10) |
+| `ur harness rpc --manage` | the whole Harness on stdio: Pi's prompt, steer, follow_up, abort, get_state and get_messages, each naming its agent, and `ur_list_agents`, `ur_launch_agent`, `ur_subscribe`, `ui_response`, `ur_deadline`, `ur_questions`, `ur_answer_question` and `ur_continue`; what management runs over SSH, which the enclave's SSH server joins to the Harness outside the agents' container (§7.10) |
 | `ur harness ls [--enclave <name>] [--live] [--json]` | the person's Harnesses, this device's and each enclave's, with each agent's model, state and newest summary (`harness_list`, §7.10); summaries printed as `ur agents` prints prose (DESIGN §16.11) |
 | `ur harness export <run>` | the run as Pi JSONL v3, every node and part: `ur record export --run <id> --bodies` under RECORD.md section 9's rules, confirmed on /dev/tty or in an app and recorded as a `disclosure` entry first (§24.6) |
 | `ur harness runs [--agent <a>] [--size]` | a member's runs with their sizes, per agent and per enclave, blobs apart (§24.10) |

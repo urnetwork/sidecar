@@ -1,7 +1,8 @@
 //go:build !ios_extension && !sidecar_http && (!js || sidecar_page)
 
 // A person's own acts on a run open on another of their devices: its deadline
-// and its card (§35.5). Its questions are harness_remote_question.go's.
+// and its card (§35.5), and what it still asks (§34.7). The answer to a
+// question is harness_remote_question.go's.
 package sidecar
 
 import (
@@ -11,6 +12,11 @@ import (
 	"io"
 )
 
+// The run whose open questions are read.
+type HarnessRunQuestions struct {
+	Run Id `json:"run"`
+}
+
 // The caller's body for one agent, sent as the command's one argument.
 type HarnessRemotePersonAct struct {
 	Agent  string          `json:"agent"`
@@ -19,7 +25,7 @@ type HarnessRemotePersonAct struct {
 
 // Whether operation is an act only the run's own person has.
 func harnessRemotePersonOperation(operation string) bool {
-	return operation == HarnessRpcDeadline
+	return operation == HarnessRpcDeadline || operation == HarnessRpcQuestions
 }
 
 // Reads the command's argument into dst, refusing any field dst does not have.
@@ -55,7 +61,7 @@ func (self *HarnessRemoteSession) personAct(ctx context.Context, id Id, operatio
 	return response.Data, nil
 }
 
-// Reads or changes one open run's deadline or card as this device's person.
+// Reads or changes one open run's deadline or card, or reads its questions, as this device's person.
 func (self *HarnessManagement) PersonAct(ctx context.Context, agent Id, operation string, params json.RawMessage) (json.RawMessage, error) {
 	self.host.lock.Lock()
 	defer self.host.lock.Unlock()
