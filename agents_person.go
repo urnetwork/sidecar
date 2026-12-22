@@ -1360,6 +1360,17 @@ func (self *AgentsClient) personContinue(ctx context.Context, place *agentsPlace
 	return self.Send(ctx, send)
 }
 
+// Whether read is a thread to every agent: one of the agents repo or the Team inbox, unless it was opened there to one
+// agent, as the person's to an agent with no repo is (personMessageRepo).
+func agentsThreadToAll(place *agentsPlace, read *AgentThreadRead) bool {
+	if read.RepoId != place.agentsRepoId && read.RepoId != place.teamInboxId {
+		return false
+	}
+	return !slices.ContainsFunc(read.Messages, func(message *AgentMessageRead) bool {
+		return message.Message.Seq == 1 && message.Message.To != nil
+	})
+}
+
 // What the person's inbox reads.
 type AgentPersonInboxArgs struct {
 	// One thread; empty for the person's threads.
@@ -1459,7 +1470,7 @@ func (self *AgentsClient) PersonInbox(ctx context.Context, args *AgentPersonInbo
 	pairs := []*pair{}
 	for _, read := range threads {
 		thread := &AgentPersonThread{Thread: read.Thread.String(), Repo: agentCardIdText(read.RepoId), Closed: read.Closed,
-			ToAll: read.RepoId == place.agentsRepoId || read.RepoId == place.teamInboxId, Messages: []*AgentInboxMessage{}}
+			ToAll: agentsThreadToAll(place, read), Messages: []*AgentInboxMessage{}}
 		for _, message := range read.Messages {
 			if message.Time.After(thread.latest) {
 				thread.latest = message.Time

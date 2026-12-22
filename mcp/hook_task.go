@@ -64,6 +64,15 @@ func (self *HookEventParams) validTask() bool {
 // Bind both modes to the same independently verified real process and
 // network. The caller's own claimed pid is never used.
 func (self *McpServer) taskPeer(hello *sidecar.DaemonHello, network sidecar.Id) (*sidecar.AttachedHarnessHost, *sidecar.AttachedHarnessRelay, error) {
+	if hello == nil {
+		return nil, nil, errHookTaskUnavailable
+	}
+	return self.taskPeerOf(hello, network, self.binder.callerProcessOf(hello))
+}
+
+// taskPeer for a caller whose place was read as its event came. `ur hook` leaves
+// after HookExitTimeout, and its place cannot be read once it has.
+func (self *McpServer) taskPeerOf(hello *sidecar.DaemonHello, network sidecar.Id, caller mcpCallerProcess) (*sidecar.AttachedHarnessHost, *sidecar.AttachedHarnessRelay, error) {
 	if hello == nil || hello.Mode != sidecar.DaemonModeHook || hello.Version != self.settings.Version || hello.PeerPid <= 0 {
 		return nil, nil, errHookTaskUnavailable
 	}
@@ -71,7 +80,6 @@ func (self *McpServer) taskPeer(hello *sidecar.DaemonHello, network sidecar.Id) 
 	if err != nil || id != network {
 		return nil, nil, errHookTaskUnavailable
 	}
-	caller := self.binder.callerProcessOf(hello)
 	if !caller.harness.Known() || caller.harness.StartMillis <= 0 {
 		return nil, nil, errHookTaskUnavailable
 	}
@@ -225,8 +233,8 @@ func (self *McpServer) taskWaiting(call *sidecar.DaemonCall, session string) *Ho
 }
 
 // The task that runs in the caller's session, zero for none, from memory alone.
-func (self *McpServer) runningTask(hello *sidecar.DaemonHello, network sidecar.Id, session string) sidecar.AgentThreadId {
-	_, relay, err := self.taskPeer(hello, network)
+func (self *McpServer) runningTask(hello *sidecar.DaemonHello, network sidecar.Id, caller mcpCallerProcess, session string) sidecar.AgentThreadId {
+	_, relay, err := self.taskPeerOf(hello, network, caller)
 	if err != nil {
 		return sidecar.AgentThreadId{}
 	}
@@ -243,11 +251,11 @@ func (self *mcpAttachedBindings) taskQueue() *sidecar.HarnessSessionQueue {
 // A turn ended whose hook asks for no task, as where this daemon did not say in
 // time that it has one. The task that ran in the turn ends with it all the
 // same: its result needs no hook, and the session would never take another.
-func (self *McpServer) endedAtHook(ctx context.Context, hello *sidecar.DaemonHello, network sidecar.Id, event *HookEvent, task sidecar.AgentThreadId) {
+func (self *McpServer) endedAtHook(ctx context.Context, hello *sidecar.DaemonHello, network sidecar.Id, caller mcpCallerProcess, event *HookEvent, task sidecar.AgentThreadId) {
 	if event.attached == nil {
 		return
 	}
-	host, relay, err := self.taskPeer(hello, network)
+	host, relay, err := self.taskPeerOf(hello, network, caller)
 	if err == nil {
 		ctx, cancel := self.toldAfterHook(ctx)
 		defer cancel()
@@ -260,11 +268,13 @@ func (self *McpServer) endedAtHook(ctx context.Context, hello *sidecar.DaemonHel
 
 // End-of-turn delivery does not append a task to a user's prompt. The
 // returned final answer comes only from the captured assistant text.
-func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHello, network sidecar.Id, event *HookEvent, payload []byte) *HookTaskReply {
+func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHello, network sidecar.Id, caller mcpCallerProcess, event *HookEvent, payload []byte) *HookTaskReply {
 	if event == nil || event.attached == nil || event.Unknown || event.Drifted || event.SessionId == "" || HookAnswerFor(event) != nil {
 		return nil
 	}
-	host, relay, err := self.taskPeer(hello, network)
+	ctx, cancel := self.taskHookContext(ctx, event)
+	defer cancel()
+	host, relay, err := self.taskPeerOf(hello, network, caller)
 	if err != nil {
 		return nil
 	}
@@ -293,9 +303,9 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 		// session and the asking device is told where.
 		tool, input := hookPermissionPrompt(payload)
 		if tool != "" {
-			ctx, cancel := self.toldAfterHook(ctx)
-			defer cancel()
-			host.PermissionFor(ctx, relay, route.Session, route.Path, route.Active, tool, tool+"\n"+input, false)
+			if _, err := host.PermissionFor(ctx, relay, route.Session, route.Path, route.Active, tool, tool+"\n"+input, false); err != nil {
+				self.log.Warningf("[mcp]a prompt that waits at its session was not told to the asking device: %s", err)
+			}
 		}
 		return nil
 	}
@@ -304,9 +314,9 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 		// harness reads no answer here, so nothing is handed to it.
 		result := event.attached.finalAnswer()
 		reason, limit := hookTurnFailure(event.StopError)
-		ctx, cancel := self.toldAfterHook(ctx)
-		defer cancel()
-		host.Complete(ctx, relay, route.Session, route.Path, route.Active, result, reason, limit)
+		if err := host.Complete(ctx, relay, route.Session, route.Path, route.Active, result, reason, limit); err != nil {
+			self.log.Warningf("[mcp]the asking device was not told of a task whose turn failed: %s", err)
+		}
 		return nil
 	}
 	if event.StopError != "" || route.Path != "hook" && !(active && route.Path != "app-server" && event.Kind == HookEventStop) {
@@ -383,6 +393,17 @@ func (self *HookTaskReply) Waits(session string) bool {
 	return self != nil && self.Version == 1 && self.Kind == "waiting" && self.Session == session && self.Text == "" && self.Decision == ""
 }
 
+// The context an event's task is found and answered under. A harness that reads
+// no answer to event leaves `ur hook` nothing to stay for, so finding the task
+// goes on after it has left too. Otherwise a slow vault loses the only word
+// that the turn ended, and the asking device waits on a run that is over.
+func (self *McpServer) taskHookContext(ctx context.Context, event *HookEvent) (context.Context, context.CancelFunc) {
+	if event.StopError != "" || event.Kind == HookEventPermissionRequest && event.Harness != "claude" {
+		return self.toldAfterHook(ctx)
+	}
+	return ctx, func() {}
+}
+
 // What the asking device is told of an event the harness takes no answer to
 // goes on after `ur hook` has left, within a bound of its own.
 func (self *McpServer) toldAfterHook(ctx context.Context) (context.Context, context.CancelFunc) {
@@ -390,17 +411,19 @@ func (self *McpServer) toldAfterHook(ctx context.Context) (context.Context, cont
 }
 
 // A tool call ended in a session: the task that waited at its prompt goes on.
-func (self *McpServer) resumedAtHook(ctx context.Context, hello *sidecar.DaemonHello, network sidecar.Id, event *HookEvent) {
+func (self *McpServer) resumedAtHook(ctx context.Context, hello *sidecar.DaemonHello, network sidecar.Id, caller mcpCallerProcess, event *HookEvent) {
 	if event.Kind != HookEventPostToolUse || event.Unknown || event.Drifted || event.SessionId == "" {
 		return
 	}
-	host, relay, err := self.taskPeer(hello, network)
+	host, relay, err := self.taskPeerOf(hello, network, caller)
 	if err != nil {
 		return
 	}
 	ctx, cancel := self.toldAfterHook(ctx)
 	defer cancel()
-	host.Resumed(ctx, relay, event.SessionId)
+	if err := host.Resumed(ctx, relay, event.SessionId); err != nil {
+		self.log.Warningf("[mcp]the asking device is still to be told that a task went on from its prompt: %s", err)
+	}
 }
 
 // How a run ends whose turn failed with the harness's own error word, and the
