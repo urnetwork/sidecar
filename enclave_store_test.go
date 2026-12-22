@@ -230,6 +230,7 @@ func TestEnclaveSettingsDefaults(t *testing.T) {
 		"IndexerTeamReceptionDelay": {settings.IndexerTeamReceptionDelay, 24 * time.Hour},
 		"ReadinessPollInterval":     {settings.ReadinessPollInterval, 5 * time.Second},
 		"ReadinessPollTimeout":      {settings.ReadinessPollTimeout, 30 * time.Second},
+		"ReplacedEndTimeout":        {settings.ReplacedEndTimeout, 5 * time.Minute},
 		"AuthKeyDuration":           {settings.AuthKeyDuration, 15 * time.Minute},
 	}
 	for name, pair := range durations {

@@ -302,12 +302,16 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 	guard := &self.amplifier
 	guard.checks = self.outcome(ctx, message.Text())
 	refused := ""
-	if self.delivery.checkout != nil && guard.checks.status != "failed" && self.doneNamesOriginal(ctx) {
+	if self.delivery.checkout != nil && guard.checks.status != "failed" {
 		// The edited copy of a test that done names passed. The run ends on
 		// the test the person's run started with.
 		checks := harnessOutcome{status: "failed", detail: "The checkout could not be read for the original tests."}
-		if tree, err := self.checkoutTree(ctx); err == nil {
-			checks = self.originalOutcome(ctx, tree)
+		if named, err := self.doneNamesOriginal(ctx); err == nil && !named {
+			checks = harnessOutcome{}
+		} else if err == nil {
+			if tree, err := self.checkoutTree(ctx); err == nil {
+				checks = self.originalOutcome(ctx, tree)
+			}
 		}
 		if checks.status == "failed" {
 			guard.checks, refused = checks, "\n"+harnessOriginalRepair
