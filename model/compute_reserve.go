@@ -648,6 +648,15 @@ func ComputeEnclaveReserveFactsInTx(env operator.Env, ctx context.Context, tx op
 	return facts, rows.Err()
 }
 
+// Whether the enclave's person turned its month reserve off (§48.13's "Defaults"), which a stop never does. A restart
+// that nobody signed keeps the last incarnation's.
+func computeEnclaveMonthMigrations() []*operator.Migration {
+	return []*operator.Migration{{
+		Id:  "compute_enclave_month_off",
+		Sql: `ALTER TABLE compute_enclave ADD COLUMN month_off boolean NOT NULL DEFAULT false`,
+	}}
+}
+
 // Records in tx whether enclaveId's person turned its month off, on its newest incarnation, which the next takes it
 // from. The caller holds the network fence, as the start that adds an incarnation does.
 func ComputeEnclaveMonthOffSetInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, enclaveId operator.Id, off bool) error {

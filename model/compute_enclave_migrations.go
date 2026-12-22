@@ -8,7 +8,8 @@ package model
 import operator "github.com/urnetwork/operator-core"
 
 func init() {
-	RegisterComputeMigrationPart(ComputeMigrationGroupC3, ComputeMigrationOwnerEnc, computeEnclaveMigrations())
+	// each step's position is its version, so a month's follow the rest (compute_reserve.go)
+	RegisterComputeMigrationPart(ComputeMigrationGroupC3, ComputeMigrationOwnerEnc, append(computeEnclaveMigrations(), computeEnclaveMonthMigrations()...))
 }
 
 // Additive statements in the order server's pending migrations apply them.
@@ -146,12 +147,6 @@ func computeEnclaveMigrations() []*operator.Migration {
 					created_count bigint NOT NULL CHECK (created_count >= 0)
 				)
 			`,
-		},
-		// Whether the enclave's person turned its month reserve off (§48.13's "Defaults"), which a stop never does. A
-		// restart that nobody signed keeps the last incarnation's.
-		{
-			Id:  "compute_enclave_month_off",
-			Sql: `ALTER TABLE compute_enclave ADD COLUMN month_off boolean NOT NULL DEFAULT false`,
 		},
 	}
 }
