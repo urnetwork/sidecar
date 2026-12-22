@@ -342,7 +342,7 @@ func mcpImportCall(ctx context.Context, call *McpCall, network McpToolNetwork, s
 		call.Session.server.binder == nil || call.Taint(ctx, sidecar.RunTaintEnclaveContainer) != nil || !call.Tainted() {
 		return nil, errMcpImportHeld
 	}
-	ctx, err := scope.AdmitCall(ctx, call.NetworkId, call.RunId, mcpCallAgentId(call), name, args, write, private)
+	ctx, err := scope.AdmitCall(sidecar.WithProgramImportWait(ctx, mcpCallTimeOf(ctx).pause), call.NetworkId, call.RunId, mcpCallAgentId(call), name, args, write, private)
 	if err != nil {
 		return nil, errMcpImportHeld
 	}
