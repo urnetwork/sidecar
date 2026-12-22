@@ -17,6 +17,9 @@
 //	          MailConfigActionArgs; a submission and a host's call carry none, which is no run and so untainted
 //	          (§16.6's spend step 1). A same-uid process may submit as ur does (owner decision 47), and the gate still
 //	          holds what is outward
+//	standing  while the network may send no internet mail, a send to internet recipients alone answers internet_refused
+//	          and nobody is asked: a decision spent on a refused send stays with that exact message (AU4), which could
+//	          then not go once the account is verified (DESIGN-COMPUTE §48.4). The queue still reads the standing itself
 //	template  a draft's uses of 2 or more, mail_send's (owner decision 613): beside the action, a template of the From
 //	          and every recipient, the allowed set (NewMailTemplateAction), which the gate files for those uses in the
 //	          action's place where no decision covers this mail (SidecarAction.Template), so the send answers
@@ -76,6 +79,7 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 		AgentId:   actionArgs.AgentId,
 		Summary:   actionArgs.Summary,
 		Effect:    effect,
+		mayAsk:    mailSendMayAsk(plan.binding, plan),
 	}
 	if content.draft != nil && 1 < content.draft.Uses {
 		template, err := NewMailTemplateAction(plan.fromAddress, plan.recipients)
@@ -89,6 +93,9 @@ func (self *MailClient) gatedSend(ctx context.Context, plan *mailSendPlan, conte
 	// a paired device's act runs under the key its own gate reserved, this device's gate asked nothing (D-MAIL-22)
 	err = mailRemoteActGateOf(gate).Authorize(mailCompletionAction(ctx, action), action, actionArgs.Decision)
 	testHookBarrier("mail.send.gate.after", "")
+	if errors.Is(err, errMailSendStanding) {
+		return mailSendRefusedResult(plan), nil
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -142,6 +149,32 @@ func (self *MailClient) sendReserved(plan *mailSendPlan, content *mailSendConten
 		return false, err
 	}
 	return held(stored, actionArgs.RunId, actionArgs.AgentId), nil
+}
+
+// Every recipient of a send is outside the network, whose standing lets it send no internet mail now.
+var errMailSendStanding = errors.New("the network may not send internet mail")
+
+// SidecarAction.mayAsk of plan's send over binding (the file header's standing row): errMailSendStanding while the
+// network may not send to any of its recipients. A standing that does not read asks as ever.
+func mailSendMayAsk(binding *MailBinding, plan *mailSendPlan) func(context.Context) error {
+	return func(ctx context.Context) error {
+		if binding.Standing == nil || len(plan.outsideRecipients()) < len(plan.recipients) {
+			return nil
+		}
+		if status, err := binding.Standing(ctx); err != nil || mailOutboxStandingAllows(status) {
+			return nil
+		}
+		return errMailSendStanding
+	}
+}
+
+// What a send errMailSendStanding stopped answers: nothing was asked, kept or queued, so it has no send id.
+func mailSendRefusedResult(plan *mailSendPlan) *MailSendResult {
+	result := &MailSendResult{}
+	for _, address := range plan.recipients {
+		result.Recipients = append(result.Recipients, &MailSendRecipient{Address: address, Outcome: MailSendInternetRefused})
+	}
+	return result
 }
 
 // The mail_send action plan's send of args passes the gate as (the file header's action row), held to its kind's

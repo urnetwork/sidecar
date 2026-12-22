@@ -137,6 +137,9 @@ type MailSendSettings struct {
 	PreviewMaxByteCount int
 	// The most bytes in one device-local send checkpoint, including one signed deposit push and its receipts.
 	CheckpointMaxByteCount int
+	// How long a send's result waits for the daily limit that holds it back (smtp_day_limit.go), which it then goes
+	// without.
+	LimitReadTimeout time.Duration
 	// Builds the resolver of each sender the mail component composes on a prover host, which that sender owns and
 	// releases once it has ended (mail_sender_resolver.go). Nil, the default and every host's: a DohCache of the
 	// sender's own over connect's default resolvers, under the DNS root's keys (§2.8 ext-3). A sender in a test binary
@@ -156,6 +159,7 @@ func DefaultMailSendSettings() *MailSendSettings {
 		MessageIdMaxByteCount:  256,
 		PreviewMaxByteCount:    DefaultCanonicalActionSettings().PreviewMaxByteCount,
 		CheckpointMaxByteCount: 1024 * 1024,
+		LimitReadTimeout:       5 * time.Second,
 	}
 }
 
@@ -163,7 +167,7 @@ func DefaultMailSendSettings() *MailSendSettings {
 func (self *MailSendSettings) valid() bool {
 	return self != nil && 0 < self.RecipientMaxCount && 0 < self.AddressMaxByteCount && 0 < self.SubjectMaxByteCount &&
 		0 < self.TextMaxByteCount && 0 < self.MessageMaxByteCount && 0 < self.MessageIdMaxByteCount && 0 < self.PreviewMaxByteCount &&
-		0 < self.CheckpointMaxByteCount
+		0 < self.CheckpointMaxByteCount && 0 < self.LimitReadTimeout
 }
 
 // What Send sends.

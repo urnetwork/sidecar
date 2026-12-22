@@ -119,6 +119,8 @@ type DaemonMailDomainOutcome struct {
 	UpdateTimeMillis int64 `json:"update_time_ms"`
 	// SmtpTlsLevel's number: 0 for none reached, 1 to 4 for TL1 to TL4.
 	TlsLevel uint32 `json:"tls_level"`
+	// deferred: the daily limit the network has used up, which holds the message back; absent for none.
+	DayLimit *SmtpDayLimit `json:"day_limit,omitempty"`
 }
 
 // mail.send's reply: the send, or the approval it waits on.
@@ -321,6 +323,7 @@ func newDaemonMailSendResultReply(result *SmtpSendResult) *DaemonMailSendResultR
 			RetryAfterMillis: max(outcome.RetryAfter.Milliseconds(), 0),
 			UpdateTimeMillis: updateTimeMillis,
 			TlsLevel:         uint32(outcome.TlsLevel),
+			DayLimit:         outcome.DayLimit,
 		})
 	}
 	return reply
