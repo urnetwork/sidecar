@@ -151,7 +151,9 @@ func TestPairedReachChecksOnlyForItsPairing(t *testing.T) {
 		"of another device":             changed(func(reach *bridge.PairedReach) { reach.SidecarId = world.other.sidecarId.Bytes() }),
 		"no time":                       changed(func(reach *bridge.PairedReach) { reach.IssuedMs = 0 }),
 		"no address":                    changed(func(reach *bridge.PairedReach) { reach.Address = "" }),
-		"a route past its bytes":        changed(func(reach *bridge.PairedReach) { reach.Routes = []string{string(bytes.Repeat([]byte{'1'}, 65))} }),
+		"no IPv4 address":               changed(func(reach *bridge.PairedReach) { reach.Address = "2001:db8::9" }),
+		"no derivation of the block":    changed(func(reach *bridge.PairedReach) { reach.Derivation = CommunityBridgeDerivationCount }),
+		"a route that names nothing":    changed(func(reach *bridge.PairedReach) { reach.Routes = []string{"192.0.2.0/24", ""} }),
 		"an SSH key's statement":        testPairedSigned(t, world.laptop, bridge.SignedType_SIGNED_PAIRED_SSH_KEY, reach()),
 	}
 	for what, data := range cases {

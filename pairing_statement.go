@@ -23,6 +23,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -119,9 +120,6 @@ func (self *pairedStatementParties) verify(signedBytes []byte, purpose string, s
 	return nil
 }
 
-// The most bytes an address or a route takes in a reach statement, as in a bridge row's text form.
-const pairedReachTextMaxByteCount = 64
-
 // A paired device's signed reach, checked. Its address, derivation and routes are still to be held to the block and
 // this island's own routes, as any reach answer's are (bridge_community_paired.go).
 func (self *pairedStatementParties) reach(signedBytes []byte) (*bridge.PairedReach, error) {
@@ -129,13 +127,11 @@ func (self *pairedStatementParties) reach(signedBytes []byte) (*bridge.PairedRea
 	if err := self.verify(signedBytes, pairedReachPurpose, bridge.SignedType_SIGNED_PAIRED_REACH, reach); err != nil {
 		return nil, err
 	}
-	if reach.GetAddress() == "" || pairedReachTextMaxByteCount < len(reach.GetAddress()) || 1<<16 < reach.GetDerivation() {
+	if _, ok := bridgePairedIpv4(reach.GetAddress()); !ok || CommunityBridgeDerivationCount <= reach.GetDerivation() {
 		return nil, fmt.Errorf("%w: no derived address", ErrPairedStatementRefused)
 	}
-	for _, route := range reach.GetRoutes() {
-		if route == "" || pairedReachTextMaxByteCount < len(route) {
-			return nil, fmt.Errorf("%w: a route past %d bytes", ErrPairedStatementRefused, pairedReachTextMaxByteCount)
-		}
+	if slices.Contains(reach.GetRoutes(), "") {
+		return nil, fmt.Errorf("%w: a route that names nothing", ErrPairedStatementRefused)
 	}
 	return reach, nil
 }
