@@ -9,6 +9,7 @@ package sidecar_test
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -98,6 +99,53 @@ func TestThreadRecordIsKind61SealedInTheMembersVault(t *testing.T) {
 	}
 }
 
+// A run's end and the person's next message wait for a vault that does not answer once, for RunSyncTimeout, and then
+// go by the threads this device holds, filing beside them (D-PAR-10).
+func TestThreadRunReadsWhileStoreSlow(t *testing.T) {
+	device := newTestRecordWorld(t).device(true)
+	record := device.open()
+	settings := sidecar.DefaultThreadSettings()
+	settings.RunSyncTimeout = time.Millisecond
+	store, err := sidecar.NewThreadStore(record, settings, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	question := func(title string) *sidecar.ThreadFileArgs {
+		return &sidecar.ThreadFileArgs{Thread: &sidecar.Thread{Kind: sidecar.ThreadKindQuestion, What: sidecar.ThreadWhatProse, Title: title,
+			Source: sidecar.ThreadSource{Kind: sidecar.ThreadSourceFolder, Folder: "/example"}}}
+	}
+	if _, err := store.File(t.Context(), question("Should I add the index?")); err != nil {
+		t.Fatal(err)
+	}
+	if err := record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// the reader takes it from the vault, so the device holds it past this store's own writes
+	if held, err := store.List(t.Context()); err != nil || len(held) != 1 {
+		t.Fatalf("with the store there: %d threads, %v", len(held), err)
+	}
+	device.tap.setStalled(true)
+	ctx := sidecar.ThreadRunContextForTest(t.Context(), settings)
+	if held, err := store.List(ctx); !errors.Is(err, context.DeadlineExceeded) || len(held) != 1 {
+		t.Fatalf("with the store slow: %d threads, %v", len(held), err)
+	}
+	if filed, err := store.File(ctx, question("Should I sort the cards?")); err != nil || !filed.Opened {
+		t.Fatalf("a question filed with the store slow: %+v, %v", filed, err)
+	}
+	if held, _ := store.List(ctx); len(held) != 2 {
+		t.Fatalf("the device shows %d threads with the store slow, want both", len(held))
+	}
+	ended, end := context.WithCancel(ctx)
+	end()
+	if held, err := store.List(ended); !errors.Is(err, context.Canceled) || held != nil {
+		t.Fatalf("a read whose run ended: %d threads, %v", len(held), err)
+	}
+	device.tap.setStalled(false)
+	if held, err := store.List(t.Context()); err != nil || len(held) != 2 {
+		t.Fatalf("with the store back: %d threads, %v", len(held), err)
+	}
+}
+
 // Refuse filing without member consent or a backing record.
 func TestThreadRecordRefusesADeviceThatIsNoConsentedMembers(t *testing.T) {
 	world := newTestRecordWorld(t)
@@ -170,6 +218,7 @@ func TestThreadBodyValuesKeepTheirNumbers(t *testing.T) {
 		{name: "evidence dropped", value: uint32(sidecar.ThreadEvidenceDropped), want: 10},
 		{name: "evidence finished", value: uint32(sidecar.ThreadEvidenceFinished), want: 11},
 		{name: "evidence cleared", value: uint32(sidecar.ThreadEvidenceCleared), want: 12},
+		{name: "evidence not open", value: uint32(sidecar.ThreadEvidenceNotOpen), want: 13},
 		{name: "waits on person", value: uint32(sidecar.ThreadWaitsOnPerson), want: 1},
 		{name: "waits on reviewer", value: uint32(sidecar.ThreadWaitsOnReviewer), want: 2},
 		{name: "waits on ci", value: uint32(sidecar.ThreadWaitsOnCi), want: 3}, {name: "waits on upstream", value: uint32(sidecar.ThreadWaitsOnUpstream), want: 4},

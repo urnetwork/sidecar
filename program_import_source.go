@@ -178,6 +178,8 @@ var (
 	ErrProgramImportChanged = errors.New("The files at this commit changed since you reviewed them.")
 	// A shared reference never substitutes the current head for what the sender chose.
 	ErrProgramImportShared = errors.New("The files at this commit don't match what was shared.")
+	// The person said no to an import or an update, so the enclave was never asked for.
+	ErrProgramImportDeclined = errors.New("This import was declined, so nothing was imported.")
 )
 
 // Public site entries all use the same path and name checks as a checkout.

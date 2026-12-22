@@ -18,6 +18,7 @@ import (
 var Exceptions = map[string]string{
 	"harness_attached_daemon.go:DaemonRunsMethods:<-call.SessionDone":              "Revoke the app control when its daemon session disconnects.",
 	"harness_attached_daemon.go:DaemonRunsMethods:<-ctx.Done()":                    "A completed control call releases its disconnect watcher.",
+	"harness_mentor_limit.go:endMentorAsk:<-ask.done":                              "The next prompt cancels the mentor's limit question, and its goroutine ends without the person.",
 	"harness_plan_first.go:reviewPlan:<-self.planCard.answered":                    "Join the plan card's own K-18 wait, which its answer, Stop or the run's deadline ends.",
 	"harness_session_lease.go:maintain:<-self.ctx.Done()":                          "Stop the lease service on cancellation even while the session is idle.",
 	"harness_session_lease.go:maintain:<-self.vault.swapped":                       "An enrollment change terminates the former lease writer.",

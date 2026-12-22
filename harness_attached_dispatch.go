@@ -24,6 +24,8 @@ type attachedReservation struct {
 	handled map[AgentMessageId]bool
 	// The session showed a permission prompt since its last tool call ended.
 	prompted bool
+	// That tool call has ended, and the asking device is still to be told so.
+	resumed bool
 }
 
 // What the adapter receives after the request was admitted. Text is
@@ -67,6 +69,15 @@ func (self *AttachedHarnessRelay) queueKey(session string) string {
 // can be answered at once.
 func (self *AttachedHarnessRelay) HasTask(queue *HarnessSessionQueue, session string) bool {
 	return queue != nil && queue.Holds(self.queueKey(session))
+}
+
+// The task that runs in one of the relay's sessions, zero for none, read as
+// HasTask is.
+func (self *AttachedHarnessRelay) RunningTask(queue *HarnessSessionQueue, session string) AgentThreadId {
+	if queue == nil {
+		return AgentThreadId{}
+	}
+	return AgentThreadId(queue.Running(self.queueKey(session)))
 }
 
 // Release before forgetting a relay. No replacement or automatic replay
@@ -453,6 +464,9 @@ func (self *AttachedHarnessHost) nextWithLock(ctx context.Context, relay *Attach
 		return nil, err
 	}
 	if !self.holdsRegistration(ctx, vault, session) {
+		if err := ctx.Err(); err != nil {
+			return nil, errors.Join(errAttachedStale, err)
+		}
 		self.forget(name)
 		return nil, errors.Join(errAttachedStale, self.publish(ctx))
 	}

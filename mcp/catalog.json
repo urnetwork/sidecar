@@ -636,6 +636,24 @@
                         "updated": {
                           "type": "string"
                         },
+                        "check": {
+                          "type": [
+                            "null",
+                            "object"
+                          ],
+                          "properties": {
+                            "result": {
+                              "type": "string"
+                            },
+                            "detail": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "result"
+                          ],
+                          "additionalProperties": false
+                        },
                         "summary": {
                           "type": "string"
                         },
@@ -1228,6 +1246,24 @@
                     },
                     "updated": {
                       "type": "string"
+                    },
+                    "check": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "result": {
+                          "type": "string"
+                        },
+                        "detail": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "result"
+                      ],
+                      "additionalProperties": false
                     },
                     "summary": {
                       "type": "string"
@@ -7021,6 +7057,9 @@
                     },
                     "changed_seconds": {
                       "type": "integer"
+                    },
+                    "folded": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -7031,6 +7070,12 @@
                 }
               },
               "remaining": {
+                "type": "integer"
+              },
+              "hidden": {
+                "type": "integer"
+              },
+              "ignored": {
                 "type": "integer"
               },
               "withheld": {

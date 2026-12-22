@@ -632,7 +632,11 @@ func runUrProgramShow(ctx context.Context, cli *urCli, options docopt.Opts) erro
 		cli.printf("Schedule: %s\n", sidecar.HarnessSanitizeLine(page.Schedule.Trigger+" on "+page.Schedule.Runner))
 	}
 	for _, share := range page.Shares {
-		cli.printf("Shared at %s\n", sidecar.HarnessSanitizeLine(share.Host))
+		line := "Shared at " + share.Host
+		if share.Unavailable {
+			line += ", unavailable: a piece of its file was removed, so its link answers 404"
+		}
+		cli.printf("%s\n", sidecar.HarnessSanitizeLine(line))
 	}
 	cli.printf("Actions: %s\n", strings.Join(page.Actions, ", "))
 	urProgramPrintUnavailable(cli, page.Unavailable)

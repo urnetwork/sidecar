@@ -10,6 +10,9 @@ package sidecar
 import (
 	"errors"
 	"fmt"
+	"io/fs"
+	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -111,6 +114,13 @@ func TestStorageRefusalsMapEachError(t *testing.T) {
 			t.Errorf("%v: refused %+v", c.err, refusal)
 		case c.code != "" && (refusal == nil || refusal.Code != c.code):
 			t.Errorf("%v: %+v, not %s", c.err, refusal, c.code)
+		}
+	}
+	// a folder's own error names its file, and the refusal does not
+	for _, cause := range []error{syscall.ENOSPC, fs.ErrPermission} {
+		refusal := StorageActRefusal(fmt.Errorf("export: %w", &fs.PathError{Op: "write", Path: "/media/synthetic/ur-store", Err: cause}))
+		if refusal == nil || refusal.Code != StorageRefusalFolder || refusal.Message == "" || strings.Contains(refusal.Message, "synthetic") {
+			t.Errorf("%v: %+v", cause, refusal)
 		}
 	}
 	// each with this code's own words, but a bare refusal, whose words are the daemon's own too

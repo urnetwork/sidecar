@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"net/textproto"
+	"strings"
 	"testing"
 	"time"
 )
@@ -662,6 +663,31 @@ func TestMailBlockPreviewAndSpamSelection(t *testing.T) {
 	committed, err := client.BlockRequest(ctx, &MailBlockRequest{Action: "finish_reviewed", Review: current.Review})
 	if err != nil || committed.Batch == nil || !committed.Batch.Done || committed.Batch.Review != "" || list.dialCount() != 0 {
 		t.Fatal("current summary failed", err)
+	}
+}
+
+// A sender in the person's contacts makes no card while the app may read them, and the other rules alone decide once it
+// may not.
+func TestMailBlockContactsMakeNoCard(t *testing.T) {
+	world, _, _ := newTestMailUnsubscribeWorld(t, testMailUnsubscribeDefault())
+	client, ctx := world.client, t.Context()
+	messages, _, _, err := client.scanBlockMessages(ctx, Id{})
+	if err != nil || len(messages) == 0 {
+		t.Fatalf("no messages to protect: %d, %v", len(messages), err)
+	}
+	for _, test := range []struct {
+		contacts []string
+		want     int32
+	}{
+		{want: 1},
+		{contacts: []string{"someone-else@example.net"}, want: 1},
+		{contacts: []string{"someone-else@example.net", strings.ToUpper(messages[0].address)}, want: 0},
+		{contacts: nil, want: 1},
+	} {
+		client.SetContactAddresses(test.contacts)
+		if count, err := client.BlockPreviewCount(ctx); err != nil || count != test.want {
+			t.Fatalf("with contacts %q the wizard offers %d senders, not %d: %v", test.contacts, count, test.want, err)
+		}
 	}
 }
 

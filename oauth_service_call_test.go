@@ -1591,6 +1591,38 @@ func (self *testServiceHumanDecliningHost) Verify(ctx context.Context, device si
 	return sidecar.ErrHumanInputDeclined
 }
 
+// A host whose device holds no presence key the person could answer with.
+type testServiceHumanAbsentHost struct {
+	testServiceHumanDecliningHost
+}
+
+// See sidecar.HumanInputReadiness.
+func (self *testServiceHumanAbsentHost) HumanInputReady() bool { return false }
+
+// A device that has the dialog and no presence key asks nobody and says what can answer: the agent once read that the
+// person declined, which she never did (HUMAN-7, DESIGN-COMPUTE 37.15).
+func TestHumanInputServiceNoPresence(t *testing.T) {
+	host := &testServiceHumanAbsentHost{}
+	settings := sidecar.DefaultHumanInputSettings()
+	settings.DeviceId = sidecar.NewId()
+	settings.Host = host
+	input, err := sidecar.NewHumanInput(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := newTestServiceCalls(t, &testServiceCallsArgs{world: &sidecar.ServiceWorldArgsForTest{HumanInput: input}})
+	defer input.EndRun(calls.world.RunId())
+	_, err = calls.call(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"⟦ask:password:Registry⟧"}}`)
+	if !errors.Is(err, sidecar.ErrHumanInputUnavailable) || strings.Contains(err.Error(), "declined") {
+		t.Fatalf("a device with no presence key told the agent %v", err)
+	}
+	if host.prompts != 0 || len(calls.api.taken()) != 0 {
+		t.Fatalf("%d dialogs and %d requests, want none", host.prompts, len(calls.api.taken()))
+	}
+	// a call with nothing private needs no presence
+	calls.must(`{"connection":"work","method":"POST","path":"/v1.0/me/notes","body":{"title":"Lunch"}}`)
+}
+
 // A stand-in the person declined twice is refused for the rest of the run with no dialog, and the refusal says so:
 // it once read as any unapproved input did, which told the agent to try again.
 func TestHumanInputServiceDeclinedTwice(t *testing.T) {

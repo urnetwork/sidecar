@@ -18,7 +18,7 @@
 //	spend     today's charges by agent, the spend view's last UTC day (§9.13, Q-BAL-8), summed per program; nil where
 //	          the spend view could not be read, never a zero that looks known
 //	unbuilt   a source that is nil or failed is named in Unavailable, not_built or unavailable, so the parts it feeds
-//	          are not taken as complete: schedules (PROG-M13-11) and shares (PROG-M13-15) until they land
+//	          are not taken as complete
 //	favorite  a new version with Favorite flipped, the person's act: confirmed by the caller, refused on a tagged
 //	          sidecar (tagged_sidecar, §29.12), and refused while this device's journal holds an unpublished version
 //	          of the program, so a star cannot drop a change still on its way
@@ -219,6 +219,8 @@ type ProgramListShare struct {
 	Host      string    `json:"host"`
 	History   bool      `json:"history"`
 	Created   time.Time `json:"created"`
+	// Its frozen file is no longer held whole, so its page and its download answer 404 (ProgramShareView).
+	Unavailable bool `json:"unavailable,omitempty"`
 }
 
 // What the list reads. Definitions is required; any other nil source is unbuilt, named in Unavailable.
@@ -245,6 +247,8 @@ type ProgramListSources struct {
 	Shares func(ctx context.Context) ([]*ProgramListShare, error)
 	// Appends a version (ProgramStore.Put). Nil refuses Favorite.
 	Put func(ctx context.Context, args *ProgramPutArgs) (*RecordEntryRef, error)
+	// Waits until every reader has the appended version (SidecarRecord.Land). Nil answers as soon as it is journaled.
+	Land func(ctx context.Context, refs []*RecordEntryRef) error
 	// Whether this sidecar acts for no person (§29.12). Nil reads as tagged, the closed reading.
 	Tagged func() bool
 	// This sidecar's id, whose agents run on this device.
@@ -1188,11 +1192,19 @@ func (self *Sidecar) ProgramList() (*ProgramList, error) {
 			}
 			return schedules.List(ctx)
 		},
+		Shares: func(ctx context.Context) ([]*ProgramListShare, error) {
+			shares, err := self.ProgramShares()
+			if err != nil {
+				return nil, err
+			}
+			return shares.listShares(ctx)
+		},
 		Agents:        self.programListAgents,
 		refineSetting: self.programRefineSetting,
 		LocalAgents:   self.programLocalAgents,
 		Spend:         self.programListSpend(),
 		Put:           store.Put,
+		Land:          store.record.Land,
 		Tagged:        func() bool { return listenersSidecarTagged(self) },
 		SidecarId:     identity.SidecarId,
 		Now:           self.settings.ClockOrReal().Now,

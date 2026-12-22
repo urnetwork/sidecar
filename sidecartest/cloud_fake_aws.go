@@ -94,10 +94,13 @@ type fakeAwsStack struct {
 
 // One EC2 instance.
 type fakeAwsInstance struct {
-	id           string
-	region       string
-	stackTag     string
-	state        string
+	id       string
+	region   string
+	stackTag string
+	state    string
+	// why the instance is in its state, as stateReason names it: a code and words, both "" for none
+	reasonCode   string
+	reason       string
 	instanceType string
 	userData     string
 	console      []byte
@@ -164,6 +167,9 @@ type FakeAws struct {
 	roles     map[string]*fakeAwsRole
 	sessions  map[string]*fakeAwsSession
 	calls     []*FakeAwsCall
+	// whether AWS holds the account back, and whether its quota of vCPUs is spent
+	blocked    bool
+	quotaSpent bool
 }
 
 // A template parameter's constraints.
@@ -317,6 +323,10 @@ func (self *FakeAws) ApproveQuickCreate(link string) (string, error) {
 
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if self.quotaSpent || self.blocked {
+		// CloudFormation rolls the stack back, and a rolled back stack has no outputs to return with
+		return "", errors.New("CREATE_FAILED: EC2 refused the stack's VM, and the stack rolled back")
+	}
 	if stack, ok := self.stacks[stackName]; ok && stack.status != "DELETE_COMPLETE" {
 		return "", errors.New("AlreadyExistsException: the stack exists")
 	}
@@ -406,6 +416,37 @@ func fakeAwsPatternMatches(pattern string, value string) bool {
 		return false
 	}
 	return regexp.MustCompile(rewritten).MatchString(value)
+}
+
+// What AWS says of a VM it stopped with the account.
+const FakeAwsAccountStop = "Server.AccountHold: the instance was stopped while the account's payment is overdue"
+
+// AWS holds the account back for an overdue payment: each running VM is stopped, saying why, and none starts until
+// ReleaseAccount.
+func (self *FakeAws) HoldAccount() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.blocked = true
+	for _, instance := range self.instances {
+		if instance.state == "running" {
+			instance.state, instance.reasonCode, instance.reason = "stopped", "Server.AccountHold", FakeAwsAccountStop
+		}
+	}
+}
+
+// The payment arrives: the account's VMs may start again.
+func (self *FakeAws) ReleaseAccount() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.blocked = false
+}
+
+// Whether the account's quota of vCPUs in every region is spent: a stack then rolls back in the console, and a stopped
+// VM does not start.
+func (self *FakeAws) SetQuotaSpent(spent bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.quotaSpent = spent
 }
 
 // The stack named for stackId, nil for none. The caller holds stateLock.
@@ -613,6 +654,14 @@ func fakeAwsTagSet(tag string) string {
 	return `<tagSet><item><key>` + fakeAwsStackTag + `</key><value>` + tag + `</value></item></tagSet>`
 }
 
+// The stateReason of an instance that has one.
+func fakeAwsStateReason(instance *fakeAwsInstance) string {
+	if instance.reasonCode == "" {
+		return ""
+	}
+	return `<stateReason><code>` + instance.reasonCode + `</code><message>` + instance.reason + `</message></stateReason>`
+}
+
 // One EC2 action under role.
 func (self *FakeAws) ec2WithLock(form url.Values, role *fakeAwsRole, region string, call *FakeAwsCall) (string, int, string) {
 	action := form.Get("Action")
@@ -629,7 +678,7 @@ func (self *FakeAws) ec2WithLock(form url.Values, role *fakeAwsRole, region stri
 			}
 			items += `<item><reservationId>r-` + fakeAwsHex(9)[:17] + `</reservationId><instancesSet><item><instanceId>` + instance.id +
 				`</instanceId><instanceState><name>` + instance.state + `</name></instanceState><instanceType>` + instance.instanceType +
-				`</instanceType>` + fakeAwsTagSet(instance.stackTag) + `</item></instancesSet></item>`
+				`</instanceType>` + fakeAwsStateReason(instance) + fakeAwsTagSet(instance.stackTag) + `</item></instancesSet></item>`
 		}
 		return `<DescribeInstancesResponse><reservationSet>` + items + `</reservationSet></DescribeInstancesResponse>`, http.StatusOK, ""
 	case "DescribeVolumes":
@@ -714,12 +763,19 @@ func (self *FakeAws) instanceActWithLock(action string, instance *fakeAwsInstanc
 		if instance.state != "stopped" && instance.state != "running" {
 			return "", http.StatusBadRequest, "IncorrectInstanceState"
 		}
-		instance.state = "running"
+		if instance.state == "stopped" && self.blocked {
+			return "", http.StatusForbidden, "Blocked"
+		}
+		if instance.state == "stopped" && self.quotaSpent {
+			return "", http.StatusBadRequest, "VcpuLimitExceeded"
+		}
+		instance.state, instance.reasonCode, instance.reason = "running", "", ""
 	case "StopInstances":
 		if instance.state == "terminated" {
 			return "", http.StatusBadRequest, "IncorrectInstanceState"
 		}
 		instance.state = "stopped"
+		instance.reasonCode, instance.reason = "Client.UserInitiatedShutdown", "Client.UserInitiatedShutdown: User initiated shutdown"
 	case "TerminateInstances":
 		instance.state = "terminated"
 		for _, volume := range self.volumes {

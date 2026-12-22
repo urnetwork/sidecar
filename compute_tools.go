@@ -635,22 +635,47 @@ func (self *computeHarnessHost) PlanLine(ctx context.Context) (string, error) {
 	return tiers.PlanLine(ComputeAction{Action: ComputeActionModel, Reason: InferQuotaReasonBalance}), nil
 }
 
+// The cap agentId is held to for raise's period: its own budget's where it was opened with one, else the default the
+// device holds every agent to, as an approved raise lifted it. See HarnessBudgetCaps.
+func (self *computeHarnessHost) BudgetCap(ctx context.Context, raise *HarnessBudgetRaise) (uint64, error) {
+	if budget := raise.Budget; budget != nil {
+		own := map[string]uint64{"day": budget.DayNanoUsd, "month": budget.MonthNanoUsd, "run": budget.RunNanoUsd}[raise.Period]
+		if own != 0 {
+			return own, nil
+		}
+	}
+	agentId := raise.budgetAgentId()
+	budgets, err := self.sidecar.ComputeBudgets(&agentId)
+	if err != nil {
+		return 0, err
+	}
+	for _, budget := range budgets {
+		if budget.Subject == ComputeBudgetNameAgent && budget.SubjectId == agentId && budget.Period == raise.Period {
+			return uint64(max(budget.CapNanoUsd, 0)), nil
+		}
+	}
+	return 0, nil
+}
+
+// Whose budget the raise lifts: a day's and a month's are kept by the agent's signed registration.
+func (self *HarnessBudgetRaise) budgetAgentId() Id {
+	if (self.Period == "day" || self.Period == "month") && self.billingAgentId != nil && *self.billingAgentId != (Id{}) {
+		return *self.billingAgentId
+	}
+	return self.AgentId
+}
+
 // The failure choice's "raise the budget" (§7.4): kind 21 for the period that ran out, at the settings' multiple of
 // the agent's cap for it (BudgetRaiseCapMultiple, 2), which the person approves or not as the card shows it. An agent
 // whose cap for the period the device does not hold cannot be raised from here: the person raises it with ur compute
 // budget raise or the app.
 func (self *computeHarnessHost) BudgetRaise(ctx context.Context, raise *HarnessBudgetRaise) (*HarnessAuthorizeRequest, error) {
-	if raise == nil || raise.Budget == nil {
+	if raise == nil {
 		return nil, fmt.Errorf("%w: no budget to raise", ErrComputeBudgetRaiseInvalid)
 	}
-	current := uint64(0)
-	switch raise.Period {
-	case "day":
-		current = raise.Budget.DayNanoUsd
-	case "month":
-		current = raise.Budget.MonthNanoUsd
-	case "run":
-		current = raise.Budget.RunNanoUsd
+	current, err := self.BudgetCap(ctx, raise)
+	if err != nil {
+		return nil, err
 	}
 	client, err := self.sidecar.ComputeClient()
 	if err != nil {
@@ -660,11 +685,7 @@ func (self *computeHarnessHost) BudgetRaise(ctx context.Context, raise *HarnessB
 	if current == 0 || multiple < 2 || uint64(1<<62)/uint64(multiple) < current {
 		return nil, fmt.Errorf("%w: the agent's cap for the %s is not held on this device", ErrComputeBudgetRaiseInvalid, raise.Period)
 	}
-	agentId := raise.AgentId
-	if (raise.Period == "day" || raise.Period == "month") &&
-		raise.billingAgentId != nil && *raise.billingAgentId != (Id{}) {
-		agentId = *raise.billingAgentId
-	}
+	agentId := raise.budgetAgentId()
 	stored, effect, err := client.BudgetRaiseAction(ctx, &ComputeBudgetRaiseArgs{
 		AgentId: &agentId, Period: raise.Period, AmountNanoUsd: int64(current) * multiple, CurrentNanoUsd: int64(current),
 	})

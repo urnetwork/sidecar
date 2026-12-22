@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -62,6 +63,31 @@ type InferCall struct {
 	// The head retention which paid for this call. Zero means shortest.
 	cacheRetention time.Duration
 	cacheStart     time.Time
+	// Counts the call's charge in the device's budgets, nil where none here counts it.
+	charge *inferBudgetCharge
+}
+
+// One call's charge as the device's budgets count it. The broker's answer can come in the call's own usage or, where it
+// settles later, to the settlement keeper, and either may repeat it, so only what was not yet counted is added.
+type inferBudgetCharge struct {
+	count func(chargeNanoUsd uint64)
+
+	stateLock      sync.Mutex
+	countedNanoUsd uint64
+}
+
+// Counts the call at chargeNanoUsd in all.
+func (self *inferBudgetCharge) record(chargeNanoUsd uint64) {
+	if self == nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if chargeNanoUsd <= self.countedNanoUsd {
+		return
+	}
+	self.count(chargeNanoUsd - self.countedNanoUsd)
+	self.countedNanoUsd = chargeNanoUsd
 }
 
 // A pending remote admission check. Its pointer keeps InferCall comparable.

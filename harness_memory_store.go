@@ -119,11 +119,23 @@ func harnessReadMemory(read *MemberHarnessConfigRead) (*HarnessMemory, error) {
 
 // The member's current private view. An unopened vault has no memory.
 func (self *Sidecar) HarnessMemory(ctx context.Context) (*HarnessMemory, error) {
+	return self.readHarnessMemory(ctx, false)
+}
+
+// The memory a prompt opens with. Where this device holds none and the store has not answered in time, the prompt goes
+// on without it, since a turn never waits for the store (D-PAR-10), and a later one has it.
+func (self *Sidecar) promptHarnessMemory(ctx context.Context) (*HarnessMemory, error) {
+	return self.readHarnessMemory(ctx, true)
+}
+
+// The member's memory as the store holds it now. optional takes a slow store's silence for an empty memory, as a prompt
+// does.
+func (self *Sidecar) readHarnessMemory(ctx context.Context, optional bool) (*HarnessMemory, error) {
 	storage, err := self.memoryStore()
 	if err != nil {
 		return nil, err
 	}
-	read, err := self.readHarnessMemberFile(ctx, storage.store, storage.place, harnessMemoryPath)
+	read, err := self.readHarnessMemberFile(ctx, storage.store, storage.place, harnessMemoryPath, optional)
 	if err != nil {
 		return nil, err
 	}

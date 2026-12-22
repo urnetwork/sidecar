@@ -8,6 +8,7 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"sync"
 )
 
@@ -109,13 +110,17 @@ func (self *sshEnclaveInstance) checkSponsorSettings(settings *EnclaveDaemonSpon
 // Inference can read the two settings covered by the current sponsor.
 // The role supplies no member store and exposes no write operation.
 func (self *enclaveHarnessRole) sponsorConfig(ctx context.Context) (*MemberHarnessConfigRead, error) {
+	var readSettings func(context.Context) (*MemberHarnessConfigRead, error)
 	self.stateLock.Lock()
 	service := self.active
+	if service != nil {
+		readSettings = service.read
+	}
 	self.stateLock.Unlock()
-	if service == nil || service.read == nil || service.ctx.Err() != nil || ctx.Err() != nil {
+	if readSettings == nil || service.ctx.Err() != nil || ctx.Err() != nil {
 		return nil, ErrHarnessConfigUnavailable
 	}
-	read, err := service.read(ctx)
+	read, err := readSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -138,9 +143,12 @@ func (self *enclaveHarnessRole) crossingView(ctx context.Context) (*harnessCross
 		return nil, ErrConnectionPrivateContainer
 	}
 	view, err := service.observe(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrConnectionPrivateContainer, err)
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	if err != nil || self.active != service || service.ctx.Err() != nil || ctx.Err() != nil {
+	if self.active != service || service.ctx.Err() != nil || ctx.Err() != nil {
 		return nil, ErrConnectionPrivateContainer
 	}
 	return view, nil
