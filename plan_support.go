@@ -47,6 +47,8 @@ type sidecarPlans struct {
 	decisions    map[string]chan bool
 	supportLog   SupportLogWriter
 	report       *planDefinitionsReport
+	// This Sidecar's plan limits. Nil takes the defaults.
+	settings *PlanSettings
 
 	storeLock sync.Mutex
 	store     *PlanStore
@@ -73,6 +75,7 @@ func (self *sidecarPlans) planStore(sidecar *Sidecar) (*PlanStore, error) {
 	store, err := newPlanStore(&planStoreArgs{
 		Connections: connections,
 		Definitions: definitions,
+		Settings:    sidecar.planSettings(),
 		Enclave:     func() bool { return webSearchSidecarEnclave(sidecar) },
 	})
 	if err != nil {
@@ -86,7 +89,7 @@ func (self *sidecarPlans) planStore(sidecar *Sidecar) (*PlanStore, error) {
 // The Sidecar's plans component, writing to its support log, or to none where it keeps none.
 func newSidecarPlans(sidecar *Sidecar) (*sidecarPlans, error) {
 	supportLog := SupportLogOrNone(sidecar.settings.SupportLog)
-	return &sidecarPlans{supportLog: supportLog, report: newPlanDefinitionsReport(supportLog)}, nil
+	return &sidecarPlans{supportLog: supportLog, report: newPlanDefinitionsReport(supportLog), settings: sidecar.planSettings()}, nil
 }
 
 // Writes the outcome of each policy version's plans line once. Safe for concurrent use; a nil report writes nothing.

@@ -15,10 +15,15 @@ import (
 type testDeadlineCheckout struct {
 	tree             string
 	changedTest      bool
+	originalFails    bool
 	writesDuringTest bool
 	testCalls        int
-	commands         []string
-	dirs             []string
+	// The one file a later item added, extra.json unless set, and its text.
+	added, content string
+	// The copy holding the original tests, while there is one.
+	original string
+	commands []string
+	dirs     []string
 }
 
 // Emulate Git object receipts, test execution and one new-file change.
@@ -28,12 +33,19 @@ func (self *testDeadlineCheckout) Exec(ctx context.Context, spec *EnclaveContain
 	self.dirs = append(self.dirs, spec.Dir)
 	process := &testHarnessBashProcess{exited: make(chan struct{})}
 	status := 0
+	added := self.added
+	if added == "" {
+		added = "extra.json"
+	}
 	switch {
 	case command == "make test":
 		if spec.Argv[1] != "-n" {
 			self.testCalls++
 			if self.writesDuringTest {
 				self.tree = strings.Repeat("b", 40)
+			}
+			if self.originalFails && spec.Dir == self.original {
+				status = 1
 			}
 		}
 	case !strings.HasPrefix(command, harnessCheckoutStart):
@@ -46,13 +58,19 @@ func (self *testDeadlineCheckout) Exec(ctx context.Context, spec *EnclaveContain
 	case strings.Contains(command, "g write-tree"):
 		fmt.Fprintln(spec.Stdout, self.tree)
 	case strings.Contains(command, "--diff-filter=a"):
-		if self.changedTest || !strings.Contains(command, harnessCheckoutTests) {
+		if !strings.Contains(command, harnessCheckoutTests) {
 			status = 1
 		}
+		fmt.Fprintln(spec.Stdout, map[bool]int{false: 0, true: 1}[self.changedTest])
+	case strings.Contains(command, "g checkout-index "):
+		_, rest, _ := strings.Cut(command, " directory=")
+		self.original, _, _ = strings.Cut(rest, "\n")
 	case strings.Contains(command, "--name-status -z"):
-		fmt.Fprint(spec.Stdout, "A\x00extra.json\x00")
+		fmt.Fprint(spec.Stdout, "A\x00"+added+"\x00")
+	case strings.Contains(command, "g cat-file blob '"+self.tree+":"+added+"'"):
+		fmt.Fprint(spec.Stdout, self.content)
 	case strings.Contains(command, "--raw "):
-		fmt.Fprintln(spec.Stdout, ":000000 100644 0000000 ddddddd A\textra.json")
+		fmt.Fprintln(spec.Stdout, ":000000 100644 0000000 ddddddd A\t"+added)
 	case strings.Contains(command, "g clone ") || strings.Contains(command, "rm -rf -- /tmp/ur-later-"):
 	default:
 		status = 1
@@ -78,10 +96,21 @@ func TestHarnessDeadlineCheckoutOriginalGate(t *testing.T) {
 	if err := agent.freezeCheckout(ctx); err != nil || agent.delivery.checkout == nil {
 		t.Fatalf("initial checkout: %v", err)
 	}
-	if checks := agent.deliveryChecks(ctx, ""); checks.status != "failed" || container.testCalls != 0 {
+	// The changed copy passes, and so does the original at first. The delivery
+	// takes both, and the original alone can refuse it.
+	if checks := agent.deliveryChecks(ctx, ""); checks.status != "passed" || !strings.HasSuffix(checks.detail, "the original tests pass") || container.testCalls != 2 {
+		t.Fatalf("refused original tests that pass %+v", checks)
+	}
+	copied := container.original
+	if !harnessCheckoutTemporary.MatchString(copied) || agent.enclaveDir != harnessAttemptSource || !strings.HasSuffix(container.commands[len(container.commands)-2], "rm -rf -- "+copied) {
+		t.Fatalf("the original tests' copy was not removed: %q", copied)
+	}
+	container.originalFails = true
+	if checks := agent.deliveryChecks(ctx, ""); checks.status != "failed" || !strings.Contains(checks.detail, "The original tests fail") {
 		t.Fatalf("accepted changed test %+v", checks)
 	}
-	container.changedTest = false
+	refused := container.original
+	container.changedTest, container.testCalls = false, 0
 	container.writesDuringTest = true
 	if checks := agent.deliveryChecks(ctx, ""); checks.status != "failed" || container.testCalls != 1 {
 		t.Fatalf("accepted changing output %+v", checks)
@@ -108,6 +137,22 @@ func TestHarnessDeadlineCheckoutOriginalGate(t *testing.T) {
 	if agent.checkoutSlice(ctx) {
 		t.Fatal("admitted unrelated file")
 	}
+	// an added test counts beside the originals and is kept, unless it could answer for them
+	for _, each := range []struct {
+		name, content string
+		kept          bool
+	}{
+		{"auth/logout_test.go", "package auth\n\nfunc TestLogout(t *testing.T) {}\n", true},
+		{"auth/main_test.go", "package auth\n\nfunc TestMain(m *testing.M) {}\n", false},
+		{"auth/it's_test.go", "package auth\n", false},
+	} {
+		container.added, container.content = each.name, each.content
+		agent.delivery.laterStep.Makes = []string{each.name}
+		if kept := agent.checkoutSlice(ctx); kept != each.kept {
+			t.Fatalf("the added test %s: kept %t, want %t", each.name, kept, each.kept)
+		}
+	}
+	container.added = ""
 	agent.closeCheckout(ctx)
 	if agent.enclaveDir != harnessAttemptSource || !strings.Contains(container.commands[len(container.commands)-1], "rm -rf -- "+candidate) {
 		t.Fatal("checkout not restored")
@@ -117,7 +162,7 @@ func TestHarnessDeadlineCheckoutOriginalGate(t *testing.T) {
 		t.Fatal("non-generated ref reached the container")
 	}
 	for _, dir := range container.dirs {
-		if dir != harnessAttemptSource && dir != candidate {
+		if dir != harnessAttemptSource && dir != candidate && dir != copied && dir != refused {
 			t.Fatalf("unexpected directory %q", dir)
 		}
 	}
