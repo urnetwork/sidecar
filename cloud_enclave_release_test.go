@@ -66,36 +66,42 @@ func newTestCloudReleaseWorld(t *testing.T, cpu string) *testCloudReleaseWorld {
 	world := &testCloudReleaseWorld{google: google}
 	collateral := &testCloudGceCollateral{endorsements: map[string][]byte{}}
 	machine := &CloudReleaseGcpMachine{Cpu: cpu}
-	world.testCloudEnclaveWorld = newTestCloudEnclaveWorldOn(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS, func(bootstrap []byte) *testEnclaveVerifyWorld {
-		var verify *testEnclaveVerifyWorld
-		if cpu == ComputePolicyCpuTdx {
-			verify = newTestEnclaveVerifyWorldOf(t, cpu, bootstrap)
-			world.machineType, machine.Vcpus = "c3-standard-4", 4
-			golden.tdxMrtds = [][]byte{verify.tdx.body.mrTd[:]}
-			machine.Rtmr0, machine.Rtmr1, machine.Rtmr2, machine.Rtmr3 = verify.profile.Rtmr0, verify.profile.Rtmr1, verify.profile.Rtmr2, verify.profile.Rtmr3
-			verify.profile.Mrtd = ""
-			collateral.AttestCollateralClient = verify.tdx.client
-			collateral.endorsements[cpu+" "+hex.EncodeToString(verify.tdx.body.mrTd[:])] = endorser.endorse(t, golden)
-		} else {
-			snp := newTestSnpWorld(t)
-			// the guest holds keys, so neither its policy nor its platform has SMT
-			snp.report.PlatformInfo &^= 1
-			snp.report.Policy = sevabi.SnpPolicyToBytes(sevabi.SnpPolicy{ABIMajor: 1, ABIMinor: 58, PageSwapDisable: true})
-			verify = newTestEnclaveVerifyWorldOn(t, nil, snp, bootstrap)
-			world.machineType, machine.Vcpus = "n2d-standard-2", 2
-			golden.snp[2] = snp.report.Measurement
-			verify.profile.Measurement, verify.profile.Replayed = "", google.replayed()
-			machine.Replayed = google.replayed()
-			collateral.AttestCollateralClient = snp.client
-			collateral.endorsements[cpu+" "+hex.EncodeToString(snp.report.Measurement)] = endorser.endorse(t, golden)
-		}
-		verify.profile.Endorsement = ComputePolicyEndorsementGce
-		verify.provider.Roots = []*ComputePolicyProviderRoot{
-			{Name: ComputePolicyRootGceEndorsement, Sha256: endorser.root.sha256()},
-			{Name: ComputePolicyRootGceVtpmAk, Sha256: google.root.sha256()},
-		}
-		return verify
-	}, collateral)
+	world.testCloudEnclaveWorld = newTestCloudEnclaveWorld(t, protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS)
+	verify := world.verify
+	if cpu == ComputePolicyCpuTdx {
+		world.machineType, machine.Vcpus = "c3-standard-4", 4
+		golden.tdxMrtds = [][]byte{verify.tdx.body.mrTd[:]}
+		machine.Rtmr0, machine.Rtmr1, machine.Rtmr2, machine.Rtmr3 = verify.profile.Rtmr0, verify.profile.Rtmr1, verify.profile.Rtmr2, verify.profile.Rtmr3
+		verify.profile.Mrtd = ""
+		collateral.AttestCollateralClient = verify.tdx.client
+		collateral.endorsements[cpu+" "+hex.EncodeToString(verify.tdx.body.mrTd[:])] = endorser.endorse(t, golden)
+	} else {
+		snp := newTestSnpWorld(t)
+		// the guest holds keys, so neither its policy nor its platform has SMT
+		snp.report.PlatformInfo &^= 1
+		snp.report.Policy = sevabi.SnpPolicyToBytes(sevabi.SnpPolicy{ABIMajor: 1, ABIMinor: 58, PageSwapDisable: true})
+		verify = newTestEnclaveVerifyWorldOn(t, nil, snp, world.bootstrap)
+		// the same VM: the keys of the sidecar it enrolled as, and the profile's end the admission takes
+		verify.keys, verify.provider.Id, verify.profile.ExpiresMs = world.verify.keys, EnclaveProviderGcp, world.expiresMs
+		world.machineType, machine.Vcpus = "n2d-standard-2", 2
+		golden.snp[2] = snp.report.Measurement
+		verify.profile.Measurement, verify.profile.Replayed = "", google.replayed()
+		machine.Replayed = google.replayed()
+		collateral.AttestCollateralClient = snp.client
+		collateral.endorsements[cpu+" "+hex.EncodeToString(snp.report.Measurement)] = endorser.endorse(t, golden)
+	}
+	verify.profile.Endorsement = ComputePolicyEndorsementGce
+	verify.provider.Roots = []*ComputePolicyProviderRoot{
+		{Name: ComputePolicyRootGceEndorsement, Sha256: endorser.root.sha256()},
+		{Name: ComputePolicyRootGceVtpmAk, Sha256: google.root.sha256()},
+	}
+	args := *world.provider.args
+	args.Verifier, args.Collateral = verify.verifier, collateral
+	provider, err := NewCloudEnclaveProvider(&args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.verify, world.provider = verify, provider
 	machine.MachineType = world.machineType
 	world.vtpm = google.shielded(t)
 
@@ -293,7 +299,7 @@ func TestCloudEnclaveShieldedImageNeedsRelease(t *testing.T) {
 		t.Fatalf("B %v, %v", parsed, err)
 	}
 	world.settings.Release = nil
-	if bootstrap, _, err := world.provider.NewBootstrap(args); bootstrap != nil || !errors.Is(err, ErrCloudEnclaveRelease) {
+	if bootstrap, _, err := world.provider.NewBootstrap(args); bootstrap != nil || CloudErrorCode(err) != CloudCodeEvidence {
 		t.Fatalf("no release source: %v", err)
 	}
 	tdx := *world.verify.profile
