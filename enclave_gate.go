@@ -24,6 +24,7 @@ func (self *Sidecar) installEnclaveGate(ctx context.Context, auto ApprovalAutoEv
 	sources := &ApprovalGateSources{States: func() (ApprovalStates, error) { return follower.ApprovalStates(client) }, Auto: auto}
 	if engine != nil {
 		sources.Grants = engine
+		sources.Activations = NewAclGrantActivations(engine, client)
 	}
 	gate, remove, err := self.InstallApprovalGateIfAbsent(sources)
 	if err != nil {
