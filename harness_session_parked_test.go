@@ -4,7 +4,9 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 
@@ -58,6 +60,77 @@ func testParkedTakeover(t *testing.T, agent *harnessAgent, second *harnessSessio
 		t.Fatal("expected a takeover while the old clock remained suspended")
 	}
 	return current
+}
+
+// testHeldStore answers no request until it is released.
+type testHeldStore struct {
+	next     http.RoundTripper
+	asked    chan struct{}
+	released chan struct{}
+}
+
+func (self *testHeldStore) RoundTrip(request *http.Request) (*http.Response, error) {
+	select {
+	case self.asked <- struct{}{}:
+	default:
+	}
+	select {
+	case <-self.released:
+		return self.next.RoundTrip(request)
+	case <-request.Context().Done():
+		return nil, request.Context().Err()
+	}
+}
+
+// A model call and a tool never wait for the store (DESIGN-COMPUTE §34.10,
+// D-PAR-10): a run goes on within its lease while the store answers nothing. The
+// claim is read beside it, so a session another device took over while this
+// device's clock stood still ends once the store answers.
+func TestSessionClaimTurnsNeverWaitForStore(t *testing.T) {
+	noted := 0
+	spec := harnessTestSpec(&harnessTestTool{name: "note", tier: HarnessToolTierRead,
+		execute: func(context.Context, string, []byte, func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+			noted++
+			return &HarnessToolResult{Text: "noted", Trust: HarnessToolTrusted}, nil
+		}}, false, HarnessProfileLocal)
+	tools := map[string]*HarnessToolSpec{spec.Name: spec}
+	world := newHarnessTestWorld(t, nil, tools, nil)
+	agent, second := testParkedClaimAgent(t, world, world.agent(t, nil).(*harnessAgent), tools)
+	client := agent.lease.vault.repo.Client()
+	store := &testHeldStore{next: client.args.Transport, asked: make(chan struct{}, 1), released: make(chan struct{})}
+	client.http.transport = wrapSidecarApiTransport(store)
+
+	wall, stop := context.WithTimeout(t.Context(), 20*time.Second)
+	defer stop()
+	world.router.script(harnessToolsCall([3]string{"first", spec.Name, "{}"}), harnessToolsCall([3]string{"second", spec.Name, "{}"}), harnessTextCall("done"))
+	harnessPromptIdle(t, agent, "take two notes")
+	if err := agent.WaitForIdle(wall); err != nil {
+		t.Fatal("a turn waited for the store", err)
+	}
+	if calls := len(world.router.made()); calls != 3 || noted != 2 || !agent.lease.live() {
+		t.Fatalf("with no answer from the store the run made %d calls and %d notes, live %t", calls, noted, agent.lease.live())
+	}
+	select {
+	case <-store.asked:
+	case <-wall.Done():
+		t.Fatal("no turn had the claim read beside it")
+	}
+
+	current := testParkedTakeover(t, agent, second)
+	close(store.released)
+	select {
+	case <-agent.lease.done:
+	case <-wall.Done():
+		t.Fatal("the former holder kept a session another device took over")
+	}
+	if err := agent.Prompt(wall, "too late", nil); err == nil {
+		t.Fatal("a superseded agent took another prompt")
+	}
+	agent.Close()
+	agent.waitWorkClosed()
+	if !current.verify(wall) {
+		t.Fatal("the former holder affected its successor")
+	}
 }
 
 // A person's decision never transfers session authority. Only a still-held

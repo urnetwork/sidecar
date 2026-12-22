@@ -326,12 +326,33 @@ func (self *AclState) EvsAccess(subject AclSubject, repoId Id, audience AclToken
 
 // The exchange, readers, writers and wrap deliveries all use this check at their own evaluation time.
 func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audience AclTokenAudience, nowMs int64) AclEvsAccess {
-	if (audience == AclTokenAudienceEvs || audience == AclTokenAudienceGkm) &&
-		sidecar.agentsVaultId == repoId && sidecar.holdsSponsorVault(nowMs) {
-		// Only the verified sponsor vault. Its writer gets the usual deposit (QD-1173) and no admin scope.
-		return AclEvsAccess{
-			AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
-			Rights:      AclEvsRead | AclEvsWrite | AclEvsDeposit,
+	if (audience == AclTokenAudienceEvs || audience == AclTokenAudienceGkm) && sidecar.holdsSponsorVault(nowMs) {
+		if sidecar.agentsVaultId == repoId {
+			// Only the verified sponsor vault. Its writer gets the usual deposit (QD-1173) and no admin scope.
+			return AclEvsAccess{
+				AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
+				Rights:      AclEvsRead | AclEvsWrite | AclEvsDeposit,
+			}
+		}
+		if repo := self.repos[repoId]; repo != nil && !repo.deleted {
+			switch {
+			case repo.kind == protocol.RepoKind_REPO_KIND_CONFIG:
+				// Every admitted sidecar reads the config (owner decision 6), and the incarnation's daemon stands on it
+				// before it opens the vault. Its row takes no subject class, so the kind default below never reaches it.
+				// It reads alone at gkm too, where it commits nothing.
+				return AclEvsAccess{
+					AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
+					Rights:      AclEvsRead,
+				}
+			case aclRepoKindAgentRepos(repo.kind) && repo.ownerId == sidecar.memberId && self.sidecarEvsConsented(sidecar, repo):
+				// Its Harness's agents keep their cards, status and messages in its sponsor's agents and agent repos, which
+				// it reads and writes as one of their devices with no share (DESIGN-COMPUTE §20.4, CO-43). Its admission's
+				// signer consents to each repo as to the vault. It administers none.
+				return AclEvsAccess{
+					AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
+					Rights:      AclEvsRead | AclEvsWrite | AclEvsDeposit,
+				}
+			}
 		}
 	}
 	if reason := sidecar.hardDeny(nowMs); reason != 0 {

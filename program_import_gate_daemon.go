@@ -2,6 +2,9 @@
 
 // Personal import calls are local control methods only. Even a confirmed caller
 // descended from a harness cannot detect, get or read an import.
+//
+// A Get and an update wait for the person's approval, on another device for most, and then for the setup, each within a
+// bound of its own (ApprovalRequestTimeout, SetupTimeout), so the daemon's request bound stands still for both.
 
 package sidecar
 
@@ -48,9 +51,10 @@ func programPackDaemonMethods(underHarness func(context.Context, *DaemonCall) bo
 			case DaemonMethodPackDetect:
 				return settings.DetectPack(ctx, request)
 			case DaemonMethodPackGet:
+				defer daemonPersonWait(ctx)()
 				return settings.GetPack(ctx, request.Reference, request.Offer, call.Confirmed)
 			default:
-				return settings.InstalledPacks(ctx, request.Input)
+				return settings.ShownPacks(ctx, request.Input)
 			}
 		}})
 	}

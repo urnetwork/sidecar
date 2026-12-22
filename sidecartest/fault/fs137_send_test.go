@@ -14,7 +14,7 @@ import (
 // The sends: mail to the network waiting in its sender's outbox while no receiver is online, and landing once one is
 // (fs137_send.go).
 func TestFs137Send(t *testing.T) {
-	Fs137OutboxWaitsForTheReceiver(t)
+	Fs137OutboxWaitsForTheReceiver(t, nil)
 }
 
 // The deposits: a deposit from one of the network's own sidecars waiting in that sidecar's write queue while the
@@ -23,5 +23,5 @@ func TestFs137Send(t *testing.T) {
 // MailClient.Send while the holder is away, whose deposit this is too, keeps its sent copy first, and that copy waits
 // on a listing evs does not answer away from the holder (STORAGE-814 T76's report), so it is not run here.
 func TestFs137Deposit(t *testing.T) {
-	Fs137QueuedDeposit(t)
+	Fs137QueuedDeposit(t, nil)
 }

@@ -63,6 +63,9 @@ type Sidecar struct {
 	hostStores func() []SidecarHostCredentialStore
 	// One enrollment at a time, held across its requests, so never stateLock (identity_enroll.go).
 	enrollLock sync.Mutex
+	// Taken before enrollLock by each short check of the committed enrollment, so two checks wait for one another
+	// (lockEnrollCheck).
+	enrollCheckLock sync.Mutex
 	// One agent subkey change at a time, a mint, a renewal or a revocation, so a revocation is never undone by a
 	// mint that read the record before it (identity_agent.go). Never held with stateLock.
 	agentSubkeyLock sync.Mutex
@@ -154,6 +157,9 @@ type Sidecar struct {
 	endedGeneration int64
 	// The instance state the run loop last acted on, so Failed alarms once each time it is entered.
 	instanceState SidecarInstanceState
+	// The instance state whose reconcile the run loop has finished, empty while one runs. Behind the instance's own
+	// while the loop catches up with a lock or an unlock (awaitUnlockReconciled).
+	reconciledInstanceState *MonitorValue[SidecarInstanceState]
 	// Closing seals admission. Closed also revokes the enrollment used
 	// by an already admitted run to release its session claim.
 	closing bool

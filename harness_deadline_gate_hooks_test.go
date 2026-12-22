@@ -185,7 +185,9 @@ func TestHarnessDeadlinePruneByRevert(t *testing.T) {
 	before := strings.Join(lines, "\n") + "\n"
 	tests := "import unittest\n\nimport login\n\n\nclass TestLogin(unittest.TestCase):\n    def test_answer(self):\n        self.assertEqual((login.a, login.c, login.f, login.g), (1, 1, 1, 1))\n\n\nclass TestLogout(unittest.TestCase):\n    def test_answer(self):\n        self.assertEqual(login.b, 0)\n"
 	after := strings.NewReplacer("a = 0", "a = 1", "c = 0", "c = 1", "d = 0", "d = 1\n# more", "f = 0", "f = 1").Replace(before)
-	after = "# Login\n" + strings.Replace(after, "e = 0\n", "", 1) + "g = 1\n"
+	// A comment between unchanged lines is a hunk of its own. Beside a changed line it would be part of that one.
+	after = strings.Replace(after, "b = 0\n\n\n", "b = 0\n\n# Login\n\n", 1)
+	after = strings.Replace(after, "e = 0\n", "", 1) + "g = 1\n"
 	run := newTestGateRun(t, map[string]string{"login.py": before, "test_login.py": tests})
 	run.world.router.script(
 		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false, "Prune the change")}),
@@ -241,6 +243,37 @@ func TestHarnessDeadlineRefactorNeedsCoveredLines(t *testing.T) {
 		if held := run.git(t, "show", results[i].Branch+":login.py"); held != want {
 			t.Fatalf("%s holds %q", results[i].Branch, held)
 		}
+	}
+}
+
+// DUE-28. Past the first pass its files are later items' alone, and an item
+// changes them in its own copy with any tool. The refusal of a stray edit held
+// for the items' own edits too, so in an enclave only commands could do them.
+func TestHarnessDeadlineLaterItemEditsItsCopy(t *testing.T) {
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", strings.Replace(testGateCode, "    return 500", "    return 200", 1)})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+		harnessTextCall("The login is fixed."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	if results := run.results(t); len(results) != 1 || results[0].Stage != "delivered" {
+		t.Fatalf("delivered %+v", results)
+	}
+	edit := func() error { return run.agent.deadlineTool(HarnessToolTierWrite, &HarnessToolSpec{Name: "edit"}, nil) }
+	if err := edit(); err == nil || !strings.Contains(err.Error(), "take the next later item") {
+		t.Fatalf("a stray edit was refused as %v", err)
+	}
+	if err := run.agent.openCheckout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := edit(); err != nil {
+		t.Fatalf("a later item's edit of its own copy was refused: %v", err)
+	}
+	run.agent.closeCheckout(t.Context())
+	if err := edit(); err == nil {
+		t.Fatal("an edit after the item was let through")
 	}
 }
 

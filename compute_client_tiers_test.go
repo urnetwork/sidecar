@@ -3,10 +3,12 @@
 package sidecar
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -98,6 +100,68 @@ func TestComputeNeededDismissalPerAction(t *testing.T) {
 	}
 }
 
+// A host whose member named some of the network's enclaves.
+type testComputeMonthHost struct {
+	*testComputeHost
+	names map[Id]string
+	err   error
+}
+
+// The member's own name, or the vault's error.
+func (self *testComputeMonthHost) computeEnclaveName(ctx context.Context, enclaveId Id) (string, error) {
+	return self.names[enclaveId], self.err
+}
+
+// A month the balance can't renew asks for compute once, on a device of the enclave's sponsor alone, and again only
+// for the enclave's next month (TIER-10).
+func TestComputeMonthDueRaisedOnceToItsSponsor(t *testing.T) {
+	own, others := NewId(), NewId()
+	month := func(enclaveId Id, periodEndMs int64) string {
+		return fmt.Sprintf(`{"enclave_id":%q,"need_nano_usd":4320000000,"period_end_ms":%d}`, enclaveId, periodEndMs)
+	}
+	const firstEndMs, secondEndMs = 1795786200000, 1798378200000
+	first := `,"months_due":[` + month(others, firstEndMs) + `,` + month(own, firstEndMs) + `]`
+	second := `,"months_due":[` + month(own, secondEndMs) + `]`
+	extra := ""
+	scripted := newTestComputeHost(t, testComputeApi(map[string]func(request *http.Request, body []byte) (int, string){
+		"GET /compute/balance": func(request *http.Request, body []byte) (int, string) {
+			return http.StatusOK, testComputeBalanceBody(ComputeAccountStateActive, 1, extra)
+		},
+	}))
+	host := &testComputeMonthHost{testComputeHost: scripted, names: map[Id]string{own: "mail-indexer"}, err: ErrEnclaveSettingsUnavailable}
+	client := newTestComputeClient(t, host, nil)
+	for _, step := range []struct {
+		extra  string
+		err    error
+		raised int
+	}{
+		{},
+		// the vault does not read yet, so the read after it raises the prompt
+		{extra: first, err: ErrEnclaveSettingsUnavailable},
+		{extra: first, raised: 1},
+		{extra: first},
+		{},
+		{extra: first},
+		{extra: second, raised: 1},
+		{extra: second},
+	} {
+		extra, host.err = step.extra, step.err
+		if err := client.readBalance(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for range step.raised {
+			if event := host.nextEvent(t); event.Kind != SidecarEventComputeNeeded || event.Outcome != ComputeActionEnclave {
+				t.Fatalf("a month due raised %+v", event)
+			}
+		}
+		select {
+		case event := <-host.events:
+			t.Fatalf("%q raised %+v too", step.extra, event)
+		default:
+		}
+	}
+}
+
 // The client's actual wire paths, including a new catalog field kept for
 // the CLI and SDK, the storage reserve, expiry and the crypto amount.
 func TestComputePlanClientWire(t *testing.T) {
@@ -167,6 +231,26 @@ func TestComputePlanSpendCountsWritesOnce(t *testing.T) {
 	var read ComputeUnits
 	if err := json.Unmarshal(data, &read); err != nil || read != units {
 		t.Fatal("lost cache writes")
+	}
+}
+
+// A storage hour's charge names the bytes it was charged for, and no other kind names any.
+func TestComputeChargeKeepsItsStoredBytes(t *testing.T) {
+	page := &ComputeCharges{}
+	if err := json.Unmarshal([]byte(`{"charges":[{"kind":7,"units":{"stored_bytes":120000000000},"amount_nano_usd":8219178},{"kind":1,"units":{"input_tokens":4}}]}`), page); err != nil {
+		t.Fatal(err)
+	}
+	if stored := page.Charges[0].Units.StoredBytes; stored != 120_000_000_000 {
+		t.Fatalf("the storage hour names %d stored bytes", stored)
+	}
+	for index, named := range []bool{true, false} {
+		data, err := json.Marshal(page.Charges[index])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "stored_bytes") != named {
+			t.Fatalf("the charge a screen reads is %s", data)
+		}
 	}
 }
 

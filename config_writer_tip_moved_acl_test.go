@@ -125,6 +125,63 @@ func TestAConfirmedSaveWhoseStateMovedWhilePlannedIsRefusedStale(t *testing.T) {
 	}
 }
 
+// A confirmed save whose push evs refuses at its closed gate, a statement having landed since the preview, plans again
+// and is refused there as stale, ErrAclSaveStale, a new preview needed, rather than with evs's 412 (TestE2eChurnLoad: a
+// save beside a member's removal). Nothing is saved on a state the person never previewed.
+func TestAConfirmedSaveWhosePushMeetsAClosedGateIsRefusedStale(t *testing.T) {
+	world := newTestTipMovedAclWorld(t)
+	heads := world.tipMovedHeads()
+	plan := world.confirmedPlan(heads, testAclSavePolicyA)
+	versionBefore := world.heads.Version()
+	heads.beforeCommit = func(ctx context.Context, commit int) error {
+		if _, err := world.admitMember("late"); err != nil {
+			t.Errorf("admitting: %v", err)
+		}
+		return testGateClosedRefusal()
+	}
+	writer := world.tipMovedWriter(world.client, heads, nil, nil)
+	if _, err := sidecar.AclSave(testTipMovedSaveContext(world.ctx), writer, plan); !errors.Is(err, sidecar.ErrAclSaveStale) {
+		t.Fatalf("a confirmed save whose push met a closed gate: %v", err)
+	}
+	if commits := heads.commitCount(); commits != 1 {
+		t.Fatalf("the save pushed %d times", commits)
+	}
+	if _, version := world.head(); version != versionBefore {
+		t.Fatalf("the ref at %d, %d before the save", version, versionBefore)
+	}
+	state := world.caughtUp(world.client)
+	if base := state.Base(); base.GetVersion() != 1 || state.Member(testWriterId("late")) == nil {
+		t.Fatalf("a base at %d", base.GetVersion())
+	}
+}
+
+// A confirmed save made again, its first answer lost, finds its own document in force and answers the base that holds
+// it (TestE2eControlPlaneConcurrencyChaos: a device restarted in the middle of its save): no second head is pushed and
+// no second base lands. Before this change the person was told there was nothing new to publish, as an error.
+func TestAConfirmedSaveMadeAgainAnswersTheBaseThatHoldsIt(t *testing.T) {
+	world := newTestTipMovedAclWorld(t)
+	heads := world.tipMovedHeads()
+	writer := world.tipMovedWriter(world.client, heads, nil, nil)
+	first, err := sidecar.AclSave(testTipMovedSaveContext(world.ctx), writer, world.confirmedPlan(heads, testAclSavePolicyA))
+	if err != nil {
+		t.Fatalf("the save: %v", err)
+	}
+	version, commits := world.heads.Version(), heads.commitCount()
+	again, err := sidecar.AclSave(testTipMovedSaveContext(world.ctx), writer, world.confirmedPlan(heads, testAclSavePolicyA))
+	if err != nil {
+		t.Fatalf("the save made again: %v", err)
+	}
+	if again.GetVersion() != first.GetVersion() || !bytes.Equal(again.GetChain(), first.GetChain()) {
+		t.Fatalf("the save made again answered the base at %d, the first landed at %d", again.GetVersion(), first.GetVersion())
+	}
+	if world.heads.Version() != version || heads.commitCount() != commits {
+		t.Fatalf("the ref moved from %d to %d on %d pushes", version, world.heads.Version(), heads.commitCount()-commits)
+	}
+	if base := world.caughtUp(world.client).Base(); base.GetVersion() != first.GetVersion() {
+		t.Fatalf("a base at %d, the save's at %d", base.GetVersion(), first.GetVersion())
+	}
+}
+
 // A confirmed save whose push landed and whose base met api's 409 plans again from the newest base, its tail past
 // FoldEntryCount, and meets a moved tip there. It keeps the plan whose push landed, so the head it requires is that
 // push's, and lands its base naming it, the ref moved by that one push. Planning again without that plan would require

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"slices"
@@ -22,8 +23,14 @@ import (
 //go:embed programimports/featured.json
 var programFeaturedRelease []byte
 
-// Each signed pin still needs a local match against the actual fetched folder.
-var errFeaturedInvalid = errors.New("the reviewed skill release could not be verified")
+var (
+	// Each signed pin still needs a local match against the actual fetched folder.
+	errFeaturedInvalid = errors.New("the reviewed skill release could not be verified")
+	// The files are the pin's, and state another licence than the entry signed for them (CO-102).
+	ErrProgramFeaturedLicence = errors.New("This folder's licence isn't the one this skill was reviewed with.")
+	// A link import asked for a featured skill's name.
+	ErrProgramImportReserved = errors.New("This name is reserved for the featured skill")
+)
 
 // Reserved names are independent of whether this release can offer the skill.
 // Earlier repository names have to be reviewed in the same release.
@@ -54,6 +61,53 @@ var featuredIdentities = map[string]featuredIdentity{
 	"supabase-skills":    {repo: "supabase/agent-skills", category: "Infrastructure and security"},
 	"cloudflare-skills":  {repo: "cloudflare/skills", category: "Infrastructure and security"},
 	"stripe-skills":      {repo: "stripe/ai", category: "Infrastructure and security"},
+}
+
+// The categories in the order every panel shows them (§43.14).
+var programFeaturedCategories = []string{"Engineering", "Apps and media", "Documents and data", "Business and writing", "Infrastructure and security"}
+
+// The gates of §43.14, by the names a release's builder refuses a candidate with, in their order; the last holds an
+// entry's values to §43.13's limits. An entry that fails one is refused by a device as well.
+const (
+	ProgramFeaturedGateIdentity   = "identity"
+	ProgramFeaturedGateLicence    = "licence"
+	ProgramFeaturedGateMaintained = "maintained"
+	ProgramFeaturedGatePopularity = "popularity"
+	ProgramFeaturedGateQuiet      = "quiet"
+	ProgramFeaturedGateNoAccount  = "no account"
+	ProgramFeaturedGateContent    = "content"
+	ProgramFeaturedGatePinned     = "pinned"
+	ProgramFeaturedGateValues     = "values"
+)
+
+// The gates in the order a refusal names them.
+var programFeaturedGates = []string{ProgramFeaturedGateIdentity, ProgramFeaturedGateLicence, ProgramFeaturedGateMaintained,
+	ProgramFeaturedGatePopularity, ProgramFeaturedGateQuiet, ProgramFeaturedGateNoAccount, ProgramFeaturedGateContent,
+	ProgramFeaturedGatePinned, ProgramFeaturedGateValues}
+
+// The kinds of item a release may turn on beside a skill folder, each only with a person's read of it (D-IMP-20). A
+// pack's own setup is never one of them.
+var programFeaturedItemKinds = []string{"commands", "argument command", "agents", "hooks", "server"}
+
+// One of those items: its row on the review, and the digest of the file the person read, with the day they read it.
+type ProgramFeaturedItem struct {
+	Path   string `json:"path"`
+	Kind   string `json:"kind"`
+	Sha256 string `json:"sha256"`
+	ReadOn string `json:"read_on"`
+}
+
+// The file that holds the item: a server's row names the server after its file.
+func (self ProgramFeaturedItem) file() string {
+	name, _, _ := strings.Cut(self.Path, ":")
+	return name
+}
+
+// An item with no day or no digest carries no read, and is on nowhere.
+func (self ProgramFeaturedItem) valid() bool {
+	_, err := time.Parse(time.DateOnly, self.ReadOn)
+	return err == nil && fs.ValidPath(self.file()) && featuredPlain(self.Path) &&
+		slices.Contains(programFeaturedItemKinds, self.Kind) && featuredDigest(self.Sha256, 32)
 }
 
 // The person sees every enabled folder's signed expected licence, attribution
@@ -140,9 +194,13 @@ type ProgramFeaturedSkill struct {
 	Setup       []ProgramFeaturedTool   `json:"setup"`
 	Sites       []string                `json:"sites"`
 	RepoBinding string                  `json:"repo_binding"`
-	ReadOn      string                  `json:"read_on"`
-	Stars       uint64                  `json:"stars"`
-	Installs    uint64                  `json:"installs"`
+	// What is on beside the skill folders. Each one's folder is among Folders, with its licence.
+	On []ProgramFeaturedItem `json:"on,omitempty"`
+	// The switches that keep its tools quiet, beside the two every import has.
+	Env      map[string]string `json:"env,omitempty"`
+	ReadOn   string            `json:"read_on"`
+	Stars    uint64            `json:"stars"`
+	Installs uint64            `json:"installs"`
 }
 
 // The release builder supplies these from its offline review of the exact pin.
@@ -183,15 +241,24 @@ func featuredPlain(text string) bool {
 // The expected per-folder licence must be a supported licence on the release
 // inventory. Written evidence cannot waive a disallowed licence.
 func (self ProgramFeaturedFolder) valid() bool {
-	if !fs.ValidPath(self.Path) || self.Path == "." || strings.ContainsAny(self.Path, "\\:") || !featuredPlain(self.Path) ||
+	if !fs.ValidPath(self.Path) || strings.ContainsAny(self.Path, "\\:") || !featuredPlain(self.Path) ||
 		!featuredDigest(self.Tree, 20) || !featuredDigest(self.Sha256, 32) || !featuredPlain(self.Attribution) {
 		return false
+	}
+	// the root itself, where a plugin at the root turns on a command or a hook
+	if self.Path == "." {
+		return self.licensed()
 	}
 	for part := range strings.SplitSeq(self.Path, "/") {
 		if strings.EqualFold(part, ".git") || strings.HasSuffix(part, ".") || strings.TrimSpace(part) != part {
 			return false
 		}
 	}
+	return self.licensed()
+}
+
+// The licence gate's own part: a licence a release may feature, with the notice its terms ask for.
+func (self ProgramFeaturedFolder) licensed() bool {
 	switch self.Licence {
 	case "MIT", "Apache-2.0", "CC-BY-4.0":
 		return self.Notice == ""
@@ -208,34 +275,68 @@ func (self ProgramFeaturedFolder) valid() bool {
 // clock to silently remove installed skills. Only the official vendor may
 // exceed the popularity ratio, never any of the other release gates.
 func (self *featuredReview) valid() bool {
+	return len(self.failedGates()) == 0
+}
+
+// Every gate the entry fails, in §43.14's order: what a release's builder names, and any of which a device refuses.
+func (self *featuredReview) failedGates() []string {
 	entry := &self.Pin
+	failed := map[string]bool{}
+	hold := func(gate string, passes bool) {
+		if !passes {
+			failed[gate] = true
+		}
+	}
 	identity, known := featuredIdentities[entry.Name]
-	if !known || entry.Repo != identity.repo || entry.Category != identity.category || !featuredPlain(self.Release) ||
-		!featuredDigest(entry.Commit, 20) || !featuredDigest(entry.TreeSha256, 32) || !featuredDigest(self.PermissionSha256, 32) ||
-		!self.IdentityVerified || self.Archived || self.Deprecated || !self.Quiet || !self.NoAccount || !self.ReviewedDiff ||
-		!self.ReviewedInstructions || !self.ReviewedScripts || !self.ScannedSkills || !self.ScannedMcp {
-		return false
+	hold(ProgramFeaturedGateIdentity, known && entry.Repo == identity.repo && self.IdentityVerified)
+	hold(ProgramFeaturedGateLicence, featuredDigest(self.PermissionSha256, 32) && len(entry.Folders) != 0)
+	seen := map[string]bool{}
+	for _, folder := range entry.Folders {
+		path := strings.ToLower(folder.Path)
+		hold(ProgramFeaturedGateLicence, folder.licensed())
+		hold(ProgramFeaturedGateValues, !seen[path] && folder.valid() || !folder.licensed())
+		seen[path] = true
 	}
 	first, firstErr := time.Parse(time.DateOnly, self.First)
 	date, dateErr := time.Parse(time.DateOnly, entry.Date)
 	read, readErr := time.Parse(time.DateOnly, entry.ReadOn)
-	if firstErr != nil || dateErr != nil || readErr != nil || first.After(date) || date.After(read) ||
-		read.Sub(date) > 90*24*time.Hour || read.Sub(first) < 90*24*time.Hour || entry.Stars == 0 || entry.Installs == 0 {
+	dated := firstErr == nil && dateErr == nil && readErr == nil && !first.After(date) && !date.After(read)
+	hold(ProgramFeaturedGateMaintained, dated && read.Sub(date) <= 90*24*time.Hour && 90*24*time.Hour <= read.Sub(first) &&
+		!self.Archived && !self.Deprecated)
+	hold(ProgramFeaturedGatePopularity, entry.Stars != 0 && entry.Installs != 0 &&
+		(self.OfficialVendor || (entry.Installs-1)/1000 < entry.Stars))
+	hold(ProgramFeaturedGateQuiet, self.Quiet)
+	hold(ProgramFeaturedGateNoAccount, self.NoAccount)
+	hold(ProgramFeaturedGateContent, self.ReviewedInstructions && self.ReviewedScripts)
+	items := map[string]bool{}
+	for _, item := range entry.On {
+		hold(ProgramFeaturedGateContent, item.valid() && !items[item.Path])
+		items[item.Path] = true
+	}
+	hold(ProgramFeaturedGatePinned, featuredDigest(entry.Commit, 20) && featuredDigest(entry.TreeSha256, 32) &&
+		self.ReviewedDiff && self.ScannedSkills && self.ScannedMcp)
+	hold(ProgramFeaturedGateValues, featuredPlain(self.Release) && (!known || entry.Category == identity.category) && entry.validValues())
+	return slices.DeleteFunc(slices.Clone(programFeaturedGates), func(gate string) bool { return !failed[gate] })
+}
+
+// What the entry shows and how it runs, within the limits an import's own values have (§43.13).
+func (self *ProgramFeaturedSkill) validValues() bool {
+	if !featuredPlain(self.Summary) || !featuredPlain(self.Detail) || len(self.Commands) == 0 ||
+		self.Harness != "claude" && self.Harness != "codex" || self.RepoBinding != "ask" && self.RepoBinding != "none" {
 		return false
 	}
-	if !self.OfficialVendor && (entry.Installs-1)/1000 >= entry.Stars {
-		return false
-	}
-	if !featuredPlain(entry.Summary) || !featuredPlain(entry.Detail) || len(entry.Folders) == 0 || len(entry.Commands) == 0 ||
-		entry.Harness != "claude" && entry.Harness != "codex" || entry.RepoBinding != "ask" && entry.RepoBinding != "none" {
-		return false
-	}
-	for name, description := range entry.Commands {
+	for name, description := range self.Commands {
 		if !featuredPlain(name) || !featuredPlain(description) {
 			return false
 		}
 	}
-	for _, hosts := range [][]string{entry.Hosts, entry.Sites} {
+	limits := DefaultProgramImportSettings()
+	for name, value := range self.Env {
+		if !limits.validEnv(name, value) {
+			return false
+		}
+	}
+	for _, hosts := range [][]string{self.Hosts, self.Sites} {
 		if hosts == nil {
 			return false
 		}
@@ -245,26 +346,18 @@ func (self *featuredReview) valid() bool {
 			}
 		}
 	}
-	if entry.Setup == nil {
+	if self.Setup == nil {
 		return false
 	}
-	for i, tool := range entry.Setup {
-		if !tool.valid(entry.Hosts) {
+	for i, tool := range self.Setup {
+		if !tool.valid(self.Hosts) {
 			return false
 		}
-		for _, prior := range entry.Setup[:i] {
+		for _, prior := range self.Setup[:i] {
 			if prior.Name == tool.Name && prior.Channel == tool.Channel {
 				return false
 			}
 		}
-	}
-	seen := map[string]bool{}
-	for _, folder := range entry.Folders {
-		path := strings.ToLower(folder.Path)
-		if !folder.valid() || seen[path] {
-			return false
-		}
-		seen[path] = true
 	}
 	return true
 }
@@ -303,12 +396,18 @@ func readFeaturedRelease(data []byte) ([]featuredReview, error) {
 	return entries, nil
 }
 
+// A name a link import never takes, case ignored.
+func featuredNameReserved(name string) bool {
+	_, reserved := featuredIdentities[strings.ToLower(name)]
+	return reserved
+}
+
 // Compare against the reserved alphabet in deterministic order. Every link
 // still shows its own full source. A near match never inherits a featured pin.
 func featuredNameReview(name string) (string, error) {
 	name = strings.ToLower(name)
-	if _, exists := featuredIdentities[name]; exists {
-		return "", errFeaturedInvalid
+	if featuredNameReserved(name) {
+		return "", fmt.Errorf("%w: %s", ErrProgramImportReserved, name)
 	}
 	for _, reserved := range slices.Sorted(maps.Keys(featuredIdentities)) {
 		if len(name) > len(reserved)+2 || len(name)+2 < len(reserved) {

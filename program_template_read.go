@@ -10,12 +10,99 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
+	"os/exec"
+	"slices"
 	"strings"
 )
 
 // A report which cannot establish a baseline never establishes success.
 var errTemplateReport = errors.New("check broken or output unreadable")
+
+// A check whose output its reader can't parse, which says nothing about the
+// work: the run ends as broken instead of failing it (§41.10).
+type templateBrokenCheck struct {
+	tool string
+}
+
+func (self *templateBrokenCheck) Error() string {
+	return fmt.Sprintf("Check broken: %s's output can't be read", self.tool)
+}
+
+func (self *templateBrokenCheck) Unwrap() error {
+	return errTemplateReport
+}
+
+// A check whose command the enclave lacks. Nothing was read or changed, so the
+// run names what to install and where instead of failing the work.
+type templateMissingCommand struct {
+	command string
+	runner  string
+	tests   bool
+}
+
+func (self *templateMissingCommand) Error() string {
+	what := "Checks"
+	if self.tests {
+		what = "Tests"
+	}
+	return fmt.Sprintf("%s can't run: %s isn't installed in %s", what, self.command, self.runner)
+}
+
+func (self *templateMissingCommand) Unwrap() error {
+	return exec.ErrNotFound
+}
+
+// The error of a check that never started, for the person.
+func templateCommandError(err error, check ProgramTemplateCheck, runner string) error {
+	var missing *exec.Error
+	if errors.As(err, &missing) && errors.Is(missing, exec.ErrNotFound) && runner != "" {
+		return &templateMissingCommand{command: missing.Name, runner: runner, tests: check.Whole}
+	}
+	return err
+}
+
+// One finding for each unreachable function deadcode lists under its package.
+// A module with none prints null, which is a completed report. Without -json
+// or on a crash there is no such array to read.
+func templateDeadFunctions(data []byte) ([]string, error) {
+	var packages []struct {
+		Path  string
+		Funcs []struct {
+			Name     string
+			Position struct {
+				File string
+				Line int
+			}
+		}
+	}
+	if json.Unmarshal(data, &packages) != nil {
+		return nil, errTemplateReport
+	}
+	var findings []string
+	for _, pkg := range packages {
+		if pkg.Path == "" || len(pkg.Funcs) == 0 {
+			return nil, errTemplateReport
+		}
+		for _, function := range pkg.Funcs {
+			if function.Name == "" || function.Position.File == "" || function.Position.Line <= 0 {
+				return nil, errTemplateReport
+			}
+			raw, err := json.Marshal(struct {
+				File    string
+				Line    int
+				Package string
+				Text    string
+			}{File: function.Position.File, Line: function.Position.Line, Package: pkg.Path, Text: "unreachable func: " + function.Name})
+			if err != nil {
+				return nil, errTemplateReport
+			}
+			findings = append(findings, string(raw))
+		}
+	}
+	return findings, nil
+}
 
 // Individual test results, including retried failures, retained by the runner's junit export.
 type templateTestCase struct {
@@ -77,7 +164,7 @@ func templateTestReport(reader string, output []byte) ([]string, error) {
 	collected := map[string]bool{}
 	switch reader {
 	case "test2json":
-		running := map[string]bool{}
+		running, echoes := map[string]bool{}, map[string]bool{}
 		for line := range bytes.Lines(output) {
 			var event struct{ Action, Package, Test string }
 			if json.Unmarshal(line, &event) != nil || event.Action == "" {
@@ -89,6 +176,12 @@ func templateTestReport(reader string, output []byte) ([]string, error) {
 			}
 			if event.Action == "fail" || event.Action == "pass" || event.Action == "skip" {
 				delete(running, name)
+			}
+			if event.Action == "fail" && event.Test != "" {
+				echoes[event.Package+"/"] = true
+				for _, above := range templateGoParents(event.Test) {
+					echoes[event.Package+"/"+above] = true
+				}
 			}
 			switch event.Action {
 			case "fail", "skip", "build-fail":
@@ -102,6 +195,7 @@ func templateTestReport(reader string, output []byte) ([]string, error) {
 		if len(running) != 0 {
 			return nil, errTemplateReport
 		}
+		findings = slices.DeleteFunc(findings, func(name string) bool { return echoes[name] })
 	case "junit":
 		decoder := xml.NewDecoder(bytes.NewReader(output))
 		var report templateTestSuite
@@ -162,8 +256,30 @@ func templateTestReport(reader string, output []byte) ([]string, error) {
 	return findings, nil
 }
 
+// nextest writes its report as junit, and ends with 100 where a test failed or
+// was flaky. Any other code of its own is a run that did not finish.
+func templateNextest(reader string, exit int) (string, int) {
+	if reader != "nextest" {
+		return reader, exit
+	}
+	switch exit {
+	case 0:
+		return "junit", 0
+	case 100:
+		return "junit", 1
+	}
+	return "junit", -1
+}
+
 // Reads only the expected structure for each tool. The service never interprets messages as instructions.
 func templateReadCheck(reader string, output []byte, exit int) ([]string, error) {
+	if findings, known, err := templateLintFindings(reader, output, exit); known {
+		return findings, err
+	}
+	if findings, known, err := templateToolFindings(reader, output, exit); known {
+		return findings, err
+	}
+	reader, exit = templateNextest(reader, exit)
 	// Exit one can denote findings. No larger code or killed process proves
 	// the scan ran to completion, even when the partial output decodes.
 	if exit < 0 || exit > 1 {
@@ -174,6 +290,12 @@ func templateReadCheck(reader string, output []byte, exit int) ([]string, error)
 	case "test2json", "junit", "vitest":
 		var err error
 		findings, err = templateTestReport(reader, output)
+		if err != nil {
+			return nil, err
+		}
+	case "deadcode":
+		var err error
+		findings, err = templateDeadFunctions(output)
 		if err != nil {
 			return nil, err
 		}

@@ -18,6 +18,8 @@ type testDeadlineCheckout struct {
 	originalFails    bool
 	writesDuringTest bool
 	testCalls        int
+	// The one file a later item added, extra.json unless set, and its text.
+	added, content string
 	// The copy holding the original tests, while there is one.
 	original string
 	commands []string
@@ -31,6 +33,10 @@ func (self *testDeadlineCheckout) Exec(ctx context.Context, spec *EnclaveContain
 	self.dirs = append(self.dirs, spec.Dir)
 	process := &testHarnessBashProcess{exited: make(chan struct{})}
 	status := 0
+	added := self.added
+	if added == "" {
+		added = "extra.json"
+	}
 	switch {
 	case command == "make test":
 		if spec.Argv[1] != "-n" {
@@ -60,9 +66,11 @@ func (self *testDeadlineCheckout) Exec(ctx context.Context, spec *EnclaveContain
 		_, rest, _ := strings.Cut(command, " directory=")
 		self.original, _, _ = strings.Cut(rest, "\n")
 	case strings.Contains(command, "--name-status -z"):
-		fmt.Fprint(spec.Stdout, "A\x00extra.json\x00")
+		fmt.Fprint(spec.Stdout, "A\x00"+added+"\x00")
+	case strings.Contains(command, "g cat-file blob '"+self.tree+":"+added+"'"):
+		fmt.Fprint(spec.Stdout, self.content)
 	case strings.Contains(command, "--raw "):
-		fmt.Fprintln(spec.Stdout, ":000000 100644 0000000 ddddddd A\textra.json")
+		fmt.Fprintln(spec.Stdout, ":000000 100644 0000000 ddddddd A\t"+added)
 	case strings.Contains(command, "g clone ") || strings.Contains(command, "rm -rf -- /tmp/ur-later-"):
 	default:
 		status = 1
@@ -129,6 +137,22 @@ func TestHarnessDeadlineCheckoutOriginalGate(t *testing.T) {
 	if agent.checkoutSlice(ctx) {
 		t.Fatal("admitted unrelated file")
 	}
+	// an added test counts beside the originals and is kept, unless it could answer for them
+	for _, each := range []struct {
+		name, content string
+		kept          bool
+	}{
+		{"auth/logout_test.go", "package auth\n\nfunc TestLogout(t *testing.T) {}\n", true},
+		{"auth/main_test.go", "package auth\n\nfunc TestMain(m *testing.M) {}\n", false},
+		{"auth/it's_test.go", "package auth\n", false},
+	} {
+		container.added, container.content = each.name, each.content
+		agent.delivery.laterStep.Makes = []string{each.name}
+		if kept := agent.checkoutSlice(ctx); kept != each.kept {
+			t.Fatalf("the added test %s: kept %t, want %t", each.name, kept, each.kept)
+		}
+	}
+	container.added = ""
 	agent.closeCheckout(ctx)
 	if agent.enclaveDir != harnessAttemptSource || !strings.Contains(container.commands[len(container.commands)-1], "rm -rf -- "+candidate) {
 		t.Fatal("checkout not restored")

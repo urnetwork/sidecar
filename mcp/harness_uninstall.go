@@ -441,10 +441,10 @@ func previewOwnedUninstall(args *HarnessUninstallArgs, state *os.Root, gateway *
 		return nil, fmt.Errorf("%w: %w", ErrHarnessConfig, ErrHarnessUninstallGateway)
 	}
 	if ownership == nil {
-		return nil, harnessConfigError("harness install has no first-write ownership record")
+		return nil, harnessUnownedError(seal, args.StateDirectory, "the record is missing")
 	}
 	if !ownership.matches(seal) {
-		return nil, harnessConfigError("harness install ownership does not match its seal")
+		return nil, harnessUnownedError(seal, args.StateDirectory, "the record describes another install")
 	}
 	plan.seal = seal
 	pending := ownership.Uninstalling

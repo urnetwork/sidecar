@@ -1154,6 +1154,52 @@ func TestModelDownloadRefusesWithoutSpace(t *testing.T) {
 	world.assertWhole(t, file)
 }
 
+// A volume another app fills after the room was checked stops the download as download_no_space, naming no path, with
+// the chunks before it kept: once there is room the next fetch asks for the rest alone (MODEL-1).
+func TestModelDownloadVolumeFillsMidway(t *testing.T) {
+	world := newTestInferDownloadWorld(t, 10*1024+300, 1024)
+	world.settings.ModelChunkFetchConcurrency = 1
+	download := world.newDownload(t, world.directory)
+	const fullAtOffset = 4 * 1024
+	full := true
+	download.writeChunkAt = func(part *os.File, data []byte, offset int64) (int, error) {
+		if full && fullAtOffset <= offset {
+			return 0, &os.PathError{Op: "write", Path: part.Name(), Err: syscall.ENOSPC}
+		}
+		return part.WriteAt(data, offset)
+	}
+	_, err := download.Fetch(context.Background(), world.file, nil)
+	if !errors.Is(err, ErrInferDownloadNoSpace) || !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("a volume that filled answered %v", err)
+	}
+	shown := InferPullErrorOf(err)
+	if shown.Code != string(InferDownloadErrorNoSpace) || shown.Chunk != nil || strings.Contains(shown.Message, world.directory) {
+		t.Fatalf("the surfaces show %+v", shown)
+	}
+	full = false
+	file, err := download.Fetch(context.Background(), world.file, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	world.assertWhole(t, file)
+	for n := range world.index.ChunkCount() {
+		want := 1
+		if n == fullAtOffset/1024 {
+			want = 2
+		}
+		if got := world.counts[fmt.Sprintf("api chunk %d", n)]; got != want {
+			t.Errorf("chunk %d was asked for %d times, want %d", n, got, want)
+		}
+	}
+
+	// a failure that is not the volume's keeps its own error
+	other := world.newDownload(t, t.TempDir())
+	other.writeChunkAt = func(part *os.File, data []byte, offset int64) (int, error) { return 0, syscall.EIO }
+	if _, err := other.Fetch(context.Background(), world.file, nil); errors.Is(err, ErrInferDownloadNoSpace) || !errors.Is(err, syscall.EIO) {
+		t.Fatalf("a failing disk answered %v", err)
+	}
+}
+
 // A download is refused an api url that is not https with a host, no transport and a relative directory, and a file
 // whose pins are not whole.
 func TestModelDownloadRefusesUnfitArgs(t *testing.T) {

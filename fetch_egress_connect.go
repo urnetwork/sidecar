@@ -11,6 +11,7 @@
 //	         client and its other windows stay refused. An answer that does not confirm admin_refused, strict_exp and
 //	         the mark, or that names a no-egress claim, is refused, so until api's mint lands every window fails here,
 //	         closed, rather than at every contract
+//	discover through the Sidecar's api too, without its token, which api refuses there (api_exit_locations.go)
 //	choose   ProviderSpec{BestAvailable} less the excluded exits, or the one exit a caller pins by its provider client
 //	         id (ProviderSpec.ClientId); no identity is parked for reuse, so each window client is a fresh child
 //	window   a fixed window of one, post-quantum Required sessions (I-3), direct mode off, and a local NAT whose dials
@@ -144,6 +145,18 @@ func (self *sidecarEgressCredentials) RemoveNetworkClient(ctx context.Context, a
 	return &connect.RemoveNetworkClientResult{}, nil
 }
 
+// connect's discovery for an egress window, through the Sidecar's api (the file header's discover row).
+type sidecarEgressDiscovery struct {
+	api *SidecarApi
+}
+
+var _ connect.NetworkProviderDiscovery = (*sidecarEgressDiscovery)(nil)
+
+// See connect.NetworkProviderDiscovery. The token connect holds for the window is never presented.
+func (self *sidecarEgressDiscovery) FindProviders2(ctx context.Context, _ string, args *connect.FindProviders2Args) (*connect.FindProviders2Result, error) {
+	return self.api.findEgressProviders(ctx, args)
+}
+
 // The provider specs a link's generator asks for: the pinned exit alone, or the best available.
 func sidecarEgressProviderSpecs(args *SidecarEgressLinkArgs) []*connect.ProviderSpec {
 	if args != nil && args.ClientId != nil {
@@ -160,12 +173,13 @@ func sidecarEgressProviderSpecs(args *SidecarEgressLinkArgs) []*connect.Provider
 	return []*connect.ProviderSpec{{BestAvailable: true}}
 }
 
-// The generator settings a link mints under: connect's defaults with the egress credentials, no identity parked for
-// reuse, and window transports under serviceKeyExchange's switch, as the strategy's dials are
+// The generator settings a link mints under: connect's defaults with the egress credentials and discovery, no identity
+// parked for reuse, and window transports under serviceKeyExchange's switch, as the strategy's dials are
 // (ServicePlatformTransportSettingsGenerator).
 func sidecarEgressGeneratorSettings(api *SidecarApi, serviceKeyExchange *ServiceKeyExchangeSettings) *connect.ApiMultiClientGeneratorSettings {
 	settings := connect.DefaultApiMultiClientGeneratorSettings()
 	settings.ClientCredentials = &sidecarEgressCredentials{api: api}
+	settings.ProviderDiscovery = &sidecarEgressDiscovery{api: api}
 	settings.ReuseFixedDestinationIdentities = false
 	settings.DiscoveryIdentityParkMaxCount = 0
 	settings.PlatformTransportSettingsGenerator = ServicePlatformTransportSettingsGenerator(serviceKeyExchange)

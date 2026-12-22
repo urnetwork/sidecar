@@ -47,7 +47,7 @@ func openUrSkillConsole(ctx context.Context, view *urHarnessView) (*urSkillConso
 	for _, row := range menu.rows {
 		skill := row.Skill
 		if seen[skill.Name] || skill.Name == "" || skill.Name != sidecar.HarnessSanitizeLine(skill.Name) ||
-			!slices.Contains(categories, skill.Category) || row.PricePerHour == 0 || len(skill.Commit) != 40 || len(skill.TreeSha256) != 64 {
+			!slices.Contains(categories, skill.Category) || len(skill.Commit) != 40 || len(skill.TreeSha256) != 64 {
 			return nil, sidecar.ErrProgramImportChanged
 		}
 		seen[skill.Name] = true
@@ -58,6 +58,14 @@ func openUrSkillConsole(ctx context.Context, view *urHarnessView) (*urSkillConso
 	return menu, nil
 }
 
+// What a card says of its price. A device with no enclave provider has none to show.
+func urSkillPrice(card sidecar.ProgramImportCard) string {
+	if card.PricePerHour == 0 {
+		return "no enclave provider on this device"
+	}
+	return urProgramBudgetUsd(card.PricePerHour) + "/hour"
+}
+
 // A card names the exact source, tree and hourly price. A changed release
 // or a new price must be read from the beginning.
 func (self *urSkillConsole) load(ctx context.Context, view *urHarnessView) error {
@@ -66,6 +74,9 @@ func (self *urSkillConsole) load(ctx context.Context, view *urHarnessView) error
 		return err
 	}
 	self.review = review
+	if review.Offer == nil {
+		return nil
+	}
 	return self.nextNotice(ctx, view)
 }
 
@@ -81,7 +92,8 @@ func urReviewSkill(ctx context.Context, cli *urCli, network string, card sidecar
 	if ref == nil || ref.Name != skill.Name || ref.Task != "build" || ref.Fields == nil || ref.Fields.GetFeatured().GetName() != skill.Name ||
 		ref.Fields.Source != "https://github.com/"+skill.Repo || ref.Fields.Commit != skill.Commit ||
 		hex.EncodeToString(ref.Fields.TreeSha256) != skill.TreeSha256 || ref.Fields.Harness != skill.Harness ||
-		review.Offer == nil || review.Offer.PricePerHour != card.PricePerHour || review.Offer.Provider == "" {
+		(review.Offer == nil) != (card.PricePerHour == 0) ||
+		review.Offer != nil && (review.Offer.PricePerHour != card.PricePerHour || review.Offer.Provider == "") {
 		return nil, sidecar.ErrProgramImportChanged
 	}
 	return review, nil
@@ -262,7 +274,7 @@ func (self *urSkillConsole) layout(size urHarnessConsoleSize) urHarnessConsoleLa
 			if i == self.index {
 				marker = "› "
 			}
-			line := fmt.Sprintf("%s%s · %s · %s/hour · %s", marker, row.Skill.Name, row.Skill.Category, urProgramBudgetUsd(row.PricePerHour), row.Skill.Summary)
+			line := fmt.Sprintf("%s%s · %s · %s · %s", marker, row.Skill.Name, row.Skill.Category, urSkillPrice(row), row.Skill.Summary)
 			frame.rows[i-start+1] = urHarnessConsoleClip(sidecar.HarnessSanitizeLine(line), width)
 		}
 		hint = "↑ ↓ · Enter review · Esc back"
@@ -283,6 +295,9 @@ func (self *urSkillConsole) layout(size urHarnessConsoleSize) urHarnessConsoleLa
 		self.page = min(self.page, self.last)
 		copy(frame.rows[1:], lines[self.page*height:])
 		hint = fmt.Sprintf("Page %d/%d · ↑ ↓ · Esc back", self.page+1, self.last+1)
+		if self.review.Offer == nil {
+			break
+		}
 		if self.page == self.last {
 			needed := urHarnessConsoleColumns(question)
 			if self.notice != nil {

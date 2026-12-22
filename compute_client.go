@@ -39,6 +39,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -131,6 +133,8 @@ type ComputeClient struct {
 
 	stateLock sync.Mutex
 	notNow    map[string]time.Time
+	// By enclave, the end of the last month whose renewal was raised to this device's person.
+	monthsRaised map[Id]int64
 	// Roles can change without an account version change. A newer read supersedes the old device warning.
 	balanceRead uint64
 	// How many client generations hold the compute push topic now.
@@ -693,12 +697,13 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 				<-self.spendScopeGate
 				return nil, err
 			}
-			if !core.enrollLock.TryLock() {
+			unlock, ok := core.lockEnrollCheck()
+			if !ok {
 				<-self.spendScopeGate
 				return nil, errComputeSpendScope
 			}
 			release = func() {
-				core.enrollLock.Unlock()
+				unlock()
 				<-self.spendScopeGate
 			}
 		}
@@ -720,10 +725,11 @@ func (self *ComputeClient) readRecentSpend(ctx context.Context, by ComputeSpendB
 			if err := checkCtx.Err(); err != nil {
 				return nil, err
 			}
-			if !core.enrollLock.TryLock() {
+			unlock, ok := core.lockEnrollCheck()
+			if !ok {
 				return nil, errComputeSpendScope
 			}
-			release = core.enrollLock.Unlock
+			release = unlock
 			if err := self.checkSpendPublication(checkCtx, generation, instanceChanged, permission, *pin); err != nil {
 				release()
 				return nil, err
@@ -975,6 +981,39 @@ func (self *ComputeClient) BudgetRaiseAction(ctx context.Context, args *ComputeB
 	return stored, effect, nil
 }
 
+// BudgetRaiseAction for a raise made again after kept, the action its approval was asked for, nil for none. A raise
+// that asks for the same answers kept itself: the new one's detail is sealed under another nonce, so the decision on
+// kept would not count for it, and the person would be asked again each time. A host that cannot open kept's detail
+// answers the new one.
+func (self *ComputeClient) budgetRaiseActionAgain(ctx context.Context, args *ComputeBudgetRaiseArgs, kept *StoredCanonicalAction) (*StoredCanonicalAction, SidecarEffect, error) {
+	stored, effect, err := self.BudgetRaiseAction(ctx, args)
+	if err != nil || kept == nil {
+		return stored, effect, err
+	}
+	opener, ok := self.host.(CanonicalActionDetail5Opener)
+	if !ok {
+		return stored, effect, nil
+	}
+	same := proto.Clone(stored.Action).(*protocol.CanonicalAction)
+	same.SealedDetail = kept.Action.GetSealedDetail()
+	if !proto.Equal(kept.Action, same) {
+		return stored, effect, nil
+	}
+	keptDetail, err := opener.OpenActionDetail5(kept)
+	if err != nil {
+		return stored, effect, nil
+	}
+	detail, err := opener.OpenActionDetail5(stored)
+	if err != nil || !proto.Equal(keptDetail, detail) {
+		return stored, effect, nil
+	}
+	keptEffect := computeBudgetRaiseEffectSource(self, kept)
+	if keptEffect == nil {
+		return nil, nil, ErrComputeBudgetRaiseUnavailable
+	}
+	return kept, keptEffect, nil
+}
+
 // A hold the broker refused for the balance (insufficient_quota's balance, 402 COMPUTE_BALANCE): asks a read of the
 // balance, which raises compute_low where the state moved. INFER's and SRCH's remote paths call it; it never blocks.
 func (self *ComputeClient) HoldRefused() {
@@ -1031,8 +1070,9 @@ func (self *ComputeClient) readBalance(ctx context.Context) error {
 	if self.host.currentIdentity() == nil {
 		return nil
 	}
-	_, err := self.Balance(ctx)
+	balance, err := self.Balance(ctx)
 	if err == nil {
+		self.raiseMonthsDue(ctx, balance)
 		if _, ok := self.host.(*Sidecar); ok {
 			_, _ = self.Overruns(ctx, "")
 		}

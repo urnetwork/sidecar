@@ -1,15 +1,16 @@
 //go:build !js
 
 // FakeGitHost's pull requests and branch protection (git_host.go; DESIGN-COMPUTE §36.7, §36.9, §41.12). A pull request
-// follows its branch: a push to the head moves it and refs/pull/<n>/head, a base that comes to hold the head marks it
-// merged, and a deleted head closes it, each naming who did it. A merge is made by git as the forge would make it, a
-// merge commit, a squash or each commit replayed, and is refused for a draft, a conflict, a moved head, a missing check
-// or approval, or a person who may not write.
+// follows its branches: a push to the head moves it and refs/pull/<n>/head, a base that comes to hold the head marks it
+// merged, a deleted head closes it, and a deleted base closes it too unless that base had been merged itself, whose own
+// base it then takes. Each names who did it. A closed one opens again only where its head still holds its last commit. A
+// merge is made by git as the forge would make it, a merge commit, a squash or each commit replayed, and is refused for
+// a draft, a conflict, a moved head, a missing check or approval, or a person who may not write.
 //
 // A protected branch refuses a push that isn't through a pull request, lacks a required check, drops commits or deletes
-// it. An administrator passes the first two, and merges past them, unless EnforceAdmins, as the forges have it, so a test
-// that protects main from its owner sets it. A required check that was skipped passes, as the forges have it too: the reason a CI gate of
-// one job that always runs is worth installing (§41.15).
+// it. An administrator passes the first two, and merges past them, unless EnforceAdmins, as the forges have it, so a
+// test that protects main from its owner sets it. A required check that was skipped passes, as the forges have it too:
+// the reason a CI gate of one job that always runs is worth installing (§41.15).
 
 package computetest
 
@@ -288,21 +289,21 @@ func (self *FakeGitHost) judgeMove(ctx context.Context, repository *fakeGitRepos
 		return refuse("Changes must be made through a pull request.")
 	}
 	if missing := self.missingChecks(repository, protection, move.new); 0 < len(missing) {
-		return refuse(fakeGitExpectedChecks(missing))
+		return refuse(fakeGitExpectedChecks(missing, protection))
 	}
 	return ""
 }
 
 // The words for required checks that haven't passed.
-func fakeGitExpectedChecks(missing []string) string {
+func fakeGitExpectedChecks(missing []string, protection *FakeGitProtection) string {
 	if len(missing) == 1 {
 		return fmt.Sprintf("Required status check %q is expected.", missing[0])
 	}
-	return fmt.Sprintf("%d of %d required status checks are expected.", len(missing), len(missing))
+	return fmt.Sprintf("%d of %d required status checks are expected.", len(missing), len(protection.RequiredChecks))
 }
 
-// Moves the pull requests a branch's push touches: those it is the head of follow it or close with it, and those whose
-// head a base now holds are merged by it. The caller holds gitLock.
+// Moves the pull requests a branch's push touches: those it is the head of follow it or close with it, those whose head
+// a base now holds are merged by it, and those whose base is gone lose it. The caller holds gitLock.
 func (self *FakeGitHost) followBranch(ctx context.Context, repository *fakeGitRepository, login string, branch string, move *fakeGitRefMove) error {
 	heads, bases := []*fakeGitPull{}, []*fakeGitPull{}
 	now := self.now()
@@ -320,7 +321,7 @@ func (self *FakeGitHost) followBranch(ctx context.Context, repository *fakeGitRe
 				} else {
 					pull.pull.HeadCommit = move.new
 				}
-			case pull.pull.Base == branch && move.new != "":
+			case pull.pull.Base == branch:
 				bases = append(bases, pull)
 			}
 		}
@@ -333,21 +334,23 @@ func (self *FakeGitHost) followBranch(ctx context.Context, repository *fakeGitRe
 		if _, err := self.git(ctx, repository, nil, "update-ref", fmt.Sprintf("refs/pull/%d/head", view.Number), move.new); err != nil {
 			return err
 		}
-		if err := self.startCi(ctx, repository, &fakeGitCiTrigger{event: FakeGitCiPullRequest, branch: branch, commit: move.new, before: view.BaseCommit, pull: view.Number}); err != nil {
+		if err := self.startPullCi(ctx, repository, view, "synchronize"); err != nil {
 			return err
 		}
 	}
 	for _, pull := range bases {
+		if move.new == "" {
+			self.loseBase(ctx, repository, login, pull)
+			continue
+		}
 		view := self.pullView(repository, pull)
 		merged, err := self.reaches(ctx, repository, move.new, view.HeadCommit)
 		if err != nil {
 			return err
 		}
-		meet := ""
-		if move.old != "" {
-			if meet, err = self.mergeBase(ctx, repository, move.old, view.HeadCommit); err != nil {
-				return err
-			}
+		meet, err := self.mergeBase(ctx, repository, move.old, view.HeadCommit)
+		if err != nil {
+			return err
 		}
 		self.stateLock.Lock()
 		pull.pull.BaseCommit = move.new
@@ -360,6 +363,41 @@ func (self *FakeGitHost) followBranch(ctx context.Context, repository *fakeGitRe
 		self.stateLock.Unlock()
 	}
 	return nil
+}
+
+// What becomes of a pull request whose base was deleted: it takes the base its own had been merged into, as a stacked
+// one does, or closes.
+func (self *FakeGitHost) loseBase(ctx context.Context, repository *fakeGitRepository, login string, pull *fakeGitPull) {
+	now := self.now()
+	next := func() string {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		for _, below := range slices.Backward(repository.pulls) {
+			if below.pull.Merged && below.pull.Head == pull.pull.Base {
+				return below.pull.Base
+			}
+		}
+		return ""
+	}()
+	commit := ""
+	if next != "" {
+		commit = self.resolve(ctx, repository, "refs/heads/"+next)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	pull.pull.UpdatedAt = now
+	if commit == "" {
+		pull.pull.Open, pull.pull.ClosedBy, pull.pull.ClosedAt = false, login, now
+		return
+	}
+	pull.pull.Base, pull.pull.BaseCommit = next, commit
+}
+
+// Starts what a pull request's own event starts; action is opened, synchronize or reopened.
+func (self *FakeGitHost) startPullCi(ctx context.Context, repository *fakeGitRepository, view *FakeGitPull, action string) error {
+	return self.startCi(ctx, repository, &fakeGitCiTrigger{
+		event: FakeGitCiPullRequest, action: action, branch: view.Head, commit: view.HeadCommit, before: view.BaseCommit, pull: view.Number,
+	})
 }
 
 // A pull request to open.
@@ -439,9 +477,11 @@ func (self *FakeGitHost) openPull(ctx context.Context, repository *fakeGitReposi
 			}}
 		}
 	}
+	// a caller that leaves gets the whole pull request or none of it
+	ctx = context.WithoutCancel(ctx)
 	meet, err := self.mergeBase(ctx, repository, baseCommit, headCommit)
 	if err != nil {
-		return nil, fakeGitRefuse(http.StatusInternalServerError, "%v", err)
+		return nil, self.fail(ctx, err)
 	}
 	if meet == "" {
 		return nil, fakeGitInvalid("PullRequest", "The %s branch has no history in common with %s", head, base)
@@ -470,11 +510,12 @@ func (self *FakeGitHost) openPull(ctx context.Context, repository *fakeGitReposi
 	if refusal != nil {
 		return nil, refusal
 	}
-	if _, err := self.git(ctx, repository, nil, "update-ref", fmt.Sprintf("refs/pull/%d/head", self.pullView(repository, pull).Number), headCommit); err != nil {
-		return nil, fakeGitRefuse(http.StatusInternalServerError, "%v", err)
+	view := self.pullView(repository, pull)
+	if _, err := self.git(ctx, repository, nil, "update-ref", fmt.Sprintf("refs/pull/%d/head", view.Number), headCommit); err != nil {
+		return nil, self.fail(ctx, err)
 	}
-	if err := self.startCi(ctx, repository, &fakeGitCiTrigger{event: FakeGitCiPullRequest, branch: head, commit: headCommit, before: baseCommit, pull: self.pullView(repository, pull).Number}); err != nil {
-		return nil, fakeGitRefuse(http.StatusInternalServerError, "%v", err)
+	if err := self.startPullCi(ctx, repository, view, "opened"); err != nil {
+		return nil, self.fail(ctx, err)
 	}
 	return pull, nil
 }
@@ -532,7 +573,7 @@ func (self *FakeGitHost) mergeable(ctx context.Context, repository *fakeGitRepos
 	if protection != nil {
 		answer.passes = !protection.EnforceAdmins
 		if missing := self.missingChecks(repository, protection, view.HeadCommit); 0 < len(missing) {
-			answer.state, answer.held = "blocked", fakeGitExpectedChecks(missing)
+			answer.state, answer.held = "blocked", fakeGitExpectedChecks(missing, protection)
 			return answer, nil
 		}
 		if approvals < protection.RequiredApprovals {
@@ -643,7 +684,7 @@ func (self *FakeGitHost) mergePull(ctx context.Context, repository *fakeGitRepos
 	}
 	judged, err := self.mergeable(ctx, repository, view)
 	if err != nil {
-		return "", fakeGitRefuse(http.StatusInternalServerError, "%v", err)
+		return "", self.fail(ctx, err)
 	}
 	if judged.held != "" && !(judged.passes && admin) {
 		return "", fakeGitRefuse(http.StatusMethodNotAllowed, "%s", judged.held)
@@ -651,11 +692,11 @@ func (self *FakeGitHost) mergePull(ctx context.Context, repository *fakeGitRepos
 	base := self.resolve(ctx, repository, "refs/heads/"+view.Base)
 	meet, err := self.mergeBase(ctx, repository, base, view.HeadCommit)
 	if err != nil {
-		return "", fakeGitRefuse(http.StatusInternalServerError, "%v", err)
+		return "", self.fail(ctx, err)
 	}
 	commit, err := self.writeMerge(ctx, repository, principal.login, view, base, method, args, owner)
 	if err != nil {
-		return "", fakeGitRefuse(http.StatusInternalServerError, "%v", err)
+		return "", self.fail(ctx, err)
 	}
 	if commit == "" {
 		return "", fakeGitRefuse(http.StatusMethodNotAllowed, "This branch can't be rebased")
@@ -674,7 +715,7 @@ func (self *FakeGitHost) mergePull(ctx context.Context, repository *fakeGitRepos
 		moves = append(moves, &fakeGitRefMove{ref: "refs/heads/" + view.Head, old: view.HeadCommit})
 	}
 	if err := self.moveRefs(ctx, repository, principal.login, moves); err != nil {
-		return "", fakeGitRefuse(http.StatusInternalServerError, "%v", err)
+		return "", self.fail(context.WithoutCancel(ctx), err)
 	}
 	return commit, nil
 }
@@ -783,13 +824,13 @@ func (self *FakeGitHost) updatePull(ctx context.Context, repository *fakeGitRepo
 	base := self.resolve(ctx, repository, "refs/heads/"+view.Base)
 	if current, err := self.reaches(ctx, repository, view.HeadCommit, base); err != nil || current {
 		if err != nil {
-			return "", fakeGitRefuse(http.StatusInternalServerError, "%v", err)
+			return "", self.fail(ctx, err)
 		}
 		return "", fakeGitInvalid("PullRequest", "There are no new commits on the base branch.")
 	}
 	tree, conflict, err := self.mergeTree(ctx, repository, "", view.HeadCommit, base)
 	if err != nil {
-		return "", fakeGitRefuse(http.StatusInternalServerError, "%v", err)
+		return "", self.fail(ctx, err)
 	}
 	if conflict {
 		return "", fakeGitInvalid("PullRequest", "merge conflict between base and head")
@@ -797,16 +838,16 @@ func (self *FakeGitHost) updatePull(ctx context.Context, repository *fakeGitRepo
 	out, err := self.gitWithEnv(ctx, repository, self.committerEnv(principal.login, self.now()), []byte(fmt.Sprintf("Merge branch '%s' into %s\n", view.Base, view.Head)),
 		"commit-tree", tree, "-p", view.HeadCommit, "-p", base)
 	if err != nil {
-		return "", fakeGitRefuse(http.StatusInternalServerError, "%v", err)
+		return "", self.fail(ctx, err)
 	}
 	commit := strings.TrimSpace(string(out))
 	if err := self.moveRefs(ctx, repository, principal.login, []*fakeGitRefMove{{ref: "refs/heads/" + view.Head, old: view.HeadCommit, new: commit}}); err != nil {
-		return "", fakeGitRefuse(http.StatusInternalServerError, "%v", err)
+		return "", self.fail(context.WithoutCancel(ctx), err)
 	}
 	return commit, nil
 }
 
-// Changes one pull request as login may: its own, or any where they may write.
+// Changes one pull request as its caller may: their own, or any where they may write. A change refused leaves nothing.
 func (self *FakeGitHost) changePull(repository *fakeGitRepository, principal *fakeGitPrincipal, pull *fakeGitPull, change func(pull *FakeGitPull, now time.Time) *FakeGitRefusal) *FakeGitRefusal {
 	now := self.now()
 	self.stateLock.Lock()
@@ -818,9 +859,11 @@ func (self *FakeGitHost) changePull(repository *fakeGitRepository, principal *fa
 	if refusal := self.permitWithLock(repository, principal, fakeGitNeed{role: role, permission: "pull_requests:write"}); refusal != nil {
 		return refusal
 	}
-	if refusal := change(&pull.pull, now); refusal != nil {
+	changed := pull.pull
+	if refusal := change(&changed, now); refusal != nil {
 		return refusal
 	}
+	pull.pull = changed
 	pull.pull.UpdatedAt = now
 	return nil
 }
@@ -855,11 +898,52 @@ func fakeGitClose(login string) func(pull *FakeGitPull, now time.Time) *FakeGitR
 	}
 }
 
-func fakeGitReopen(pull *FakeGitPull, now time.Time) *FakeGitRefusal {
-	if pull.Merged {
-		return fakeGitInvalid("PullRequest", "state cannot be changed. The pull request was merged.")
+// Opens a closed pull request again, with whatever else the caller changes of it, where its branches still allow one.
+func (self *FakeGitHost) reopenPull(ctx context.Context, repository *fakeGitRepository, principal *fakeGitPrincipal, pull *fakeGitPull, change func(pull *FakeGitPull, now time.Time) *FakeGitRefusal) *FakeGitRefusal {
+	repository.gitLock.Lock()
+	defer repository.gitLock.Unlock()
+	ctx = context.WithoutCancel(ctx)
+	view := self.pullView(repository, pull)
+	head, base := self.resolve(ctx, repository, "refs/heads/"+view.Head), self.resolve(ctx, repository, "refs/heads/"+view.Base)
+	followed := false
+	if head != "" {
+		var err error
+		if followed, err = self.reaches(ctx, repository, head, view.HeadCommit); err != nil {
+			return self.fail(ctx, err)
+		}
 	}
-	pull.Open, pull.ClosedBy, pull.ClosedAt = true, "", time.Time{}
+	if refusal := self.changePull(repository, principal, pull, func(pull *FakeGitPull, now time.Time) *FakeGitRefusal {
+		held := ""
+		switch {
+		case pull.Merged:
+			held = "The pull request was merged."
+		case head == "":
+			held = fmt.Sprintf("The %s branch has been deleted.", pull.Head)
+		case base == "":
+			held = fmt.Sprintf("The %s branch has been deleted.", pull.Base)
+		case !followed:
+			held = fmt.Sprintf("The %s branch was force-pushed or recreated.", pull.Head)
+		case slices.ContainsFunc(repository.pulls, func(other *fakeGitPull) bool {
+			return other.pull.Open && other.pull.Head == pull.Head && other.pull.Base == pull.Base
+		}):
+			held = fmt.Sprintf("There is already an open pull request from %s to %s.", pull.Head, pull.Base)
+		}
+		if held != "" {
+			return fakeGitInvalid("PullRequest", "state cannot be changed. %s", held)
+		}
+		pull.Open, pull.ClosedBy, pull.ClosedAt = true, "", time.Time{}
+		pull.HeadCommit, pull.BaseCommit = head, base
+		return change(pull, now)
+	}); refusal != nil {
+		return refusal
+	}
+	view = self.pullView(repository, pull)
+	if _, err := self.git(ctx, repository, nil, "update-ref", fmt.Sprintf("refs/pull/%d/head", view.Number), head); err != nil {
+		return self.fail(ctx, err)
+	}
+	if err := self.startPullCi(ctx, repository, view, "reopened"); err != nil {
+		return self.fail(ctx, err)
+	}
 	return nil
 }
 

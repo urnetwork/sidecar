@@ -102,7 +102,7 @@ func TestInstallChecklistNoTerminalAndPartialFailure(t *testing.T) {
 	}
 	cli.openTty = func() (urTty, error) { return nil, errUrNoTty }
 	run := func(args ...string) int { return cli.main(t.Context(), append([]string{"ur", "install"}, args...)) }
-	if run() != 1 || !strings.Contains(tty.written.String(), "claude: ur install claude") || !strings.Contains(cli.stderr.(*bytes.Buffer).String(), "No terminal for the checklist") {
+	if run() != 1 || !strings.Contains(tty.written.String(), "claude: ur install claude") || !strings.Contains(cli.stderr.(*bytes.Buffer).String(), "No terminal for the checklist: name the harnesses, or use --all --yes.\n") {
 		t.Fatalf("missing checklist refusal: %s", cli.stderr)
 	}
 	if run("--all") != 1 || run("--all", "--dry-run") != 0 || run("codex", "--dry-run") != 0 {
@@ -188,8 +188,11 @@ func TestInstallChecklistGrokNativeAndLinkedConfig(t *testing.T) {
 		t.Fatal("lost mode or server")
 	}
 	hooks := readTestCodexInstallFile(t, filepath.Join(env["GROK_HOME"], "hooks/ur.json"))
-	if !strings.Contains(string(hooks), "ur hook grok") {
-		t.Fatal("wrong native hook")
+	if commands := strings.Count(string(hooks), "ur hook grok"); commands == 0 || strings.Count(string(hooks), "ur hook grok "+mcp.GrokHookTuiFlag) != commands {
+		t.Fatalf("wrong native hook: %s", hooks)
+	}
+	if shared := string(readTestCodexInstallFile(t, filepath.Join(home, ".cursor/hooks.json"))); !strings.Contains(shared, "ur hook grok") || strings.Contains(shared, mcp.GrokHookTuiFlag) {
+		t.Fatalf("the Agents Window's hooks name the TUI: %s", shared)
 	}
 	seals, _, err := mcp.ReadHarnessSeals(state, cli.ingest.HarnessConfigByteCount)
 	if err != nil || len(seals) != 1 || len(seals[0].Files) != 4 {

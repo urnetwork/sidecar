@@ -615,6 +615,47 @@ func assertHarnessResumedToolTurn(t *testing.T, journal *harnessTestJournal, age
 	}
 }
 
+// A model without a TEE gets its label right after its message starts, with no result; for a TEE's model the verified
+// result alone says it, so a message the seller proved nothing for shows no label of its own.
+func TestHarnessMessageCarriesItsLabelWithoutATee(t *testing.T) {
+	for _, test := range []struct {
+		label ComputeLabel
+		want  []string
+	}{
+		{label: ComputeLabelNone, want: []string{"none"}},
+		{label: ComputeLabelAp, want: []string{}},
+		{label: ComputeLabelA1, want: []string{}},
+	} {
+		router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", test.label, InferEffortHigh))
+		world := newHarnessTestWorld(t, router, nil, nil)
+		router.script(harnessTextCall("Noted."))
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		if err := agent.Prompt(t.Context(), "Note this.", nil); err != nil {
+			t.Fatal(err)
+		}
+		events := log.until(t, HarnessEventAgentSettled)
+		labels := []string{}
+		for i, event := range events {
+			if event.Type != HarnessEventAttestation {
+				continue
+			}
+			label, model := "", ""
+			event.Decode("label", &label)
+			event.Decode("model", &model)
+			before := events[i-1]
+			if model != harnessTestModel || event.Field("result") != nil || before.Type != HarnessEventMessageStart ||
+				before.Message().Role() != HarnessPiRoleAssistant {
+				t.Fatalf("%s: the label event %v for %q follows %s", test.label, event.FieldNames(), model, before.Type)
+			}
+			labels = append(labels, label)
+		}
+		if !slices.Equal(labels, test.want) {
+			t.Fatalf("%s: the message's labels are %q", test.label, labels)
+		}
+	}
+}
+
 // A phone's foreground state as a test sets it.
 type harnessTestForeground struct {
 	stateLock  sync.Mutex

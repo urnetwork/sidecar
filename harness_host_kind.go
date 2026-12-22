@@ -77,10 +77,11 @@ func (self *HarnessHostPool) likeDemandWithLock(host *harnessHost, kind string, 
 	return min(memory, max(0, harnessHostRoom(host.sample.Total, host.sample.Total, self.settings.MemoryMargin))), cpu
 }
 
-// Forget a kind once its last measurement has expired.
+// Forget each command whose last measurement has expired, since a run may
+// name any number of them.
 func (self *harnessHost) pruneHistory(now time.Time, settings HarnessHostSettings) {
 	for kind, history := range self.history {
-		live := now.Sub(history.raisedAt) < settings.PeakHistory || history.soloFirst > 0
+		live := !harnessLikeWork(kind, harnessToolBash) || now.Sub(history.raisedAt) < settings.PeakHistory
 		for _, window := range history.windows {
 			live = live || now.Sub(window.at) < settings.PeakHistory
 		}

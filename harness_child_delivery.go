@@ -29,7 +29,8 @@ func (self *harnessAgent) deliverResultMessage(ctx context.Context, origin *Harn
 	return self.deliverWake(ctx, &harnessQueued{origin: origin, text: text, wake: true, step: step, job: job})
 }
 
-// A wake keeps its private receipts through either the idle transition or the next steering read.
+// A wake keeps its private receipts through either the idle transition or the next steering read. An item that may not
+// wake is queued alone, for the next turn.
 func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -42,7 +43,7 @@ func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) 
 		self.stateLock.Unlock()
 		return ErrHarnessAgentClosed
 	}
-	if self.running || self.paused != nil {
+	if self.running || self.paused != nil || !item.wake {
 		self.steering = append(self.steering, item)
 		self.stateLock.Unlock()
 		steering, followUps := self.queues()
@@ -85,8 +86,9 @@ func (self *harnessAgent) claimRunMessageWithLock() (context.Context, *harnessIn
 }
 
 // Use exactly the answer and access checks of agent_wait, including the
-// child's marks. A refused answer never falls back to its raw text.
-func (self *harnessAgent) tellParent() error {
+// child's marks. A refused answer never falls back to its raw text. A child
+// cut by its deadline has no answer, whatever it said last.
+func (self *harnessAgent) tellParent(cut bool) error {
 	parent := self.parent
 	// Internal attempts have a single consumer. The parent checks their
 	// results and compares passing diffs before exposing any of their work.
@@ -101,6 +103,9 @@ func (self *harnessAgent) tellParent() error {
 		return nil
 	}
 	out, trust, err := harnessWaitAnswer(ctx, parent, self)
+	if err == nil && cut {
+		out.StopReason = harnessChildCut
+	}
 	if err != nil || self.step != nil && out.StopReason != HarnessStopEnded {
 		if self.step == nil {
 			return err

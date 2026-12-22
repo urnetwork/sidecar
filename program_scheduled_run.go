@@ -226,8 +226,11 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 	if err != nil {
 		return Id{}, err
 	}
+	if start.Verdict == ProgramStandingUnproved {
+		return Id{}, start.refused(ErrProgramStandingHistoryUnproved)
+	}
 	if start.Verdict != ProgramStandingProceed || start.Scope == nil || start.Version == nil {
-		return Id{}, ErrProgramScheduleRefused
+		return Id{}, start.refused(ErrProgramScheduleRefused)
 	}
 	return head.entryId, nil
 }
@@ -333,7 +336,7 @@ func (self *ProgramScheduler) checked(ctx context.Context, scheduleId Id, result
 		return nil, err
 	}
 	if start.Verdict != ProgramStandingProceed || start.Scope == nil || start.Version == nil {
-		return nil, ErrProgramScheduleRefused
+		return nil, start.refused(ErrProgramScheduleRefused)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

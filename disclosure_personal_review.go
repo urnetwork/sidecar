@@ -58,6 +58,10 @@ func (self *Sidecar) OpenPersonalComputeDisclosureReview(ctx context.Context, ar
 		return nil, nil, err
 	}
 	identity := scope.owner.identity
+	if scope.owner.replica == nil {
+		// the review reads and writes through an app's replica, which a daemon's network has none of
+		return nil, nil, ErrMemberTeamScopeRefused
+	}
 	// The replica keeps its admitted signing identity across child client rotation. Its active identity is the
 	// current committed enrollment used for EVS plans, including the new client ID and generation.
 	if identity.NetworkId != args.NetworkId || identity.Generation != args.Generation ||

@@ -114,6 +114,10 @@ func (self *harnessAgent) placeStep(ctx context.Context, receipt *harnessStepRec
 	if later {
 		work.rank = harnessHostLater
 	}
+	if resolution, err := self.harness.turnModelEntry(ctx, step.Agent.Model); err == nil {
+		// a child on a local model thinks on its host's own processor
+		work.heavy = resolution.Entry.Kind == InferCatalogKindLocal
+	}
 	if plan != nil {
 		if graph, err := plan.Graph(); err == nil {
 			work.critical = slices.Contains(graph.CriticalPath, step.Id)

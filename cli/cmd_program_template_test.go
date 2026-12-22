@@ -82,3 +82,19 @@ func TestUrProgramTemplateImportLabel(t *testing.T) {
 		t.Errorf("unsafe import label %q", label)
 	}
 }
+
+// A measured model's figures and line are words from the release. An unmeasured one gets neither.
+func TestUrProgramTemplateMeasuredText(t *testing.T) {
+	preview := &sidecar.ProgramTemplatePreview{Name: "Guardrails", CreatePriceNanoUsd: 90_000_000}
+	if text := urProgramTemplateText(preview); strings.Contains(text, "In our tests") || !strings.Contains(text, "Runs in your agents' enclave, and you don't have one yet. Create remote harness, $0.09 an hour.") {
+		t.Fatalf("unmeasured preview %q", text)
+	}
+	preview.Tests = &sidecar.ProgramTemplateTests{Summary: "In our tests, 80% of tasks finished with model-a."}
+	preview.Line = &sidecar.ProgramTemplateLine{Path: "AGENTS.md", Text: "Run make lint before you finish", Summary: "In our tests, this line raised goodput by 20% with model-a."}
+	text := urProgramTemplateText(preview)
+	for _, want := range []string{preview.Tests.Summary, "Adds to AGENTS.md: Run make lint before you finish", preview.Line.Summary} {
+		if !strings.Contains(text, want+"\n") {
+			t.Errorf("%q is missing from %q", want, text)
+		}
+	}
+}

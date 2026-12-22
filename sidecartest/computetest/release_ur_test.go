@@ -14,12 +14,15 @@ import (
 
 // The overlay replaces each declaration the release writes, in this tree as it is, and no other line.
 func TestFakeReleaseUrOverlayFindsItsDeclarations(t *testing.T) {
+	if _, err := os.Stat(filepath.Join("..", "..", "sidecar.go")); errors.Is(err, os.ErrNotExist) {
+		t.Skip("not run: this binary has no source tree beside it")
+	}
 	directory := t.TempDir()
 	replace, err := fakeReleaseOverlay(filepath.Join("..", ".."), directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(replace) != 7 {
+	if len(replace) != 12 {
 		t.Fatalf("the overlay stands for %v", replace)
 	}
 	for name, stand := range replace {
@@ -34,7 +37,7 @@ func TestFakeReleaseUrOverlayFindsItsDeclarations(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if bytes.Equal(source, changed) || !bytes.Contains(changed, []byte("ComputetestRelease()")) && filepath.Base(name) != "program_import_featured.go" {
+		if bytes.Equal(source, changed) || !bytes.Contains(bytes.ToLower(changed), []byte("computetest")) {
 			t.Fatalf("%s is not replaced", name)
 		}
 	}
@@ -68,7 +71,8 @@ func TestFakeReleaseUrIsStamped(t *testing.T) {
 		t.Fatal(err)
 	}
 	program, err := ur.Program(&FakeReleaseUrArgs{Version: "2026.12.10-2", Pair: pair, Featured: &FakeFeaturedRelease{Json: []byte("[]"),
-		Identities: map[string]FakeFeaturedIdentity{"stackpack": {Repo: "stackpack/stackpack", Category: "Engineering"}}}})
+		Identities: map[string]FakeFeaturedIdentity{"stackpack": {Repo: "stackpack/stackpack", Category: "Engineering"}}},
+		Harnesses: []string{"claude", "agy"}, GrokTui: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +85,7 @@ func TestFakeReleaseUrIsStamped(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Version != "2026.12.10+2" || got.Rsa != pair.RsaLine() || got.Mldsa != pair.MldsaLine() || got.Number != 3 || string(got.Featured) != "[]" ||
-		got.Identities["stackpack"] != "stackpack/stackpack\nEngineering" {
+		got.Identities["stackpack"] != "stackpack/stackpack\nEngineering" || len(got.Harnesses) != 2 || got.Harnesses[1] != "agy" || !got.GrokTui {
 		t.Fatalf("the region holds %+v", got)
 	}
 	if err := os.WriteFile(name, template[:4096], 0o755); err != nil {

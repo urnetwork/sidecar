@@ -132,7 +132,9 @@ type HarnessCall struct {
 	parkedInvocation Id
 	timer            *harnessTimedAction
 	job              *harnessJob
-	readback         harnessReadback
+	// Set by a command the kernel ended for memory, for its own lease.
+	memoryKill harnessMemoryKill
+	readback   harnessReadback
 	// A plan-first turn may execute only reads.
 	planFirst     bool
 	enclaveDir    string
@@ -160,6 +162,9 @@ type HarnessCall struct {
 	agent *harnessAgent
 	// The approvals a parked call made again already announced, which approval_pending does not show twice.
 	announcedApprovals []Id
+	// The action a parked call made again asked its approval for, nil otherwise. A tool that seals part of its action
+	// presents this one where it would do the same, since no seal repeats its bytes.
+	parkedAction *StoredCanonicalAction
 	// Only this parked native call may resume its sealed machine review.
 	enclaveLaunch *EnclaveToolPending
 	// A native dialog encountered during preflight, and a single answer to the identical preflight on replay.

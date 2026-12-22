@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -21,8 +22,10 @@ const harnessDeadlineGuidance = "This run has a deadline. Fix the first pass in 
 // free-form phrase inside an option's description or preview.
 var harnessGoOnChoices = []string{"go on", "continue", "continue with the plan", "continue with the remaining steps", "keep going", "finish the plan"}
 var harnessStopChoices = []string{"stop", "stop here", "pause", "pause here", "stop here for now", "next session", "leave the rest for another session", "pick this up next session"}
-var harnessLaterOffer = regexp.MustCompile(`(?i)^should i also (.{1,240})\?$`)
-var harnessGoingOn = regexp.MustCompile(`(?i)^(?:shall i |should i )?(?:go on|continue|keep going|finish the plan)(?: with (?:the )?(?:plan|remaining steps|agreed work))?(?:,? or (?:stop|pause|leave the rest|pick this up)(?: here)?(?: for now| for another session| next session)?)?\??$`)
+var harnessLaterOffer = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`(?i)^should i also (.{1,240})\?$`) })
+var harnessGoingOn = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)^(?:shall i |should i )?(?:go on|continue|keep going|finish the plan)(?: with (?:the )?(?:plan|remaining steps|agreed work))?(?:,? or (?:stop|pause|leave the rest|pick this up)(?: here)?(?: for now| for another session| next session)?)?\??$`)
+})
 
 // Normalize whitespace only. Additional actions in a question prevent
 // a match and go through the normal person-only question path.
@@ -34,7 +37,7 @@ func harnessChoiceWords(text string) string {
 // agreed work or to leave it. The wording and every choice have to say so, with
 // at least one choice each way, or the question is the person's.
 func HarnessGoingOnQuestion(question HarnessQuestion) bool {
-	if question.MultiSelect || !harnessGoingOn.MatchString(strings.TrimSpace(question.Question)) {
+	if question.MultiSelect || !harnessGoingOn().MatchString(strings.TrimSpace(question.Question)) {
 		return false
 	}
 	next, stop := false, false
@@ -65,7 +68,7 @@ func (self *harnessAgent) deadlineQuestion(questions []HarnessQuestion) *Harness
 		state.lock.Unlock()
 		return nil
 	}
-	if parts := harnessLaterOffer.FindStringSubmatch(strings.TrimSpace(q.Question)); parts != nil {
+	if parts := harnessLaterOffer().FindStringSubmatch(strings.TrimSpace(q.Question)); parts != nil {
 		if len(state.scope.Later) >= self.harness.workSettings().LaterCount {
 			state.lock.Unlock()
 			return nil
@@ -90,7 +93,7 @@ func (self *harnessAgent) deadlineQuestion(questions []HarnessQuestion) *Harness
 	text := "Go on: the plan is agreed"
 	if !reading.Due.IsZero() {
 		due := reading.Due
-		if zone := self.harness.deadlineZone; zone != nil {
+		if zone := self.harness.personZone(); zone != nil {
 			due = due.In(zone)
 		}
 		text += ", due " + due.Format("3:04 pm")
@@ -117,9 +120,18 @@ func (self *Harness) LaterItems(agentId, runId Id) ([]string, error) {
 	return items, nil
 }
 
+// A linter by its usual names.
+var harnessLint = regexp.MustCompile(`(?i)\b\w*lint\w*\b`)
+
+// Whether bash ran the command to a zero exit. A job's receipt and a timeout have none.
+func harnessCommandPassed(result *HarnessPiMessage) bool {
+	var ran harnessBashResult
+	return !result.IsError() && json.Unmarshal(result.Details(), &ran) == nil && ran.ExitCode != nil && *ran.ExitCode == 0
+}
+
 // Count turns outside all open first-pass keys. Never turn a path, command
 // or step description supplied by the model into trusted steering text.
-func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage) {
+func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage, results []*HarnessPiMessage) {
 	if message == nil || self.weakHarness() {
 		return
 	}
@@ -128,13 +140,25 @@ func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage) {
 		return
 	}
 	keys := []HarnessToolKey{}
-	checks := false
+	checks, lint := false, false
 	for _, step := range plan.Steps {
 		for _, name := range step.Makes {
 			keys = append(keys, harnessWorkspaceKey(name, true))
 		}
 		checks = checks || harnessCheckStep.MatchString(step.Title)
+		lint = lint || harnessLint.MatchString(step.Title)
 	}
+	passed := map[string]bool{}
+	for _, result := range results {
+		passed[result.ToolCallId()] = harnessCommandPassed(result)
+	}
+	state := &self.deadline
+	state.lock.Lock()
+	defer state.lock.Unlock()
+	if !state.current.FirstReady.IsZero() || state.scope == nil {
+		return
+	}
+	lint = lint || harnessLint.MatchString(state.scope.Done)
 	considered, within := false, false
 	for _, call := range message.ToolCalls() {
 		switch call.Name {
@@ -149,13 +173,32 @@ func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage) {
 				continue
 			}
 			considered = true
+			if call.Name == "write" || call.Name == "edit" || call.Name == "apply_patch" {
+				state.checksPassed = nil
+			}
 			if in.Path != "" {
 				_, ok := harnessCallsConflict(keys, []HarnessToolKey{harnessFileKey(in.Path, false)})
 				within = within || ok
 			}
 			if in.Command != "" {
-				if checks && harnessCheckStep.MatchString(in.Command) {
-					within = true
+				checking := harnessCheckStep.MatchString(in.Command)
+				if checking {
+					// A check that passed tells nothing new until a file changes, and lint counts only where the
+					// first pass asks for it (§35.8).
+					again := state.checksPassed[in.Command]
+					if passed[call.Id] {
+						if state.checksPassed == nil {
+							state.checksPassed = map[string]bool{}
+						}
+						state.checksPassed[in.Command] = true
+					}
+					if again || harnessLint.MatchString(in.Command) && !lint {
+						continue
+					}
+					within = within || checks
+				} else {
+					// Any other command can write.
+					state.checksPassed = nil
 				}
 				for _, key := range keys {
 					if key.Name != "" && strings.Contains(in.Command, key.Name) {
@@ -164,12 +207,6 @@ func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage) {
 				}
 			}
 		}
-	}
-	state := &self.deadline
-	state.lock.Lock()
-	defer state.lock.Unlock()
-	if !state.current.FirstReady.IsZero() || state.scope == nil {
-		return
 	}
 	if within || !considered {
 		state.drift = 0
@@ -205,7 +242,10 @@ func (self *harnessAgent) checkSkeleton(steps []AgentWorkStep, at time.Time) {
 	}
 	state.skeleton = true
 	state.lock.Unlock()
-	event := newHarnessEventOf(HarnessEventSkeleton, "at", at)
-	event.SetField("stage", "working")
+	// No result travels with it, so an older terminal never reads it as the
+	// delivered first pass.
+	event := newHarnessEventOf(HarnessEventFirstPass, "at", at)
+	event.SetField("stage", HarnessFirstPassSkeleton)
+	event.SetField("run", self.run.Id())
 	self.emitClockEvent(event)
 }
