@@ -262,7 +262,7 @@ func (self *urSkillConsole) layout(size urHarnessConsoleSize) urHarnessConsoleLa
 			if i == self.index {
 				marker = "› "
 			}
-			line := fmt.Sprintf("%s%s · %s · %s/hour · %s", marker, row.Skill.Name, row.Skill.Category, urProgramBudgetUsd(row.PricePerHour), row.Skill.Summary)
+			line := fmt.Sprintf("%s%s · %s · %s/hour · %s", marker, row.Skill.Name, row.Skill.Category, sidecar.EnclavePriceText(row.PricePerHour), row.Skill.Summary)
 			frame.rows[i-start+1] = urHarnessConsoleClip(sidecar.HarnessSanitizeLine(line), width)
 		}
 		hint = "↑ ↓ · Enter review · Esc back"

@@ -199,12 +199,19 @@ type ApprovalApprover struct {
 	// the reason this device's check journaled for a request it sent to the person (safety_history.go), where its leg
 	// runs the check
 	asks ApprovalAutoAskReasons
+	// what an import's model costs, where the device's leg reads the catalog
+	importPrices ApprovalImportPrices
 }
 
 // The reason this device's check journaled for an approval's ask: §27.6's number, false where it journaled none, so the
 // card shows the reason on the device that runs the run alone (DESIGN-COMPUTE §27.9).
 type ApprovalAutoAskReasons interface {
 	SafetyAskReason(approvalId Id) (uint32, bool)
+}
+
+// What an import's model costs by this device's own catalog, in the words its card shows (DESIGN-COMPUTE §43.13).
+type ApprovalImportPrices interface {
+	ApprovalImportPrice(ctx context.Context, model string) (string, error)
 }
 
 // The approver side of sidecar over log, opening each action's sealed_detail on sidecar (Sidecar.OpenActionDetail,
@@ -225,6 +232,9 @@ func NewApprovalApprover(sidecar *Sidecar, log ApproverLog) *ApprovalApprover {
 		}
 		if asks, ok := any(sidecar).(ApprovalAutoAskReasons); ok {
 			approver.asks = asks
+		}
+		if prices, ok := any(sidecar).(ApprovalImportPrices); ok {
+			approver.importPrices = prices
 		}
 	}
 	return approver
@@ -344,6 +354,10 @@ func (self *ApprovalApprover) render(ctx context.Context, request *StoredApprova
 		args := &ApprovalComputeRenderArgs{Request: request, Detail: detail, Disclosures: self.disclosures}
 		if self.asks != nil {
 			args.AutoReason, args.RunningDevice = self.asks.SafetyAskReason(recordIdOf(request.Request.GetApprovalId()))
+		}
+		if fields := detail.GetImport(); fields != nil && self.importPrices != nil {
+			// a device that lists no such model says so on the card
+			args.ImportPrice, _ = self.importPrices.ApprovalImportPrice(ctx, fields.Model)
 		}
 		render := RenderApprovalRequestCompute(args)
 		return render, approvalCalendarRender(ctx, self.calendars, self.sources, request, render), err

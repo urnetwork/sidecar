@@ -145,6 +145,9 @@ type ApprovalComputeRenderArgs struct {
 	// Kind 19's disclosure line's source, and kind 29's for each disclosure its standing approval acknowledges; nil
 	// renders none, and a kind-19 card, or a kind-29 card acknowledging one, takes no approval.
 	Disclosures ApprovalComputeDisclosureLines
+	// What an import's model costs by this device's own catalog, in words; empty where it lists no such model. The
+	// signed action names the model and no price of it.
+	ImportPrice string
 	// Nil reads DefaultApprovalComputeRenderSettings().
 	Settings *ApprovalComputeRenderSettings
 	// The reason this device's check journaled for the request's ask (§27.6's number), with RunningDevice set where
@@ -422,7 +425,7 @@ func RenderApprovalRequestCompute(args *ApprovalComputeRenderArgs) *ApprovalRend
 	}
 	renderer.kindChecks(request, args.Disclosures)
 	render.Compute.Auto = SafetyAskCardOf(request, args.AutoReason, args.RunningDevice)
-	render.Meaning = renderer.meaning(args.Detail)
+	render.Meaning = renderer.meaning(args.Detail, args.ImportPrice)
 	if approvalScheduledScope(action) {
 		render.Meaning = "This action needs your approval under the program’s schedule. " + render.Meaning
 	}
@@ -503,7 +506,7 @@ func (self *approvalComputeRenderer) named(path string, otherwise string) string
 }
 
 // What approving the action allows, in words around its daemon-built fields, never from an agent's text (§16.3).
-func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDetail5) string {
+func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDetail5, importPrice string) string {
 	action := self.action
 	enclave := action.GetEnclave()
 	enclaveName := func() string {
@@ -553,7 +556,11 @@ func (self *approvalComputeRenderer) meaning(detail *protocol.CanonicalActionDet
 			}
 		}
 		if fields := detail.GetImport(); fields != nil {
-			meaning += fmt.Sprintf(". The import has a monthly budget of %s. Nothing while stopped. %s", approvalComputeUsd(fields.BudgetMonth), strings.TrimSuffix(importReach(fields.Egress), "."))
+			model := "This device can't read its model's price"
+			if importPrice != "" {
+				model = "Its model costs " + importPrice
+			}
+			meaning += fmt.Sprintf(". The import has a monthly budget of %s. Nothing while stopped. %s. %s", approvalComputeUsd(fields.BudgetMonth), model, strings.TrimSuffix(importReach(fields.Egress), "."))
 		}
 		if detail.GetRole() == approvalComputeDetailRoleIndexer {
 			meaning += ". It will read every member's incoming mail and the mailboxes members grant it"
