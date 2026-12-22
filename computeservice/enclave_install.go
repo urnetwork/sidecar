@@ -116,7 +116,14 @@ func (engine *ComputeEngine) installedEnclaveBroker(installation *ComputeEnclave
 	}
 	rooms.admitted = engine.enclaveAdmitted
 	rooms.installation = &enclaveBrokerInstallation{engine: engine, provider: provider, settings: settings, authorizeDeployment: installation.AuthorizeDeployment, formats: rooms.settings.Enclave.Formats}
-	broker, err := NewEnclaveBroker(rooms, installation.Authority)
+	authorizer := installation.Authority
+	if authority, ok := authorizer.(*ComputeEnclaveAuthority); ok && authority != nil {
+		// one engine's, so an authority two blocks were given reads each one's own seller
+		bound := *authority
+		bound.installation = rooms.installation
+		authorizer = &bound
+	}
+	broker, err := NewEnclaveBroker(rooms, authorizer)
 	if err != nil {
 		return nil
 	}
@@ -209,30 +216,38 @@ func (self *enclaveBrokerInstallation) deploysAgentLaunch(ctx context.Context, r
 // Require one current CPU template and one matching unexpired stored
 // offer. The signed price includes the existing markup and rounding.
 func enclaveSellerTerms(ctx context.Context, prices *ComputePriceListSource, catalog *ComputeProviderCatalog, shape *ComputeProviderShape, rate int64) bool {
-	if prices == nil || catalog == nil || catalog.Provider != ComputeProviderIdCathedral || shape == nil || rate <= 0 ||
+	current, _, ok := enclaveSellerRate(ctx, prices, catalog, shape)
+	return ok && 0 < rate && current == rate
+}
+
+// The retail price an hour of the seller's one machine that is shape, and
+// what the seller charges URNetwork for it. False where the catalog and
+// the stored read do not agree on one.
+func enclaveSellerRate(ctx context.Context, prices *ComputePriceListSource, catalog *ComputeProviderCatalog, shape *ComputeProviderShape) (int64, int64, bool) {
+	if prices == nil || catalog == nil || catalog.Provider != ComputeProviderIdCathedral || shape == nil ||
 		shape.ShapeId == "" || shape.Label != sidecar.ComputeLabelNone || shape.GpuCount != 0 || shape.GpuModel != "" ||
 		shape.CapacityKnown && shape.Capacity <= 0 {
-		return false
+		return 0, 0, false
 	}
 	found := false
 	for _, machine := range catalog.Shapes {
 		if machine != nil && machine.ShapeId == shape.ShapeId {
 			if found || *machine != *shape {
-				return false
+				return 0, 0, false
 			}
 			found = true
 		}
 	}
 	if !found {
-		return false
+		return 0, 0, false
 	}
 	hourly, err := computeNanoGammaToNanoUsd(shape.HourNanoGamma, catalog.GammaNanoUsd)
 	if err != nil || hourly <= 0 {
-		return false
+		return 0, 0, false
 	}
 	offers, err := prices.shapes(ctx, prices.clock.Now(), true)
 	if err != nil {
-		return false
+		return 0, 0, false
 	}
 	var seller *model.ComputePriceListShapeOffer
 	for _, offer := range offers {
@@ -240,15 +255,18 @@ func enclaveSellerTerms(ctx context.Context, prices *ComputePriceListSource, cat
 			continue
 		}
 		if seller != nil || offer.Gpu || offer.HourNanoUsd != hourly {
-			return false
+			return 0, 0, false
 		}
 		seller = offer
 	}
 	if seller == nil {
-		return false
+		return 0, 0, false
 	}
 	rows := model.ComputePriceListEnclaves([]*model.ComputePriceListShapeOffer{seller}, prices.settings.ledger(), prices.sourceSettings.List)
-	return len(rows) == 1 && rows[0].ShapeId == shape.ShapeId && rows[0].Provider == seller.Provider && rows[0].HourNanoUsd == rate
+	if len(rows) != 1 || rows[0].ShapeId != shape.ShapeId || rows[0].Provider != seller.Provider || rows[0].HourNanoUsd <= 0 {
+		return 0, 0, false
+	}
+	return rows[0].HourNanoUsd, hourly, true
 }
 
 // This checks configured inputs only. The host must independently
