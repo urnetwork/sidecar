@@ -104,7 +104,7 @@ func (self *cloudCreateRun) reviewEnclave(ctx context.Context, record *CloudStac
 	}
 	fields := &protocol.EnclaveFields{
 		EnclaveId: record.EnclaveId.Bytes(), Incarnation: 1, Provider: record.Cloud, Region: record.Region, Shape: record.Shape,
-		Label: string(rules.Entry.Label),
+		Label: string(cloudMachineLabel(rules.Entry.Label, record.Cloud, record.MachineType)),
 	}
 	if cloudStepIndex(record.Step) < cloudStepIndex(CloudStepCreate) {
 		plan, err := wizard.Plan(ctx, planArgs)

@@ -16,28 +16,42 @@ import (
 // Whether pid has a harness process of one of this network's runs among its ancestors, itself included. True too
 // when its ancestry or the run files cannot be read.
 func (self *Sidecar) HarnessAncestor(ctx context.Context, pid int) bool {
+	under, err := self.HarnessAncestorKnown(ctx, pid)
+	return err != nil || under
+}
+
+// HarnessAncestor for a caller with another way to tell: why the ancestry or the run files cannot be read, in place of
+// the closed reading. ErrSidecarStoreLocked while the keychain is locked and before enrollment, when the run files say
+// nothing either way.
+func (self *Sidecar) HarnessAncestorKnown(ctx context.Context, pid int) (bool, error) {
 	runs, err := self.Runs()
 	if err != nil {
-		return true
+		return false, err
 	}
-	return harnessAncestorOn(ctx, runs, SystemProcessTable(), self.settings.Ingest, pid)
+	return harnessAncestorKnownOn(ctx, runs, SystemProcessTable(), self.settings.Ingest, pid)
 }
 
 // HarnessAncestor on a run store and a process table.
 func harnessAncestorOn(ctx context.Context, runs *RunStore, table ProcessTable, ingest *SidecarIngestSettings, pid int) bool {
+	under, err := harnessAncestorKnownOn(ctx, runs, table, ingest, pid)
+	return err != nil || under
+}
+
+// HarnessAncestorKnown on a run store and a process table.
+func harnessAncestorKnownOn(ctx context.Context, runs *RunStore, table ProcessTable, ingest *SidecarIngestSettings, pid int) (bool, error) {
 	ancestors, err := ProcessAncestors(table, pid, ingest.AncestorDepthCount)
 	if err != nil {
-		return true
+		return false, err
 	}
 	files, err := runs.List(ctx)
 	if err != nil {
-		return true
+		return false, err
 	}
 	for _, file := range files {
 		process := ProcessIdentity{Pid: file.ProcessId, StartMillis: file.ProcessStartMillis}
 		if process.Known() && slices.ContainsFunc(ancestors, func(ancestor *ProcessInfo) bool { return ancestor.Identity == process }) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }

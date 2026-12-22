@@ -311,6 +311,9 @@ type ingestRun struct {
 
 	// The last assistant answer, only after sealing the redacted transcript.
 	threadAssistant string
+
+	// ur's own calls in the record, oldest first, whose hooks have not reported them (ingest_tools.go).
+	observedCalls []*ingestObservedCall
 }
 
 // The persisted part of a run's ingest state: enough for a restart to resume the tail, keep the hour's budget and

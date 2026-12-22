@@ -184,6 +184,53 @@ func TestPlannedRestartWaitsForCalls(t *testing.T) {
 	}
 }
 
+// A planned restart has one wait: a second drain, the server's close among them, waits what is left of the first's, and
+// none once the first was ended early, as a second interrupt ends it, though a call still runs.
+func TestPlannedRestartWaitsOnce(t *testing.T) {
+	world := newTestGatewayFrontWorld(t, nil)
+	turn := testGatewayStallingTurn("held ", "past the restart")
+	world.router.script(turn)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		world.serve(gatewayResponsesFront{}, testGatewayCodexBody(true), nil)
+	}()
+	select {
+	case <-turn.stalled:
+	case <-time.After(testGatewayWait):
+		t.Fatal("never stalled")
+	}
+	ctx, interrupt := context.WithCancel(context.Background())
+	drained := make(chan int, 2)
+	drain := func(ctx context.Context) {
+		drained <- world.fronts.Drain(ctx)
+	}
+	await := func(what string) {
+		t.Helper()
+		select {
+		case running := <-drained:
+			if running != 1 {
+				t.Fatalf("%s: %d calls still ran", what, running)
+			}
+		case <-time.After(testGatewayWait):
+			t.Fatalf("%s never ended", what)
+		}
+	}
+	go drain(ctx)
+	world.clock.awaitArmed(t, world.settings.PlannedRestartWait)
+	world.clock.advance(time.Minute)
+	go drain(context.Background())
+	world.clock.awaitArmed(t, world.settings.PlannedRestartWait-time.Minute)
+	interrupt()
+	await("the interrupted drain")
+	go drain(context.Background())
+	await("a drain after the interrupt")
+	world.clock.advance(world.settings.PlannedRestartWait - time.Minute)
+	await("the second drain")
+	close(turn.release)
+	<-done
+}
+
 // The kept file holds the answer only while it fits KeptResponseByteCount: past it the call is not joined, its retry a
 // new call, while a crash still finds it.
 func TestKeptAnswerPastItsBoundNotJoined(t *testing.T) {
