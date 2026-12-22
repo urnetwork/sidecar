@@ -22,6 +22,8 @@ type harnessTimedAction struct {
 	finished bool
 	cancel   func()
 	stop     func() bool
+	// The instant this one ends at under a clock, in place of the run's deadline.
+	until func(HarnessDeadline) time.Time
 }
 
 // Bind the clock early enough to cover a tool's preflight and its job queue.
@@ -37,6 +39,20 @@ func (self *harnessAgent) watchChildLimit(cancel func()) *harnessTimedAction {
 	state.lock.Lock()
 	defer state.lock.Unlock()
 	action := &harnessTimedAction{agent: self, child: true, cancel: cancel, itemStop: item.Due}
+	if state.actions == nil {
+		state.actions = map[*harnessTimedAction]bool{}
+	}
+	state.actions[action] = true
+	action.armWithLock(state.current)
+	return action
+}
+
+// The start of a later step waits only while it may still start. until sees the clock with its lock held.
+func (self *harnessAgent) watchLaterStart(until func(HarnessDeadline) time.Time, cancel func()) *harnessTimedAction {
+	state := &self.deadline
+	state.lock.Lock()
+	defer state.lock.Unlock()
+	action := &harnessTimedAction{agent: self, until: until, cancel: cancel}
 	if state.actions == nil {
 		state.actions = map[*harnessTimedAction]bool{}
 	}
@@ -77,6 +93,9 @@ func (self *harnessTimedAction) armWithLock(clock HarnessDeadline) {
 		self.stop = nil
 	}
 	self.due = clock.Due
+	if self.until != nil {
+		self.due = self.until(clock)
+	}
 	if self.child {
 		self.due = clock.WrapAt
 	}

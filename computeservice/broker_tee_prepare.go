@@ -32,6 +32,9 @@ type ComputeTeeBrokerSettings struct {
 	// The longest event the relay passes on, and the most of the provider's answer it reads.
 	FrameMaxByteCount  int
 	AnswerMaxByteCount int64
+	// The most beacon evidence one prepare's answer carries, its documents together (§5.6): 16 MiB, the most a device
+	// takes of them (AttestSettings.ChutesEvidenceMaxByteCount). An instance past it is answered without its document.
+	BeaconAnswerMaxByteCount int
 	// How long a prepare, an invoke and a settlement may each take.
 	PrepareTimeout time.Duration
 	InvokeTimeout  time.Duration
@@ -51,14 +54,15 @@ func DefaultComputeTeeBrokerSettings() *ComputeTeeBrokerSettings {
 			NonceMaxByteCount:        256,
 			ValueMaxByteCount:        1024 * 1024,
 		},
-		IdMaxByteCount:       512,
-		HeaderMaxByteCount:   4 * 1024,
-		EnvelopeMaxByteCount: 4 * 1024 * 1024,
-		FrameMaxByteCount:    1024 * 1024,
-		AnswerMaxByteCount:   64 * 1024 * 1024,
-		PrepareTimeout:       10 * time.Second,
-		InvokeTimeout:        5 * time.Minute,
-		SettleTimeout:        10 * time.Second,
+		IdMaxByteCount:           512,
+		HeaderMaxByteCount:       4 * 1024,
+		EnvelopeMaxByteCount:     4 * 1024 * 1024,
+		FrameMaxByteCount:        1024 * 1024,
+		AnswerMaxByteCount:       64 * 1024 * 1024,
+		BeaconAnswerMaxByteCount: 16 * 1024 * 1024,
+		PrepareTimeout:           10 * time.Second,
+		InvokeTimeout:            5 * time.Minute,
+		SettleTimeout:            10 * time.Second,
 	}
 }
 
@@ -70,7 +74,7 @@ func (self *ComputeTeeBrokerSettings) Validate() error {
 	}
 	switch {
 	case self.IdMaxByteCount <= 0 || self.HeaderMaxByteCount <= 0 || self.EnvelopeMaxByteCount <= 0 ||
-		self.FrameMaxByteCount <= 0 || self.AnswerMaxByteCount <= 0:
+		self.FrameMaxByteCount <= 0 || self.AnswerMaxByteCount <= 0 || self.BeaconAnswerMaxByteCount <= 0:
 		return fmt.Errorf("compute TEE broker: a byte bound is not positive")
 	case self.UnusedGrantRetention <= 0 || self.ReceiptRetention <= 0 || self.PrepareTimeout <= 0 || self.InvokeTimeout <= 0 || self.SettleTimeout <= 0:
 		return fmt.Errorf("compute TEE broker: a timeout is not positive")
@@ -224,6 +228,9 @@ type computeTeeBroker struct {
 	authority  computeTeeAuthority
 	adapter    computeTeeAdapter
 	operations computeTeeOperations
+	// The window's beacon evidence of the route's model (broker_beacon.go), for the instances named; nil where this
+	// broker serves none.
+	beacon func(ctx context.Context, instanceIds []string) (*computeBeaconModelFetch, error)
 }
 
 // The private construction path installs no route and uses the engine's actual account and TEE settings.

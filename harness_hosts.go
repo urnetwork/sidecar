@@ -58,13 +58,19 @@ type HarnessHostSettings struct {
 	QuickInterval time.Duration
 	// Time since desktop input before yielding is optional.
 	PersonIdle time.Duration
+	// How long a device may keep a step's call waiting before the step looks
+	// for another host. Positive where MoveCount is.
+	MoveWait time.Duration
+	// Times one step may move. Zero leaves every step where it started.
+	MoveCount int
 	// Extra first-token latency fraction allowed beside a first pass.
 	EngineSlowdown float64
 	// Number of list schedules compared. At least one is run.
 	FitPassCount int
-	// Maximum bytes of read-ahead per admitted build. Zero disables.
+	// Maximum bytes of read-ahead per admitted build or model call. Zero disables.
 	PrefetchBytes int64
-	// Maximum directory entries examined per admitted build. Zero disables.
+	// Maximum directory entries examined per admitted build or model call.
+	// Zero disables.
 	PrefetchEntries int
 }
 
@@ -266,7 +272,8 @@ func NewHarnessHostPool(settings HarnessHostSettings, clock Clock, sources ...Ha
 		settings.CpuTarget <= 0 || settings.CpuTarget > 1 || settings.LowerTarget <= 0 || settings.LowerTarget > settings.CpuTarget ||
 		settings.MemoryMargin < 0 || settings.MemoryMargin >= 1 || settings.StorageMargin < 0 || settings.StorageMargin >= 1 ||
 		settings.PeakMargin < 0 || settings.OomMargin <= 0 || settings.OomExtraBytes <= 0 || settings.WriterLimit < 1 || settings.WriterFraction <= 0 ||
-		settings.QuickCount < 0 || settings.QuickCount > 0 && settings.QuickInterval <= 0 {
+		settings.QuickCount < 0 || settings.QuickCount > 0 && settings.QuickInterval <= 0 ||
+		settings.MoveCount < 0 || settings.MoveCount > 0 && settings.MoveWait <= 0 {
 		return nil, errors.New("invalid host capacity settings")
 	}
 	pool := &HarnessHostPool{settings: settings, clock: clockOrReal(clock), sources: map[Id]HarnessHostSource{}, hosts: map[Id]*harnessHost{}, changed: make(chan struct{})}

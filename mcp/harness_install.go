@@ -513,6 +513,8 @@ type HarnessInstallPlan struct {
 	skillRecord *harnessSkillRecordPlan
 	// What a first --default replaces, written before any file; nil where none is new (harness_install_gateway.go).
 	replaced *harnessGatewayReplaced
+	// The skills' folders this write made, for the edits record (harness_uninstall_skill_directory.go).
+	skillDirectories map[string]harnessFileIdentity
 }
 
 // The gateway's settings the plan writes, nil for none: the ones asked, or those an earlier install sealed, carried.
@@ -1026,6 +1028,9 @@ func (self *HarnessInstallPlan) writeFile(file *HarnessFilePlan) error {
 			}
 			if file.Remove {
 				return self.removeSkillFile(file.Path)
+			}
+			if err := self.makeSkillDirectory(file.Path); err != nil {
+				return err
 			}
 			if self.skillRecord != nil && !skill.mirror {
 				return self.writeSkill(file)

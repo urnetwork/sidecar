@@ -27,6 +27,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -69,6 +70,8 @@ type HarnessAgentSpec struct {
 	SingleAttempt bool
 	// Set only by a native launch, never taken from an agent or user command.
 	attemptDir string
+	// The clone a later item's child works in, set the same way (harness_deadline_beside.go).
+	itemDir string
 	// auto (the default) hedges only while a person attends the run.
 	Hedge HarnessHedge
 	// Registered at start (§20.5); empty takes the harness config's default.
@@ -209,8 +212,10 @@ type harnessAgent struct {
 	run               *HarnessRun
 	workspace         *harnessWorkspace
 	workspaceRef      *harnessWorkspaceRef
-	branches          []harnessChildBranch
-	lastBranches      []harnessChildReport
+	// What a helper read of the workspace while the agent waited for its model (harness_host_help.go).
+	readAhead    harnessReadAhead
+	branches     []harnessChildBranch
+	lastBranches []harnessChildReport
 	// The files of a reviewed prompt from before the run changed them, which its write tools add to. Nil where the
 	// prompt has no delivery reviewer.
 	reviewBase atomic.Pointer[harnessReviewBase]
@@ -319,6 +324,8 @@ type harnessAgent struct {
 	// the agent that launched this one, nil for a root agent; its depth along that chain, 1 at a root (§7.9)
 	parent *harnessAgent
 	step   *harnessStepReceipt
+	// The plan's step this agent was launched for, nil for any other agent.
+	place *harnessStepPlace
 	// What a later child has written in its parent's folder, for its undo.
 	changes harnessChildChanges
 	depth   int
@@ -446,13 +453,16 @@ type harnessAgentStart struct {
 	restrictedProgram bool
 	reader            *harnessReaderSchema
 	step              *harnessStepReceipt
+	place             *harnessStepPlace
 	paths             []string
 	workspace         string
-	continuation      *HarnessContinuation
-	parent            *harnessAgent
-	depth             int
-	taintReasons      []RunTaintReason
-	marks             HarnessMark
+	// A later item's own copy of the files on a device, which the agent takes as its workspace.
+	files        *harnessWorkspaceRef
+	continuation *HarnessContinuation
+	parent       *harnessAgent
+	depth        int
+	taintReasons []RunTaintReason
+	marks        HarnessMark
 	// the child's root link, its parent's run and the node it launched from
 	link *HarnessPiLink
 	// what the child takes from its parent's head, read at the launch (harness_cache_affinity.go)
@@ -656,7 +666,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		refinement:   start.refinement,
 		reviewStart:  start.review,
 		reader:       start.reader,
-		enclaveDir:   spec.attemptDir,
+		enclaveDir:   cmp.Or(spec.attemptDir, spec.itemDir),
 		lease:        lease,
 		cacheBurst:   start.cacheBurst,
 		harness:      self,
@@ -682,7 +692,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		deadlineDefaults: deadlineDefaults,
 		summaryFacts:     harnessSummaryFacts{count: self.skillSettings.SummaryFactCount},
 		idle:             make(chan struct{}),
-		parent:           start.parent, step: start.step, paths: slices.Clone(start.paths),
+		parent:           start.parent, step: start.step, place: start.place, paths: slices.Clone(start.paths),
 		restrictedProgram: start.restrictedProgram,
 		depth:             max(start.depth, 1),
 		filedProgram:      newPromptProgram || start.parent != nil && start.parent.filedProgram,
@@ -1603,6 +1613,8 @@ func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
 		return self.idle
 	}()
 	<-idle
+	// a run that ended while children still worked on its later items leaves their copies
+	self.dropLaterItems(self.lifeCtx)
 	self.parkedWorkers.Wait()
 	self.summaries.Wait()
 	self.jobs.workers.Wait()

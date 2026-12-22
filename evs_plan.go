@@ -436,6 +436,8 @@ type EvsWritePlan struct {
 	// the ref's name bytes and the repo's kind, which a write's versioning is decided from (evs_write_versionless.go)
 	refName  []byte
 	repoKind protocol.RepoKind
+	// whether the network admits format 2, looked up once for the whole plan (admitsFormat2); nil before that
+	format2 *bool
 	// the blobs the plan holds until it is sealed, a git plan's writes' bytes and every plan's diffs, which its caller
 	// closes with it (closeContents), and the budget they share (owner decision 814)
 	contents []*Blob
@@ -477,6 +479,17 @@ type EvsWritePlan struct {
 type evsPushDrop interface {
 	fill(push *EvsPushPlan) error
 	check(statement *EvsStatement, push *EvsPushPlan) error
+}
+
+// Whether the plan's writes may be of format 2: the client's gate as the plan first asked, for every write of it. The
+// gate closes for the moment between a notice of core's and the answer it asks for, so a plan that asked it once a
+// write could take the index's files into the push and then write them versioned, which every reader ignores.
+func (self *EvsWritePlan) admitsFormat2(client *EvsClient) bool {
+	if self.format2 == nil {
+		admitted := client.Format2Admitted()
+		self.format2 = &admitted
+	}
+	return *self.format2
 }
 
 // Adds an index writer's writes to the plan the hook was given, which PlanWrite plans in the same push once the hook

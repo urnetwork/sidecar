@@ -374,21 +374,80 @@ func TestHarnessHostsPlanBounds(t *testing.T) {
 		{Id: "a", Estimate: 8}, {Id: "b", Estimate: 7}, {Id: "c", Estimate: 6}, {Id: "d", Estimate: 5},
 		{Id: "check", Estimate: 3, After: []string{"a", "b", "c", "d"}},
 	}}
-	single, err := harnessSimulatePlan(plan, 1, 3)
+	single, err := harnessSimulatePlan(plan, []int{1}, 3)
 	if err != nil || single.Minutes != 29 || single.Order[0] != "a" {
 		t.Fatalf("serial schedule %+v, %v", single, err)
 	}
-	two, err := harnessSimulatePlan(plan, 2, 3)
+	two, err := harnessSimulatePlan(plan, []int{1, 1}, 3)
 	if err != nil || two.Minutes != 16 || two.Floor != 15 || two.Ceiling != 26 || two.Order[len(two.Order)-1] != "check" {
 		t.Fatalf("two-core schedule %+v, %v", two, err)
 	}
-	four, err := harnessSimulatePlan(plan, 4, 3)
+	four, err := harnessSimulatePlan(plan, []int{4}, 3)
 	if err != nil || four.Minutes != 11 || four.Floor != 11 {
 		t.Fatalf("four-core schedule %+v, %v", four, err)
 	}
 	plan.Steps[0].After = []string{"check"}
-	if _, err := harnessSimulatePlan(plan, 2, 3); err == nil {
+	if _, err := harnessSimulatePlan(plan, []int{2}, 3); err == nil {
 		t.Fatal("scheduled a cycle")
+	}
+}
+
+// DUE-20. Builds that each fill a host run one after another on one host and
+// at once on three, and a suite's shards spread over every host's cores. A
+// wide step that isn't split sits on one host, longer on a smaller one.
+func TestHarnessHostsPlanWidth(t *testing.T) {
+	plan := &AgentWorkPlan{Goal: "ship", Steps: []AgentWorkStep{
+		{Id: "build-a", Estimate: 10, Width: 16}, {Id: "build-b", Estimate: 10, Width: 16}, {Id: "build-c", Estimate: 10, Width: 16},
+		{Id: "tests", Estimate: 20, Width: 48, Shards: true, After: []string{"build-a", "build-b", "build-c"}},
+	}}
+	check := func(hosts []int, minutes int) {
+		t.Helper()
+		forecast, err := harnessSimulatePlan(plan, hosts, 3)
+		if err != nil || forecast.Minutes != minutes || forecast.Minutes < forecast.Floor || forecast.Ceiling < forecast.Minutes {
+			t.Fatalf("on %v wanted %d minutes, got %+v, %v", hosts, minutes, forecast, err)
+		}
+	}
+	// 3 builds of 10 and 3 rounds of 20, then 1 build and 1 round.
+	check([]int{16}, 90)
+	check([]int{16, 16, 16}, 30)
+	// 48 cores in one machine take the same as three of 16.
+	check([]int{48}, 30)
+	// Without its shards the suite fits no more than one host at a time.
+	plan.Steps[3].Shards = false
+	check([]int{16, 16, 16}, 70)
+	// One long step keeps a build that needs all four cores waiting, unless it
+	// can have a smaller host to itself.
+	plan.Steps = []AgentWorkStep{{Id: "wide", Estimate: 10, Width: 4}, {Id: "small", Estimate: 10}, {Id: "long", Estimate: 25}}
+	check([]int{4}, 35)
+	check([]int{4, 1}, 25)
+}
+
+// DUE-20. A plan's step says how wide it is, and only within the bounds.
+func TestAgentWorkStepWidth(t *testing.T) {
+	settings := DefaultAgentWorkSettings()
+	declare := func(fields string) (*AgentWorkPlan, error) {
+		update, err := decodeAgentWorkUpdate(AgentToolWorkPlan, []byte(`{"goal":"Ship it","steps":[{"id":"tests","title":"Run the tests","state":"todo","estimate":20`+fields+`}]}`), settings)
+		if err != nil {
+			return nil, err
+		}
+		return update.Plan, nil
+	}
+	plan, err := declare(`,"width":48,"shards":true`)
+	if err != nil || plan.Steps[0].Width != 48 || !plan.Steps[0].Shards {
+		t.Fatalf("a sharded step was read as %+v, %v", plan, err)
+	}
+	raw, err := encodeProgramDeclaredWork(plan, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, _, err := decodeProgramDeclaredWork(raw, settings)
+	if err != nil || kept.Steps[0].Width != 48 || !kept.Steps[0].Shards {
+		t.Fatalf("a program kept the sharded step as %+v, %v", kept, err)
+	}
+	for _, fields := range []string{`,"width":-1`, `,"width":4097`, `,"shards":true`, `,"width":1,"shards":true`, `,"width":1.5`} {
+		if _, err := declare(fields); !errors.Is(err, ErrAgentToolArguments) {
+			t.Errorf("a step with %s was taken: %v", fields, err)
+		}
 	}
 }
 

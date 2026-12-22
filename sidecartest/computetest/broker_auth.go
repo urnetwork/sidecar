@@ -60,8 +60,11 @@ type FakeComputeSidecar struct {
 	Ephemeral bool
 	// Admitted under a Delegation.
 	DelegationAdmitted bool
-	// Capability bit 3: an enclave incarnation.
+	// Capability bit 3: an enclave incarnation, whose calls the guard takes only with the sponsor who pays for them and
+	// the enclave's own tag, as the real state reads both from its row.
 	EnclaveIncarnation bool
+	SponsorId          sidecar.Id
+	EnclaveTagId       sidecar.Id
 	// Its standing: a parked or suspended sidecar, or one past its not_after, is no admission a broker honors.
 	Parked    bool
 	Suspended bool
@@ -421,6 +424,8 @@ func (self *FakeComputeAuthState) Caller(principal *sidecar.Principal) (*compute
 		Ephemeral:          admitted.Ephemeral,
 		DelegationAdmitted: admitted.DelegationAdmitted,
 		EnclaveIncarnation: admitted.EnclaveIncarnation,
+		SponsorId:          admitted.SponsorId,
+		EnclaveTagId:       admitted.EnclaveTagId,
 	}
 	if len(admitted.TagIds) == 0 {
 		role, ok := network.memberIdRoles[admitted.MemberId]

@@ -24,6 +24,7 @@ func (self *harnessAgent) localLease(ctx context.Context, work harnessHostWork) 
 	if pool == nil {
 		return nil, nil
 	}
+	watched := func() {}
 	for id, source := range pool.sources {
 		if source.Local {
 			work.targets = []harnessHostTarget{{id: id}}
@@ -36,9 +37,11 @@ func (self *harnessAgent) localLease(ctx context.Context, work harnessHostWork) 
 			if source.Allowed(ctx) && !pool.measured(ctx, source) && ctx.Err() == nil {
 				return nil, nil
 			}
+			watched = self.watchHold(&work, source)
 			break
 		}
 	}
+	defer watched()
 	if len(work.targets) == 0 {
 		return nil, errors.New("no active local host")
 	}
@@ -411,9 +414,9 @@ func harnessWorkspaceCopyWork(size int64) harnessHostWork {
 // Measure the parent tree before copying. Any failure releases the
 // reservation with the new workspace's ordinary rollback path.
 func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harnessAgent) error {
-	// In the agents' image every agent works on the container's own files, and an attempt in the clone its parent made
-	// for it: neither has a second tree to fill.
-	if parent.workspace.inContainer() || self.spec.attemptDir != "" {
+	// In the agents' image every agent works on the container's own files, and an attempt or a later item in the clone
+	// its parent made for it: none has a second tree to fill.
+	if parent.workspace.inContainer() || self.spec.attemptDir != "" || self.spec.itemDir != "" {
 		return nil
 	}
 	if self.harness.hostPool() == nil {

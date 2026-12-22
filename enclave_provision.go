@@ -53,6 +53,7 @@ type EnclaveProvisioner struct {
 	verifier  *EnclaveVerifier
 	admitter  *EnclaveAdmitter
 	recorder  *EnclaveRecorder
+	stops     *EnclaveStopReader
 	gate      *ComputePolicyGate
 	lifecycle *EnclaveLifecycle
 }
@@ -87,6 +88,10 @@ func (self *Sidecar) InstallEnclaveProvisioner(source EnclaveProvisionSource, co
 	if err != nil {
 		return nil, err
 	}
+	stops, err := self.EnclaveStopReader(store)
+	if err != nil {
+		return nil, err
+	}
 	admitter, err := NewEnclaveAdmitter(&EnclaveAdmitterArgs{Sidecar: self, State: self.verifiedConfigState, AdminCommands: source, Settings: store.settings})
 	if err != nil {
 		return nil, err
@@ -94,7 +99,7 @@ func (self *Sidecar) InstallEnclaveProvisioner(source EnclaveProvisionSource, co
 	client := newEnclaveClient(&enclaveClientArgs{Compute: base.compute, Shapes: source, Formats: base.formats, Settings: base.settings})
 	lifecycle := *controls
 	host := &EnclaveProvisioner{EnclaveProvisionSource: source, device: self, client: client, store: store, verifier: verifier,
-		admitter: admitter, recorder: record, gate: gate, lifecycle: &lifecycle}
+		admitter: admitter, recorder: record, stops: stops, gate: gate, lifecycle: &lifecycle}
 	lifecycle.RecordStop = record.Stop
 	host.bindLifecycle()
 	return self.InstallEnclaveLaunchHost(host)
@@ -331,7 +336,7 @@ func (self *enclaveAttempt) verify(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	answer, err := p.client.roomKeys(ctx, self.review.EnclaveId, nonce)
+	answer, err := p.client.awaitRoomKeys(ctx, self.review.EnclaveId, nonce, p.device.clock, p.store.settings)
 	if err != nil {
 		return err
 	}
