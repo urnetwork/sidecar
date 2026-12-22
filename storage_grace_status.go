@@ -161,6 +161,7 @@ func (self *StorageGraceStatus) fill(state *SidecarStorageState) {
 	kind, end, ok := storageGraceOf(limits)
 	if ok {
 		state.GraceKind = kind
+		state.GracePaymentFailed = kind == StorageGraceKindLapse && limits.GracePaymentFailed
 		state.GraceEnd = end
 		state.GraceWarning = storageGraceNextWarning(kind, end, self.sidecar.clock.Now())
 	}

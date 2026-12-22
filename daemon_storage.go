@@ -55,35 +55,36 @@ type DaemonStorageRefusal struct {
 
 // §5.4's SidecarStorageState as the methods and events carry it, its times in unix milliseconds.
 type DaemonStorageState struct {
-	Mode            string `json:"mode"`
-	Holder          string `json:"holder,omitempty"`
-	HolderId        *Id    `json:"holder_id,omitempty"`
-	HolderThis      bool   `json:"holder_this,omitempty"`
-	HolderEnclave   bool   `json:"holder_enclave,omitempty"`
-	HolderProvider  string `json:"holder_provider,omitempty"`
-	HolderEndMs     int64  `json:"holder_end_ms,omitempty"`
-	HolderCloud     string `json:"holder_cloud,omitempty"`
-	HolderAccount   string `json:"holder_account,omitempty"`
-	GraceKind       string `json:"grace_kind,omitempty"`
-	GraceEndMs      int64  `json:"grace_end_ms,omitempty"`
-	GraceWarningMs  int64  `json:"grace_warning_ms,omitempty"`
-	Clearable       bool   `json:"clearable,omitempty"`
-	Backup          bool   `json:"backup,omitempty"`
-	BackupRecovery  bool   `json:"backup_recovery,omitempty"`
-	StoreBytes      int64  `json:"store_bytes,omitempty"`
-	CapBytes        int64  `json:"cap_bytes,omitempty"`
-	DiskBytes       int64  `json:"disk_bytes,omitempty"`
-	FreeBytes       int64  `json:"free_bytes,omitempty"`
-	Full            bool   `json:"full,omitempty"`
-	CacheBytes      int64  `json:"cache_bytes,omitempty"`
-	CacheCapBytes   int64  `json:"cache_cap_bytes,omitempty"`
-	Queued          int    `json:"queued,omitempty"`
-	HolderReachable bool   `json:"holder_reachable,omitempty"`
-	MigrationBytes  int64  `json:"migration_bytes,omitempty"`
-	Migrations      int    `json:"migrations,omitempty"`
-	Migration       string `json:"migration,omitempty"`
-	Paired          int    `json:"paired,omitempty"`
-	PairingPending  bool   `json:"pairing_pending,omitempty"`
+	Mode               string `json:"mode"`
+	Holder             string `json:"holder,omitempty"`
+	HolderId           *Id    `json:"holder_id,omitempty"`
+	HolderThis         bool   `json:"holder_this,omitempty"`
+	HolderEnclave      bool   `json:"holder_enclave,omitempty"`
+	HolderProvider     string `json:"holder_provider,omitempty"`
+	HolderEndMs        int64  `json:"holder_end_ms,omitempty"`
+	HolderCloud        string `json:"holder_cloud,omitempty"`
+	HolderAccount      string `json:"holder_account,omitempty"`
+	GraceKind          string `json:"grace_kind,omitempty"`
+	GracePaymentFailed bool   `json:"grace_payment_failed,omitempty"`
+	GraceEndMs         int64  `json:"grace_end_ms,omitempty"`
+	GraceWarningMs     int64  `json:"grace_warning_ms,omitempty"`
+	Clearable          bool   `json:"clearable,omitempty"`
+	Backup             bool   `json:"backup,omitempty"`
+	BackupRecovery     bool   `json:"backup_recovery,omitempty"`
+	StoreBytes         int64  `json:"store_bytes,omitempty"`
+	CapBytes           int64  `json:"cap_bytes,omitempty"`
+	DiskBytes          int64  `json:"disk_bytes,omitempty"`
+	FreeBytes          int64  `json:"free_bytes,omitempty"`
+	Full               bool   `json:"full,omitempty"`
+	CacheBytes         int64  `json:"cache_bytes,omitempty"`
+	CacheCapBytes      int64  `json:"cache_cap_bytes,omitempty"`
+	Queued             int    `json:"queued,omitempty"`
+	HolderReachable    bool   `json:"holder_reachable,omitempty"`
+	MigrationBytes     int64  `json:"migration_bytes,omitempty"`
+	Migrations         int    `json:"migrations,omitempty"`
+	Migration          string `json:"migration,omitempty"`
+	Paired             int    `json:"paired,omitempty"`
+	PairingPending     bool   `json:"pairing_pending,omitempty"`
 }
 
 // A time in unix milliseconds, 0 for none.
@@ -100,34 +101,35 @@ func NewDaemonStorageState(state *SidecarStorageState) *DaemonStorageState {
 		return nil
 	}
 	wire := &DaemonStorageState{
-		Mode:            state.Mode,
-		Holder:          state.Holder,
-		HolderThis:      state.HolderThis,
-		HolderEnclave:   state.HolderEnclave,
-		HolderProvider:  state.HolderProvider,
-		HolderEndMs:     daemonStorageMs(state.HolderEnd),
-		HolderCloud:     state.HolderCloud,
-		HolderAccount:   state.HolderAccount,
-		GraceKind:       state.GraceKind,
-		GraceEndMs:      daemonStorageMs(state.GraceEnd),
-		GraceWarningMs:  daemonStorageMs(state.GraceWarning),
-		Clearable:       state.Clearable,
-		Backup:          state.Backup,
-		BackupRecovery:  state.BackupRecovery,
-		StoreBytes:      state.StoreBytes,
-		CapBytes:        state.CapBytes,
-		DiskBytes:       state.DiskBytes,
-		FreeBytes:       state.FreeBytes,
-		Full:            state.Full,
-		CacheBytes:      state.CacheBytes,
-		CacheCapBytes:   state.CacheCapBytes,
-		Queued:          state.Queued,
-		HolderReachable: state.HolderReachable,
-		MigrationBytes:  state.MigrationBytes,
-		Migrations:      state.Migrations,
-		Migration:       state.Migration,
-		Paired:          state.Paired,
-		PairingPending:  state.PairingPending,
+		Mode:               state.Mode,
+		Holder:             state.Holder,
+		HolderThis:         state.HolderThis,
+		HolderEnclave:      state.HolderEnclave,
+		HolderProvider:     state.HolderProvider,
+		HolderEndMs:        daemonStorageMs(state.HolderEnd),
+		HolderCloud:        state.HolderCloud,
+		HolderAccount:      state.HolderAccount,
+		GraceKind:          state.GraceKind,
+		GracePaymentFailed: state.GracePaymentFailed,
+		GraceEndMs:         daemonStorageMs(state.GraceEnd),
+		GraceWarningMs:     daemonStorageMs(state.GraceWarning),
+		Clearable:          state.Clearable,
+		Backup:             state.Backup,
+		BackupRecovery:     state.BackupRecovery,
+		StoreBytes:         state.StoreBytes,
+		CapBytes:           state.CapBytes,
+		DiskBytes:          state.DiskBytes,
+		FreeBytes:          state.FreeBytes,
+		Full:               state.Full,
+		CacheBytes:         state.CacheBytes,
+		CacheCapBytes:      state.CacheCapBytes,
+		Queued:             state.Queued,
+		HolderReachable:    state.HolderReachable,
+		MigrationBytes:     state.MigrationBytes,
+		Migrations:         state.Migrations,
+		Migration:          state.Migration,
+		Paired:             state.Paired,
+		PairingPending:     state.PairingPending,
 	}
 	if state.HolderId != nil {
 		holderId := *state.HolderId

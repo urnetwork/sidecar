@@ -50,6 +50,8 @@ type SidecarStorageState struct {
 	// "": none; chosen (30 days), change (90 days to move Pro stores) or lapse (90 days with mail), the hosted
 	// store read-only meanwhile; paying restores all (§20.7).
 	GraceKind string
+	// A lapse whose payment is known not to have gone through (ST14); false says nothing of the payment.
+	GracePaymentFailed bool
 	// When the hosted copies are deleted; else zero.
 	GraceEnd time.Time
 	// The next warning: 7 and 1 days before a chosen downgrade's end, 30, 7 and 1 for a lapse or plan change; else zero.

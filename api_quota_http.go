@@ -45,6 +45,9 @@ type QuotaLimits struct {
 	// A lapse, chosen downgrade or Pro plan change (§20.7, QD-1933) keeps the hosted store read-only
 	// meanwhile. "" and left out outside a grace.
 	GraceKind string `json:"grace_kind,omitempty"`
+	// A lapse whose market said that the payment did not go through, the one reason ST14 names. False says nothing
+	// of the payment.
+	GracePaymentFailed bool `json:"grace_payment_failed,omitempty"`
 	// When the hosted copies are deleted; nil outside a grace.
 	GraceEndTime *time.Time `json:"grace_end_time,omitempty"`
 	// The network's hosted stored-byte count, the wizard's hosted room (QD-1581).

@@ -34,6 +34,32 @@ func graceEvents(events *testStorageEvents) []*SidecarStorageState {
 	return graced
 }
 
+// A lapse's failed payment is named where api says it, and for no other kind.
+func TestStorageGraceStatusNamesAFailedPaymentOnlyForALapse(t *testing.T) {
+	start := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	instance, _, _ := enrolledInstance(t)
+	for _, c := range []struct {
+		kind          string
+		paymentFailed bool
+		want          bool
+	}{
+		{kind: "lapse", paymentFailed: true, want: true},
+		{kind: "lapse"},
+		{kind: ""},
+		{kind: "chosen", paymentFailed: true},
+		{kind: "change", paymentFailed: true},
+	} {
+		sidecar := newTestGraceSidecar(t, instance, NewId(), &testStorageClock{now: start}, c.kind, start.Add(90*testGraceDay))
+		sidecar.storage.limits.limits.GracePaymentFailed = c.paymentFailed
+		status := NewStorageGraceStatus(sidecar, nil)
+		state := sidecar.StorageStatus()
+		if state.GracePaymentFailed != c.want || NewDaemonStorageState(state).GracePaymentFailed != c.want {
+			t.Errorf("%q with the payment failed %t reads %t", c.kind, c.paymentFailed, state.GracePaymentFailed)
+		}
+		status.Close()
+	}
+}
+
 func TestStorageGraceStatusFillsTheFields(t *testing.T) {
 	start := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
 	clock := &testStorageClock{now: start}
