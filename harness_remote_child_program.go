@@ -46,8 +46,13 @@ func (self *ProgramStore) childPromptRoot(ctx context.Context, version *ProgramV
 			return ErrProgramRunUnavailable
 		}
 		if root.AgentProvenance != RecordAgentProvenanceVerified {
-			// Agents sign their entries only where AgentSubkeys.SignRecordEntries is set.
-			return fmt.Errorf("%w: its first entry is not signed by its agent", ErrProgramRunUnavailable)
+			// Agents sign their entries only where AgentSubkeys.SignRecordEntries is set, so a signature that fails its
+			// check is told apart from none.
+			why := "is not signed by its agent"
+			if root.AgentProvenance == RecordAgentProvenanceInvalid {
+				why = "has a signature of its agent that does not verify"
+			}
+			return fmt.Errorf("%w: its first entry %s", ErrProgramRunUnavailable, why)
 		}
 		body, err := programRootBody(run, root)
 		if err != nil || len(body.GetParentRunId()) != 0 || SessionNodeType(body.GetType()) != SessionNodeMessage {

@@ -332,6 +332,7 @@ type gatewayMessagesRequestBlock struct {
 	Type         string                 `json:"type"`
 	Text         string                 `json:"text"`
 	Thinking     string                 `json:"thinking"`
+	Signature    string                 `json:"signature"`
 	Id           string                 `json:"id"`
 	Name         string                 `json:"name"`
 	Input        json.RawMessage        `json:"input"`

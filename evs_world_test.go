@@ -159,6 +159,9 @@ type evsTestChange struct {
 	// keyed in a slot of its own, as a record-class repo keys every chain (§11.6's object key row): the slot the push
 	// introduces, holding the file's object key at index 0, which the world serves until a test empties it
 	slotId *Id
+	// the record of file fileId that holds content, in a segment the test sealed (segmentRecords)
+	locator *protocol.EvsLocator
+	fileId  Id
 }
 
 // The world.
@@ -189,12 +192,14 @@ type evsTestWorld struct {
 	collectedPaths map[string]bool
 	collectedIds   map[string]bool
 	stagedIds      map[string]bool
-	beforeRead     func(read *protocol.EvsReadRequest)
-	mutatePath     func(reply *protocol.EvsReadPathReply)
-	headOverride   *protocol.EvsHeadSummary
-	headOnlyExact  bool
-	logPageCount   int
-	reads          int
+	// a segment is served whole for any range of it, as evs sends a small one
+	wholeSegments bool
+	beforeRead    func(read *protocol.EvsReadRequest)
+	mutatePath    func(reply *protocol.EvsReadPathReply)
+	headOverride  *protocol.EvsHeadSummary
+	headOnlyExact bool
+	logPageCount  int
+	reads         int
 	// a git-mode world's ref mode, its tree as git would hash it, and the next push's sealed metadata
 	mode         protocol.EvsRefMode
 	gitState     map[string]EvsGitOid
@@ -557,6 +562,47 @@ func (self *evsTestWorld) slotFileEntry(content []byte, version uint64, pushId I
 	return entryBytes, slot
 }
 
+// Files of one push whose records lie in one new segment, stored, as a push seals them: a change a path, holding its
+// content.
+func (self *evsTestWorld) segmentRecords(paths []string, contents ...string) []*evsTestChange {
+	self.t.Helper()
+	keys := evsTestKeys(self.t, self.repoId, self.generation)
+	out := &bytes.Buffer{}
+	builder, err := NewEvsSegmentBuilder(out, keys.manifest, keys.fek)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	changes := []*evsTestChange{}
+	for index, content := range contents {
+		change := &evsTestChange{path: paths[index], content: []byte(content), fileId: NewEvsSlotId()}
+		header := evsTestRecordHeader(protocol.EvsRecordKind_EVS_RECORD_CHECKPOINT, self.generation, change.content)
+		header.BodyLength = uint64(len(change.content))
+		writer, err := builder.BeginRecord(change.fileId, header)
+		if err != nil {
+			self.t.Fatal(err)
+		}
+		writer.Write(change.content)
+		if err := writer.Close(); err != nil {
+			self.t.Fatal(err)
+		}
+		changes = append(changes, change)
+	}
+	summary, err := builder.Finish()
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	for index, change := range changes {
+		change.locator = &protocol.EvsLocator{
+			Kind: uint32(protocol.EvsLocatorKind_EVS_LOCATOR_SEGMENT), Id: summary.Id[:],
+			Offset: summary.Places[index].Offset, Length: summary.Places[index].Length,
+		}
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.segments[string(summary.Id[:])] = out.Bytes()
+	return changes
+}
+
 // One record in a new segment of keys' generation, stored, and its locator.
 func (self *evsTestWorld) segmentRecord(keys *evsTestGenerationKeys, fileId Id, header *EvsRecordHeader, body []byte) *protocol.EvsLocator {
 	out := &bytes.Buffer{}
@@ -690,6 +736,8 @@ func (self *evsTestWorld) push(changes ...*evsTestChange) uint64 {
 			p.slotId = change.slotId
 			plan.NewObjects = append(plan.NewObjects, &EvsNewObject{Kind: protocol.EvsNewObjectKind_EVS_NEW_OBJECT_SLOT, Id: change.slotId.Bytes()})
 			plan.SlotBodies = append(plan.SlotBodies, p.slotBody)
+		case change.locator != nil:
+			p.entry = self.chainEntry(change.content, change.fileId, []*protocol.EvsLocator{change.locator}, pushId, baseVersion, entryVersion)
 		case change.content != nil:
 			p.entry = self.fileEntry(change.content, change.segment, entryVersion, pushId, baseVersion, prev)
 			if change.format2 != nil {
@@ -1137,7 +1185,11 @@ func (self *evsTestWorld) ServeHTTP(writer http.ResponseWriter, request *http.Re
 			if 4 < len(segment) && segment[4] == evsSegmentFormat2 {
 				headerByteCount = evsKind5KeyedRecordOffset
 			}
-			for _, part := range [][2]uint32{{0, headerByteCount}, {locator.GetOffset(), locator.GetLength()}} {
+			parts := [][2]uint32{{0, headerByteCount}, {locator.GetOffset(), locator.GetLength()}}
+			if self.wholeSegments {
+				parts = [][2]uint32{{0, uint32(len(segment))}}
+			}
+			for _, part := range parts {
 				// a range past 1 MiB spans frames, each the next slice at its own offset
 				for at := part[0]; at < part[0]+part[1]; at += 1024 * 1024 {
 					end := min(part[0]+part[1], at+1024*1024)

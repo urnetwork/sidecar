@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -118,7 +119,8 @@ func (self *harnessAgent) awaitAttempts(ctx context.Context, tries []*harnessAtt
 }
 
 // Allocate each worker a disjoint share of the remaining run allowance.
-// Keep enough for a verification and a parent response on top of that.
+// Keep enough for a verification and a parent response on top of that, and
+// for a paired mentor's choice as well as its delivery consult.
 // Every actual charge still takes the run chain's ordinary ledger hold.
 func (self *harnessAgent) attemptBudget(ctx context.Context) (int, *HarnessBudget) {
 	if self.parent != nil || self.spec.SingleAttempt || self.profile != HarnessProfileEnclave || self.enclaveDir != harnessAttemptSource || self.memory.task.id == "" || self.spec.Test == "" && self.repositoryTest == "" {
@@ -156,6 +158,13 @@ func (self *harnessAgent) attemptBudget(ctx context.Context) (int, *HarnessBudge
 		}
 	}
 	review, ok := self.harness.runBudgets.WorstCase(judge.Entry)
+	if ok && mentor != "" {
+		// the mentor picks among the passing diffs only while its last look at the result stays funded (mentorSelection)
+		if math.MaxUint64/2 < review {
+			return 0, nil
+		}
+		review *= 2
+	}
 	if !ok || room-cost < review {
 		return 0, nil
 	}

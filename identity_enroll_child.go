@@ -301,16 +301,6 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 	return nil
 }
 
-// A first child enrollment api may have recorded: what the next try posts again.
-type sidecarUnansweredChild struct {
-	parentClientId Id
-	keys           *sidecarIdentityKeys
-	readerKeySeed  []byte
-	sidecarId      Id
-	result         *SidecarAuthClientResult
-	signedBinding  []byte
-}
-
 // Zeroes what it holds of the keys.
 func (self *sidecarUnansweredChild) erase() {
 	self.keys.erase()

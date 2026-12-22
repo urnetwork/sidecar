@@ -217,6 +217,8 @@ type EvsClient struct {
 	versioningRules func(repoId Id, filePath string, size uint64) (uint32, error)
 	// subscriptions and catch-up (evs_subscribe.go), with its own lock
 	subscriber *evsSubscriber
+	// what a person's looks are answered from (evs_look.go), with its own lock
+	looks *evsLooks
 	// the prefix write rules' reader, nil until a composition enables it (EnablePrefixRules, evs_prefix.go)
 	prefixReads evsPrefixReader
 	// each ref whose creating push evs's gate refused, with that statement's pin and generation: no second statement
@@ -287,6 +289,7 @@ func NewEvsClient(args *EvsClientArgs) (*EvsClient, error) {
 	}
 	self.verifier = newEvsVerifier(self)
 	self.subscriber = newEvsSubscriber(self)
+	self.looks = newEvsLooks(self)
 	return self, nil
 }
 

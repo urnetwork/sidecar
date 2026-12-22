@@ -113,10 +113,19 @@ func (self *RedactionList) redactSurroundingsWithLock() {
 // Remove that entire field even on a host without a personal list.
 func scrubReasoningField(name string) bool {
 	switch strings.ToLower(name) {
-	case "encrypted_reasoning", "encrypted_content", "encryptedreasoning", "encryptedcontent", "sidecarplanreasoning":
+	case "encrypted_reasoning", "encrypted_content", "encryptedreasoning", "encryptedcontent",
+		// a chat's own form, then the gateway's (gateway_plan_reasoning.go)
+		"sidecarplanreasoning", "sidecar_plan_carry":
 		return true
 	}
 	return false
+}
+
+// A recorded item as its own person may see it: whole, but for a provider's
+// private reasoning, which goes back to that provider alone (§30.7).
+func sessionItemShown(item []byte) ([]byte, error) {
+	shown, _, err := scrubHistory{}.projectHistoryJson(item)
+	return shown, err
 }
 
 // A part at or beneath a removed field belongs to the same private item.

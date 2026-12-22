@@ -38,6 +38,7 @@ type harnessSshHostError struct {
 	err  error
 }
 
+// The refusal under the name the call gave.
 func (self *harnessSshHostError) Error() string {
 	return fmt.Sprintf("enclave %q: %s", self.host, self.err)
 }

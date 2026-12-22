@@ -18,7 +18,7 @@
 //	                         shortfalls
 //	compute_direct_mismatch   bounded evidence of substitutions, beyond aliases
 //
-// The mismatch record is under compute-1 (QD-1476). ComputeCloseNetwork
+// The mismatch record is under compute-1 (QD-1476). ComputeDeleteNetworkInTx
 // deletes it with the network. compute_rollup_day prunes late settlements and
 // rows past DirectMismatchRetention. The exposure bound still limits the sum
 // of simultaneous shortfalls. Reviews have no effect on admission (§44.7).
@@ -508,8 +508,8 @@ func ComputeDirectMismatchPruneInTx(env operator.Env, ctx context.Context, tx op
 	return result.RowsAffected, nil
 }
 
-// Deletes, in tx, every mismatch of networkId: its compute closure's, as the network is deleted (compute-1's "deleted
-// with the network"), including reviewed entries. Returns the number deleted.
+// Deletes, in tx, every mismatch of networkId, reviewed ones too, as the network is deleted (compute-1's "deleted with
+// the network"). Returns the number deleted.
 func ComputeDirectMismatchDeleteNetworkInTx(env operator.Env, ctx context.Context, tx operator.DbTx, networkId operator.Id) (int64, error) {
 	var zero operator.Id
 	if networkId == zero {

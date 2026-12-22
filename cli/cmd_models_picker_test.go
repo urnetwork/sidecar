@@ -237,7 +237,7 @@ func TestUrModelsAttachedPickerOptIn(t *testing.T) {
 }
 
 // Show all prints a greyed row's reason, and the command that lifts it where one does. A detail says how many of the
-// tasks each finishes, in words.
+// tasks each finishes, in words, and the day of its prices.
 func TestUrModelsPickerSaysTheFixAndTheShare(t *testing.T) {
 	row := &sidecar.InferPickerRow{Id: "chatgpt-gpt-6-luna-high", Name: "chatgpt-gpt-6-luna-high", Price: "On your ChatGPT plan", Privacy: "OpenAI sees it",
 		Worker: &sidecar.InferModelsEntry{Name: "chatgpt-gpt-6-luna-high", Signed: true}, Disabled: "Sign in to ChatGPT to use it", Connect: sidecar.PlanIdChatGpt,
@@ -246,7 +246,7 @@ func TestUrModelsPickerSaysTheFixAndTheShare(t *testing.T) {
 	if line := urPickerRowLine(row); !strings.HasSuffix(line, " · Sign in to ChatGPT to use it · ur plan connect chatgpt") {
 		t.Errorf("the greyed row reads %q", line)
 	}
-	if lines := strings.Join(urPickerDetail(row), "\n"); !strings.Contains(lines, "Finishes 26% of hard bugs, against 70% for Opus 5.5 alone · ") {
+	if lines := strings.Join(urPickerDetail(row), "\n"); !strings.Contains(lines, "Prices of Dec 8 · Source fixture\nFinishes 26% of hard bugs, against 70% for Opus 5.5 alone · ") {
 		t.Errorf("the detail reads %q", lines)
 	}
 	row.Disabled, row.Connect = "", ""

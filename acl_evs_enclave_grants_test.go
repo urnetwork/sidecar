@@ -135,13 +135,13 @@ func TestAgentsEnclaveEngineAllowsSkewAtBothEnds(t *testing.T) {
 			at      time.Time
 			allowed bool
 		}{
-			{start.Add(-skew - time.Millisecond), false},
-			{start.Add(-skew), true},
-			{start, true},
-			{start.Add(skew / 2), true},
-			{end, true},
-			{end.Add(skew - time.Millisecond), true},
-			{end.Add(skew), false},
+			{at: start.Add(-skew - time.Millisecond), allowed: false},
+			{at: start.Add(-skew), allowed: true},
+			{at: start, allowed: true},
+			{at: start.Add(skew / 2), allowed: true},
+			{at: end, allowed: true},
+			{at: end.Add(skew - time.Millisecond), allowed: true},
+			{at: end.Add(skew), allowed: false},
 		} {
 			for _, id := range []Id{repoId, vaultId} {
 				write := engine.Check(AclSidecarSubject(runner.sidecarId), protocol.AclAction_ACL_ACTION_WRITE, AclResource{Kind: AclResourceRepo, RepoId: id}, check.at)

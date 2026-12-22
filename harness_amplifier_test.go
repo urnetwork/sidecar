@@ -151,6 +151,34 @@ func TestHarnessAmplifierAttemptsAndFallback(t *testing.T) {
 	}
 }
 
+// The question after the last attempt names the failed check and shows its evidence: no engine failed.
+func TestHarnessAmplifierOfferNamesTheCheck(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, nil, nil)
+	for range 6 {
+		router.script(harnessTextCall("I wrote absent.go"))
+	}
+	agent := world.agent(t, nil)
+	defer world.harness.UiBroker().AttachPerson(agent.Run().Id())()
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(t.Context(), "Check the result.", nil); err != nil {
+		t.Fatal(err)
+	}
+	events := log.until(t, HarnessEventUiRequest)
+	request := events[len(events)-1].UiRequest()
+	if request.Title != harnessTestModel+" failed: "+HarnessStopCheckFailed || !strings.Contains(request.Message, "no recorded write") ||
+		!slices.Contains(request.Options, HarnessFailureAnotherModel) {
+		t.Fatalf("the choice after the failed check: %+v", request)
+	}
+	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Cancelled: true}); err != nil {
+		t.Fatal(err)
+	}
+	events = log.until(t, HarnessEventAgentSettled)
+	if stop := harnessStopReason(events[len(events)-1]); stop != HarnessStopCheckFailed {
+		t.Fatalf("the run stopped for %s", stop)
+	}
+}
+
 // The last consult remains available at delivery even if the worker
 // repeatedly asks. No mentor request can dispatch tools.
 func TestHarnessAmplifierMentorCap(t *testing.T) {

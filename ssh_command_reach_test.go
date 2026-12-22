@@ -2,7 +2,11 @@
 
 package sidecar
 
-import "testing"
+import (
+	"errors"
+	"strings"
+	"testing"
+)
 
 // An independent guest supplies the applied network settings while
 // the caller commits its reviewed values to the second signature.
@@ -89,5 +93,36 @@ func TestSshCommandReachVersion(t *testing.T) {
 	run[len(run)-5] = 2
 	if new(sshOperation).readExec(2, run) {
 		t.Fatal("ambiguous service reach")
+	}
+}
+
+// The guest's own error, which its log keeps, names what the command
+// lacked. The caller hears a refusal and nothing of its cause.
+func TestSshCommandRefusalNamesItsCause(t *testing.T) {
+	for _, change := range []struct{ name, cause string }{
+		{name: "mode", cause: "the caller reviewed another reach than egress auto, dials false"},
+		{name: "incarnation", cause: "the network settings are another incarnation's"},
+		{name: "receipt", cause: "its receipt: "},
+	} {
+		test := newTestSshCommand(t)
+		client := test.client("exec")
+		view := test.reach(t, client)
+		switch change.name {
+		case "mode":
+			view.mode = EnclaveEgressAuto
+		case "incarnation":
+			view.enclave.Incarnation++
+		case "receipt":
+			test.caller.refuse = true
+		}
+		ctx, conn, done := test.caller.connect(t)
+		_, err := test.caller.local.openAttachChannel(client.dial(ctx, test.host.device), conn, test.host.device, Id{}, test.caller.sign,
+			client.origin, false, test.host, test.world.verifier)
+		if !errors.Is(err, ErrSshCommandRefused) || strings.Contains(err.Error(), change.cause) {
+			t.Errorf("%s: the caller heard %v", change.name, err)
+		}
+		if err := <-done; !errors.Is(err, ErrSshCommandRefused) || !strings.Contains(err.Error(), change.cause) {
+			t.Errorf("%s: the guest answered %v", change.name, err)
+		}
 	}
 }

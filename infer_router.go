@@ -104,6 +104,12 @@ type inferChecker interface {
 	limit(ctx context.Context, catalog *InferCatalog) *InferCatalog
 }
 
+// A checker whose budgets count what each call was charged.
+type inferChargeChecker interface {
+	// What counts a checked call's charge in the device's budgets, nil for a call that spends none here.
+	charging(ctx context.Context, call *InferCall) *inferBudgetCharge
+}
+
 // What newInferRouter builds on.
 type inferRouterArgs struct {
 	// The member setting read before buying a longer lifetime.
@@ -610,19 +616,25 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		call.cacheStart = self.fanout.clock.Now()
 	}
 	emit := stream.emit
+	if checker, ok := self.checker.(inferChargeChecker); ok && harnessRunBudgetBinds(call.Entry) {
+		call.charge = checker.charging(callCtx, call)
+	}
 	var charge *inferTurnCharge
 	var burst *harnessCacheBurst
 	if call.Request != nil {
 		charge = call.Request.turnCharge
 		burst = call.Request.cacheBurst
 	}
-	if self.usage != nil || charge != nil || burst != nil && self.fanout != nil {
+	if self.usage != nil || charge != nil || call.charge != nil || burst != nil && self.fanout != nil {
 		var start time.Time
 		if burst != nil && self.fanout != nil {
 			start = self.fanout.clock.Now()
 		}
 		emit = func(event *InferEvent) {
 			if event != nil && event.Kind == InferEventUsage && event.Usage != nil {
+				if !event.Usage.ChargeUnknown() {
+					call.charge.record(event.Usage.ChargeNanoUsd)
+				}
 				if charge != nil {
 					charge.record(event.Usage)
 				}

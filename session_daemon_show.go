@@ -35,7 +35,7 @@ type HarnessShowNode struct {
 	ByteCount    int    `json:"byte_count"`
 	Untrusted    bool   `json:"untrusted,omitempty"`
 	Invalid      string `json:"invalid,omitempty"`
-	// The item as recorded, its parts by their references: off a terminal, empty.
+	// The item as recorded, its parts by their references, without a provider's private reasoning: off a terminal, empty.
 	Item string `json:"item,omitempty"`
 }
 
@@ -169,7 +169,11 @@ func HarnessShowReplyOf(view *SessionRunView, params *HarnessShowParams, rebuilt
 				row.Type = harnessShowNodeType(SessionNodeType(body.GetType()))
 				row.ByteCount = len(body.GetItem())
 				if params.Terminal {
-					row.Item = string(body.GetItem())
+					if shown, err := sessionItemShown(body.GetItem()); err == nil {
+						row.Item = string(shown)
+					} else if row.Invalid == "" {
+						row.Invalid = err.Error()
+					}
 				}
 			}
 			reply.Nodes = append(reply.Nodes, row)

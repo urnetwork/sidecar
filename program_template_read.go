@@ -26,10 +26,12 @@ type templateBrokenCheck struct {
 	tool string
 }
 
+// Names the tool.
 func (self *templateBrokenCheck) Error() string {
 	return fmt.Sprintf("Check broken: %s's output can't be read", self.tool)
 }
 
+// Every one is errTemplateReport.
 func (self *templateBrokenCheck) Unwrap() error {
 	return errTemplateReport
 }
@@ -42,6 +44,7 @@ type templateMissingCommand struct {
 	tests   bool
 }
 
+// Names what can't run, the command it lacks and where to install it.
 func (self *templateMissingCommand) Error() string {
 	what := "Checks"
 	if self.tests {
@@ -50,6 +53,7 @@ func (self *templateMissingCommand) Error() string {
 	return fmt.Sprintf("%s can't run: %s isn't installed in %s", what, self.command, self.runner)
 }
 
+// Every one is exec.ErrNotFound.
 func (self *templateMissingCommand) Unwrap() error {
 	return exec.ErrNotFound
 }

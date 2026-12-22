@@ -7,7 +7,6 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"maps"
 	"reflect"
 )
@@ -20,9 +19,8 @@ type programTemplateInstall struct {
 	base      map[string]string
 	prepared  bool
 	checked   int
-	baseline  map[string][]string
+	baseline  templateBaseline
 	files     map[string]string
-	findings  int
 	delivered bool
 }
 
@@ -165,7 +163,7 @@ func (self *programTemplateInstall) Prepare(ctx context.Context, files map[strin
 		return err
 	}
 	self.prepared = true
-	self.baseline = map[string][]string{}
+	self.baseline = templateBaseline{}
 	return self.current(ctx, Id{})
 }
 
@@ -189,8 +187,7 @@ func (self *programTemplateInstall) Check(ctx context.Context, check ProgramTemp
 	if self.preview.Template == "ci-gate" && len(found) != 0 {
 		return nil, 0, ErrProgramInvalid
 	}
-	self.baseline[check.Tool] = append(self.baseline[check.Tool], found...)
-	self.findings += len(found)
+	self.baseline.add(check, found)
 	self.checked++
 	return data, exit, nil
 }
@@ -233,20 +230,20 @@ func (self *programTemplateInstall) validate(delivery *ProgramTemplateDelivery) 
 		}
 	}
 	parked := !maps.Equal(expected, self.files) || preview.Hosted && preview.Previous != ""
-	baseline, err := json.Marshal(self.baseline)
+	files := maps.Clone(self.files)
+	baseline, err := self.baseline.text()
 	if err != nil {
 		return err
 	}
-	files := maps.Clone(self.files)
-	files[preview.Baseline] = string(baseline) + "\n"
+	files[preview.Baseline] = baseline
 	result := ProgramTemplateResult{Program: self.target.Scope.ProgramId, Schedule: self.target.Scope.ScheduleId,
-		Branch: preview.branch(), Parked: parked, Draft: preview.Hosted && !parked, Findings: self.findings}
+		Branch: preview.branch(), Parked: parked, Draft: preview.Hosted && !parked, Findings: self.baseline.count}
 	title := "Install " + preview.Name + " " + preview.Version
 	if preview.Previous != "" {
 		title = "Changes checks: " + preview.Name + " " + preview.Version
 	}
 	if delivery.Result != result || delivery.Branch != result.Branch || delivery.Parked != result.Parked ||
-		delivery.Draft != result.Draft || delivery.Title != title || !maps.Equal(delivery.Files, files) {
+		delivery.Draft != result.Draft || delivery.Title != title || delivery.Body != preview.body(&self.baseline) || !maps.Equal(delivery.Files, files) {
 		return ErrProgramStandingNotCovered
 	}
 	return nil

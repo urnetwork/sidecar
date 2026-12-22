@@ -116,6 +116,9 @@ var (
 	errCloudGcpNotFound = errors.New("gcp holds no such resource")
 	// The resource is there already (409), which a rerun takes as made.
 	errCloudGcpExists = errors.New("gcp holds the resource already")
+	// Google refused the act for the project's quota, its billing, or the machines its zone has left; the credential
+	// that asked stands. The refusal's code says which (cloudGcpHoldReason).
+	errCloudGcpHeld = errors.New("gcp holds the project back")
 	// Google refused the call otherwise, a 4xx not above.
 	errCloudGcpRefused = errors.New("gcp refused the call")
 	// Google did not answer, or answered 5xx: the call may be tried again.
@@ -417,16 +420,48 @@ func (self *cloudGcpStatusError) Unwrap() error {
 	return self.cause
 }
 
-// The refusal of status with Google's error body, which only its status code is read from.
+// What Google says holds a project back, by the reason or operation code it names it with: Compute Engine's
+// quotaExceeded on a refused call and QUOTA_EXCEEDED on a failed operation, a zone out of machines of the type, and the
+// ErrorInfo reason of a project whose billing is off. "" for any other code.
+func cloudGcpHoldReason(code string) string {
+	switch code {
+	case "QUOTA_EXCEEDED", "quotaExceeded":
+		return "the project's Google Cloud quota allows no more of this in the region: ask Google for more, or choose another region or size"
+	case "ZONE_RESOURCE_POOL_EXHAUSTED", "ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS":
+		return "Google Cloud has no machine of this size left in the region now: try later, or choose another region or size"
+	case "BILLING_DISABLED":
+		return "billing is off for this Google Cloud project: turn it on in the Google Cloud console"
+	}
+	return ""
+}
+
+// The refusal of status with Google's error body, which only its status code and its reasons are read from. A reason
+// that holds the project back is no refusal of the credential, whatever the status: Google answers a spent quota and a
+// project without billing with 403.
 func cloudGcpRefusal(status int, body []byte) error {
 	read := struct {
 		Error struct {
 			Status string `json:"status"`
+			// Compute Engine's reasons
+			Errors []struct {
+				Reason string `json:"reason"`
+			} `json:"errors"`
+			// google.rpc.ErrorInfo's
+			Details []struct {
+				Reason string `json:"reason"`
+			} `json:"details"`
 		} `json:"error"`
 	}{}
 	code := ""
-	if json.Unmarshal(body, &read) == nil && cloudGcpIsStatusCode(read.Error.Status) {
-		code = read.Error.Status
+	if json.Unmarshal(body, &read) == nil {
+		if cloudGcpIsStatusCode(read.Error.Status) {
+			code = read.Error.Status
+		}
+		for _, reason := range slices.Concat(read.Error.Details, read.Error.Errors) {
+			if cloudGcpHoldReason(reason.Reason) != "" {
+				return &cloudGcpStatusError{status: status, code: reason.Reason, cause: errCloudGcpHeld}
+			}
+		}
 	}
 	cause := errCloudGcpRefused
 	switch {
@@ -613,6 +648,9 @@ func (self *cloudGcpApi) waitComputeOperation(ctx context.Context, token []byte,
 		if operation.Status == "DONE" {
 			if operation.Error != nil && len(operation.Error.Errors) != 0 {
 				code := operation.Error.Errors[0].Code
+				if cloudGcpHoldReason(code) != "" {
+					return &cloudGcpStatusError{status: http.StatusOK, code: code, cause: errCloudGcpHeld}
+				}
 				if cloudGcpIsStatusCode(code) {
 					return fmt.Errorf("%w: %s", errCloudGcpOperation, code)
 				}
@@ -823,6 +861,7 @@ func (self *Sidecar) NewCloudGcpAdapterOn(hardware CloudSigningKeyStore) (CloudA
 	}
 	adapter, err := NewCloudGcpAdapter(&CloudGcpAdapterArgs{
 		Keyring: keyring, Credentials: NewCloudCredentialStore(secrets), SidecarId: sidecarId, Clock: self.clock,
+		HttpClient: cloudTestClient(settings.gcpTransport), MtlsTransport: settings.gcpMtlsTransport,
 		Oauth: self.settings.Oauth, Settings: settings,
 	})
 	if err != nil {
@@ -843,6 +882,8 @@ func cloudGcpEngineError(err error) error {
 		return err
 	case errors.Is(err, errCloudGcpAccessRemoved):
 		return cloudRefusal(CloudCodeAccessRemoved, "Google Cloud refused this device's access: its provider, the stack's pool or its service account was removed in the console; sign in again")
+	case errors.Is(err, errCloudGcpHeld) && errors.As(err, &statusError):
+		return cloudRefusal(CloudCodeRefused, cloudGcpHoldReason(statusError.code)+" ("+statusError.code+")")
 	case errors.Is(err, errCloudGcpNotOffered):
 		return cloudRefusal(CloudCodeNotOffered, "Google Cloud does not offer this kind, machine type or region here")
 	case errors.Is(err, errCloudGcpSettings):
@@ -1109,18 +1150,53 @@ func (self *CloudGcpAdapter) CreateStack(ctx context.Context, args *CloudCreateA
 	if err := self.api.createStack(ctx, token, create, device); err != nil {
 		return nil, cloudGcpEngineError(err)
 	}
-	if err := self.args.Credentials.Put(self.credentialOf(stack)); err != nil {
+	if err := self.keepStack(stack, setup, own); err != nil {
 		return nil, err
-	}
-	if !own {
-		self.endSetup(Id{}, setup)
 	}
 	return self.resourcesOf(stack), nil
 }
 
+// Keeps this device's credential for the stack setup made, spending and erasing a new stack's setup.
+func (self *CloudGcpAdapter) keepStack(stack *cloudGcpStack, setup *cloudGcpSetup, own bool) error {
+	if err := self.args.Credentials.Put(self.credentialOf(stack)); err != nil {
+		return err
+	}
+	if !own {
+		self.endSetup(Id{}, setup)
+	}
+	return nil
+}
+
+// Finishes a stack whose create stopped once its VM stood, before this device kept a credential for it: the device's
+// provider, the roles on the VM and its disk, each made already or made now, then the credential. Without them the kept
+// credential reads nothing of the VM, and the create could never go on.
+func (self *CloudGcpAdapter) finishStack(ctx context.Context, token []byte, stack *cloudGcpStack, setup *cloudGcpSetup, own bool) error {
+	sidecarId, err := self.args.SidecarId()
+	if err != nil {
+		return err
+	}
+	identity, err := self.args.Keyring.Identity(stack.StackId, sidecarId, true)
+	if err != nil {
+		return err
+	}
+	for _, step := range []func() error{
+		func() error {
+			return self.api.addProvider(ctx, token, stack, identity.CaCertificateDer, identity.CertificateSha256)
+		},
+		func() error { return self.api.bindResource(ctx, token, stack, "instances", stack.Instance) },
+		func() error { return self.api.bindResource(ctx, token, stack, "disks", stack.Disk) },
+	} {
+		if err := step(); err != nil {
+			return cloudGcpEngineError(err)
+		}
+	}
+	return self.keepStack(stack, setup, own)
+}
+
 // The stack labelled with stackId, nil where its project holds none: read under the device's kept credential where it
-// keeps one naming the stack, else by label under the setup sign-in kept for it or a new stack's. CLOUD_SIGN_IN where
-// neither can look, since nothing found is not nothing there.
+// keeps one naming the stack, else by label under the setup sign-in kept for it or a new stack's, which finishes what
+// a create stopped before it kept a credential left undone (finishStack). CLOUD_SIGN_IN where neither can look, since
+// nothing found is not nothing there.
 func (self *CloudGcpAdapter) FindStack(ctx context.Context, stackId Id) (*CloudStackResources, error) {
 	credential, err := self.args.Credentials.Get(stackId)
 	if err != nil {
@@ -1142,7 +1218,7 @@ func (self *CloudGcpAdapter) FindStack(ctx context.Context, stackId Id) (*CloudS
 		}
 		return self.resourcesOf(stack), nil
 	}
-	setup, _ := self.setupFor(stackId, true)
+	setup, own := self.setupFor(stackId, true)
 	if setup == nil {
 		return nil, cloudRefusal(CloudCodeSignIn, "sign in to Google Cloud on this device to find the stack")
 	}
@@ -1157,6 +1233,9 @@ func (self *CloudGcpAdapter) FindStack(ctx context.Context, stackId Id) (*CloudS
 	}
 	stack, err := self.stackOfInstance(stackId, setup, instance)
 	if err != nil {
+		return nil, err
+	}
+	if err := self.finishStack(ctx, token, stack, setup, own); err != nil {
 		return nil, err
 	}
 	return self.resourcesOf(stack), nil
@@ -1209,10 +1288,10 @@ func (self *CloudGcpAdapter) Resize(ctx context.Context, resources *CloudStackRe
 
 // The VM's state, machine type and data disk size; gone where the project holds no such VM.
 func (self *CloudGcpAdapter) Status(ctx context.Context, resources *CloudStackResources) (*CloudVmStatus, error) {
-	status := &CloudVmStatus{}
+	var status *CloudVmStatus
 	err := self.withKept(ctx, resources, func(stack *cloudGcpStack, token []byte) error {
 		var err error
-		status.State, status.MachineType, status.DataDiskGiB, err = self.api.status(ctx, token, stack)
+		status, err = self.api.status(ctx, token, stack)
 		return err
 	})
 	if err != nil {
@@ -1285,6 +1364,38 @@ func (self *CloudGcpAdapter) Delete(ctx context.Context, resources *CloudStackRe
 		return err
 	}
 	return cloudRefusal(CloudCodeSignIn, "the VM and its disk are deleted; sign in to Google Cloud on this device to remove the stack's network, service account, roles and pool")
+}
+
+// Deletes what a create that Google refused before its VM left in the project: the disk, which bills, the network and
+// the stack's identities, under the setup sign-in the create ran on or a later one for a new stack, which is spent
+// (CloudPartialStackDeleter). The zone is the one CreateStack picks in region.
+func (self *CloudGcpAdapter) DeletePartialStack(ctx context.Context, stackId Id, region string) error {
+	setup, own := self.setupFor(stackId, true)
+	if setup == nil {
+		return cloudRefusal(CloudCodeSignIn, "sign in to Google Cloud on this device to delete what the stopped create made")
+	}
+	zones := self.settings.RegionZones[region]
+	if len(zones) == 0 {
+		return cloudGcpEngineError(errCloudGcpNotOffered)
+	}
+	token, err := self.setupToken(setup)
+	if err != nil {
+		return err
+	}
+	defer clear(token)
+	stack := newCloudGcpStack(stackId, setup.project, setup.projectNumber, region, zones[0])
+	if err := self.api.deleteCompute(ctx, token, stack); err != nil {
+		return cloudGcpEngineError(err)
+	}
+	if err := self.api.deleteSetup(ctx, token, stack); err != nil {
+		return cloudGcpEngineError(err)
+	}
+	if own {
+		self.endSetup(stackId, setup)
+	} else {
+		self.endSetup(Id{}, setup)
+	}
+	return nil
 }
 
 // Begins a setup sign-in: Google's authorization url, and on a desktop the loopback, listening until the sign-in
