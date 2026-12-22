@@ -20,6 +20,8 @@ type HarnessAgentRepo struct {
 	repo *EvsRepo
 	role harnessCrossingRole
 	hold *HarnessHold
+	// says why a read was refused, nil for nowhere
+	log Logger
 }
 
 // A non-nil result replaces the ordinary repository even while the
@@ -29,7 +31,15 @@ func (self *Sidecar) HeldAgentRepo(repo *EvsRepo) *HarnessAgentRepo {
 		return nil
 	}
 	role, _ := self.settings.Harness.container.(harnessCrossingRole)
-	return &HarnessAgentRepo{repo: repo, role: role, hold: harnessLiveHold(role, self)}
+	return &HarnessAgentRepo{repo: repo, role: role, hold: harnessLiveHold(role, self), log: self.log}
+}
+
+// What the container's reader is told of a refusal, whose reason only this device's own log has.
+func (self *HarnessAgentRepo) refused(err error) error {
+	if self.log != nil {
+		self.log.Infof("[harness]a container's read was refused: %v", err)
+	}
+	return ErrHarnessHoldUnavailable
 }
 
 // Only a native, already marked run on this measured Harness can read
@@ -40,7 +50,7 @@ func (self *HarnessAgentRepo) restricted(ctx context.Context) (*HarnessHoldView,
 	}
 	view, err := self.hold.view(ctx)
 	if err != nil {
-		return nil, ErrHarnessHoldUnavailable
+		return nil, self.refused(err)
 	}
 	call, ok := HarnessCallFromContext(ctx)
 	if ok && call != nil && call.Profile() == HarnessProfileEnclave && call.Run() != nil && self.role != nil && call.Run().crossingRole() == self.role {
@@ -86,12 +96,18 @@ func (self *HarnessAgentRepo) visible(ctx context.Context, view *HarnessHoldView
 		}
 		return true
 	})
+	if errors.Is(err, ErrHarnessHoldUnavailable) {
+		return nil, self.refused(err)
+	}
 	if err != nil {
 		return nil, err
 	}
 	current, err := self.hold.view(ctx)
-	if err != nil || !view.matches(current) {
-		return nil, ErrHarnessHoldUnavailable
+	if err != nil {
+		return nil, self.refused(err)
+	}
+	if !view.matches(current) {
+		return nil, self.refused(errors.New("the settings changed during the read"))
 	}
 	return out, nil
 }
@@ -135,6 +151,9 @@ func (self *HarnessAgentRepo) ReadHead(ctx context.Context, args *EvsReadArgs, o
 	}
 	version := HarnessHoldVersion{RepoId: self.repo.repoId, Path: args.Path, Version: selected.Version}
 	data, info, err := harnessHoldContent(ctx, self.hold.Repo(version.RepoId), version, selected.SignerSidecarId, selected.PushId, args.MaxByteCount)
+	if errors.Is(err, ErrHarnessHoldUnavailable) {
+		return nil, self.refused(err)
+	}
 	if err != nil {
 		return nil, err
 	}

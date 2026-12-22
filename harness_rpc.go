@@ -17,7 +17,8 @@
 //	manage     Pi's prompt, steer, follow_up, abort, get_state and get_messages, each naming its agent, Pi's other
 //	           commands staying in the session mode; and the Harness's ur_list_agents {}, ur_launch_agent {name, model,
 //	           instructions, tools?, budget?, parent, effectKey, program?}, ur_subscribe {from?, agents?, level?},
-//	           ui_response {agent, request_id, …}, the person's own ur_deadline and ur_questions {agent, params}, and
+//	           ui_response {agent, request_id, …}, the person's own ur_deadline and ur_questions {agent, params},
+//	           ur_models {task, all}, this host's own picker for one type of work (§40.16), and
 //	           ur_continue {run, at, act, agent?, model?} with confirmation in the command id
 //	refusals   a command with no id (a non-empty JSON string), one its mode does not take, a manage command naming no
 //	           agent, a ui_response naming no request: each answered with Pi's failed response, the command run never
@@ -94,6 +95,7 @@ const (
 	HarnessRpcDeadline        = "ur_deadline"
 	HarnessRpcQuestions       = "ur_questions"
 	HarnessRpcThread          = "ur_thread"
+	HarnessRpcModels          = "ur_models"
 )
 
 // A response line's type, and the command Pi's response names for a line that did not parse.
@@ -115,7 +117,7 @@ var (
 	}
 	harnessRpcManageCommands = append(slices.Clone(harnessRpcManageAgentCommands),
 		HarnessRpcListAgents, HarnessRpcHosts, HarnessRpcLaunchAgent, HarnessRpcManageSubscribe, HarnessRpcUiResponse, HarnessRpcContinue,
-		HarnessRpcAnswerQuestion)
+		HarnessRpcAnswerQuestion, HarnessRpcModels)
 )
 
 var (
@@ -234,7 +236,7 @@ func ParseHarnessRpcCommand(line []byte) (*HarnessRpcCommand, json.RawMessage, e
 		return nil, nil, fmt.Errorf("%w: no type", ErrHarnessRpcMalformed)
 	}
 	switch command.Type {
-	case HarnessRpcLaunchAgent, HarnessRpcContinue, HarnessRpcDeadline, HarnessRpcQuestions, HarnessRpcThread:
+	case HarnessRpcLaunchAgent, HarnessRpcContinue, HarnessRpcDeadline, HarnessRpcQuestions, HarnessRpcThread, HarnessRpcModels:
 		// A launch, a continuation or a person's own act cannot inherit Pi's last-value rule for repeated fields.
 		if _, err := CanonicalJson(line); err != nil {
 			return nil, nil, ErrHarnessRpcMalformed
