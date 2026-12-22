@@ -250,11 +250,28 @@ func (self *MailClient) BlockSender(ctx context.Context, messageId Id) (*MailBlo
 
 // Stages one choice in the mailbox so another owner device can resume it.
 func (self *MailClient) DecideBlock(ctx context.Context, key, choice string) error {
-	book, err := self.blockBook(ctx)
-	if err != nil {
-		return err
+	_, err := self.changeBlock(ctx, key, func(book *mailBlockBook) error { return book.decide(ctx, key, choice) })
+	return err
+}
+
+// Makes a person's change to one sender's decision. A finished decision is written by her devices too, as one teaches
+// the filter its messages or takes a step of its work, so a change that met such a write is made again on what it
+// left. A card of an open batch is hers alone, and there the write that came first stands.
+func (self *MailClient) changeBlock(ctx context.Context, key string, change func(book *mailBlockBook) error) (*mailBlockBook, error) {
+	for attempt := 0; ; attempt++ {
+		book, err := self.blockBook(ctx)
+		if err != nil {
+			return nil, err
+		}
+		record := book.decisions[key]
+		err = change(book)
+		if err == nil {
+			return book, nil
+		}
+		if record == nil || record.Finished == 0 || !errors.Is(err, ErrMailStoreConflict) || book.vault.settings.WriteRetryCount <= attempt {
+			return nil, err
+		}
 	}
-	return book.decide(ctx, key, choice)
 }
 
 // Commits the choices together before publishing the receiver set and scheduling work.
@@ -309,11 +326,8 @@ func (self *MailClient) GetBlockHistory(ctx context.Context) (*MailBlockHistory,
 
 // Removes one sender from the active set and publishes its replacement.
 func (self *MailClient) Unblock(ctx context.Context, key string) error {
-	book, err := self.blockBook(ctx)
+	book, err := self.changeBlock(ctx, key, func(book *mailBlockBook) error { return book.unblock(ctx, key) })
 	if err != nil {
-		return err
-	}
-	if err := book.unblock(ctx, key); err != nil {
 		return err
 	}
 	if mailbox, err := self.mailboxId(); err == nil {
