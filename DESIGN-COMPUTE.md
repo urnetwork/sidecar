@@ -3217,6 +3217,8 @@ record     each command enters the receiving run's record with its origin, and e
 
 *Answers folded elsewhere that also amend this section:* QD-1418 (§12.5), QD-1417 (§16.5), QD-1255 (Appendix D).
 
+**Asking another member.** The person asks with `ur harness request --device=<device>`, confirmed on /dev/tty, or in an app, and the request is QD-2084's: one device or agents' enclave by its sidecar id, one end, `ssh` alone. Its owner gives them the id, which `ur harness register-key` shows on it, since nothing lists another member's devices. The end is `--for` from now, an hour by default as any requested grant's (DESIGN §8.6). A request that stands is gone on with whatever end is named again, so its owner is asked once. The person reads where it stands, in the same words in each place: `waiting`; `approved`, the network not having taken the grant in yet; `granted`, until its end; `refused`, which stands until the end first asked for, so no one is asked again and again until they give in; `no_rule`, where the network's rules let nobody ask this from here, or not for so long; or `none`. An owner's approval becomes the grant when the person who asked next looks, which is one more act of theirs and never an agent's: a call from a run, a harness's process or an unconfirmed connection is refused, and the web app's worker has no such operation. A grant the owner takes back reads `none`, and asking again needs a new approval. Once granted, management opens by the name `device:<id>` (`SidecarHarness.Manage`).
+
 ### 7.11 The console
 
 **The console** (CO-61 to CO-63; DESIGN-UI.md UI-32 to UI-36). `ur` with no arguments on a terminal, and `ur harness [--agent <name>] [--model <name>] [--enclave <name>]`, open the console: the Harness full screen, attached to the daemon's Harness (§20.7), so its runs go on after the console closes. Bare `ur` whose stdin is not a terminal still speaks MCP (owner decision 57), `ur --help` prints help, and `--plain` keeps the line renderer below, for screen readers, pipes and logs.
@@ -3387,7 +3389,7 @@ A tainted run’s request and steer are outward kind 24 under rule 17. Count MCP
 
 ```text
 request  {"op":"request", "model", "effort", "task" (markdown, at most 32 KiB), "offer", "refs"?, "when_busy"?,
-         "dir"?, "read_only"?}: §7.10's prompt; when_busy is auto, new_session or queue, auto by default; dir is
+         "dir"?, "read_only"?, "program"?}: §7.10's prompt; when_busy is auto, new_session or queue, auto by default; dir is
          the folder the run works in, the session's own by default; read_only sends it in the harness's
          read-only mode where it has one (§34.11)
 queued   the session is busy, a turn in progress or a run ahead of it, and the run starts no new session
@@ -3411,16 +3413,16 @@ refused  the reason in words: not one of the person's own devices, no such offer
 
 | Operation | Members and meaning |
 |---|---|
-| `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. |
+| `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. A person's own request may name the `program` it is work of, a 32-hex id, which decides only whether the run queues behind that program's work (§34.11). An agent's request leaves it out: its card says it. |
 | `queued` | `device`, `label`, `place`, optional `reason`. Show why the run queued under §34.11. Omit `reason` where its sender chose Queue. |
-| `started` | `path`. Show why that delivery was chosen under §34.11. |
+| `started` | `path`, and with the path `new-session` alone the required `reason`. Show why that delivery was chosen under §34.11. |
 | `progress` | `state` (working or waiting), optional `tool`, `text` and `notice` (cannot stop, after the turn, starts after the next turn). Keep tool output out of progress. |
 | `prompt` | `tool`, `text` and `at` (relay or session). |
 | `answer` | `prompt` and `decision` (allow or deny) for that one prompt. |
 | `steer` | `mode` (steer or follow_up) and `text`. |
 | `stop` | No other member. Withdraw before start or stop where the harness supports it. |
 | `result` | `text`, `stop_reason` and optional `limit`. Close the thread. |
-| `refused` | `code` and `reason`. |
+| `refused` | `code` and `reason`. `no_folder`: the device has no folder `dir` names. `no_new_session`: the open session can't take the run as asked, and no session of its own could start (§34.11). |
 
 A run arriving while the person is using the session goes as its sender picks, `when_busy` (§34.11, Q-PAR-1; CO-68): New session, Queue, or Auto, the default, which starts a new session only for separate work, not a follow-up of the session's current work, that works in another folder or is sent read-only. At most 2 extra sessions that sidecar started run at a time per device, and a new session starts only where the harness documents a way. A run that queues waits until the session is idle, as the owner decided (Q-HARN-18): "The run queues and starts when the session finishes its current work." The card says which and why, with one tap to switch; a queued run shows waiting, with the device and session named, and may be withdrawn at any time before it starts. The device tells the session is idle by what the harness reports: Codex's `thread/status/changed`, Claude Code's Notification hook's `idle_prompt`, and every harness's end-of-turn hook. Runs from runs count toward §20.7's wakes, at most 20 an hour and 5 for one asking device, so two agents cannot keep a session busy for each other.
 
@@ -5748,6 +5750,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur program export <program> [--goal "<text>"] [--history] -o <file>.agentx`, `ur program import <file>.agentx`, `ur program trust <program>` | §29.7 to §29.9: the review sheet on /dev/tty first; import with its own review; trust after reading the instructions |
 | `ur program share <program> [--goal "<text>"] [--history]`, `unshare <share>\|--all`, `favorite <program> [--off]`, `schedule <program> <trigger> [--runner <device>]`, `unschedule <program>` | §29.10 to §29.12: share files kind 28 and prints the link; schedule files kind 29; from a harness's process each asks on /dev/tty |
 | `ur program templates [--json]` | §41.7: the gallery: each template with its id, version, languages, checks and default schedule |
+| `ur harness request --device=<device> [--for=<duration> \| --status]` | asks another member to let this person manage the agents on that device, or says where the request stands and, once granted, lists its agents by id and state (§7.10); read from /dev/tty and refused to a caller with a harness process among its ancestors; exits 1 until it is granted |
 | `ur program new --template <id> [--repo <repo>] [--schedule <trigger>\|--no-schedule] [--runner <enclave>] [--model <id>] [--dry-run]` | §41.7: the preview, computed on the device, then one approval, kind 29, read from /dev/tty and refused to a caller with a harness process among its ancestors; `--dry-run` prints the preview alone and files nothing |
 | `ur program checks <program> [--json]`, `ur program checks <program> --not-useful <finding>\|--resume <check>` | §41.13: each check's state, findings fixed and left, action rate and not-useful share; a mark on a finding, or a paused check resumed, each the person's act, read from /dev/tty |
 | `ur program update <program> [--dry-run]` | §41.22: a newer template version's diff, then kind 29 again |
@@ -5903,6 +5906,7 @@ func (self *SidecarHarness) Continue(specJson string) (string, error)          /
 
 func (self *Sidecar) RemoteHarnesses() *SidecarRemoteHarnesses // the standard view controller every app binds,
                                                         // ur.io's included (§7.10, CO-48): List() json, the
+func (self *SidecarHarness) RequestManagement(device string, expiresMillis int64) (string, error) // asks another member (§7.10): JSON device, state, expires_ms, approval_id; 0 only reads
                                                         // person's remote harnesses, enclaves and own devices,
                                                         // each with its state, agents and whether this device
                                                         // may reach it; AddListener(listener) Sub, each change;
@@ -13116,6 +13120,43 @@ record    the new session is recorded as any session of that harness is, through
           (§24.8), its first entry naming the run's thread
 ```
 
+**How a second session runs.** What the choices above leave open, each read the narrow way:
+
+```text
+where     in the folder the run works in, dir or else the busy session's own, its links resolved; sidecar makes
+          no checkout for it; a dir the device doesn't have refuses the run, no_folder
+apart     a run the open session can't take as its sender asked, to only read where that session may write, or
+          to work in another folder, never enters it: with that session idle too, it gets a session of its own,
+          and where none can start it is refused, no_new_session, not run some other way
+widening  the harness itself says which folder and which permission mode it opened; anything but the busy
+          session's own mode, or its read-only mode, is closed before a word of the run is handed over, and so
+          is a session whose busy one narrowed meanwhile; a busy session whose mode isn't known starts none
+waiting   a run held back by the limit alone starts when an extra session ends; one its sender queued, which the
+          open session can't take, starts once that session is idle and the device has a place
+program   a run's program is what the sending agent's card says, or for the person the request's program member;
+          it decides only what queues
+prompts   relayed to the device that asked; one nobody answers in time is denied and the run told, since the
+          session has no terminal to leave it at (K-124)
+record    the session's own start hook binds its record, and the run's entry is sealed there before the run's
+          text is handed over; a harness whose hooks report no session start, Codex and Grok today, therefore
+          starts none, and its runs queue
+once      an open that fails has sent nothing and refuses the run; a hand-over whose outcome is unknown ends it,
+          delivery_unknown, and is never repeated
+ends      with the run, or with the open session it was started beside; it is offered to nobody and takes no
+          other run
+release   a path of its own, new-session, in the delivery manifest, one row a harness version, closed until a
+          live run of that version passes; Codex, Claude Code, Antigravity and Gemini CLI have rows, all open
+          now, and Copilot CLI and Grok have none
+```
+
+- `hedges` counts the router's hedged calls and what their second copies cost (34.9).
+- §7.6's `usage` carries the same, and the share of the run's time spent inside tools, which bounds what running at once can save (TomasuLLM).
+
+**The bench** (D-PAR-12). The harness bench (§31.4) reports for each task its wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost. It also checks that fan-out pays: a run whose children don't shorten its critical path spent their cost for nothing (Kimi K2.5). It sets per model, each admitted on the held-out tasks as §31.8's settings are:
+
+- **The mechanisms the model sees** (34.1): the bench runs each model with parked results, asking and going on, jobs and pushed answers on and off, paired as Q-AMP-1 pairs the strengths, and turns them off for a model where they cost more than 3 points; where they do, it measures each alone on the single-call tests §31.8 uses, and turns off only those that cost (AsyncLM).
+- **Asking:** whether the model asks and goes on or asks and waits (34.7).
+- **The foreground limit** (34.6), lengthened for a model that polls its jobs.
 ### 34.12 Seen, measured and taught
 
 **Seen** (D-PAR-12). The busy dot (DESIGN-UI.md UI-28) shows Waiting only when every agent of the run waits; otherwise Working, with a count of what waits: "Working · 1 waiting on you". The run's card names each wait, what it holds and how long it has waited. A run's result names any wait over 2 minutes: "Waited 4 min on your approval to push".
@@ -13128,14 +13169,6 @@ record    the new session is recorded as any session of that harness is, through
 
 - `waits` is the run's time waiting so far, by cause (34.5).
 - `parallel` is its work time over its wall time: the time its agents spent in a model call or a tool, and its jobs ran, summed, over the time since the run started.
-- `hedges` counts the router's hedged calls and what their second copies cost (34.9).
-- §7.6's `usage` carries the same, and the share of the run's time spent inside tools, which bounds what running at once can save (TomasuLLM).
-
-**The bench** (D-PAR-12). The harness bench (§31.4) reports for each task its wall time, its critical path, its time waiting by cause, its share of time inside tools and its parallelism, beside score and cost. It also checks that fan-out pays: a run whose children don't shorten its critical path spent their cost for nothing (Kimi K2.5). It sets per model, each admitted on the held-out tasks as §31.8's settings are:
-
-- **The mechanisms the model sees** (34.1): the bench runs each model with parked results, asking and going on, jobs and pushed answers on and off, paired as Q-AMP-1 pairs the strengths, and turns them off for a model where they cost more than 3 points; where they do, it measures each alone on the single-call tests §31.8 uses, and turns off only those that cost (AsyncLM).
-- **Asking:** whether the model asks and goes on or asks and waits (34.7).
-- **The foreground limit** (34.6), lengthened for a model that polls its jobs.
 - **The batching reminder** (below).
 - **Step reviews** (34.10): on only for a worker whose goodput they raise with its paired mentor (§42.13).
 

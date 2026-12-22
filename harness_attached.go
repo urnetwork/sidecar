@@ -34,6 +34,11 @@ type AttachedHarnessSettings struct {
 	AwayAfter time.Duration
 	// Positive bound on one session watch, including long polls.
 	WatchTimeout time.Duration
+	// Positive bound on a harness starting another session for a run (§34.11), its first record included: a run whose
+	// session is not open by then is refused, no word of it sent.
+	NewSessionOpenTimeout time.Duration
+	// Positive bound on each later call to such a session's adapter, past which the run's outcome is unknown.
+	NewSessionCallTimeout time.Duration
 }
 
 // The offer, queue and prompt defaults of §7.12.
@@ -41,7 +46,9 @@ func DefaultAttachedHarnessSettings() *AttachedHarnessSettings {
 	return &AttachedHarnessSettings{
 		OfferRefresh: 30 * time.Minute, OfferStale: 75 * time.Minute, OfferExpiry: 24 * time.Hour,
 		OfferMaxByteCount: 1 << 20, QueueMaxCount: 8, WorkingInterval: 5 * time.Minute, ProgressMaxCount: 20,
-		PromptRelayTimeout: 70 * time.Second, AwayAfter: time.Minute, WatchTimeout: time.Minute,
+		PromptRelayTimeout: 70 * time.Second, WatchTimeout: time.Minute,
+		NewSessionOpenTimeout: 30 * time.Second, NewSessionCallTimeout: 10 * time.Second,
+		AwayAfter: time.Minute,
 	}
 }
 
