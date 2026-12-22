@@ -147,6 +147,34 @@ func TestHarnessWriterWithoutCopy(t *testing.T) {
 	}
 }
 
+// The copy of a small repository holds more than the repository, by the name
+// of the child's branch. It starts all the same, and holds a writer's place
+// until the child closes.
+func TestHarnessWriterSmallCopy(t *testing.T) {
+	parent, launch, writers := harnessTestWriterHost(t)
+	harnessTestWriterRepository(t, parent)
+	files, closeFiles, err := newGitWorkspaceFileSystem(parent.workspace, "repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeFiles()
+	repo, err := OpenGitRepository(t.Context(), &GitOpenArgs{FileSystem: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.SetRemote("ur://network/id:" + NewId().String()); err != nil {
+		t.Fatal(err)
+	}
+	child := launch("branch")
+	if len(child.branches) != 1 || writers() != 1 {
+		t.Fatalf("a clone gave the child %v and %d copies", child.branches, writers())
+	}
+	child.Close()
+	if count := writers(); count != 0 {
+		t.Fatalf("%d copies outlived their child", count)
+	}
+}
+
 // A writer that runs out of space cannot fall back to sharing a parent's writes.
 func TestHarnessWriterBranchCap(t *testing.T) {
 	_, parent := harnessTestWriterParent(t)
