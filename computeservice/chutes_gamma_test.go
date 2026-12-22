@@ -285,3 +285,26 @@ func TestChutesGammaConcurrentHoldsPageOnCapacity(t *testing.T) {
 		t.Fatalf("pages %d refusals %d holds %d units %d", pages.Load(), refusals, count, exposure.heldUnits)
 	}
 }
+
+// A gamma spend Chutes has not credited ends its gate at the spend's 48 hours (§10.9), never later than the gate itself
+// and at once when they have passed; with every spend credited the gate stands as it is.
+func TestChutesUncreditedSpendEndsTheGate(t *testing.T) {
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	until := now.Add(24 * time.Hour)
+	for _, test := range []struct {
+		name  string
+		lapse time.Time
+		want  time.Time
+	}{
+		{name: "every spend credited", want: until},
+		{name: "a spend past the gate", lapse: until.Add(time.Second), want: until},
+		{name: "a spend within the gate", lapse: now.Add(time.Hour), want: now.Add(time.Hour)},
+		{name: "a second before the lapse", lapse: now.Add(time.Second), want: now.Add(time.Second)},
+		{name: "at the lapse", lapse: now},
+		{name: "past the lapse", lapse: now.Add(-time.Hour)},
+	} {
+		if got := computeChutesUncreditedUntil(until, test.lapse, now); !got.Equal(test.want) {
+			t.Errorf("%s: the gate stands until %s, wanted %s", test.name, got, test.want)
+		}
+	}
+}

@@ -60,6 +60,8 @@ type GammaTreasurySettings struct {
 	RecordTextMaxByteCount int
 	// Both clear signatures must be this recent (QD-1739).
 	ClearWindow time.Duration
+	// How long a gamma payment may stand uncredited before the provider leaves the catalog for new work (§10.9): 48 hours.
+	UncreditedMax time.Duration
 	// Maximum attempts in a wallet watch pass before an unreadable-chain page.
 	ChainWatchAttempts int
 }
@@ -80,6 +82,7 @@ func DefaultGammaTreasurySettings() *GammaTreasurySettings {
 		FloorMaxUsd:              1_000_000,
 		RecordTextMaxByteCount:   1024,
 		ClearWindow:              24 * time.Hour,
+		UncreditedMax:            48 * time.Hour,
 		ChainWatchAttempts:       3,
 	}
 }
@@ -90,7 +93,7 @@ func (self *GammaTreasurySettings) Validate() error {
 	if self.ChainWatchAttempts <= 0 || self.ClearWindow <= 0 || self.ForecastTrailingDayCount <= 0 || self.GammaPageUnder <= 0 || self.GammaTopUpTo <= 0 || self.ManualPageUnder <= 0 ||
 		self.ManualTopUpTo <= 0 || self.MintImpactMaxBasisPoints <= 0 || self.PriceFeedMaxAgeBlocks == 0 ||
 		self.MintMinUnits == 0 || self.ConfigMaxByteCount <= 0 || self.ConfigProviderMaxCount <= 0 || self.FloorMaxUsd <= 0 ||
-		self.RecordTextMaxByteCount <= 0 {
+		self.RecordTextMaxByteCount <= 0 || self.UncreditedMax <= 0 {
 		return fmt.Errorf("compute treasury: every window, threshold and bound must be positive")
 	}
 	if self.GammaTopUpTo <= self.GammaPageUnder {
