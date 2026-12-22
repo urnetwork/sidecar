@@ -313,6 +313,32 @@ func TestFakeParallelRefusesAReusedNonce(t *testing.T) {
 	}
 }
 
+// While the gateway is down it answers everyone the same, offers nothing and settles nothing, and it comes back whole.
+func TestFakeParallelDown(t *testing.T) {
+	world := newTestParallel(t, nil)
+	offer := world.offer(t)
+	auth, signature := world.authorize(t, offer, world.payer, "down")
+	payment := map[string]string{"PAYMENT-SIGNATURE": FakeParallelPaymentHeader(offer, auth, signature)}
+	world.parallel.SetDown(http.StatusServiceUnavailable)
+	for _, headers := range []map[string]string{nil, payment} {
+		status, header, _ := world.search(t, testParallelBody, headers)
+		if status != http.StatusServiceUnavailable || header.Get("PAYMENT-REQUIRED") != "" {
+			t.Fatalf("a gateway that is down answered %d with an offer: %t", status, header.Get("PAYMENT-REQUIRED") != "")
+		}
+	}
+	if world.base.AuthorizationUsed(auth.From, auth.Nonce) || len(world.parallel.Settlements()) != 0 {
+		t.Fatal("a gateway that is down took a payment")
+	}
+	requests := world.parallel.Requests()
+	if last := requests[len(requests)-1]; last.Outcome != FakeParallelDown || last.Status != http.StatusServiceUnavailable {
+		t.Fatalf("the refused request's record %+v", last)
+	}
+	world.parallel.SetDown(0)
+	if status, _, body := world.search(t, testParallelBody, payment); status != http.StatusOK || !world.base.AuthorizationUsed(auth.From, auth.Nonce) {
+		t.Fatalf("the gateway came back answering %d %s", status, body)
+	}
+}
+
 func TestFakeParallelLimitsAndPayees(t *testing.T) {
 	settings := DefaultFakeParallelSettings()
 	settings.RequestsPerMinute = 3

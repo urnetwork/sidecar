@@ -25,7 +25,8 @@
 // A PUT or DELETE that fails with anything but ErrBlobPrecondition, ErrBlobHeld, ErrBlobChecksum or
 // ErrBlobPutOptions has an unknown outcome, however definite it reads: a timeout, EOF and a 5xx alike
 // (§11.8's unknown row). Implementations say so with BlobUnknownError. Never retry past one on faith:
-// reread, as the owning section says.
+// reread, as the owning section says. The one unknown outcome that needs no read is a write its own
+// process never sent, which carries ErrBlobUnsent.
 //
 // No key prefixes another, since MinIO stores an object as a directory and lists it without descending
 // (§11.3): §11.8's keys end in .e or /_ for this. Keys are opaque ids and tokens, never names (I-13).
@@ -62,6 +63,11 @@ var (
 	ErrBlobPutOptions = operator.ErrBlobPutOptions
 	// An immutable key holds bytes other than the ones a create of it carried. Nothing was written.
 	ErrBlobImmutableMismatch = operator.ErrBlobImmutableMismatch
+	// The request never left this process, as one whose deadline passes while it waits for a connection to a
+	// host at its cap (server's FileClusterSettings.MaxConnsPerHost). A write says it as the cause of its
+	// BlobUnknownError, so a caller that rereads after every unknown outcome stays right. One that asks for
+	// this first knows the key holds what it held, and need not send a read into the queue that kept its write.
+	ErrBlobUnsent = errors.New("the blob request was not sent")
 )
 
 // How many times PutImmutable sends one create: once, and once more after a read shows an unknown
@@ -186,6 +192,8 @@ func BlobProbe(ctx context.Context) bool {
 //   - An unknown outcome reads the key back too, since the settle rule makes that read tell what
 //     happened (D-OPS-20): equal bytes were written, other bytes are ErrBlobImmutableMismatch, and a 404
 //     means the create never landed and never will, so the same bytes go once more.
+//   - A create never sent (ErrBlobUnsent) comes back at once with nothing written: the read back would
+//     wait in the queue that kept the create, and could only find what the create never touched.
 //   - When the read cannot tell, or the second create's outcome is unknown too, the BlobUnknownError
 //     comes back: the key may yet hold body, and the caller rereads as its section says (§11.8's
 //     unknown row).
@@ -232,6 +240,8 @@ func PutImmutable(ctx context.Context, cluster BlobCluster, key string, body []b
 				return "", fmt.Errorf("%w: %s existed and is gone", ErrBlobPrecondition, key)
 			}
 			return heldEtag, nil
+		case errors.Is(err, ErrBlobUnsent):
+			return "", err
 		case errors.As(err, &unknown):
 			heldEtag, found, readErr := readBack()
 			switch {

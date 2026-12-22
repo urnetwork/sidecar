@@ -215,6 +215,7 @@ func TestMcpWebSearchDisclosureRequired(t *testing.T) {
 	env.disclosures.acknowledged = 0
 	response := env.search(map[string]any{"queries": []string{"synthetic keyword query"}})
 	if response.Error == nil || response.Error.Code != McpCodeRefused || !strings.HasPrefix(response.Error.Message, "disclosure_required:") ||
+		!strings.Contains(response.Error.Message, "search:parallel is not acknowledged (Parallel reads this search and may train on it") ||
 		!strings.Contains(response.Error.Message, "ur disclosures ack search:parallel") || strings.Contains(response.Error.Message, "--network") {
 		t.Fatalf("the refusal %+v", response.Error)
 	}

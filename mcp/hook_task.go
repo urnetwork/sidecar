@@ -33,7 +33,7 @@ type HookTaskReply struct {
 	Decision string `json:"decision,omitempty"`
 }
 
-var errHookTaskUnavailable = errors.New("no current verified attached session")
+var errHookTaskUnavailable = errors.New("no current verified session of a connected harness")
 
 // Refuse incompatible or cross-form requests before touching a queue.
 func (self *HookEventParams) validTask() bool {

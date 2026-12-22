@@ -201,6 +201,22 @@ func TestGkmCreateAnswersTheWinnerAndResolvesLostAnswers(t *testing.T) {
 	if !bytes.Equal(fixture.object("meta-1", sentKey), []byte("mine")) {
 		t.Error("the second send did not land")
 	}
+	// the create never left this process: it is neither read back nor sent again
+	unsentKey := "gkm/" + sidecar.EvsKeyId(testId("group-g")) + "/gen/00000000000000000005"
+	if _, err := fixture.host.Blobs.Faults().Add(&sidecartest.FaultPlan{Op: sidecartest.FaultOpPut, KeyPrefix: unsentKey, Result: sidecartest.Unsent}); err != nil {
+		t.Fatal(err)
+	}
+	gets := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpGet)
+	puts := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpPut)
+	if winner, err := createGkmObject(ctx, cluster, unsentKey, []byte("mine"), 1024); !errors.Is(err, sidecar.ErrBlobUnsent) || winner != nil {
+		t.Errorf("a create that was never sent: %q %v", winner, err)
+	}
+	if reads := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpGet) - gets; reads != 0 {
+		t.Errorf("%d reads after a create that was never sent", reads)
+	}
+	if writes := fixture.host.Blobs.RequestCount("meta-1", sidecartest.FaultOpPut) - puts; writes != 0 {
+		t.Errorf("%d writes reached the store for a create that was never sent", writes)
+	}
 }
 
 // repo/ and the GroupForms are cached at most 5 s, so a state change is seen within that. An active repo's deletion

@@ -192,8 +192,7 @@ func (self *envComputeSearchLedger) Hold(ctx context.Context, request *ComputeSe
 	}
 	result := &ComputeSearchHoldAnswer{Admitted: answer.Admitted, OpKey: answer.OpKey, Finished: answer.Finished}
 	if answer.Refusal != nil {
-		reply := controller.ComputeRefusalAnswer(answer.Refusal)
-		result.Refusal = &ComputeRefusal{Code: ComputeRefusalCode(reply.Code), Reason: reply.Reason, RetryAfter: reply.RetryAfter}
+		result.Refusal = computeLedgerRefusal(answer.Refusal)
 	}
 	return result, nil
 }
