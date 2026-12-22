@@ -26,10 +26,11 @@ func newTestScheduleSheet(t *testing.T) (*testStandingWorld, *sidecar.ProgramSch
 			Ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}, MemberId: w.records.memberId, Rows: []*bridge.SidecarRow{row},
 		}}, nil
 	}, func(ctx context.Context, id sidecar.Id) ([]byte, error) {
-		if id != w.gate.approvalId || len(w.gate.presented) == 0 {
+		action, found := w.gate.actions[id]
+		if !found {
 			return nil, sidecar.ErrProgramStandingHistoryUnproved
 		}
-		return bytes.Clone(w.gate.presented[len(w.gate.presented)-1]), nil
+		return bytes.Clone(action), nil
 	})
 	draft := &sidecar.ProgramPageScheduleRequest{Trigger: request.Trigger, Zone: request.Zone, Runner: w.device.sidecarId.String(), RunnerName: request.RunnerName,
 		Tools: request.Tools, Scope: &request.Scope, RunBudgetNanoUsd: request.RunBudgetNanoUsd, MonthBudgetNanoUsd: request.MonthBudgetNanoUsd}
