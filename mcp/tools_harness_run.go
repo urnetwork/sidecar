@@ -376,7 +376,6 @@ func (self *mcpHarnessRuns) finish(run *mcpHarnessRun) {
 	run.finished = true
 }
 
-
 // A not_available_yet answer from a listed tool's handler, the catalog's wire (catalog_modes.go): the tool and the
 // milestone, never an argument.
 func mcpHarnessNotAvailableYet(tool string, milestone string) error {
