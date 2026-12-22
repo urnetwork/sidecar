@@ -62,7 +62,7 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 	}
 	broker := &enrolledDirectInferTestBroker{client: client}
 	catalog, err := newInferRemoteCatalog(&inferRemoteCatalogArgs{
-		Ctx: device.ctx, Fetcher: broker, Policy: args.Policy.PolicyCurrent,
+		Ctx: device.ctx, Fetcher: broker, Policy: args.Policy.PolicyCurrent, PolicyNow: args.Policy.Now,
 		Settings: settings, Clock: device.clock, Log: device.log,
 	})
 	if err != nil {
