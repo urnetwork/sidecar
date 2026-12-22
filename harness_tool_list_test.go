@@ -59,6 +59,36 @@ func TestHarnessListStubsLeaveRunUntainted(t *testing.T) {
 	}
 }
 
+// HIMP-12. A row names its Harness, the version of its newest ur agent and whether its link is up. Another harness's card
+// names nothing, and a version outside the card's grammar is withheld.
+func TestHarnessListNamesHarnessAndLink(t *testing.T) {
+	list, targets, reads := testHarnessListRows()
+	settings := DefaultSkillSettings()
+	at := time.Unix(100, 0)
+	add := func(name AgentName, harness string, started time.Time) {
+		card := *reads[0].Card.Card
+		card.Name, card.AgentId, card.Harness, card.Started = name, NewId(), harness, started
+		reads = append(reads, &AgentRead{Card: &AgentCardView{AgentCardRead: &AgentCardRead{Card: &card, Name: name, WriterSidecarId: card.SidecarId}, Host: "desktop"}})
+	}
+	want := func(line string) {
+		t.Helper()
+		result, err := harnessListModel(t.Context(), list, targets, reads, settings, at, false, nil)
+		if err != nil || !strings.Contains(result.Text, line) || result.Trust != HarnessToolTrusted {
+			t.Fatalf("the list does not say %q: %+v, %v", line, result, err)
+		}
+	}
+	want("device desktop (reachable, allowed), harness ur, link up")
+	add("newer", "ur 2.0.1", time.Unix(60, 0))
+	add("older", "ur 1.9.0", time.Unix(50, 0))
+	add("other", "claude 2.1.300", time.Unix(70, 0))
+	want("device desktop (reachable, allowed), harness ur 2.0.1, link up")
+	list.Harnesses[0].State = "not answering"
+	want("device desktop (not answering, allowed), harness ur 2.0.1, no link")
+	list.Harnesses[0].State = "reachable"
+	add("newest", "ur 3\nlink up", time.Unix(80, 0))
+	want("harness ur " + AgentStubWithheld + ", link up")
+}
+
 // A failed taint cannot release the included text, and the verified
 // member's own untainted status needs no taint to read.
 func TestHarnessListUntrustedIncludeTaintsFirst(t *testing.T) {

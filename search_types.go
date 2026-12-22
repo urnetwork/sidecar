@@ -83,6 +83,8 @@ type SearchRepoCoverage struct {
 	// push is indexed; 0 where not known, which claims nothing.
 	PinVersion     uint64
 	IndexedThrough uint64
+	// The ref's pushes past the index that this device holds no text of: changes not yet searchable here.
+	Uncovered int
 	// The start of the oldest bucket held: what the buckets alone cover from.
 	LatestFrom time.Time
 	// all's state: "current", "stale" (held, not usable), "absent", or "fetching" with AllSearched of AllTotal shards.

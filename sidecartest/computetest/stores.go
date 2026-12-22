@@ -116,6 +116,9 @@ type FakeStoresArgs struct {
 	// within its 5-minute tolerance, so a test that delivers to stripe-go on a fake clock far from real time gives real
 	// time here. Nil takes Clock.
 	SignatureClock sidecar.Clock
+	// What the App Store judges a Server API bearer's life by. server dates its bearer by the wall clock, so a test
+	// whose store runs months ahead gives real time here. Nil takes Clock.
+	BearerClock sidecar.Clock
 }
 
 // The three markets (see the file header).
@@ -156,12 +159,16 @@ func NewFakeStores(args *FakeStoresArgs) (*FakeStores, error) {
 	if signatureClock == nil {
 		signatureClock = clock
 	}
+	bearerClock := args.BearerClock
+	if bearerClock == nil {
+		bearerClock = clock
+	}
 	stores := &FakeStores{}
 	var err error
 	if stores.Stripe, err = newFakeStripe(settings, seed, clock, signatureClock); err != nil {
 		return nil, err
 	}
-	if stores.AppStore, err = newFakeAppStore(settings, seed, clock); err != nil {
+	if stores.AppStore, err = newFakeAppStore(settings, seed, clock, bearerClock); err != nil {
 		stores.Close()
 		return nil, err
 	}

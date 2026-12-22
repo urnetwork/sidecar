@@ -108,6 +108,72 @@ func TestProgramImportGetOutlastsTheRequestBound(t *testing.T) {
 	}
 }
 
+// The live import's host, on which every control takes three hours: a machine's start, or a person's approval.
+type importSlowControlFixture struct {
+	*importLiveFixture
+	clock *presenceActTestClock
+}
+
+func (self *importSlowControlFixture) stopImport(ctx context.Context, b programImportBinding) error {
+	self.clock.advance(3 * time.Hour)
+	return self.importLiveFixture.stopImport(ctx, b)
+}
+
+func (self *importSlowControlFixture) retryImport(ctx context.Context, b programImportBinding) error {
+	self.clock.advance(3 * time.Hour)
+	return self.importLiveFixture.retryImport(ctx, b)
+}
+
+func (self *importSlowControlFixture) confirmImportPull(ctx context.Context, b programImportBinding, proposal programPullProposal) error {
+	self.clock.advance(3 * time.Hour)
+	return self.importLiveFixture.confirmImportPull(ctx, b, proposal)
+}
+
+// A Retry's start and a pull request's approval outlast the daemon's request bound, and a Stop, which waits for neither,
+// keeps it (§43.7; IMP-5).
+func TestProgramImportControlOutlastsTheRequestBound(t *testing.T) {
+	for action, want := range map[string]int{"retry": 0, "pull": 0, "stop": 1} {
+		clock := newPresenceActTestClock()
+		var settings *ProgramSettings
+		var live *importLiveFixture
+		switch action {
+		case "retry":
+			settings, live = testImportLive(t, nil)
+			live.active.binding.Phase, live.active.failure, live.active.canRetry = "failed", "start", true
+		case "pull":
+			branch := testImportBranch(t)
+			settings, live = testImportLive(t, branch.Version)
+			_, base := testProgramPull()
+			service := &testImportPullHost{testProgramPullHost: base, t: t, branch: branch}
+			review, _, err := branch.review(t.Context(), service, NewId(), NewId(), "Test change", "Reviewed proposal", nil, testServiceSecrets{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			live.active.pull, live.active.service = review, service
+		default:
+			settings, live = testImportLive(t, nil)
+		}
+		settings.ImportHost = &importSlowControlFixture{importLiveFixture: live, clock: clock}
+		params, err := json.Marshal(testImportAction(t, settings, action))
+		if err != nil {
+			t.Fatal(err)
+		}
+		methods := programPackDaemonMethods(func(context.Context, *DaemonCall) bool { return false }, func(*DaemonCall, string) (*ProgramSettings, error) { return settings, nil })
+		index := slices.IndexFunc(methods, func(method *DaemonMethod) bool { return method.Name == DaemonMethodPackControl })
+		expired := 0
+		bound := newDaemonRequestBound(clock, 30*time.Second, func() { expired += 1 })
+		started := clock.Now()
+		_, err = methods[index].Handler(withDaemonRequestBound(t.Context(), bound), &DaemonCall{Hello: &DaemonHello{Mode: DaemonModeControl}, Confirmed: true, Params: params})
+		bound.end()
+		if err != nil || live.applied != 1 || expired != want {
+			t.Errorf("%s: applied %d times, the request's bound ran out %d times, want %d: %v", action, live.applied, expired, want, err)
+		}
+		if clock.Now().Sub(started) < 3*time.Hour {
+			t.Errorf("%s waited for nothing", action)
+		}
+	}
+}
+
 // The removal's host, whose disclosure check and removal approval each stand for the hours a person may take.
 type importSlowChangeFixture struct {
 	*importRemoveFixture

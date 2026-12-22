@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"context"
+	"io"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -13,6 +14,17 @@ import (
 // The forwarding client leaves its segment cache pointer nil. Reading the
 // config repo needs no segment retention or eviction.
 type evsClientSegmentCache struct{}
+
+// The forwarding role shows a person nothing, so its client answers no look (evs_look.go).
+type evsLooks struct{}
+
+// The extension's client holds no looks.
+func newEvsLooks(client *EvsClient) *evsLooks {
+	return nil
+}
+
+// No look runs here, so there is nothing to end.
+func (self *evsLooks) end() {}
 
 // The extension never opens mailbox content.
 func (self *EvsRepo) checkMailRead(ctx context.Context, result *evsReadResult, verified *EvsVerifiedPath, content *Blob) error {
@@ -22,6 +34,11 @@ func (self *EvsRepo) checkMailRead(ctx context.Context, result *evsReadResult, v
 // A config read retains no file names for local search.
 func (self *EvsRepo) searchReadObserver(args *EvsReadArgs) func(*EvsFileInfo) {
 	return nil
+}
+
+// The forwarding role shows no search hit, so none of its reads opens one.
+func (self *EvsRepo) searchOpenedReader(refId Id, args *EvsReadArgs, out io.Writer) (io.Writer, func(*EvsFileInfo)) {
+	return out, nil
 }
 
 // The forwarding role reads no erasure ref and cannot authorize a checkpoint over a destroyed key.

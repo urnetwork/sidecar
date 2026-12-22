@@ -9,6 +9,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 )
 
 // The exchange hash and run identify the concrete receiver, including
@@ -77,7 +79,7 @@ func (self *AgentsClient) managementAddress(ctx context.Context, target Id, agen
 		address = &AgentAddress{MemberId: place.memberId, Name: card.Name, RepoId: card.AgentRepo}
 	}
 	if address == nil {
-		return nil, ErrHarnessRpcRefused
+		return nil, ErrAgentCardAbsent
 	}
 	return address, nil
 }
@@ -114,19 +116,22 @@ func (self *HarnessRemoteSession) publishManagement(ctx context.Context, cmd *Ha
 	if requested != (explicit != nil) || requested && cmd.Type == HarnessRpcFollowUp {
 		return ErrHarnessRpcRefused
 	}
+	refused := func(step string, err error) error {
+		return fmt.Errorf("%s: %w", step, errors.Join(ErrHarnessRpcRefused, err))
+	}
 	client, err := link.grant.local.core.AgentsClient()
 	if err != nil {
-		return ErrHarnessRpcRefused
+		return refused("this device's agents", err)
 	}
 	address := explicit
 	if address == nil {
 		row, err := self.managedRow(ctx, agent)
 		if err != nil {
-			return ErrHarnessRpcRefused
+			return refused("the agent's name and run there", err)
 		}
 		to, err := client.managementAddress(ctx, link.grant.target, row.Name)
 		if err != nil {
-			return ErrHarnessRpcRefused
+			return refused("the agent's card", err)
 		}
 		address = &harnessManagementAddress{to: *to, run: row.Run}
 	} else {
@@ -144,7 +149,10 @@ func (self *HarnessRemoteSession) publishManagement(ctx context.Context, cmd *Ha
 		return ErrHarnessRpcRefused
 	}
 	sent, err := client.Send(ctx, &AgentSendArgs{management: true, Person: true, ToAddress: &address.to, Subject: subject, Body: text})
-	if err != nil || sent == nil || sent.Message == nil || sent.Message.To == nil || *sent.Message.To != address.to || sent.Message.Body != text || sent.Message.Subject != subject ||
+	if err != nil {
+		return refused("the signed message", err)
+	}
+	if sent == nil || sent.Message == nil || sent.Message.To == nil || *sent.Message.To != address.to || sent.Message.Body != text || sent.Message.Subject != subject ||
 		sent.Path != sent.Message.Path() || sent.Duplicate || !self.allowed(ctx) {
 		return ErrHarnessRpcRefused
 	}

@@ -92,6 +92,15 @@ type SupportSettings struct {
 	// Messages waiting in the outbox: 10 an agent and 50 the device (§28.14), past which a send is support_queue_full.
 	OutboxAgentMaxCount  int
 	OutboxDeviceMaxCount int
+	// The updates that wait to be written into the inboxes of the agents they name (§28.9, agents_support.go): 256,
+	// SkillSettings.OutboxMaxCount, past which the inbox's own outbox would hold no more.
+	NoticeQueueMaxCount int
+	// How long one read or change of the person's switches in their vault may take, and how long a caller waits for a
+	// read before it goes on with what this device last read (support_person_key.go).
+	PersonKeyTimeout time.Duration
+	PersonKeyWait    time.Duration
+	// The updates kept for a watch between its calls (support_updates.go).
+	WatchUpdateMaxCount int
 	// One bundle a network every 5 minutes, the server's rule today (§28.14).
 	BundleMinInterval time.Duration
 	// The outbox's retries: after 1 minute, then twice as long each time up to an hour, for 7 days, FB's retry window,
@@ -193,6 +202,10 @@ func DefaultSupportSettings() *SupportSettings {
 		PersonDayMaxCount:        50,
 		OutboxAgentMaxCount:      10,
 		OutboxDeviceMaxCount:     50,
+		NoticeQueueMaxCount:      256,
+		PersonKeyTimeout:         15 * time.Second,
+		PersonKeyWait:            2 * time.Second,
+		WatchUpdateMaxCount:      256,
 		BundleMinInterval:        5 * time.Minute,
 		RetryFirstInterval:       1 * time.Minute,
 		RetryMaxInterval:         1 * time.Hour,

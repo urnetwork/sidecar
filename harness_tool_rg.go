@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -155,6 +156,15 @@ func harnessRgUsesSummary(mode rgArgsMode) bool {
 	return mode == rgArgsModeFilesWithMatches || mode == rgArgsModeFilesWithoutMatch || mode == rgArgsModeCount
 }
 
+// A flag by its name, and whether only a search over refs takes it.
+func harnessRgFlagOf(name string) (rgArgsFlag, bool) {
+	if flag, ok := rgArgsFlagByName[name]; ok {
+		return flag, false
+	}
+	flag, evsOutput := rgEvsOutputFlags[name]
+	return flag, evsOutput
+}
+
 // Visits options after the shared parser validates their spelling and value syntax.
 // A refused option stays refused even if a later option overrides the same parsed field.
 func harnessRgRefusedFlag(argv []string, remote bool) string {
@@ -168,8 +178,7 @@ func harnessRgRefusedFlag(argv []string, remote bool) string {
 		}
 		if strings.HasPrefix(arg, "--") {
 			name, _, attached := strings.Cut(arg, "=")
-			flag := rgArgsFlagByName[name]
-			_, evsOutput := rgEvsOutputFlags[name]
+			flag, evsOutput := harnessRgFlagOf(name)
 			if !harnessRgHasFlag(flag) && !(remote && (evsOutput || flag.long == "--ur-max-read" || flag.long == "--ur-untrusted")) {
 				return name
 			}
@@ -180,8 +189,7 @@ func harnessRgRefusedFlag(argv []string, remote bool) string {
 		}
 		for offset := 1; offset < len(arg); offset++ {
 			name := "-" + arg[offset:offset+1]
-			flag := rgArgsFlagByName[name]
-			_, evsOutput := rgEvsOutputFlags[name]
+			flag, evsOutput := harnessRgFlagOf(name)
 			if !harnessRgHasFlag(flag) && !(remote && evsOutput) {
 				return name
 			}
@@ -244,6 +252,11 @@ type harnessRgOutput struct {
 	stop      string
 	// What a spent read budget over refs left, in place of the stop's own line (rgUnsearchedFiles.notice).
 	unsearched string
+	// The counts of every file --json printed, for its summary.
+	json rgPrintJsonStats
+	// The lines --json printed in another form, base64 or with escapes, as the files hold them: what the check for a
+	// protected credential reads beside the output.
+	encoded []byte
 }
 
 // Shares the staging allowance across files and diagnostics.
@@ -439,6 +452,26 @@ func (self harnessRgFileOutput) lineVisitor(hasContext bool) func(rgPrintLineRec
 	}
 }
 
+// Admits one of --json's objects whole. text is the file's own bytes in it.
+func (self harnessRgFileOutput) jsonLine(line []byte, text []byte) rgPrintLineDecision {
+	if self.output.stop != "" {
+		return rgPrintLineReject
+	}
+	if !bytes.Contains(line, bytes.TrimSuffix(text, []byte{'\n'})) {
+		self.output.encoded = append(self.output.encoded, text...)
+	}
+	held := len(self.pipe.stdout)
+	more := self.output.appendRecord(&self.pipe.stdout, string(line))
+	switch {
+	case more:
+		return rgPrintLineAccept
+	case held < len(self.pipe.stdout):
+		return rgPrintLineAcceptAndStop
+	default:
+		return rgPrintLineReject
+	}
+}
+
 // Stops as soon as the aggregate body budget is spent, including reads that ended with a read or encoding error.
 func (self *harnessRgOutput) afterRead(remaining int64) bool {
 	if self.stop == "" && remaining == 0 {
@@ -517,6 +550,20 @@ func (self *harnessRgTool) Execute(ctx context.Context, _ string, input []byte, 
 // Direct terminal paths have no network. A network result must use its
 // own active redactor. Never transfer private fills across environments.
 func (self *harnessRgTool) projectResult(ctx context.Context, result *HarnessToolResult) (*HarnessToolResult, error) {
+	text, err := self.redact(ctx, []byte(result.Text))
+	if err != nil {
+		return nil, err
+	}
+	result.Text = string(text)
+	visible := uint64(len(result.Text)) + harnessRgReplacementBytes(result.Text, utf8.DecodeRuneInString)
+	if self.settings.OutputByteCount < 0 || visible > uint64(self.settings.OutputByteCount) {
+		return nil, errHarnessDesignTooLarge
+	}
+	return result, nil
+}
+
+// Applies the caller's live check to text that is about to be shown. A terminal's own files have none.
+func (self *harnessRgTool) redact(ctx context.Context, text []byte) ([]byte, error) {
 	where := &RedactWhere{Place: "tool_result"}
 	if self.harness != nil {
 		if self.harness.liveCheck == nil {
@@ -528,19 +575,14 @@ func (self *harnessRgTool) projectResult(ctx context.Context, result *HarnessToo
 			where.RunId = &runId
 			fills = call.Run().ScrubFills()
 		}
-		result.Text = self.harness.liveCheck.RedactText(result.Text, where, fills, nil)
-	} else if self.access != nil && self.access.Redactor != nil {
+		return []byte(self.harness.liveCheck.RedactText(string(text), where, fills, nil)), nil
+	}
+	if self.access != nil && self.access.Redactor != nil {
 		where.RunId = evsReadContextOf(ctx).RunId
-		text, _ := self.access.Redactor.RedactAt(where, []byte(result.Text))
-		result.Text = string(text)
-	} else {
-		return result, nil
+		clean, _ := self.access.Redactor.RedactAt(where, text)
+		return clean, nil
 	}
-	visible := uint64(len(result.Text)) + harnessRgReplacementBytes(result.Text, utf8.DecodeRuneInString)
-	if self.settings.OutputByteCount < 0 || visible > uint64(self.settings.OutputByteCount) {
-		return nil, errHarnessDesignTooLarge
-	}
-	return result, nil
+	return text, nil
 }
 
 // Validates the whole request before resolving workspace authority.
@@ -571,7 +613,7 @@ func (self *harnessRgTool) searchInput(ctx context.Context, input []byte) (*Harn
 			if display != rgArgsDisplayVersion {
 				text = harnessRgHelp()
 				if self.access != nil || self.local != nil || self.harness != nil && self.harness.network != nil {
-					text += "\nSearch ur://network/repo[@ref][/path] with --ur-max-read=<size>. Use --ur-untrusted=include to taint this run and show untrusted matches.\nEVS output supports -H, -I, -b, --column and --count-matches.\n"
+					text += "\nSearch ur://network/repo[@ref][/path] with --ur-max-read=<size>. Use --ur-untrusted=include to taint this run and show untrusted matches.\nEVS output supports -H, -I, -b, --column, --count-matches and --json.\n"
 				}
 			}
 			if len(text) > self.settings.OutputByteCount {
@@ -955,6 +997,16 @@ type harnessRgLineBuffer struct {
 	explicit      bool
 	binarySeen    bool
 	eof           bool
+	// The search ended before the text did, at -m or because its printer asked.
+	stopped bool
+}
+
+// The bytes ripgrep counts as searched: all of them at the end of the text, and else those it had let go of.
+func (self *harnessRgLineBuffer) searchedByteCount() int {
+	if self.eof && !self.stopped {
+		return self.readEnd
+	}
+	return self.start
 }
 
 // Drops old lines once, leaving the requested before-context and the last line for gap detection.
@@ -1172,14 +1224,17 @@ func harnessRgPrintBufferedLines(
 			break
 		}
 	}
+	buffer.stopped = printer.counts.Stopped || limited && printer.afterContextLeft == 0
 	return matched, printer.scanError()
 }
 
 // A true multiline search checks a fixed prefix and then only selected and context spans.
 // The standard sink records a match before stopping an explicitly named binary file.
 type harnessRgMultilineBinary struct {
-	printer              rgPrintLineOutput
-	summary              *harnessRgSummaryCounts
+	printer rgPrintLineOutput
+	summary *harnessRgSummaryCounts
+	// --json's printer, which takes a match's lines together and prints past a NUL in a file that was named.
+	json                 *rgPrintJsonFile
 	explicit             bool
 	detectBinary         bool
 	binaryAt             int
@@ -1197,7 +1252,7 @@ func (self *harnessRgMultilineBinary) detect(span rgPatternSpan) bool {
 			self.binaryAt = span.Start + offset
 		}
 	}
-	return self.binaryAt >= 0
+	return self.binaryAt >= 0 && !(self.json != nil && self.explicit)
 }
 
 // Emits the separator when context leaves a gap after an earlier sunk line.
@@ -1223,13 +1278,13 @@ func (self *harnessRgMultilineBinary) afterContext(upto int, limited, quotaPendi
 		if self.detect(line.text) {
 			return false
 		}
-		if printer.args.Mode != rgArgsModeLines {
+		if harnessRgUsesSummary(printer.args.Mode) {
 			// Summary sinks visit context for binary detection and emit no context records.
 			printer.lastLine = line
 			printer.afterContextLeft--
 			continue
 		}
-		if quotaPending && (printer.args.OnlyMatching || printer.args.LineNumber || printer.pathPrefixByteCount > 0) {
+		if quotaPending && (self.json != nil || printer.args.OnlyMatching || printer.args.LineNumber || printer.pathPrefixByteCount > 0) {
 			// The reference classifies limited context with a match on one line without its LF.
 			text := bytes.TrimSuffix(printer.text[line.text.Start:line.text.End], []byte{'\n'})
 			_, found, err := printer.machine().find(printer.ctx, text, 0)
@@ -1321,6 +1376,16 @@ func (self *harnessRgMultilineBinary) selected(group rgPatternLine, limited bool
 			return false
 		}
 		printer.lastLine = last
+	} else if self.json != nil {
+		decision := self.json.group(printer.text, group)
+		printer.counts.Stopped = decision != rgPrintLineAccept
+		if printer.counts.Stopped {
+			return false
+		}
+		lines := printer.text[group.text.Start:group.text.End]
+		last := group.text.Start + bytes.LastIndexByte(lines[:len(lines)-1], '\n') + 1
+		earlierLineCount := uint64(bytes.Count(lines[:last-group.text.Start], []byte{'\n'}))
+		printer.lastLine = rgPatternLineAt(printer.text[:group.text.End], last, group.number+earlierLineCount)
 	} else {
 		for start, number := group.text.Start, group.number; start < group.text.End; number++ {
 			line := rgPatternLineAt(printer.text[:group.text.End], start, number)
@@ -1338,11 +1403,11 @@ func (self *harnessRgMultilineBinary) selected(group rgPatternLine, limited bool
 // Drives the shared multiline matcher and merges adjacent positive selections before sinking a group.
 func harnessRgPrintMultilineBinary(
 	ctx context.Context, args *rgArgs, compiled *rgCompiledPatterns, file rgWalkFile, text []byte,
-	firstNUL int, visit func(rgPrintLineRecord) rgPrintLineDecision, summary *harnessRgSummaryCounts,
+	firstNUL int, visit func(rgPrintLineRecord) rgPrintLineDecision, summary *harnessRgSummaryCounts, printed *rgPrintJsonFile,
 ) (bool, int, error) {
 	// The explicit multiline summary sink keeps the decoded slice and never quits on NUL.
 	binary := harnessRgMultilineBinary{
-		explicit: file.Explicit, summary: summary, binaryAt: -1,
+		explicit: file.Explicit, summary: summary, json: printed, binaryAt: -1,
 		detectBinary: firstNUL >= 0 && (summary == nil || !file.Explicit),
 	}
 	if binary.detectBinary && firstNUL < harnessRgReferenceLineBufferBytes {
@@ -1354,6 +1419,8 @@ func harnessRgPrintMultilineBinary(
 	binary.printer = harnessRgLinePrinter(ctx, args, compiled, file, text, visit)
 	var group rgPatternLine
 	var rawMatches uint64
+	// How far the search has come, which --json counts as searched where the search ends early.
+	passed := 0
 	keepGoing := true
 	settleGroup := func(limited bool) bool {
 		if group.number != 0 {
@@ -1378,6 +1445,14 @@ func harnessRgPrintMultilineBinary(
 	}
 	limited, err := compiled.scanWithProgress(ctx, text, func(hit rgPatternHit) bool {
 		next := rgPatternLine{number: hit.LineNumber, text: hit.Text}
+		passed = hit.Text.End
+		if hit.HasMatch {
+			passed = hit.Match.End
+			if hit.Match.Start == passed && passed < len(text) {
+				// an empty match is stepped over, or it would be found again
+				passed += 1
+			}
+		}
 		if compiled.invertMatch {
 			keepGoing = binary.selected(next, false)
 			return keepGoing
@@ -1407,6 +1482,15 @@ func harnessRgPrintMultilineBinary(
 	if keepGoing && ctx.Err() == nil && settleGroup(limited) {
 		binary.afterContext(len(text), limited, false)
 	}
+	if printed != nil {
+		printed.searchedByteCount = passed
+		if keepGoing && !limited {
+			printed.searchedByteCount = len(text)
+		}
+		if 0 <= binary.binaryAt {
+			printed.searchedByteCount = min(printed.searchedByteCount, binary.binaryAt)
+		}
+	}
 	return binary.matched, binary.binaryAt, binary.printer.scanError()
 }
 
@@ -1427,6 +1511,8 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 		fileArgs.LineNumber, fileArgs.OnlyMatching = false, false
 		scanArgs = &fileArgs
 	}
+	jsonMode := args.Mode == rgArgsModeJson
+	jsonStarted := time.Now()
 	hasContext := args.BeforeContextLineCount > 0 || args.AfterContextLineCount > 0
 	// The shared compiler accounts for both bytes and line or text assertions.
 	lineBuffered := compiled != nil && !compiled.multiline
@@ -1565,10 +1651,17 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 		printFile := file
 		var printRecord func(rgPrintLineRecord) rgPrintLineDecision
 		var summary *harnessRgSummaryCounts
+		var printed *rgPrintJsonFile
 		if summaryMode {
 			summary = &harnessRgSummaryCounts{countLineOccurrences: args.Mode == rgArgsModeCount && args.OnlyMatching && !args.InvertMatch}
 			printFile.PrefixPath = false
 			printRecord = func(rgPrintLineRecord) rgPrintLineDecision { return rgPrintLineAccept }
+		} else if jsonMode {
+			printed = newRgPrintJsonFile(ctx, args, compiled, file.DisplayPath, func(text []byte) ([]byte, error) {
+				return self.redact(ctx, text)
+			}, fileOutput.jsonLine)
+			printFile.PrefixPath = false
+			printRecord = printed.record
 		} else {
 			printRecord = fileOutput.lineVisitor(hasContext)
 		}
@@ -1576,9 +1669,9 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 		var matched bool
 		warningAt := -1
 		switch {
-		case !lineBuffered && (args.Mode == rgArgsModeCount || binaryAt >= 0 && (!summaryMode || !file.Explicit)):
-			matched, warningAt, err = harnessRgPrintMultilineBinary(ctx, scanArgs, compiled, printFile, content, binaryAt, printRecord, summary)
-		case lineBuffered && (utf16Reader != nil || binaryAt >= 0 || summary != nil && summary.countLineOccurrences ||
+		case !lineBuffered && (args.Mode == rgArgsModeCount || jsonMode || binaryAt >= 0 && (!summaryMode || !file.Explicit)):
+			matched, warningAt, err = harnessRgPrintMultilineBinary(ctx, scanArgs, compiled, printFile, content, binaryAt, printRecord, summary, printed)
+		case lineBuffered && (jsonMode || utf16Reader != nil || binaryAt >= 0 || summary != nil && summary.countLineOccurrences ||
 			mayHaveLaterFiles && len(content) >= lineBufferCapacity):
 			buffer := harnessRgLineBuffer{
 				text: content, utf16: utf16Reader, capacity: &lineBufferCapacity, firstRead: firstRead,
@@ -1587,6 +1680,9 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 			matched, err = harnessRgPrintBufferedLines(ctx, scanArgs, compiled, printFile, &buffer, printRecord, summary)
 			if buffer.binarySeen {
 				warningAt = buffer.binaryAt
+			}
+			if jsonMode {
+				printed.searchedByteCount = buffer.searchedByteCount()
 			}
 		case summaryMode:
 			err = compiled.scan(ctx, content, func(hit rgPatternHit) bool {
@@ -1607,6 +1703,14 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 		}
 		if summaryMode {
 			fileOutput.summary(args, file, summary, !file.Explicit && warningAt >= 0)
+		} else if jsonMode {
+			if printed.err != nil {
+				terminal = printed.err
+				return false
+			}
+			printed.finish(warningAt)
+			output.matched = output.matched || printed.matched
+			output.json.add(printed.stats)
 		} else {
 			output.matched = output.matched || matched
 			if matched && warningAt >= 0 && output.stop == "" {
@@ -1621,6 +1725,9 @@ func (self *harnessRgTool) walk(ctx context.Context, plan rgWalkPlan, workspace 
 	}
 	if terminal != nil {
 		return nil, terminal
+	}
+	if jsonMode && output.stop != harnessRgOutputLimit {
+		output.trustedFile().stdout(string(rgPrintJsonSummary(&output.json, time.Since(jsonStarted))))
 	}
 	if 0 < unsearched.unsearchedCount && output.stop == "" {
 		output.stop = harnessRgReadLimit

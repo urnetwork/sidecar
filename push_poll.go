@@ -91,6 +91,9 @@ type SidecarSyncCore struct {
 	// To an Owner's or Admin's device alone, nil to any other and from an api that names none: the network's sidecars
 	// whose last stated features lack one of AuthFeatures, each to pause at a turning-on it lacks until it updates.
 	AuthFeaturesLacking *SidecarSyncCoreLacking
+	// The devices api holds bound under this device's member that it does not know to be admitted, each to be checked
+	// against the log before its person is asked (identity_waiting_devices.go). None from an api that names none.
+	MemberDevices []SidecarSyncCoreDevice
 	// Local to the authenticated request. Neither value is supplied in the core reply or persisted.
 	bearerEpoch   uint64
 	bearerExpires time.Time
@@ -113,12 +116,37 @@ type SidecarStatedAuthFeatures struct {
 // What core's JSON carries: the version as a decimal string, since it passes what a JSON number holds. Features cross
 // as their names, which an older api omits.
 type sidecarSyncCoreReply struct {
-	Version             string                       `json:"version"`
-	MinSecureVersion    *uint32                      `json:"min_secure_version"`
-	Gates               []string                     `json:"gates"`
-	Revoked             *bool                        `json:"revoked"`
-	AuthFeatures        []string                     `json:"auth_features"`
-	AuthFeaturesLacking *sidecarSyncCoreLackingReply `json:"auth_features_lacking"`
+	Version             string                        `json:"version"`
+	MinSecureVersion    *uint32                       `json:"min_secure_version"`
+	Gates               []string                      `json:"gates"`
+	Revoked             *bool                         `json:"revoked"`
+	AuthFeatures        []string                      `json:"auth_features"`
+	AuthFeaturesLacking *sidecarSyncCoreLackingReply  `json:"auth_features_lacking"`
+	MemberDevices       []*sidecarSyncCoreDeviceReply `json:"member_devices"`
+}
+
+// One of member_devices' JSON.
+type sidecarSyncCoreDeviceReply struct {
+	SidecarId string `json:"sidecar_id"`
+	MemberId  string `json:"member_id"`
+}
+
+// The named devices as the client reads them: an entry with an id that does not parse is dropped, since it names
+// nothing.
+func (self *sidecarSyncCoreReply) memberDevices() []SidecarSyncCoreDevice {
+	var devices []SidecarSyncCoreDevice
+	for _, entry := range self.MemberDevices {
+		if entry == nil {
+			continue
+		}
+		sidecarId, sidecarErr := ParseId(entry.SidecarId)
+		memberId, memberErr := ParseId(entry.MemberId)
+		if sidecarErr != nil || memberErr != nil {
+			continue
+		}
+		devices = append(devices, SidecarSyncCoreDevice{SidecarId: sidecarId, MemberId: memberId})
+	}
+	return devices
 }
 
 // auth_features_lacking's JSON.
@@ -210,6 +238,7 @@ func (self *SidecarApi) syncCore(ctx context.Context, identity *SidecarIdentity)
 		Revoked:             *reply.Revoked,
 		AuthFeatures:        authFeaturesOfNames(reply.AuthFeatures),
 		AuthFeaturesLacking: reply.AuthFeaturesLacking.lacking(),
+		MemberDevices:       reply.memberDevices(),
 		bearerEpoch:         epoch,
 		bearerExpires:       sidecarJwtExpiration(token),
 	}, nil
@@ -286,6 +315,7 @@ func (self *sidecarGeneration) runCoreSync() {
 				self.core.answer.Store(&sidecarCoreAnswer{revision: request.revision, fetched: start, core: core})
 				backoff = 0
 				testHookBarrier("sidecar.core_sync.accepted", self.networkId.String())
+				self.sidecar.notifySidecarCoreListeners(core)
 				// the refetch is due interval after this one started, a wait for that time itself (QD-1425)
 				retry = ClockAfterAt(clock, start.Add(interval))
 			} else {

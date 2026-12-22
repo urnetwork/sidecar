@@ -87,10 +87,15 @@ func TestSchedulerCatchUpWithinWindow(t *testing.T) {
 	}
 }
 
-// An expired fire is noted. Zero window still permits the next on-time one.
+// An expired fire is noted. A window of zero still permits the next on-time one, which starts the moments after its due
+// time that an awake runner takes to read the schedule.
 func TestSchedulerSkipsPastWindowAndNotes(t *testing.T) {
 	r := newTestProgramRunner(t, 0)
-	result := r.at(time.Hour + time.Millisecond)
+	grace := sidecar.DefaultProgramSettings().ScheduleStartGrace
+	if grace <= 0 {
+		t.Fatal("a schedule whose window is zero never starts")
+	}
+	result := r.at(time.Hour + grace + time.Millisecond)
 	if result.Outcome != sidecar.ProgramScheduleSkippedLate || r.calls.Load() != 0 {
 		t.Fatal(result)
 	}
@@ -104,7 +109,7 @@ func TestSchedulerSkipsPastWindowAndNotes(t *testing.T) {
 	if !found || len(bodies) != 2 {
 		t.Fatal(bodies)
 	}
-	if result := r.at(2 * time.Hour); result.Outcome != sidecar.ProgramScheduleCompleted || r.calls.Load() != 1 {
+	if result := r.at(2*time.Hour + grace); result.Outcome != sidecar.ProgramScheduleCompleted || r.calls.Load() != 1 {
 		t.Fatal(result)
 	}
 }
