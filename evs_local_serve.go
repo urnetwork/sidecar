@@ -106,11 +106,7 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 		}
 	}
 	if err := mount.sync.ReplayFollowed(ctx); err != nil {
-		if errors.Is(err, ErrEvsHeadForked) {
-			// no later try mends it, and the device has alarmed
-			return refuseDaemonGit(session.Stream, "ur: evs shows another history of the repo than the one this device read, so nothing of it is taken")
-		}
-		return refuseDaemonGit(session.Stream, "ur: the repo cannot be read from evs now")
+		return refuseDaemonGit(session.Stream, "ur: "+evsGitReadRefusal(err))
 	}
 	if session.Service == daemonGitUploadPack && mount.sync.filesAlone(ctx) {
 		// git would call it an empty repository, which it is not
@@ -165,6 +161,20 @@ func (self *EvsGitSyncEngine) filesAlone(ctx context.Context) bool {
 	}
 	out, err := self.mount.Git(ctx, "for-each-ref", "--count=1", "--format=%(refname)", evsGitBranchPrefix, evsGitTagPrefix)
 	return err == nil && len(bytes.TrimSpace(out)) == 0
+}
+
+// Why git is served nothing where the repo's newest history could not be read: what no later try mends by itself, and
+// anything else, evs out of reach above all, as what may pass.
+func evsGitReadRefusal(err error) string {
+	switch {
+	case errors.Is(err, ErrEvsHeadForked):
+		// the device has alarmed
+		return "evs shows another history of the repo than the one this device read, so nothing of it is taken"
+	case errors.Is(err, syscall.ENOSPC), strings.Contains(err.Error(), "No space left on device"):
+		// the state directory's own write, or a git's on its stderr
+		return "this computer's disk is full: no space left on device for the repo's newest history"
+	}
+	return "the repo cannot be read from evs now"
 }
 
 // Replays main, every git-mode ref the mount follows and every ref the repo gained elsewhere since: what a git

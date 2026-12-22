@@ -10,10 +10,13 @@ package sidecar
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -191,6 +194,21 @@ func TestEvsLocalServeNamesAnotherHistory(t *testing.T) {
 	}
 	if out, ok := evsTestGitWith(t, env, "clone", url, filepath.Join(t.TempDir(), "other")); ok || !strings.Contains(out, words) {
 		t.Errorf("a clone of another history: %s", out)
+	}
+}
+
+// A computer whose own disk is full says so to git, whichever program could not write, and anything else may pass.
+func TestEvsLocalServeNamesAFullDisk(t *testing.T) {
+	for _, err := range []error{
+		fmt.Errorf("evs: the pin: %w", &os.PathError{Op: "write", Path: "pins", Err: syscall.ENOSPC}),
+		errors.New("git index-pack: exit status 128: fatal: write error: No space left on device"),
+	} {
+		if words := evsGitReadRefusal(err); !strings.Contains(words, "disk is full") {
+			t.Errorf("%v reads as %q", err, words)
+		}
+	}
+	if words := evsGitReadRefusal(context.DeadlineExceeded); words != "the repo cannot be read from evs now" {
+		t.Errorf("a timeout reads as %q", words)
 	}
 }
 

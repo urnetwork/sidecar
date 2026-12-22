@@ -362,9 +362,13 @@ func (self *EvsGitReceiver) procReceive(ctx context.Context, session *EvsGitRece
 		}
 		wait.Wait()
 	}
-	for _, command := range commands {
+	for i, command := range commands {
 		for _, line := range command.lines {
 			fmt.Fprintln(stderr, line)
+		}
+		if statuses[i] == "ng "+command.gitRef+" non-fast-forward" {
+			// git advises a person only of what it finds itself, before it sends
+			fmt.Fprintf(stderr, "ur: %s holds commits this push does not: git pull, then push again\n", command.gitRef)
 		}
 	}
 	answer := []EvsPktLine{}
