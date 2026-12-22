@@ -26,6 +26,7 @@ import (
 	"github.com/miekg/dns"
 )
 
+// Why a question got no answer.
 var (
 	// A dial or a question to an address no fake stands at.
 	ErrFakeDnsAddressUnserved = errors.New("sidecartest: no fake answers at this address")
@@ -42,10 +43,12 @@ type FakeDnsAuthority interface {
 // A function as a FakeDnsAuthority.
 type FakeDnsAuthorityFunc func(ctx context.Context, from string, query *dns.Msg) (*dns.Msg, error)
 
+// Calls the function.
 func (self FakeDnsAuthorityFunc) ExchangeDns(ctx context.Context, from string, query *dns.Msg) (*dns.Msg, error) {
 	return self(ctx, from, query)
 }
 
+// The bounds of a question sent over a real socket.
 type FakeDnsNetworkSettings struct {
 	// How long a question over a real socket waits for its answer, where the address has no in-process authority.
 	ExchangeTimeout time.Duration
@@ -53,6 +56,7 @@ type FakeDnsNetworkSettings struct {
 	UdpByteCount int
 }
 
+// A resolver's usual wait, and the EDNS size that avoids fragments.
 func DefaultFakeDnsNetworkSettings() *FakeDnsNetworkSettings {
 	return &FakeDnsNetworkSettings{
 		ExchangeTimeout: 5 * time.Second,
@@ -85,6 +89,7 @@ type FakeDnsNetwork struct {
 	dials        []FakeDnsDial
 }
 
+// An empty network: nothing answers until something is added.
 func NewFakeDnsNetwork(settings *FakeDnsNetworkSettings) *FakeDnsNetwork {
 	return &FakeDnsNetwork{
 		settings:     settings,
@@ -108,6 +113,7 @@ func (self *FakeDnsNetwork) Remove(address netip.AddrPort) {
 	delete(self.addressNodes, address)
 }
 
+// What stands at an address, its IPv4-mapped form counted as IPv4.
 func (self *FakeDnsNetwork) node(address netip.AddrPort) (fakeDnsNode, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -130,6 +136,7 @@ func (self *FakeDnsNetwork) Dialer(from string) func(ctx context.Context, networ
 	}
 }
 
+// Connects to the listener behind a public address and gives the label the connection's source has in the logs.
 func (self *FakeDnsNetwork) dial(ctx context.Context, from string, network string, address string) (net.Conn, string, error) {
 	addrPort, err := netip.ParseAddrPort(address)
 	if err != nil {
@@ -207,6 +214,7 @@ func FakeDnsSocketAuthority(endpoint string, settings *FakeDnsNetworkSettings) F
 // What a fault does to the questions it matches.
 type FakeDnsFaultKind string
 
+// What a fault does to the questions it matches.
 const (
 	// SERVFAIL, as a broken server gives.
 	FakeDnsFaultServfail FakeDnsFaultKind = "servfail"
@@ -277,6 +285,7 @@ type fakeDnsFaults struct {
 	handles   []*FakeDnsFaultHandle
 }
 
+// Appends a fault with its names made canonical, so that a case can write them in any form.
 func (self *fakeDnsFaults) add(fault FakeDnsFault) *FakeDnsFaultHandle {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
