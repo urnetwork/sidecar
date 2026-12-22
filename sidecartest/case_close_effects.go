@@ -173,10 +173,9 @@ type caseLedgerWant struct {
 
 // One ledger of the case: transfer in bytes, compute in nanodollars.
 type CaseLedger struct {
-	name     string
-	unit     string
-	log      *CaseLog
-	settings *CaseCloseSettings
+	name string
+	unit string
+	log  *CaseLog
 	// read once everything the case opened has closed
 	after bool
 
@@ -245,15 +244,14 @@ func (self *CaseLedger) wantAmount(call string, cause string, want *caseLedgerWa
 
 // The case's ledgers (check 4). Safe for concurrent use.
 type CaseLedgers struct {
-	log      *CaseLog
-	settings *CaseCloseSettings
+	log *CaseLog
 
 	stateLock sync.Mutex
 	ledgers   []*CaseLedger
 }
 
-func newCaseLedgers(log *CaseLog, settings *CaseCloseSettings) *CaseLedgers {
-	return &CaseLedgers{log: log, settings: settings}
+func newCaseLedgers(log *CaseLog) *CaseLedgers {
+	return &CaseLedgers{log: log}
 }
 
 // A ledger named name in unit, read by read at the close.
@@ -268,7 +266,7 @@ func (self *CaseLedgers) AddAfter(name string, unit string, read CaseLedgerRead)
 }
 
 func (self *CaseLedgers) add(name string, unit string, read CaseLedgerRead, after bool) *CaseLedger {
-	ledger := &CaseLedger{name: name, unit: unit, log: self.log, settings: self.settings, read: read, after: after, causeWants: map[string]*caseLedgerWant{}}
+	ledger := &CaseLedger{name: name, unit: unit, log: self.log, read: read, after: after, causeWants: map[string]*caseLedgerWant{}}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.ledgers = append(self.ledgers, ledger)
@@ -316,7 +314,7 @@ func (self *CaseLedger) reconcile(ctx context.Context, reading *CaseReading) err
 		return maps.Clone(self.causeWants), slices.Clone(self.contradictions)
 	}()
 	for _, cause := range contradictions {
-		reading.findTrial(self.settings, "the case says two different things of %s on the %s ledger", cause, self.name)
+		reading.Findf("the case says two different things of %s on the %s ledger", cause, self.name)
 	}
 	reading.Looked(self.name+" causes", len(causeWants))
 	reading.Looked(self.name+" accounts", len(state.Amounts))
@@ -377,7 +375,7 @@ func (self *CaseLedger) reconcile(ctx context.Context, reading *CaseReading) err
 		most := state.CauseMostDraws[cause]
 		reading.Note(cause+" drew and may have", fmt.Sprintf("%d of %d %s", drawn, most, self.unit))
 		if most < drawn {
-			reading.findTrial(self.settings, "%s drew %d %s on the %s ledger, and only %d were counted for it where they passed", cause, drawn, self.unit, self.name, most)
+			reading.Findf("%s drew %d %s on the %s ledger, and only %d were counted for it where they passed", cause, drawn, self.unit, self.name, most)
 		}
 	}
 	for _, cause := range slices.Sorted(maps.Keys(causeLines)) {
