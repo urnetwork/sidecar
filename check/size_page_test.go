@@ -16,7 +16,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+// Names a record of the spike's to hold to the rule in the place of this checkout's, before a maintainer commits it.
+const pageLegSpikeRecordEnvironment = "SIDECAR_PAGE_LEG_SPIKE_RECORD"
 
 // The page Worker's main, from the sibling sdk.
 const (
@@ -32,6 +36,8 @@ type pageLegSpike struct {
 	// the day it was measured and the toolchain that built it
 	Date string `json:"date"`
 	Go   string `json:"go"`
+	// why it was measured: what the main gained or lost since the measurement before it
+	Reason string `json:"reason"`
 	// what was built: the main's package, its target and tags, and the flags its stripped build took
 	Main                string   `json:"main"`
 	Goos                string   `json:"goos"`
@@ -99,15 +105,49 @@ func pageLegGateByteCount(strippedByteCount int64, marginPercent int64) int64 {
 
 // The spike's record from the root module.
 func (self *repository) readPageLegSpike() (*pageLegSpike, error) {
-	data, err := os.ReadFile(filepath.Join(self.moduleDirectory, filepath.FromSlash(self.settings.sidecarPageSpikePath)))
+	return readPageLegSpikeFile(filepath.Join(self.moduleDirectory, filepath.FromSlash(self.settings.sidecarPageSpikePath)))
+}
+
+// A record of the spike's at path.
+func readPageLegSpikeFile(path string) (*pageLegSpike, error) {
+	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
 	spike := &pageLegSpike{}
 	if err := json.Unmarshal(data, spike); err != nil {
-		return nil, fmt.Errorf("%s: %w", self.settings.sidecarPageSpikePath, err)
+		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
 	return spike, nil
+}
+
+// Why the record sets no gate; nothing where it sets one. A baseline is one whole measurement: the full build's bytes,
+// beside what the spike read of that same build and why it was measured (§18.10; QD-1723). A size alone is none, however
+// it was come by: an estimate or a rounded figure has no unstripped build, no starts and no memory of its own.
+func (self *pageLegSpike) baselineFindings(settings *checkSettings) []string {
+	findings := []string{}
+	want := func(held bool, format string, arguments ...any) {
+		if !held {
+			findings = append(findings, findingf(format, arguments...))
+		}
+	}
+	want(strings.TrimSpace(self.Reason) != "", "the record gives no reason for its measurement: say what changed since the one before it (§18.10)")
+	_, dateErr := time.Parse(time.DateOnly, self.Date)
+	want(dateErr == nil && self.Go != "" && self.Node != "", "the record does not say when, and with which Go and Node, it was measured (§18.10)")
+	want(self.GateMarginPercent == settings.sidecarPageGateMarginPercent, "the record's margin is %d%%, and §18.10 sets %d%%",
+		self.GateMarginPercent, settings.sidecarPageGateMarginPercent)
+	full := self.build("full")
+	if full == nil || full.StrippedByteCount <= 0 {
+		return append(findings, findingf("the record has no measured stripped size of the full build: run make page-leg-spike (§18.10)"))
+	}
+	want(full.StrippedByteCount < full.UnstrippedByteCount && len(full.StartMilliseconds) == settings.sidecarPageSpikeStartRunCount &&
+		0 < full.BootLinearMemoryByteCount && 0 < full.GvisorPackageCount && self.Turn != nil && self.Turn.Measured && 0 < self.Turn.LinearMemoryByteCount,
+		"the record's %d B stripped is no measurement: the full build's unstripped size, its %d starts, its memory and its turn's are not all beside it; run make page-leg-spike (§18.10)",
+		full.StrippedByteCount, settings.sidecarPageSpikeStartRunCount)
+	gate := pageLegGateByteCount(full.StrippedByteCount, settings.sidecarPageGateMarginPercent)
+	want(self.GateByteCount == gate, "the record's gate is %d B, and its %d B stripped plus %d%%, rounded up, is %d B (§18.10)",
+		self.GateByteCount, full.StrippedByteCount, settings.sidecarPageGateMarginPercent, gate)
+	return findings
 }
 
 // §18.10's gate: past it fails, so exactly the gate passes.
@@ -202,5 +242,55 @@ func TestSizeFailsOnSidecarPageOverItsGate(t *testing.T) {
 	}
 	if gate := pageLegGateByteCount(1001, 10); gate != 1102 {
 		t.Errorf("1001 B plus 10%%, rounded up, is %d B", gate)
+	}
+}
+
+// The record is a whole measurement with its reason, and its gate is that measurement's own. It asks nothing of the
+// settings' gate, which moves with the record in one commit (TestPageLegGateIsTheSpikePlusItsMargin).
+func TestPageLegRecordSetsItsGate(t *testing.T) {
+	settings := defaultCheckSettings()
+	path := filepath.Join("..", filepath.FromSlash(settings.sidecarPageSpikePath))
+	if other := os.Getenv(pageLegSpikeRecordEnvironment); other != "" {
+		path = other
+	}
+	spike, err := readPageLegSpikeFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if findings := spike.baselineFindings(settings); len(findings) != 0 {
+		t.Fatal(strings.Join(findings, "\n"))
+	}
+	t.Logf("%d B stripped, measured on %s, sets a gate of %d B", spike.build("full").StrippedByteCount, spike.Date, spike.GateByteCount)
+}
+
+// A record without its reason, with a size nothing was measured beside, or with a gate of another size sets none.
+func TestPageLegBaselineNeedsItsWholeMeasurement(t *testing.T) {
+	settings := defaultCheckSettings()
+	measured := func() *pageLegSpike {
+		return &pageLegSpike{
+			Date: "2026-12-22", Go: "go1.27.5", Node: "v24.19.0", Reason: "a synthetic part was added",
+			GateMarginPercent: 10, GateByteCount: 1102,
+			Builds: []*pageLegSpikeBuild{{Name: "full", UnstrippedByteCount: 1200, StrippedByteCount: 1001, GvisorPackageCount: 1,
+				StartMilliseconds: make([]float64, settings.sidecarPageSpikeStartRunCount), BootLinearMemoryByteCount: 1}},
+			Turn: &pageLegSpikeTurn{Measured: true, What: "a synthetic turn", LinearMemoryByteCount: 1},
+		}
+	}
+	wantFindings(t, measured().baselineFindings(settings))
+	for _, c := range []struct {
+		change func(*pageLegSpike)
+		want   string
+	}{
+		{change: func(spike *pageLegSpike) { spike.Reason = " " }, want: "gives no reason"},
+		{change: func(spike *pageLegSpike) { spike.Date = "" }, want: "does not say when"},
+		{change: func(spike *pageLegSpike) { spike.GateMarginPercent = 12 }, want: "margin is 12%"},
+		{change: func(spike *pageLegSpike) { spike.Builds = nil }, want: "no measured stripped size"},
+		{change: func(spike *pageLegSpike) { spike.build("full").UnstrippedByteCount = 0 }, want: "is no measurement"},
+		{change: func(spike *pageLegSpike) { spike.build("full").StartMilliseconds = nil }, want: "is no measurement"},
+		{change: func(spike *pageLegSpike) { spike.Turn = nil }, want: "is no measurement"},
+		{change: func(spike *pageLegSpike) { spike.GateByteCount = 1100 }, want: "is 1102 B"},
+	} {
+		spike := measured()
+		c.change(spike)
+		wantFindings(t, spike.baselineFindings(settings), c.want)
 	}
 }
