@@ -39,7 +39,7 @@ func (self *testUrComputeStand) methods() []*sidecar.DaemonMethod {
 		sidecar.DaemonMethodComputeRedeem, sidecar.DaemonMethodComputePaygo, sidecar.DaemonMethodComputeReserve, sidecar.DaemonMethodComputeRequest, sidecar.DaemonMethodComputeNotNow, sidecar.DaemonMethodComputeNeeded,
 		sidecar.DaemonMethodComputeCharges, sidecar.DaemonMethodComputeStatement, sidecar.DaemonMethodComputeSpend,
 		sidecar.DaemonMethodComputeOverruns, sidecar.DaemonMethodComputeAnswerOverrun,
-		sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeBudgetRaise,
+		sidecar.DaemonMethodComputeRefund, sidecar.DaemonMethodComputeBudgets, sidecar.DaemonMethodComputeBudgetRaise,
 	} {
 		methods = append(methods, &sidecar.DaemonMethod{
 			Name:    name,
@@ -476,8 +476,8 @@ func TestUrComputeBindingBudget(t *testing.T) {
 }
 
 // A raise files kind 21, prints the approval to decide, asks again each interval while it is pending, and ends once the
-// approved raise reached the broker; the current amount comes from the device's budgets, and with no budget view
-// nothing is filed.
+// approved raise reached the broker; the current amount comes from the device's budgets, and a
+// budget the device does not hold files nothing.
 func TestUrComputeBudgetRaiseFilesKind21AndWaits(t *testing.T) {
 	stand := newTestUrComputeStand()
 	approvalId := sidecar.NewId()
@@ -489,16 +489,17 @@ func TestUrComputeBudgetRaiseFilesKind21AndWaits(t *testing.T) {
 	cli, output := testUrComputeCli(t, stand)
 	agentId := sidecar.NewId()
 	args := []string{"ur", "compute", "budget", "raise", agentId.String(), "--day=12.50"}
-	// no budget view yet: nothing filed
+	// the device holds no such budget: nothing filed
+	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{
+		&sidecar.DaemonComputeBudgetsReply{Budgets: []*sidecar.ComputeBudgetView{}},
+		&sidecar.DaemonComputeBudgetsReply{Budgets: []*sidecar.ComputeBudgetView{{Subject: sidecar.ComputeBudgetSubjectAgent, SubjectId: agentId, Name: "builder",
+			Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd, LeftNanoUsd: urComputeNanoUsdPerUsd}}},
+	}
 	if code := cli.main(context.Background(), args); code == urExitOk {
-		t.Fatal("raised with no budget view")
+		t.Fatal("raised a budget the device does not hold")
 	}
-	if calls, _, _ := stand.recorded(); len(calls) != 0 {
-		t.Fatalf("filed %v with no budget view", calls)
-	}
-	budgets := urComputeBudgets
-	urComputeBudgets = func(ctx context.Context, cli *urCli, network string) ([]*urComputeBudget, error) {
-		return []*urComputeBudget{{Subject: "agent", SubjectId: agentId, Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd, LeftNanoUsd: urComputeNanoUsdPerUsd}}, nil
+	if calls, _, _ := stand.recorded(); !slices.Equal(calls, []string{sidecar.DaemonMethodComputeBudgets}) {
+		t.Fatalf("called %v for a budget the device does not hold", calls)
 	}
 	waits := 0
 	wait := urComputeWait
@@ -506,19 +507,18 @@ func TestUrComputeBudgetRaiseFilesKind21AndWaits(t *testing.T) {
 		waits += 1
 		return nil
 	}
-	defer func() {
-		urComputeBudgets = budgets
-		urComputeWait = wait
-	}()
+	defer func() { urComputeWait = wait }()
 	if code := cli.main(context.Background(), args); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, output.stderr.String())
 	}
 	calls, confirmed, params := stand.recorded()
-	if len(calls) != 3 || calls[0] != sidecar.DaemonMethodComputeBudgetRaise || confirmed[0] || waits != 2 {
+	want := []string{sidecar.DaemonMethodComputeBudgets, sidecar.DaemonMethodComputeBudgets,
+		sidecar.DaemonMethodComputeBudgetRaise, sidecar.DaemonMethodComputeBudgetRaise, sidecar.DaemonMethodComputeBudgetRaise}
+	if !slices.Equal(calls, want) || slices.Contains(confirmed, true) || waits != 2 {
 		t.Fatalf("called %v, confirmed %v, waited %d", calls, confirmed, waits)
 	}
 	sent := &sidecar.DaemonComputeBudgetRaiseParams{}
-	if err := json.Unmarshal(params[0], sent); err != nil {
+	if err := json.Unmarshal(params[2], sent); err != nil {
 		t.Fatal(err)
 	}
 	if sent.AgentId == nil || *sent.AgentId != agentId || sent.Period != "day" || sent.AmountNanoUsd != 12_500_000_000 || sent.CurrentNanoUsd != 5*urComputeNanoUsdPerUsd {
@@ -574,15 +574,31 @@ func TestUrComputePrintsRefusalCodes(t *testing.T) {
 	}
 }
 
-// The budget view is CACL's, not built yet: ur compute budget refuses, naming why, and sends nothing.
-func TestUrComputeBudgetListWaitsForItsView(t *testing.T) {
+// ur compute budget lists the daemon's budgets as it answered them, an agent's by its name, and --json whole.
+func TestUrComputeBudgetListsWhatIsLeft(t *testing.T) {
 	stand := newTestUrComputeStand()
-	cli, output := testUrComputeCli(t, stand)
-	if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "ls"}); code == urExitOk {
-		t.Fatal("listed budgets with no view")
+	device, agent := sidecar.NewId(), sidecar.NewId()
+	budgets := []*sidecar.ComputeBudgetView{
+		{Subject: sidecar.ComputeBudgetSubjectDevice, SubjectId: device, Period: "day", CapNanoUsd: 20 * urComputeNanoUsdPerUsd, LeftNanoUsd: 20 * urComputeNanoUsdPerUsd},
+		{Subject: sidecar.ComputeBudgetSubjectAgent, SubjectId: agent, Name: "builder", Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd, LeftNanoUsd: urComputeNanoUsdPerUsd / 10},
 	}
-	if !strings.Contains(output.stderr.String(), "not built yet") {
-		t.Errorf("stderr: %s", output.stderr.String())
+	reply := &sidecar.DaemonComputeBudgetsReply{Budgets: budgets}
+	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{reply, reply}
+	cli, output := testUrComputeCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "compute", "budget"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, output.stderr.String())
+	}
+	want := "device   " + device.String() + "  $20.00 a day, $20.00 left\nagent    " + agent.String() + "  $5.00 a day, $0.10 left  builder\n"
+	if output.stdout.String() != want {
+		t.Errorf("printed %q, want %q", output.stdout.String(), want)
+	}
+	cli, output = testUrComputeCli(t, stand)
+	if code := cli.main(context.Background(), []string{"ur", "compute", "budget", "ls", "--json"}); code != urExitOk {
+		t.Fatalf("exit %d: %s", code, output.stderr.String())
+	}
+	listed := []*sidecar.ComputeBudgetView{}
+	if err := json.Unmarshal([]byte(output.stdout.String()), &listed); err != nil || len(listed) != 2 || *listed[0] != *budgets[0] || *listed[1] != *budgets[1] {
+		t.Errorf("--json printed %s: %v", output.stdout.String(), err)
 	}
 }
 
