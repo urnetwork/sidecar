@@ -8,7 +8,6 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"sync"
 )
@@ -100,31 +99,6 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 // which is waited for.
 func (self *Sidecar) remoteHarnessTargets(ctx context.Context, name string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
 	return self.remoteHarnessTargetsFor(ctx, name, Id{})
-}
-
-// The same for the member an app's account names, or for whoever is enrolled
-// where expected is zero.
-func (self *Sidecar) remoteHarnessTargetsFor(ctx context.Context, name string, expected Id) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
-	for {
-		var client *ConfigClient
-		if authority, ok := self.authority().(*ConfigAuthority); ok && authority != nil && self.settings != nil {
-			client = authority.client
-		}
-		var before *ConfigState
-		if client != nil {
-			sshFollowConfig(ctx, client, self.settings.Ssh)
-			before = client.State()
-		}
-		list, targets, host, err := self.remoteHarnessListFor(ctx, name, expected)
-		var busy *memberTeamScopeBusy
-		if errors.As(err, &busy) && busy.wait(ctx) == nil {
-			continue
-		}
-		if !errors.Is(err, ErrMemberTeamScopeRefused) || ctx.Err() != nil || client == nil ||
-			!sshFollowConfig(ctx, client, self.settings.Ssh) && client.State() == before {
-			return list, targets, host, err
-		}
-	}
 }
 
 // Open only an authorized and answering target.

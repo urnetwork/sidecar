@@ -856,6 +856,8 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		return err
 	}
 	defer instance.Close()
+	// idle is the time since the last local request, whatever the daemon itself reads meanwhile
+	daemon.ServeKeychain(instance, urMethodUnlock)
 
 	// where the local git tier keeps its trees: an ephemeral daemon's go with it, once every Sidecar has closed
 	gitStateDirectory := stateDirectory

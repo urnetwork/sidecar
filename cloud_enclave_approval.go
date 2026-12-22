@@ -40,7 +40,7 @@ func cloudEnclaveEstimate(price *CloudPrice) (uint64, error) {
 // earlier invite count and returned resource names vary across retries.
 func cloudEnclaveInstruction(device *Sidecar, record *CloudStackRecord) (*cloudCreateInstruction, error) {
 	bound := &CloudStackRecord{
-		Version: record.Version, StackId: record.StackId, Cloud: record.Cloud, Kind: record.Kind, Shape: record.Shape,
+		Version: record.Version, StackId: record.StackId, Cloud: record.Cloud, Kind: record.Kind, Name: record.Name, Shape: record.Shape,
 		Region: record.Region, MachineType: record.MachineType, DataDiskGiB: record.DataDiskGiB, Services: record.Services,
 		Store: record.Store, CreatorSidecarId: record.CreatorSidecarId, EnclaveId: record.EnclaveId,
 		Bootstrap: record.Bootstrap, Nonce: record.Nonce, EnclaveAction: record.EnclaveAction,
@@ -195,6 +195,7 @@ func (self *cloudCreateRun) approveEnclave(ctx context.Context, read *CloudStack
 	if outcome == nil || outcome.State != ApprovalOutcomeDone || outcome.Err != nil || !bytes.Equal(outcome.EffectRef, instruction.stack[:]) {
 		return read, "", ErrSidecarGateDenied
 	}
+	self.effectKey = enclaveWireKey(outcome.effectKey)
 	found, err := device.cloudCreateLookup(ctx, stored.Bytes, outcome.effectKey)
 	if err != nil || !bytes.Equal(found.EffectRef, instruction.stack[:]) {
 		return read, "", ErrSidecarGateDenied

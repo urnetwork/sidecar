@@ -198,6 +198,10 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 		if len(item.Decisions) == 0 {
 			return errors.New("this request is not this device's to decide")
 		}
+		if item.Uncounted {
+			// refused before the person is asked, as the daemon refuses it too (ErrApprovalUncounted)
+			return errors.New(urApproveElsewhere(item))
+		}
 		return fmt.Errorf("this device may answer the request only with %s", strings.Join(item.Decisions, " or "))
 	}
 	// what an approval signs: the count the request names, or the person's narrower one (the file's uses paragraph)
@@ -254,6 +258,14 @@ func runUrApproveRequest(ctx context.Context, cli *urCli, approvalId sidecar.Id,
 	}
 	cli.printf("%s: %s\n", approvalId, decision)
 	return nil
+}
+
+// Where item's approval counts, when it does not count from this device.
+func urApproveElsewhere(item *urRequestItem) string {
+	if len(item.Elsewhere) == 0 {
+		return "The network's rules count no approval of this from this device."
+	}
+	return "The network's rules count no approval of this from this device. Approve it on " + sidecar.ApprovalPrintable(strings.Join(item.Elsewhere, ", ")) + "."
 }
 
 // The events --events=<i,...> leaves on for item, ascending and each once (the file's events paragraph): refused on

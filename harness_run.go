@@ -151,6 +151,8 @@ type HarnessRun struct {
 	emit               func(agentId Id, event *HarnessEvent) error
 	// the prompts the agent has started on in the run on this device
 	promptCount atomic.Uint64
+	// when this device opened the run, Unix milliseconds: a thread open before then is not its work's
+	openedMillis int64
 	// lazily populated by work_plan and work_items for this agent and run
 	work agentWorkRun
 	// the root run its calls name as their affinity: the run's own where it has no root
@@ -186,6 +188,9 @@ func NewHarnessRun(ctx context.Context, args *HarnessRunArgs) (*HarnessRun, erro
 	}
 	if args.AffinityRunId != (Id{}) {
 		run.affinityRunId = args.AffinityRunId
+	}
+	if args.harness != nil {
+		run.openedMillis = clockOrReal(args.harness.clock).Now().UnixMilli()
 	}
 	run.schedule, _ = ctx.Value(approvalScheduleContextKey{}).(*programScheduledRun)
 	scheduled := ctx.Value(approvalScheduleContextKey{}) != nil
