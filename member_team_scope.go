@@ -8,10 +8,12 @@
 // Team member device's). Current checks every pin again
 // without waiting on a busy owner: a lock it cannot take at once, a later head, a fork, a new authority, a closed
 // replica, follower or client, an ended generation, a locked instance or a changed identity record each answer false,
-// and the caller publishes nothing. A network ur daemon hosts has no replica: its running generation stands in the
-// replica's place there, with the config component that follows for it.
+// and the caller publishes nothing. SettledCurrent is that check for work a person may already have approved, which a
+// lock held for a moment must not refuse: it waits such a lock out, under its ctx, and checks every pin again. A
+// network ur daemon hosts has no replica: its running generation stands in the replica's place there, with the config
+// component that follows for it.
 //
-// The one wait is the first capture's. A caller whose ctx has a deadline waits for the keychain's persistence gate
+// The other wait is the first capture's. A caller whose ctx has a deadline waits for the keychain's persistence gate
 // (keys_keychain.go's persistLock), so a write in flight on the same keychain delays the capture rather than refusing
 // it; ctx, the Sidecar, its instance, the replica, the follower and its client each end that wait, and Current then
 // checks the original pins. A caller with no deadline keeps the immediate refusal.
@@ -23,8 +25,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
-	"fmt"
-	"time"
+	"sync"
 
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -32,8 +33,35 @@ import (
 // The device cannot establish a current verified member scope.
 var ErrMemberTeamScopeRefused = errors.New("the current member configuration is unavailable")
 
-// The scope could not be read just now, since its owner held one of its locks. That says nothing of whether it stands.
-var errMemberTeamScopeBusy = fmt.Errorf("%w: its owner is busy", ErrMemberTeamScopeRefused)
+// A check that met a lock other work holds, so it says nothing of the scope. A caller that does not wait reads it as
+// ErrMemberTeamScopeRefused.
+type memberTeamScopeBusy struct {
+	// ends once that work lets the lock go, or with ctx's error
+	wait func(ctx context.Context) error
+}
+
+// The refusal, with why.
+func (self *memberTeamScopeBusy) Error() string {
+	return ErrMemberTeamScopeRefused.Error() + ": other work holds what the check reads"
+}
+
+// ErrMemberTeamScopeRefused, so a busy check fails closed wherever it is not taken again.
+func (self *memberTeamScopeBusy) Unwrap() error {
+	return ErrMemberTeamScopeRefused
+}
+
+// The busy check that met one of locks.
+func memberTeamScopeHeld(locks ...*sync.Mutex) error {
+	return &memberTeamScopeBusy{wait: func(ctx context.Context) error {
+		for _, lock := range locks {
+			if err := recordLockContext(ctx, lock); err != nil {
+				return err
+			}
+			lock.Unlock()
+		}
+		return nil
+	}}
+}
 
 // The committed identity's name in the already open keychain.
 const memberTeamIdentityRecord = sidecarCoreSecretsNamespace + "/" + sidecarIdentityRecordName
@@ -80,6 +108,9 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 		return nil, ErrMemberTeamScopeRefused
 	}
 	owner, err := self.connectionStatusOwner()
+	if errors.Is(err, errConnectionReadMoved) {
+		return nil, memberTeamScopeHeld(&self.memberReplicaLock, &self.stateLock)
+	}
 	if err != nil {
 		return nil, ErrMemberTeamScopeRefused
 	}
@@ -89,7 +120,11 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 	}
 	identity := owner.identity
 	instanceState, instanceChanged := self.instance.State()
-	network, opened := cachedMemberTeamNetwork(self.instance, identity.NetworkId)
+	if !self.instance.stateLock.TryLock() {
+		return nil, memberTeamScopeHeld(&self.instance.stateLock)
+	}
+	network, opened := cachedMemberTeamNetworkWithLock(self.instance, identity.NetworkId)
+	self.instance.stateLock.Unlock()
 	if instanceState != SidecarInstanceOpen || opened == nil || network.ReplaceRequired ||
 		network.SidecarId != identity.SidecarId || network.ClientId != identity.ClientId ||
 		(network.Generation != 0 && network.Generation != identity.Generation) {
@@ -116,7 +151,14 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 		return nil, ErrMemberTeamScopeRefused
 	}
 
-	client, followerChanged := memberTeamFollowerClient(follower)
+	if !follower.stateLock.TryLock() {
+		return nil, memberTeamScopeHeld(&follower.stateLock)
+	}
+	client, followerChanged, held := memberTeamFollowerClientWithLock(follower)
+	follower.stateLock.Unlock()
+	if held != nil {
+		return nil, memberTeamScopeHeld(held)
+	}
 	if client == nil || client.Fork() != nil {
 		return nil, ErrMemberTeamScopeRefused
 	}
@@ -141,7 +183,7 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 	}
 
 	if !self.authorities.stateLock.TryLock() {
-		return nil, ErrMemberTeamScopeRefused
+		return nil, memberTeamScopeHeld(&self.authorities.stateLock)
 	}
 	authority, _ := self.authorities.authority.(*ConfigAuthority)
 	epoch := self.authorities.changes
@@ -160,13 +202,27 @@ func (self *Sidecar) CaptureMemberTeamScope(ctx context.Context, expectedMemberI
 			return nil, err
 		}
 	}
-	if !scope.Current() {
-		return nil, ErrMemberTeamScopeRefused
+	if err := scope.withCurrent(nil); err != nil {
+		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return scope, nil
+}
+
+// CaptureMemberTeamScope, once every lock it reads that other work holds has been let go. See SettledCurrent.
+func (self *Sidecar) captureSettledMemberTeamScope(ctx context.Context, expectedMemberId Id) (*MemberTeamScope, error) {
+	for {
+		scope, err := self.CaptureMemberTeamScope(ctx, expectedMemberId)
+		var busy *memberTeamScopeBusy
+		if !errors.As(err, &busy) {
+			return scope, err
+		}
+		if err := busy.wait(ctx); err != nil {
+			return nil, err
+		}
+	}
 }
 
 // Waits on the captured keychain's persistence gate before taking any proof locks. Current checks the
@@ -221,6 +277,11 @@ func cachedMemberTeamNetwork(instance *SidecarInstance, networkId Id) (SidecarNe
 		return SidecarNetworkRecord{}, nil
 	}
 	defer instance.stateLock.Unlock()
+	return cachedMemberTeamNetworkWithLock(instance, networkId)
+}
+
+// The same with instance's state lock held.
+func cachedMemberTeamNetworkWithLock(instance *SidecarInstance, networkId Id) (SidecarNetworkRecord, *keychain) {
 	if instance.document != nil {
 		for _, record := range instance.document.NetworkRecords {
 			if record.NetworkId == networkId {
@@ -231,27 +292,22 @@ func cachedMemberTeamNetwork(instance *SidecarInstance, networkId Id) (SidecarNe
 	return SidecarNetworkRecord{}, nil
 }
 
-// Samples the exact standing config client and its lifetime.
-func memberTeamFollowerClient(follower *SidecarConfigFollower) (*ConfigClient, <-chan struct{}) {
-	if !follower.stateLock.TryLock() {
-		return nil, nil
+// Samples the exact standing config client and its lifetime. Checks refusals and closes before public standing state
+// changes. The follower lock is held. The last result is the state's own lock where other work held it, and nothing was
+// read.
+func memberTeamFollowerClientWithLock(follower *SidecarConfigFollower) (*ConfigClient, <-chan struct{}, *sync.Mutex) {
+	if follower.state == nil || follower.genesisRefused || follower.ctx == nil || follower.ctx.Err() != nil {
+		return nil, nil, nil
 	}
-	defer follower.stateLock.Unlock()
-	return memberTeamFollowerClientWithLock(follower)
-}
-
-// Checks refusals and closes before public standing state changes. The follower lock is held.
-func memberTeamFollowerClientWithLock(follower *SidecarConfigFollower) (*ConfigClient, <-chan struct{}) {
-	if follower.state == nil || follower.genesisRefused || follower.ctx == nil || follower.ctx.Err() != nil ||
-		!follower.state.stateLock.TryLock() {
-		return nil, nil
+	if !follower.state.stateLock.TryLock() {
+		return nil, nil, &follower.state.stateLock
 	}
 	defer follower.state.stateLock.Unlock()
 	client := follower.client
 	if follower.state.value != SidecarConfigFollowerStanding || client == nil || client.ctx == nil || client.ctx.Err() != nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return client, follower.state.notify
+	return client, follower.state.notify, nil
 }
 
 // Rechecks the pinned enrollment and config without waiting on a busy owner or opening storage.
@@ -259,28 +315,17 @@ func (self *MemberTeamScope) Current() bool {
 	return self.withCurrent(nil) == nil
 }
 
-// Rechecks as Current does, but waits out an owner that is only busy, for at most timeout. A scope that ended is
-// refused at once. The caller holds none of the owner's locks.
-func (self *MemberTeamScope) currentWhenIdle(timeout, interval time.Duration) bool {
-	err := self.withCurrent(nil)
-	if !errors.Is(err, errMemberTeamScopeBusy) {
-		return err == nil
-	}
-	if self.host.ctx == nil || timeout <= 0 || interval <= 0 {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(self.host.ctx, timeout)
-	defer cancel()
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+// Current, once every lock it reads that other work holds has been let go, each waited out with nothing held. False where
+// the scope no longer stands, at once, and where a lock is still held as ctx ends.
+func (self *MemberTeamScope) SettledCurrent(ctx context.Context) bool {
 	for {
-		select {
-		case <-ctx.Done():
-			return false
-		case <-ticker.C:
-		}
-		if err := self.withCurrent(nil); !errors.Is(err, errMemberTeamScopeBusy) {
+		err := self.withCurrent(nil)
+		var busy *memberTeamScopeBusy
+		if !errors.As(err, &busy) {
 			return err == nil
+		}
+		if err := busy.wait(ctx); err != nil {
+			return false
 		}
 	}
 }
@@ -291,13 +336,13 @@ func (self *MemberTeamScope) withCurrent(use func() error) error {
 		return ErrMemberTeamScopeRefused
 	}
 	if !self.host.enrollLock.TryLock() {
-		return errMemberTeamScopeBusy
+		return memberTeamScopeHeld(&self.host.enrollLock)
 	}
 	defer self.host.enrollLock.Unlock()
 	if use != nil {
 		// The native client publishes configuration states under followLock, including the log's atomic state swap.
 		if !self.client.followLock.TryLock() {
-			return errMemberTeamScopeBusy
+			return memberTeamScopeHeld(&self.client.followLock)
 		}
 		defer self.client.followLock.Unlock()
 	}
@@ -312,22 +357,23 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 		return ErrMemberTeamScopeRefused
 	}
 	if !instance.operationLock.TryLock() {
-		return errMemberTeamScopeBusy
+		return memberTeamScopeHeld(&instance.operationLock)
 	}
 	defer instance.operationLock.Unlock()
-	network, opened := cachedMemberTeamNetwork(instance, identity.NetworkId)
-	if opened == nil {
-		return errMemberTeamScopeBusy
+	if !instance.stateLock.TryLock() {
+		return memberTeamScopeHeld(&instance.stateLock)
 	}
+	network, opened := cachedMemberTeamNetworkWithLock(instance, identity.NetworkId)
+	instance.stateLock.Unlock()
 	if network != self.network || opened != self.keychain {
 		return ErrMemberTeamScopeRefused
 	}
 	if !opened.persistLock.TryLock() {
-		return errMemberTeamScopeBusy
+		return &memberTeamScopeBusy{wait: self.waitForKeychainIdle}
 	}
 	defer opened.persistLock.Unlock()
 	if !opened.stateLock.TryLock() {
-		return errMemberTeamScopeBusy
+		return memberTeamScopeHeld(&opened.stateLock)
 	}
 	record, found := opened.records[memberTeamIdentityRecord]
 	sameRecord := !opened.closed && found && sha256.Sum256(record) == self.identityHash
@@ -338,11 +384,11 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 	}
 
 	if !host.memberReplicaLock.TryLock() {
-		return errMemberTeamScopeBusy
+		return memberTeamScopeHeld(&host.memberReplicaLock)
 	}
 	defer host.memberReplicaLock.Unlock()
 	if !host.stateLock.TryLock() {
-		return errMemberTeamScopeBusy
+		return memberTeamScopeHeld(&host.stateLock)
 	}
 	defer host.stateLock.Unlock()
 	replica := self.owner.replica
@@ -364,7 +410,7 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 		return ErrMemberTeamScopeRefused
 	}
 	if !host.authorities.stateLock.TryLock() {
-		return errMemberTeamScopeBusy
+		return memberTeamScopeHeld(&host.authorities.stateLock)
 	}
 	defer host.authorities.stateLock.Unlock()
 	if host.authorities.authority != self.authority || host.authorities.changes != self.authorityEpoch ||
@@ -372,18 +418,18 @@ func (self *MemberTeamScope) withCurrentEnrollment(use func() error) error {
 		return ErrMemberTeamScopeRefused
 	}
 	if !self.follower.stateLock.TryLock() {
-		return errMemberTeamScopeBusy
+		return memberTeamScopeHeld(&self.follower.stateLock)
 	}
 	defer self.follower.stateLock.Unlock()
-	client, changed := memberTeamFollowerClientWithLock(self.follower)
-	if client == nil {
-		return errMemberTeamScopeBusy
+	client, changed, held := memberTeamFollowerClientWithLock(self.follower)
+	if held != nil {
+		return memberTeamScopeHeld(held)
 	}
 	if client != self.client || changed != self.followerChanged {
 		return ErrMemberTeamScopeRefused
 	}
 	if !self.log.stateLock.TryLock() {
-		return errMemberTeamScopeBusy
+		return memberTeamScopeHeld(&self.log.stateLock)
 	}
 	defer self.log.stateLock.Unlock()
 	select {

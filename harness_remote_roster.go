@@ -399,5 +399,10 @@ func (self RemoteHarnessTarget) currentScope() bool {
 	if held := self.scope.host.settings; held != nil && held.Ssh != nil {
 		settings = held.Ssh
 	}
-	return self.scope.currentWhenIdle(settings.ScopeBusyTimeout, settings.ScopeBusyInterval)
+	if self.scope.host.ctx == nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(self.scope.host.ctx, settings.ScopeBusyTimeout)
+	defer cancel()
+	return self.scope.SettledCurrent(ctx)
 }

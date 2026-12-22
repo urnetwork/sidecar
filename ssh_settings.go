@@ -33,10 +33,8 @@ type SshSettings struct {
 	EvidenceTimeout time.Duration
 	// How long a key or grant check waits for a configuration this device was told of and hasn't followed yet.
 	ConfigWaitTimeout time.Duration
-	// How long a check of a host's scope waits for this device's own work to let go of what it reads, and how often it
-	// tries.
-	ScopeBusyTimeout  time.Duration
-	ScopeBusyInterval time.Duration
+	// How long a check of a host's scope waits for this device's own work to let go of what it reads.
+	ScopeBusyTimeout time.Duration
 	// The agent socket's path relative to the user's home directory.
 	AgentSocketPath string
 }
@@ -59,7 +57,6 @@ func DefaultSshSettings() *SshSettings {
 		EvidenceTimeout:            30 * time.Second,
 		ConfigWaitTimeout:          10 * time.Second,
 		ScopeBusyTimeout:           2 * time.Second,
-		ScopeBusyInterval:          time.Millisecond,
 		AgentSocketPath:            ".local/state/ur/ssh-agent.sock",
 	}
 }

@@ -40,8 +40,6 @@ type AttachedTaskProgress struct {
 	*HarnessSubagentProgress
 	// The run's place in its session's queue, from 1; 0 once it left the queue.
 	Position int
-	// The session's last words while it works.
-	Message string
 	// Why a run waits, failed or was cut short, as its session's daemon says it.
 	Reason string
 }
