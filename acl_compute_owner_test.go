@@ -2,12 +2,15 @@
 
 // Who turned on the anonymous_eu a device compiled (QD-2143; DESIGN-COMPUTE §16.4): it lets a network whose billing
 // nobody proved use an anonymous TEE holder only while an Owner's own device made the push that turned it on. The first
-// test reads that device off the config repo's verified pushes, and the second takes the heads those pushes make
-// through a device's follower and reads what the router's source answers under each.
+// test reads that device off the config repo's verified pushes, the second counts what a reader asks evs for to do so,
+// and the third takes the heads those pushes make through a device's follower and reads what the router's source
+// answers under each.
 
 package sidecar
 
 import (
+	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -104,6 +107,69 @@ func TestEvsConfigHeadCreditsWhoTurnedAnonymousEuOn(t *testing.T) {
 		if edited.anonymousEuSignerId != edit.want {
 			t.Errorf("an edit of %s nobody pushed is credited to %s, want %s", edit.path, edited.anonymousEuSignerId, edit.want)
 		}
+	}
+}
+
+// A long policy kept on through many saves is asked for once, not once a save: the versions its diffs stand on are in
+// the newest one's chain, so a reader that starts over makes as many requests after nine saves as after one.
+func TestEvsConfigHeadCreditReadsAChainOnce(t *testing.T) {
+	world := newEvsTestWorld(t)
+	owner := world.signer
+	admin := testAnonymousEuWriter(world, evsTestId("an admin's device"))
+	evsConfigHeadTestPush(t, world, newTestConfigNet(t).signedGenesis, map[string][]byte{
+		ConfigHeadPolicyPath: []byte(`{"compute":{"anonymous_eu":false}}`),
+	})
+	keys, fileId := evsTestKeys(t, world.repoId, world.generation), NewEvsSlotId()
+	locators := []*protocol.EvsLocator{}
+	var previous []byte
+	var previousRecordId Id
+	// one save of a policy past an inline record's bound, a checkpoint first and then a diff on the save before it
+	save := func(signer *evsTestSigner, n int) {
+		t.Helper()
+		content := fmt.Appendf(nil, "// save %d\n{\"compute\":{\"anonymous_eu\":true}}\n// %s\n", n, evsTestContent("policy", 2*EvsInlineMaxByteCount))
+		header, body := evsTestRecordHeader(protocol.EvsRecordKind_EVS_RECORD_CHECKPOINT, world.generation, content), content
+		if previous != nil {
+			delta := &bytes.Buffer{}
+			if err := EvsGitDeltaEncode(bytes.NewReader(previous), bytes.NewReader(content), delta, DefaultEvsGitDeltaSettings()); err != nil {
+				t.Fatal(err)
+			}
+			header, body = evsTestRecordHeader(protocol.EvsRecordKind_EVS_RECORD_DIFF, world.generation, content), delta.Bytes()
+			header.BaseRecordId = previousRecordId
+		}
+		locators = append(locators, world.segmentRecord(keys, fileId, header, body))
+		previous, previousRecordId = content, header.RecordId
+		world.signer = signer
+		chain := append([]*protocol.EvsLocator{}, locators...)
+		world.pushEntry(ConfigHeadPolicyPath, func(pushId Id, baseVersion uint64, version uint64) []byte {
+			return world.chainEntry(content, fileId, chain, pushId, baseVersion, version)
+		})
+	}
+	// the requests a reader with nothing kept makes for the newest head
+	requests := func() int {
+		t.Helper()
+		replies := newEvsReadWorkingSetReplies(t, world)
+		_, reader := evsConfigHeadTestReader(t, world, replies, newEvsTestStore(t))
+		version, chain := world.head()
+		head, err := reader.ReadConfigHead(t.Context(), version, chain[:])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if head.anonymousEuSignerId != admin.sidecarId {
+			t.Errorf("version %d is credited to %s, want the Admin's device", version, head.anonymousEuSignerId)
+		}
+		if got := head.File(ConfigHeadPolicyPath); !bytes.Equal(got, previous) {
+			t.Errorf("version %d reads as a policy of %d bytes, want %d", version, len(got), len(previous))
+		}
+		return len(replies.replies)
+	}
+	save(admin, 0)
+	save(owner, 1)
+	one := requests()
+	for n := range 8 {
+		save(owner, 2+n)
+	}
+	if nine := requests(); nine != one {
+		t.Errorf("a reader made %d requests after nine saves over the Admin's value and %d after one", nine, one)
 	}
 }
 
