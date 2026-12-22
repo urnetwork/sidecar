@@ -123,6 +123,8 @@ func TestFakeValidatingResolverValidates(t *testing.T) {
 		{name: "any.wild.shop.example.", rrtype: dns.TypeTXT, count: 1, secure: true},
 		{name: "a.b.wild.shop.example.", rrtype: dns.TypeTXT, count: 1, secure: true},
 		{name: "any.wild.shop.example.", rrtype: dns.TypeA, secure: true},
+		// the wildcard's own record, as the mail records check asks for it
+		{name: "*.wild.shop.example.", rrtype: dns.TypeTXT, count: 1, secure: true},
 		{name: "nothing.shop.example.", rrtype: dns.TypeA, rcode: dns.RcodeNameError, secure: true},
 		{name: "a.nothing.shop.example.", rrtype: dns.TypeA, rcode: dns.RcodeNameError, secure: true},
 		{name: "alias.shop.example.", rrtype: dns.TypeA, count: 1, secure: true},
