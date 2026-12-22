@@ -97,6 +97,8 @@ type programImportState struct {
 	uncertain    bool
 	pull         *programPullReview
 	service      programPullHost
+	// Nothing can leave the enclave now, as far as its live facts prove it (programImportFacts.contained).
+	contained bool
 }
 
 // Show only a classified failure. No process stderr, arguments, signed

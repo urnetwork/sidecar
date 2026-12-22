@@ -17,6 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // An update keeps the prior enclave's running charge but a new copy
@@ -386,6 +387,62 @@ func TestProgramImportOwnerGuest(t *testing.T) {
 	failed, err = facts.state(receipt)
 	if err != nil || failed.canRetry || failed.failure != "" {
 		t.Fatal("unknown failure enabled retry", err)
+	}
+}
+
+// An import's enclave is contained only while its settings, the mode in force at its guest and the network's rules all
+// say so (§7.8, QD-2062): an egress opened since the install, one the guest has not applied, and a dial or a listener
+// rule for it each reach out.
+func TestProgramImportContainedByLiveFacts(t *testing.T) {
+	const none, auto = EnclaveEgressNone, EnclaveEgressAuto
+	tagged := []Id{AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_TAGGED)}
+	for _, test := range []struct {
+		name      string
+		settings  EnclaveEgressMode
+		applied   EnclaveEgressMode
+		rule      func(net *testEnclaveNet) *protocol.AclRule
+		contained bool
+	}{
+		{name: "nothing leaves", settings: none, applied: none, contained: true},
+		{name: "opened since the install", settings: auto, applied: auto},
+		{name: "opened and not applied yet", settings: auto, applied: none},
+		{name: "closed and not applied yet", settings: none, applied: auto},
+		{name: "a guest that says nothing", settings: none},
+		{name: "a rule to a member's device", settings: none, applied: none, rule: func(net *testEnclaveNet) *protocol.AclRule {
+			return newAclTestFixture().rule(tagged, []*protocol.AclTarget{aclSidecarTarget(net.owner.sidecarId)}, protocol.AclAction_ACL_ACTION_DIAL)
+		}},
+		{name: "a rule to listed services", settings: none, applied: none, rule: func(net *testEnclaveNet) *protocol.AclRule {
+			return newAclTestFixture().rule(tagged, testListenerTarget(AclAutogroupAtom(protocol.AclAutogroup_ACL_AUTOGROUP_NETWORK)), protocol.AclAction_ACL_ACTION_DIAL)
+		}},
+	} {
+		net := newTestEnclaveNet(t)
+		net.withAclRows(func(rows *protocol.AclRows) {
+			rows.HasDocument = true
+			if test.rule != nil {
+				rows.Rules = append(rows.Rules, test.rule(net))
+			}
+		})
+		enclaveId := testConfigId("import enclave")
+		guest := net.incarnation("import incarnation")
+		net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(guest, net.member, enclaveId))
+		facts := &programImportFacts{target: EnclaveLifecycleTarget{EnclaveId: enclaveId, Incarnation: 1, SidecarId: guest.sidecarId},
+			observation: &programImportObservation{memberId: net.member, egress: test.applied},
+			read: &EnclaveSettingsRead{EnclaveId: enclaveId, Version: 2, base: 2, File: &EnclaveSettingsFile{
+				Version: 1, EnclaveId: enclaveId, Name: "stackpack", Shape: "cpu-4", Role: "agents", Provider: "reference", Label: "AP", Egress: string(test.settings),
+				Incarnations: []*EnclaveProvisionState{{Incarnation: 1, Step: EnclaveStepRunning, SidecarId: &guest.sidecarId}},
+			}}}
+		now := time.UnixMilli(net.timeMs)
+		if contained := facts.contained(&Sidecar{}, net.log.State(), now); contained != test.contained {
+			t.Errorf("%s: contained %t", test.name, contained)
+		}
+		// what is not proved reaches out
+		if facts.contained(&Sidecar{}, nil, now) {
+			t.Errorf("%s: contained with no config", test.name)
+		}
+		facts.target.SidecarId = net.owner.sidecarId
+		if facts.contained(&Sidecar{}, net.log.State(), now) {
+			t.Errorf("%s: another guest's rules counted", test.name)
+		}
 	}
 }
 
