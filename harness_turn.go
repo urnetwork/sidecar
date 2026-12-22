@@ -360,6 +360,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		ended.SetField("checkDetail", outcome.detail)
 	}
 	// what the run left open (§36.10's result, §7.6): a run that ended otherwise is checked now
+	self.closeReadJobThreads(context.WithoutCancel(ctx))
 	later := self.fileLaterList(context.WithoutCancel(ctx))
 	leftOpen := self.threadsLeftOpen(newMessages, end)
 	if later != nil && !slices.ContainsFunc(leftOpen, func(view *HarnessThreadView) bool { return view.Id == later.Id }) {
@@ -586,6 +587,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				if end != nil {
 					return end
 				}
+				self.jobs.answered()
 				*newMessages = append(*newMessages, message)
 				toolCalls = message.ToolCalls()
 			}

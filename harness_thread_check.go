@@ -88,6 +88,13 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 	return false
 }
 
+// Whether the run's time is up, so that no turn takes its work further unless the person writes again.
+func (self *harnessAgent) stoppedAtDeadline() bool {
+	self.deadline.lock.Lock()
+	defer self.deadline.lock.Unlock()
+	return self.deadline.current.Stopped
+}
+
 // Whether the agent has thread_file, the call the follow-up asks for.
 func (self *harnessAgent) filesThreads() bool {
 	self.stateLock.Lock()
@@ -107,7 +114,13 @@ func (self *harnessAgent) threadsLeftOpen(newMessages []*HarnessPiMessage, end *
 		if self.threadCheck.ran {
 			return self.threadCheck.leftOpen
 		}
-		return nil
+		if !self.stoppedAtDeadline() {
+			return nil
+		}
+		if self.parent == nil {
+			// no turn of the model follows the stop, so nothing merges a child's branch or reads a job's result now
+			self.fileParallelThreads()
+		}
 	case HarnessStopBackgrounded:
 		return nil
 	}
