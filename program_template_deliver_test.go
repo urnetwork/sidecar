@@ -66,7 +66,7 @@ func (self *templateTestDelivery) scheduled(t *testing.T, mode string) (*Program
 	}
 	// the work's own end is no end of the wait
 	cancel()
-	if err := start.delivery.finish(t.Context(), start.result); err != nil {
+	if err := start.finishTemplate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := start.result.encode(run.settings)

@@ -26,6 +26,22 @@ type templateMachineReport struct {
 	tests    map[string]bool
 	// The tests the runner reported once, and only as skipped.
 	skips map[string]bool
+	// The id each test has in the CI gate's job, which reads the same reports in the repository's CI (§41.15), and the
+	// tests this one report shows both failed and passed.
+	ids   map[string]string
+	flaky map[string]bool
+}
+
+// Notes the gate's id of a test, and whether the report shows it failed and passed. Called before test adds it.
+func (self *templateMachineReport) known(name, id string, passed, skipped, flaky bool) {
+	if self.ids == nil {
+		self.ids, self.flaky = map[string]string{}, map[string]bool{}
+	}
+	self.ids[name] = id
+	if before, again := self.tests[name]; again && !skipped && !self.skips[name] && before != passed {
+		flaky = true
+	}
+	self.flaky[name] = self.flaky[name] || flaky
 }
 
 // Duplicate ids in a final suite mean the evidence includes a retry. A failed
@@ -55,7 +71,7 @@ func (self *templateMachineReport) stillSkips(base *templateMachineReport, name 
 
 // The report without the tests that are still skipped.
 func (self *templateMachineReport) withoutStillSkipped(base *templateMachineReport) *templateMachineReport {
-	return &templateMachineReport{tests: self.tests, skips: self.skips,
+	return &templateMachineReport{tests: self.tests, skips: self.skips, ids: self.ids, flaky: self.flaky,
 		findings: slices.DeleteFunc(slices.Clone(self.findings), func(finding string) bool { return self.stillSkips(base, finding) })}
 }
 
@@ -188,6 +204,7 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 						echoes[event.Package+"/"+above] = true
 					}
 				}
+				self.known(key, event.Package+"."+event.Test, event.Action == "pass", event.Action == "skip", false)
 				if err := self.test(key, event.Action == "pass", event.Action == "skip"); err != nil {
 					return err
 				}
@@ -225,6 +242,7 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 				return errTemplateReport
 			}
 			ran := test.Failure == nil && test.Flaky == nil && test.Rerun == nil && test.Error == nil
+			self.known(test.Class+"/"+test.Name, test.Class+"."+test.Name, ran && test.Skipped == nil, ran && test.Skipped != nil, test.Flaky != nil)
 			if err := self.test(test.Class+"/"+test.Name, ran && test.Skipped == nil, ran && test.Skipped != nil); err != nil {
 				return err
 			}

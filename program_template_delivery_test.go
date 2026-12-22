@@ -35,7 +35,7 @@ func (self *templateTestHost) State(ctx context.Context) (*templateHostState, er
 	if self.down {
 		return nil, errors.New("out of reach")
 	}
-	return &templateHostState{Target: "main", TargetHead: self.target}, nil
+	return &templateHostState{Target: "main", TargetHead: self.target, Account: "dana@example.com"}, nil
 }
 
 func (self *templateTestHost) Pull(ctx context.Context, number string) (*templateHostPull, error) {

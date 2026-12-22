@@ -130,7 +130,11 @@ func (self *templatePullHost) State(ctx context.Context) (*templateHostState, er
 		if err != nil {
 			self.remote = nil
 		}
-		return &templateHostState{Target: view.DefaultBranch, TargetHead: head.String()}, ctx.Err()
+		state := &templateHostState{Target: view.DefaultBranch, TargetHead: head.String()}
+		if account := entry.Connection.Account; account != nil {
+			state.Account = account.Name
+		}
+		return state, ctx.Err()
 	}
 	return nil, errTemplateNoHost
 }

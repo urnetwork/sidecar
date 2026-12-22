@@ -12,7 +12,6 @@ package sidecar
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"time"
 )
@@ -78,10 +77,21 @@ func (self *ProgramScheduler) templateDelivery(ctx context.Context, start *Progr
 	if harness := self.runner.settings.Harness; harness != nil {
 		threads = harness.Threads
 	}
-	delivery.host = newTemplatePublishHost(templatePullHostArgs{member: self.runner,
-		owner:   ProgramTemplateOwner{MemberId: scope.memberId, VaultId: scope.vaultId, DeviceId: self.RunnerId},
-		program: program.Id, run: start.RunId, connection: repo.Connection, repository: card.Repository, prefix: card.Prefix, base: repo.Base,
-		pauseLimit: time.Duration(start.Approval.Schedule.PauseLimitMinutes) * time.Minute, settings: threadSettingsOr(threads), current: delivery.current})
+	changes := *delivery
+	start.changes = &changes
+	start.changes.words.changes, start.changes.mark, start.changes.prior = true, templateChangesMark, nil
+	proposed, refused := view.history.templateProposed(view.history.heads[start.Approval.Schedule.ScheduleId], settings)
+	if start.changes.refused = refused; proposed != nil && proposed.Repository == card.Repository {
+		start.changes.prior = proposed.clone()
+	}
+	host := func() templatePublishHost {
+		return newTemplatePublishHost(templatePullHostArgs{member: self.runner,
+			owner:   ProgramTemplateOwner{MemberId: scope.memberId, VaultId: scope.vaultId, DeviceId: self.RunnerId},
+			program: program.Id, run: start.RunId, connection: repo.Connection, repository: card.Repository, prefix: card.Prefix, base: repo.Base,
+			pauseLimit: time.Duration(start.Approval.Schedule.PauseLimitMinutes) * time.Minute, settings: threadSettingsOr(threads), current: delivery.current})
+	}
+	// one goroutine uses a host, and the two ask at the same time
+	delivery.host, start.changes.host = host(), host()
 	return delivery, nil
 }
 
@@ -115,10 +125,13 @@ func (self *templateDelivery) begin(ctx context.Context, run *templateRun, work 
 // that found nothing to add still brings its open pull request up to date, and any other leaves it as it stands.
 func (self *templateDelivery) retained(ctx context.Context, run *templateRun, result *templateRunResult, outcome *ProgramTemplateRunResult) error {
 	tree := result.tree
-	if tree == nil && self.behind() {
+	if tree == nil && (self.behind() || self.unasked()) {
 		tree = run.start
 		outcome.State = ProgramTemplateRunHeld
-		outcome.Words = self.words.name + ": brought its pull request up to date with " + cmp.Or(self.prior.Target, "the default branch")
+		outcome.Words = self.words.name + ": nothing to add to the branch that waits for you"
+		if self.behind() {
+			outcome.Words = self.words.name + ": brought its pull request up to date with " + cmp.Or(self.prior.Target, "the default branch")
+		}
 	}
 	outcome.Delivery = self.prior.clone()
 	if self.ended != nil {
@@ -135,27 +148,13 @@ func (self *templateDelivery) retained(ctx context.Context, run *templateRun, re
 		}
 		self.words.checks = append(self.words.checks, line)
 	}
+	for _, test := range result.mutants {
+		self.words.tests = append(self.words.tests, fmt.Sprintf("%s: passes 5 runs on the unchanged code and fails on its mutant; coverage %+d", test.Test, test.CoverageDelta))
+	}
 	kept, err := self.keep(ctx, tree, result.delivered)
 	if err != nil {
 		return err
 	}
 	outcome.Delivery = kept
 	return nil
-}
-
-// After the workspace closed: the person's one tap on what was kept, and what came of it, in the run's own words. The
-// error is the pause limit's or a lost authority's, and the branch stays kept with it.
-func (self *templateDelivery) finish(ctx context.Context, outcome *ProgramTemplateRunResult) error {
-	if self == nil || self.built == nil || outcome == nil || outcome.Delivery == nil {
-		return nil
-	}
-	delivery, err := self.propose(ctx, outcome.Delivery)
-	if err != nil && !errors.Is(err, ErrProgramSchedulePausedTimeout) {
-		delivery.Reason = ProgramTemplateDeliveryUncertain
-	}
-	outcome.Delivery = delivery
-	if words := delivery.words(); words != "" {
-		outcome.Words += "; " + words
-	}
-	return err
 }

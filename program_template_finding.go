@@ -55,6 +55,9 @@ func templateJsonAt(value any, at string) any {
 // The rule and the place a finding names, "api/user.go:42", each "" where the tool gives none. A rule the output
 // doesn't give is its check's name.
 func templateFindingPlace(check ProgramTemplateCheck, finding string) (string, string) {
+	if place, mutant, ok := strings.Cut(finding, " "); ok && templateReadsMutants(check.Reader) {
+		return templateRuleText(check, finding, mutant), HarnessSanitizeLine(place)
+	}
 	rule, file, line := "", "", 0
 	text := finding
 	if start := strings.IndexByte(finding, '{'); start >= 0 {
@@ -137,10 +140,18 @@ func templateQuestions(checks []ProgramTemplateCheck, reports []*templateMachine
 				whole = false
 				continue
 			}
+			note := ProgramTemplateRunNote{Kind: ProgramTemplateNoteQuestion, Rule: rule, Place: place, Text: "Suppress " + rule + " at " + place + "?", Reason: templateResultText(reason, limit)}
+			if templateReadsMutants(checks[i].Reader) {
+				if !strings.Contains(strings.ToLower(reason), "equivalent") {
+					// only an equivalent mutant may go without its test, whatever else is said of it (§41.16)
+					whole = false
+					continue
+				}
+				note.Kind, note.Text = ProgramTemplateNoteChanges, "Ignore "+rule+" at "+place+"?"
+			}
 			if key := rule + " " + place; !seen[key] {
 				seen[key] = true
-				notes = append(notes, ProgramTemplateRunNote{Kind: ProgramTemplateNoteQuestion, Rule: rule, Place: place,
-					Text: "Suppress " + rule + " at " + place + "?", Reason: templateResultText(reason, limit)})
+				notes = append(notes, note)
 			}
 		}
 	}

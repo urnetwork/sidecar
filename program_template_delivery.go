@@ -89,6 +89,8 @@ type ProgramTemplateDeliveredFinding struct {
 	Id *Id `json:"id,omitempty"`
 	// The thread whose yes suppressed it, nil for one that was fixed.
 	Thread *Id `json:"thread,omitempty"`
+	// What a "Changes checks:" pull request does about it, "" for a fix: ProgramTemplateChangeQuarantine and its like.
+	Change string `json:"change,omitempty"`
 }
 
 // A pull request of the program's that its host shows merged or closed. The run that learns it records it once, and the
@@ -97,6 +99,11 @@ type ProgramTemplateEndedPull struct {
 	Branch string `json:"branch"`
 	Pull   string `json:"pull"`
 	Merged bool   `json:"merged,omitempty"`
+}
+
+// Whether a record's ended pull request is one a runner writes, none among them.
+func (self *ProgramTemplateEndedPull) valid() bool {
+	return self == nil || self.Pull != "" && templatePath(self.Branch) && strings.HasPrefix(self.Branch, "ur/")
 }
 
 // See the file header. Its zero value is no delivery.
@@ -181,6 +188,12 @@ func (self *ProgramTemplateRunDelivery) words() string {
 	if self.Pull != "" {
 		pull = "pull request " + self.Pull
 	}
+	if strings.HasPrefix(self.Title, templateChangesTitle) {
+		pull = strings.TrimPrefix(pull, "its ") + " to change checks"
+		if self.Pull == "" {
+			pull = "its " + pull
+		}
+	}
 	text := ""
 	switch self.Reason {
 	case ProgramTemplateDeliveryNoHost:
@@ -262,56 +275,94 @@ type templateDeliveryWords struct {
 	left   int
 	// The agent's last message, quoted.
 	summary string
+	// Each new test that a mutant proved, with what it covers.
+	tests []string
+	// Whether they are a "Changes checks:" pull request's.
+	changes bool
 }
 
-// "Guardrails: 12 fixes".
+// "Guardrails: 12 fixes", "Changes checks: CI gate, 1 proposal".
 func (self *templateDeliveryWords) title(findings int) string {
+	if self.changes {
+		if findings == 1 {
+			return templateChangesTitle + " " + self.name + ", 1 proposal"
+		}
+		return fmt.Sprintf("%s %s, %d proposals", templateChangesTitle, self.name, findings)
+	}
 	if findings == 1 {
 		return self.name + ": 1 fix"
 	}
 	return fmt.Sprintf("%s: %d fixes", self.name, findings)
 }
 
-// The line the person's tap shows: "Open pull request: Guardrails, 12 fixes in acme/api".
-func templateTapLine(name, repository string, findings int, update bool) string {
+// The line the person's tap shows: "Open pull request: Guardrails, 12 fixes in acme/api", "Open pull request: Changes
+// checks: CI gate, 1 proposal in acme/api".
+func (self *templateDeliveryWords) tapLine(repository string, findings int, update bool) string {
 	verb := "Open"
 	if update {
 		verb = "Update"
+	}
+	if self.changes {
+		return fmt.Sprintf("%s pull request: %s in %s", verb, self.title(findings), repository)
 	}
 	fixes := "1 fix"
 	if findings != 1 {
 		fixes = fmt.Sprintf("%d fixes", findings)
 	}
-	return fmt.Sprintf("%s pull request: %s, %s in %s", verb, name, fixes, repository)
+	return fmt.Sprintf("%s pull request: %s, %s in %s", verb, self.name, fixes, repository)
+}
+
+// One finding as the description lists it.
+func (self *ProgramTemplateDeliveredFinding) line() string {
+	text := "`" + self.Check + "`"
+	switch self.Change {
+	case ProgramTemplateChangeQuarantine:
+		text = "quarantine `" + self.Place + "`"
+	case ProgramTemplateChangeIgnore:
+		text = "ignore `" + self.Rule + "` at `" + self.Place + "`"
+	case ProgramTemplateChangeOff:
+		text = "turn off `" + self.Rule + "` in " + text
+	default:
+		if self.Rule != "" && self.Rule != self.Check {
+			text += " `" + self.Rule + "`"
+		}
+		if self.Place != "" {
+			text += " at `" + self.Place + "`"
+		}
+	}
+	if self.Text != "" {
+		text += ": `" + self.Text + "`"
+	}
+	if self.Thread != nil {
+		text += "; suppressed, as you answered in thread " + threadReviewId(*self.Thread)[:8]
+	}
+	return text
 }
 
 // The description (§41.12's body row).
 func (self *templateDeliveryWords) body(findings []ProgramTemplateDeliveredFinding, files []string, settings *ProgramTemplateDeliverySettings) string {
 	text := &strings.Builder{}
 	fmt.Fprintf(text, "%s %s, SHA-256 %s\n", self.name, self.version, self.sha256)
-	if self.why != "" {
-		fmt.Fprintf(text, "\n%s\n", self.why)
+	if self.changes {
+		text.WriteString("\nNo fix depends on this pull request. Merge it, or close it and the program won't propose the same again.\n\n## Proposed\n\n")
+	} else {
+		if self.why != "" {
+			fmt.Fprintf(text, "\n%s\n", self.why)
+		}
+		text.WriteString("\n## Fixed\n\n")
 	}
-	text.WriteString("\n## Fixed\n\n")
 	for _, finding := range findings {
-		line := "- `" + finding.Check + "`"
-		if finding.Rule != "" && finding.Rule != finding.Check {
-			line += " `" + finding.Rule + "`"
-		}
-		if finding.Place != "" {
-			line += " at `" + finding.Place + "`"
-		}
-		if finding.Text != "" {
-			line += ": `" + finding.Text + "`"
-		}
-		if finding.Thread != nil {
-			line += "; suppressed, as you answered in thread " + threadReviewId(*finding.Thread)[:8]
-		}
-		text.WriteString(line + "\n")
+		text.WriteString("- " + finding.line() + "\n")
 	}
 	text.WriteString("\n## Changed\n\n")
 	for _, file := range files {
 		text.WriteString("- `" + templateDeliveryLine(file, 512) + "`\n")
+	}
+	if len(self.tests) != 0 {
+		text.WriteString("\n## New tests\n\n")
+		for _, test := range self.tests {
+			text.WriteString("- " + templateDeliveryLine(test, 300) + "\n")
+		}
 	}
 	if len(self.checks) != 0 {
 		text.WriteString("\n## Checks\n\n")
@@ -334,6 +385,8 @@ type templateHostState struct {
 	// The default branch and its head.
 	Target     string
 	TargetHead string
+	// The account the person's connection signed in as.
+	Account string
 }
 
 // One pull request of the repository's own branch.
@@ -383,11 +436,13 @@ type templateDelivered struct {
 
 // One run's delivery. The scheduler makes it; no agent, tool or guest reaches it.
 type templateDelivery struct {
-	settings   *ProgramTemplateDeliverySettings
-	clock      Clock
-	words      templateDeliveryWords
-	template   string
-	prefix     string
+	settings *ProgramTemplateDeliverySettings
+	clock    Clock
+	words    templateDeliveryWords
+	template string
+	prefix   string
+	// What stands before the day in a new branch's name, "" for a fix's.
+	mark       string
 	repository string
 	program    Id
 	run        Id
@@ -409,6 +464,8 @@ type templateDelivery struct {
 	state  *templateHostState
 	taken  bool
 	files  map[string]string
+	// The changes to checks the person declined or closed, by their keys.
+	refused map[string]bool
 	// Set by keep.
 	built *templateBuilt
 }
@@ -507,7 +564,7 @@ func (self *templateDelivery) start(ctx context.Context, files map[string]string
 		return nil, held, nil
 	}
 	self.taken = true
-	if findings, lines := self.room(); (findings == 0 || lines == 0) && !self.behind() {
+	if findings, lines := self.room(); (findings == 0 || lines == 0) && !self.behind() && !self.unasked() {
 		held := prior.clone()
 		held.Reason = ProgramTemplateDeliveryFull
 		return nil, held, nil
@@ -546,7 +603,7 @@ func (self *templateDelivery) room() (int, int) {
 
 // ur/guardrails/20261214, the day the run began, in UTC as its record's times are.
 func (self *templateDelivery) branchName(suffix string) string {
-	return self.prefix + self.clock.Now().UTC().Format("20060102") + suffix
+	return self.prefix + self.mark + self.clock.Now().UTC().Format("20060102") + suffix
 }
 
 // The lines a branch adds and removes against the default branch.
@@ -650,7 +707,7 @@ func (self *templateDelivery) propose(ctx context.Context, kept *ProgramTemplate
 		return result, err
 	}
 	delivered, err := self.host.Deliver(ctx, &templateDeliverArgs{proposal: proposal, branch: built.branch, pack: built.pack,
-		line: templateTapLine(self.words.name, self.repository, len(result.Findings), result.Pull != "")})
+		line: self.words.tapLine(self.repository, len(result.Findings), result.Pull != "")})
 	switch {
 	case errors.Is(err, errTemplateUnanswered):
 		result.Reason = ProgramTemplateDeliveryUnanswered
@@ -725,4 +782,9 @@ func (self *templateDelivery) ready(ctx context.Context, result *ProgramTemplate
 // Whether an open pull request is behind the default branch, so a run with nothing to add still brings it up to date.
 func (self *templateDelivery) behind() bool {
 	return self.taken && self.prior.Base != self.base
+}
+
+// Whether the branch taken up has commits its person hasn't answered for, so a run with nothing to add asks again.
+func (self *templateDelivery) unasked() bool {
+	return self.taken && len(self.prior.Unpushed) != 0
 }
