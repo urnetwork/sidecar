@@ -15,8 +15,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A Harness with the person's list: the model reads only markers for what the list redacts, across a prompt, a tool
@@ -142,6 +146,84 @@ func TestScrubWebFetchOnlyFillsOwnService(t *testing.T) {
 		if strings.Contains(text, value) || strings.Contains(text, encoded) || !strings.Contains(text, marker) {
 			t.Fatal("raw value in the page projection or missing marker")
 		}
+	}
+}
+
+// A tainted run sends a redacted value to its own service only with its person's approval, whether or not the run may
+// fetch the URL without one: nothing goes before it, the one request after it is filled, and the page and the result
+// hold the marker. Any other host gets the marker as written, and the run says why.
+func TestScrubWebFetchTaintedFillAsks(t *testing.T) {
+	world := newTestWebFetchWorld(t, nil)
+	value := testScrubToken("ghp_", testScrubAlnum, 36, 62)
+	const marker = "[REDACTED:github-pat:1234abcd]"
+	world.run.ScrubFills().add(marker, []byte(value), "github-pat", DefaultScrubSettings().KindServiceHosts["github-pat"])
+	own := "https://api.github.com/user?token=" + marker + "&v=1"
+	// the person's own URL, which a tainted run fetches without approval where it carries no value
+	world.personSays("look at " + own)
+	if err := world.run.Taint(context.Background(), RunTaintUntrustedData); err != nil {
+		t.Fatal(err)
+	}
+	filled := strings.Replace(own, marker, value, 1)
+	world.page(filled, "signed in with "+value)
+	args := `{"url":"` + own + `"}`
+	if tier := world.tool.RunTier(world.newCall(), []byte(args)); tier != HarnessToolTierOutward {
+		t.Fatalf("a tainted run's fill: %s", tier)
+	}
+	request, err := world.tool.Outward(context.Background(), world.newCall(), []byte(args))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if action := request.Action.Action; action.GetUrl() != own || !slices.Contains(action.GetAuto().GetRules(), uint32(SafetyRuleSecret)) {
+		t.Fatalf("the action %v", action)
+	}
+	done := make(chan error, 1)
+	results := make(chan *HarnessToolResult, 1)
+	go func() {
+		result, err := world.call(args)
+		results <- result
+		done <- err
+	}()
+	if pending := world.emitter.next(t); pending.Type != HarnessEventApprovalPending {
+		t.Fatalf("emitted %s", pending.Type)
+	}
+	if asked := world.fetcher.asked(); len(asked) != 0 {
+		t.Fatalf("%d fetches before a decision", len(asked))
+	}
+	world.approvals.decide(world.gate.approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(60 * time.Second):
+		t.Fatal("the approved call did not end")
+	}
+	result := <-results
+	if asked := world.fetcher.asked(); !slices.Equal(asked, []string{filled}) {
+		t.Fatalf("the approved call made %d fetches, or not the filled one", len(asked))
+	}
+	if !strings.Contains(result.Text, "signed in with "+marker) || strings.Contains(result.Text, value) || strings.Contains(result.Text, "kept back") ||
+		strings.Contains(string(result.Details), value) {
+		t.Fatal("the approved result holds the value, or not its marker")
+	}
+	// the page is held now: reading it again sends nothing and asks nobody
+	if tier := world.tool.RunTier(world.newCall(), []byte(args)); tier != HarnessToolTierRead {
+		t.Errorf("the page the run holds: %s", tier)
+	}
+
+	other := "https://example.com/a?token=" + marker + "&v=1"
+	world.personSays("and at " + other)
+	world.page(other, "another page")
+	otherArgs := `{"url":"` + other + `"}`
+	if tier := world.tool.RunTier(world.newCall(), []byte(otherArgs)); tier != HarnessToolTierRead {
+		t.Fatalf("a call that carries no value: %s", tier)
+	}
+	result, err = world.call(otherArgs)
+	if err != nil || !strings.Contains(result.Text, marker+" kept back from example.com: not its service") {
+		t.Fatalf("the refusal the person sees: %v", err)
+	}
+	if asked := world.fetcher.asked(); !slices.Equal(asked, []string{filled, other}) {
+		t.Fatalf("another host was sent %d requests, or not the marker as written", len(asked)-1)
 	}
 }
 
