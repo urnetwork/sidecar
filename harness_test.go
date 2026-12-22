@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -165,7 +166,7 @@ type harnessTestJournal struct {
 	turnEnds int
 	// called with each node before it is kept; an error fails the journal
 	gate func(node *HarnessJournalNode) error
-	// called as each turn's record leaves, after its agent_settled
+	// called as each turn's record leaves
 	leaving func()
 }
 
@@ -760,14 +761,31 @@ func TestHarnessPromptWhileRunningRefused(t *testing.T) {
 	log.until(t, HarnessEventAgentSettled)
 }
 
+// A world whose settled runs, agent_settled out, wait for leave before their last record leaves.
+func newTestHarnessLeavingWorld(t *testing.T, router *harnessScriptedRouter, leave <-chan struct{}) *harnessTestWorld {
+	t.Helper()
+	settled := atomic.Bool{}
+	// the observer runs on the run's own goroutine, as the record does after it
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Observer: func(_ Id, event *HarnessEvent) {
+		if event.Type == HarnessEventAgentSettled {
+			settled.Store(true)
+		}
+	}})
+	world.journal.leaving = func() {
+		if settled.Load() {
+			<-leave
+		}
+	}
+	return world
+}
+
 // Once agent_settled is out the views read the agent idle, so a prompt that comes while the turn's record still leaves
 // waits for it instead of being refused, and no longer than its caller does.
 func TestHarnessPromptWaitsForASettledRunToLeave(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
 	router.script(harnessTextCall("first answer"), harnessTextCall("second answer"))
-	world := newHarnessTestWorld(t, router, nil, nil)
 	leave := make(chan struct{})
-	world.journal.leaving = func() { <-leave }
+	world := newTestHarnessLeavingWorld(t, router, leave)
 	agent := world.agent(t, nil)
 	log := harnessCollect(t, agent)
 	if err := agent.Prompt(t.Context(), "first", nil); err != nil {
@@ -811,9 +829,8 @@ func TestHarnessLateMessageStartsATurn(t *testing.T) {
 					first.release = make(chan struct{})
 				}
 				router.script(first, harnessTextCall("late answer"))
-				world := newHarnessTestWorld(t, router, nil, nil)
 				leave := make(chan struct{})
-				world.journal.leaving = func() { <-leave }
+				world := newTestHarnessLeavingWorld(t, router, leave)
 				agent := world.agent(t, nil)
 				log := harnessCollect(t, agent)
 				if err := agent.Prompt(t.Context(), "first", nil); err != nil {
