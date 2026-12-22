@@ -192,6 +192,8 @@ type HarnessPiMessage struct {
 	earlyReads []*harnessEarlyRead
 	// Only an admitted native read may count toward a batching reminder.
 	readResult bool
+	// What the Harness decided for the person in this message, where an answer came after its call. Never serialized.
+	decisions []HarnessQuestionDecision
 }
 
 // A user message: content a string, or blocks where there are images (the text first).

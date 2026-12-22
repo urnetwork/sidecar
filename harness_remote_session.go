@@ -204,7 +204,7 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 		if self.codec.Mode() != HarnessRpcModeManage || !sshAgentManagement(self.codec.link) {
 			return nil, ErrHarnessRpcRefused
 		}
-		if _, ok := harnessManageCommand(cmd, sshRequestedManagement(self.codec.link)); !ok && !(cmd.Type == HarnessRpcUiResponse && harnessSponsorPerson(self.codec.link)) && cmd.Type != HarnessRpcPrompt && cmd.Type != HarnessRpcSteer && cmd.Type != HarnessRpcFollowUp {
+		if _, ok := harnessManageCommand(cmd, sshRequestedManagement(self.codec.link)); !ok && !((cmd.Type == HarnessRpcUiResponse || cmd.Type == HarnessRpcAnswerQuestion) && harnessSponsorPerson(self.codec.link)) && cmd.Type != HarnessRpcPrompt && cmd.Type != HarnessRpcSteer && cmd.Type != HarnessRpcFollowUp {
 			return nil, ErrHarnessRpcRefused
 		}
 	} else if sshRequestedManagement(self.codec.link) && cmd.Type != HarnessRpcListAgents {

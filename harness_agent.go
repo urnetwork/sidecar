@@ -989,9 +989,11 @@ type harnessQueued struct {
 	// The child's prompt this item answers for, nil for anything else. A wait that returns the same prompt's answer
 	// takes the item back (harness_child_delivery.go).
 	answers *harnessAgentWaitTarget
-	wake    bool
-	text    string
-	origin  *HarnessOrigin
+	// what the Harness decided for the person in text, which the prompt that hears it lists at its end
+	decisions []HarnessQuestionDecision
+	wake      bool
+	text      string
+	origin    *HarnessOrigin
 }
 
 // The texts of queued, in order.
@@ -1416,6 +1418,7 @@ type harnessInput struct {
 	wake      bool
 	job       string
 	step      *harnessStepReceipt
+	decisions []HarnessQuestionDecision
 	text      string
 	images    [][]byte
 	origin    *HarnessOrigin
