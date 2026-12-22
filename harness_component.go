@@ -341,11 +341,15 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	if hasObserver {
 		observer = observed.observe
 	}
+	clock := settings.runClock
+	if clock == nil {
+		clock = sidecar.settings.ClockOrReal()
+	}
 	harness, err := NewHarness(&HarnessArgs{
 		Container:    settings.container,
 		Settings:     settings,
 		Log:          sidecar.log,
-		Clock:        sidecar.settings.ClockOrReal(),
+		Clock:        clock,
 		Router:       &harnessSidecarRouter{sidecar: sidecar},
 		Journal:      sources.Journal,
 		Skill:        sources.Skill,
@@ -378,7 +382,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	if err != nil {
 		return nil, err
 	}
-	harness.hosts = sidecar.nativeHarnessHosts(harness)
+	harness.openHosts = sidecar.harnessHostsOpener(harness)
 	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, clock: harness.clock, settings: settings, owner: sidecar.ctx}
 	if hasObserver {
 		observed.bind(harness)

@@ -16,7 +16,7 @@ func TestHarnessHostsPollAttachedWork(t *testing.T) {
 	local, remote := testHarnessHostSample(world.clock, Id{1}), testHarnessHostSample(world.clock, Id{2})
 	h := testHarnessHostPool(t, world.clock, &local)
 	world.harness.hosts = h.hosts
-	reporter := harnessHostReporter{agent: agent}
+	reporter := harnessHostReporter{agent: agent, pool: h.hosts}
 	source := HarnessHostSource{
 		SidecarId: remote.SidecarId,
 		Allowed:   func(ctx context.Context) bool { return ctx.Err() == nil },
