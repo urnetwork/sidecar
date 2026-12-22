@@ -6,9 +6,13 @@ package sidecar
 import "context"
 
 // Answers the frame's plan messages as the enrolled Worker does, over this device's own plans, sign-in, exits and
-// policy, until ctx ends. The device's leg stays native: it reads its copy of a login as any device does, and its own
-// address stays a way out, which the Worker's sign-in refuses here as it does on ur.io.
+// policy, until ctx ends. From here on the device's plans leave as a page's do: never by its own address, which it no
+// longer offers, but by URnetwork's exits where the person chose nothing or this device. It reads its copy of a login as
+// any native device does, and its paid calls keep a native device's way out.
 func (self *Sidecar) PlanPageHostForTest(ctx context.Context) *PlanPageHost {
+	if plans, err := sidecarComputeComponent[sidecarPlans](self, planComponentName); err == nil {
+		plans.standsForPage.Store(true)
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	host := &PlanPageHost{list: self.PlanViews, begin: self.planPageSignIn, ctx: ctx, cancel: cancel}
 	context.AfterFunc(ctx, host.Close)
