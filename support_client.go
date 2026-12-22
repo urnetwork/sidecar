@@ -1484,8 +1484,9 @@ func (self *SupportClient) postAttachments(owner supportWriteOwner, token string
 	return nil
 }
 
-// Reads the member's events from the cursor, each into the conversation's view, a kind-30 entry and a notice: nil once
-// the read answered, else why it did not, the events it took before a failure applied either way.
+// Reads the events the token's grant lets this sidecar read from the cursor, each into the conversation's view, a
+// kind-30 entry and a notice: nil once the read answered, else why it did not, the events it took before a failure
+// applied either way.
 func (self *SupportClient) readEvents(owner supportWriteOwner) error {
 	if err := owner.current(self.ctx); err != nil {
 		return err
@@ -1501,7 +1502,7 @@ func (self *SupportClient) readEvents(owner supportWriteOwner) error {
 		return err
 	}
 	events := []*SupportServiceEvent{}
-	cursor, err := self.service.events(self.ctx, host, token, state.Cursor, func(event *SupportServiceEvent) {
+	cursor, err := self.service.events(self.ctx, host, token, supportEventsScope(sources.Tokens), state.Cursor, func(event *SupportServiceEvent) {
 		events = append(events, event)
 	})
 	if scopeErr := owner.current(self.ctx); scopeErr != nil {

@@ -43,7 +43,9 @@ type testSupportService struct {
 	nextEntry      int
 	entries        map[string]string
 	events         []*SupportServiceEvent
-	tokens         []string
+	// the one scope the events answer, any where empty
+	eventsScope string
+	tokens      []string
 	// one signal a post taken, for a test of the run loop
 	posted chan struct{}
 }
@@ -161,7 +163,7 @@ func (self *testSupportService) entry(writer http.ResponseWriter, request *http.
 
 func (self *testSupportService) eventStream(writer http.ResponseWriter, request *http.Request) {
 	self.stateLock.Lock()
-	events := slices.Clone(self.events)
+	events, scope := slices.Clone(self.events), self.eventsScope
 	self.stateLock.Unlock()
 	cursor := request.URL.Query().Get("cursor")
 	writer.Header().Set("Content-Type", "text/event-stream")
