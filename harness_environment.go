@@ -72,7 +72,7 @@ func (self *harnessAgent) enclaveCheckWhen(ctx context.Context, command string, 
 	if err != nil {
 		return nil, err
 	}
-	if self.harness.hosts != nil {
+	if self.harness.hostPool() != nil {
 		lease, err := self.localLease(ctx, harnessHostWork{kind: "enclave check", shell: true, threads: 1, rank: harnessHostCheck,
 			on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "enclave check"}})
 		if err != nil {
