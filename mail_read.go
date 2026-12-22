@@ -102,6 +102,20 @@ func (self *MailClient) view() (*MailView, error) {
 	if err != nil {
 		return nil, err
 	}
+	return self.viewOf(mailboxId)
+}
+
+// The view List and Read answer from: view's, and on an agents' enclave its sponsor's (readMailboxId).
+func (self *MailClient) readView() (*MailView, error) {
+	mailboxId, err := self.readMailboxId()
+	if err != nil {
+		return nil, err
+	}
+	return self.viewOf(mailboxId)
+}
+
+// The view of one mailbox over the bound repos.
+func (self *MailClient) viewOf(mailboxId Id) (*MailView, error) {
 	_, parts, err := self.bound()
 	if err != nil {
 		return nil, err
@@ -132,7 +146,7 @@ func (self *MailClient) List(ctx context.Context, args *MailListArgs) (*MailList
 		}
 		return remote.list(ctx, MailRemoteCallList, "", args)
 	}
-	view, err := self.view()
+	view, err := self.readView()
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +167,7 @@ func (self *MailClient) ListAddress(ctx context.Context, address string, args *M
 		}
 		return remote.list(ctx, MailRemoteCallListAddress, address, args)
 	}
-	view, err := self.view()
+	view, err := self.readView()
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +222,7 @@ func (self *MailClient) Read(ctx context.Context, args *MailReadArgs) (*MailRead
 		}
 		return remote.readMessage(ctx, args)
 	}
-	view, err := self.view()
+	view, err := self.readView()
 	if err != nil {
 		return nil, err
 	}
