@@ -106,11 +106,19 @@ type RedactWhere struct {
 	Place string
 }
 
+// Each destination's kind. Format values.
+const (
+	RedactionSentToModel = "model"
+	// an attached harness's own model, which read its session before the capture did
+	RedactionSentToHarness = "harness"
+	// a git remote outside EVS
+	RedactionSentToPush = "push"
+)
+
 // A model call or other place a value went as written, from the live check or an attached session's capture (§37.10's
 // reads row).
 type RedactionSentTo struct {
 	// model for a model call, harness for an attached harness's own model, push for a git remote outside EVS
-	// (scrub_sent.go)
 	Kind string `json:"kind"`
 	// the model's provider, the harness's company, or the remote as host and path
 	Provider string `json:"provider,omitempty"`
