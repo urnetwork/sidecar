@@ -22,7 +22,11 @@ func newTestFileRow(name string, changed time.Time) *fileCandidate {
 
 // A turn's link to a workspace file.
 func newTestFileTurnLink(device Id, row *fileCandidate, kind, who uint32) *protocol.FileLink {
-	return &protocol.FileLink{Kind: kind, Who: who, Where: 2, SidecarId: device.Bytes(), FileId: row.file.FileId.Bytes(), Path: row.file.Path}
+	link := &protocol.FileLink{Kind: kind, Who: who, Where: 2, SidecarId: device.Bytes(), FileId: row.file.FileId.Bytes(), Path: row.file.Path}
+	if who == 2 {
+		link.AgentId = NewId().Bytes()
+	}
+	return link
 }
 
 // Exact names come first. Among them the folder of the search leads, then the file its person opened last, and
