@@ -408,7 +408,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		Untaken:       sources.Untaken,
 		SkillSettings: sidecar.settings.Skill,
 		Programs:      sources.Programs,
-		Threads:       newHarnessSidecarThreads(sidecar, settings.Threads, clock),
+		Threads:       newHarnessSidecarThreads(sidecar, settings.Threads).timedBy(clock),
 		ThreadRunner:  sources.ThreadRunner,
 
 		QuestionSafetyInputs: sidecar.SafetyInputs,
@@ -566,7 +566,7 @@ func (self *HarnessComponent) Active() bool {
 type harnessSidecarThreads struct {
 	sidecar  *Sidecar
 	settings *ThreadSettings
-	// the Harness's own, so an age, a deadline and a sweep are told by one clock
+	// the Harness's own, so an age, a deadline and a sweep are told by one clock; nil is the Sidecar's
 	clock Clock
 
 	stateLock sync.Mutex
@@ -576,9 +576,9 @@ type harnessSidecarThreads struct {
 	listeners []func(*ThreadVersion)
 }
 
-// The Sidecar's threads under settings, nil taking the defaults, by the Harness's clock.
-func newHarnessSidecarThreads(sidecar *Sidecar, settings *ThreadSettings, clock Clock) *harnessSidecarThreads {
-	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings), clock: clock}
+// The Sidecar's threads under settings, nil taking the defaults.
+func newHarnessSidecarThreads(sidecar *Sidecar, settings *ThreadSettings) *harnessSidecarThreads {
+	return &harnessSidecarThreads{sidecar: sidecar, settings: threadSettingsOr(settings)}
 }
 
 // The store, made once the record opens.
@@ -592,7 +592,7 @@ func (self *harnessSidecarThreads) opened() (*ThreadStore, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrThreadVaultUnavailable, err)
 	}
-	store, err := NewThreadStore(record, self.settings, self.clock)
+	store, err := NewThreadStore(record, self.settings, self.clockOrSidecar())
 	if err != nil {
 		return nil, err
 	}
@@ -661,5 +661,19 @@ func (self *harnessSidecarThreads) Settings() *ThreadSettings {
 
 // The Harness's clock now.
 func (self *harnessSidecarThreads) Now() time.Time {
-	return self.clock.Now()
+	return self.clockOrSidecar().Now()
+}
+
+// The same threads told by the Harness's clock, set before their first use.
+func (self *harnessSidecarThreads) timedBy(clock Clock) *harnessSidecarThreads {
+	self.clock = clock
+	return self
+}
+
+// The clock ages and deadlines are told by.
+func (self *harnessSidecarThreads) clockOrSidecar() Clock {
+	if self.clock != nil {
+		return self.clock
+	}
+	return self.sidecar.settings.ClockOrReal()
 }

@@ -76,23 +76,22 @@ func (self *harnessParkedCalls) dropThread(version *ThreadVersion) {
 	self.withdraw(*thread.Source.AgentId, *thread.Source.RunId, id, thread.Id)
 }
 
-// The request a trusted thread's parked call waits on, false where the call no longer waits on one here.
-func (self *harnessParkedCalls) requestOf(version *ThreadVersion) (Id, bool) {
-	thread := version.Thread
-	if self == nil || version.Flagged || thread.What != ThreadWhatParkedCall || thread.Source.AgentId == nil {
-		return Id{}, false
+// The request a trusted thread's parked call waits on, zero where the call no longer waits on one here.
+func (self *harnessParkedCalls) requestOf(version *ThreadVersion) Id {
+	if self == nil || version == nil || version.Flagged || version.Thread.What != ThreadWhatParkedCall || version.Thread.Source.AgentId == nil {
+		return Id{}
 	}
-	id, err := ParseId(thread.Where.Message)
+	id, err := ParseId(version.Thread.Where.Message)
 	if err != nil {
-		return Id{}, false
+		return Id{}
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	entry := self.agents[*thread.Source.AgentId][id]
-	if entry == nil || entry.threadId != thread.Id || entry.executing || entry.view.ApprovalId == (Id{}) {
-		return Id{}, false
+	entry := self.agents[*version.Thread.Source.AgentId][id]
+	if entry == nil || entry.threadId != version.Thread.Id || entry.executing {
+		return Id{}
 	}
-	return entry.view.ApprovalId, true
+	return entry.view.ApprovalId
 }
 
 // Withdraw an action still waiting. A signed approval cancellation has
