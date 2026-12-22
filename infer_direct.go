@@ -506,6 +506,8 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 	switch {
 	case result.bounded:
 		return newInferError(InferErrorEngineFailed, "the call reached its bound of %s from its nonce", self.settings.DirectCallMaxDuration)
+	case !end.Complete && call.Egress != "":
+		return newInferError(InferErrorEngineFailed, "the provider's stream closed before its end: %s", modelEgressLeftBy(call.Egress))
 	case !end.Complete:
 		return newInferError(InferErrorEngineFailed, "the provider's stream closed before its end")
 	}
