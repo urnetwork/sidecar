@@ -327,6 +327,23 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 		}
 		return decision, host.previewPullClose(ctx, decision, choice, place)
 	}
+	if choice.Verb != ThreadFinish && threadGone(t) {
+		// the branch no longer holds the work, so there is nothing to archive, remove or put back
+		if choice.Verb == ThreadRestore {
+			decision.preview.Lines = append(decision.preview.Lines, "Reopen this thread. Its work is not brought back.")
+			return decision, nil
+		}
+		decision.preview.Lines = append(decision.preview.Lines, "Drop only this thread. Its work is already gone from the branch, so nothing is removed. Restore the thread within 30 days.")
+		if t.Where.Oid != nil {
+			decision.preview.Lines = append(decision.preview.Lines, "Last commit "+t.Where.Oid.String())
+		}
+		return decision, nil
+	}
+	if threadLeftover(t) && choice.Verb != ThreadFinish {
+		// the Harness's own leftover: no repository holds it, so there is nothing to archive
+		decision.preview.Lines = append(decision.preview.Lines, threadLeftoverLines(t, choice.Verb)...)
+		return decision, nil
+	}
 	if t.Kind == ThreadKindWork {
 		return decision, self.threadPreviewWork(ctx, choice, decision, []*ThreadVersion{v})
 	}
@@ -353,9 +370,41 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 	return decision, nil
 }
 
-// The interval is half open. A clock that jumped backwards cannot bring a future close into the review.
+// The close of a thread dropped once its work was gone, which tells its Restore that no archive holds the work.
+const threadDroppedGone = "Dropped, its work already gone"
+
+// Whether the work a thread names is gone from the repository (§36.9's gone), or was when the person dropped it.
+func threadGone(t *Thread) bool {
+	return t.Kind == ThreadKindWork && (t.State == ThreadStateGoneUnmerged || t.State == ThreadStateDropped && t.Close != nil && t.Close.Text == threadDroppedGone)
+}
+
+// Whether a thread is what a run of the Harness left, a call, a result or a list, rather than work in a repository
+// (§36.13's leftovers).
+func threadLeftover(t *Thread) bool {
+	switch t.What {
+	case ThreadWhatLaterList, ThreadWhatParkedCall, ThreadWhatJobResult:
+		return t.Kind == ThreadKindWork
+	}
+	return false
+}
+
+// What dropping or restoring a leftover does, in the sheet's words.
+func threadLeftoverLines(t *Thread, verb string) []string {
+	switch {
+	case verb == ThreadRestore:
+		return []string{"Reopen this thread"}
+	case t.What == ThreadWhatParkedCall:
+		return []string{"Withdraw this action and cancel its request. It can't be restored."}
+	case t.What == ThreadWhatJobResult:
+		return []string{"Discard this result. Restore within 30 days."}
+	}
+	return []string{"Discard this list. Restore within 30 days."}
+}
+
+// The interval is half open. A clock that jumped backwards cannot bring a future close into the review. A dropped call
+// was withdrawn, and nothing of it is left to bring back.
 func threadRestorable(t *Thread, now time.Time, settings *ThreadSettings) bool {
-	if t.State != ThreadStateDropped || t.Close == nil {
+	if t.State != ThreadStateDropped || t.Close == nil || t.What == ThreadWhatParkedCall {
 		return false
 	}
 	closed := time.UnixMilli(t.Close.AtMillis)
@@ -419,7 +468,12 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 		return self.threads.work.drops.applyBatch(ctx, decision.batch)
 	}
 	if decision.work != nil {
-		return decision.applyWork(ctx, self, choice)
+		if choice.Verb == ThreadFinish {
+			return self.threads.work.carries.carry(ctx, digest, func(ctx context.Context, tell func(error)) error {
+				return decision.applyWork(ctx, self, choice, tell)
+			})
+		}
+		return decision.applyWork(ctx, self, choice, nil)
 	}
 	if decision.agent != nil || decision.sessions != nil {
 		return decision.applyContinue(ctx, self)
@@ -432,8 +486,19 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 	case ThreadRestore:
 		_, err = decision.mark(ctx, ThreadStateOpen, 0, "")
 	case ThreadDrop:
+		request, waits := self.parked.requestOf(decision.version)
 		var dropped *ThreadVersion
-		dropped, err = decision.mark(ctx, ThreadStateDropped, ThreadEvidenceDropped, "Dropped")
+		text := "Dropped"
+		if decision.version.Thread.What != ThreadWhatPullRequest && threadGone(decision.version.Thread) {
+			text = threadDroppedGone
+		}
+		dropped, err = decision.mark(ctx, ThreadStateDropped, ThreadEvidenceDropped, text)
+		if cancel := self.threads.work.cancel; err == nil && waits && cancel != nil {
+			// the call is withdrawn already; this takes its request off the person's other devices (§36.13's leftovers)
+			if cancelErr := cancel(ctx, request); cancelErr != nil {
+				self.log.Warningf("[harness]the request of a dropped call was not canceled: %v", cancelErr)
+			}
+		}
 		if err == nil && decision.pull != nil {
 			return decision.pull.request(ctx, dropped.EntryId)
 		}
@@ -457,6 +522,8 @@ func (self *threadDecision) mark(ctx context.Context, state ThreadState, evidenc
 			return ErrThreadReviewChanged
 		}
 		t.State, t.Close = state, nil
+		// Finish, Drop or Restore here takes the place of a drop still waiting on another device
+		t.DropMillis = 0
 		// The version's writer is now this device. The run stays where it was.
 		if holder := threadHolder(v); t.Source.Kind == ThreadSourceRun && holder != (Id{}) {
 			t.Source.SidecarId = &holder

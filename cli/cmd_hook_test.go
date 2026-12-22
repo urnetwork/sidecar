@@ -63,6 +63,7 @@ func newTestHookCli(t *testing.T, socketPath string) (*urCli, *bytes.Buffer, *by
 	cli.ingest.HookPathTimeout = 2 * exitTimeout
 	cli.ingest.HookTaskTimeout = 2 * exitTimeout
 	cli.ingest.HookTaskAskTimeout = exitTimeout
+	cli.ingest.HookContextTimeout = exitTimeout
 	return cli, stdout, stderr
 }
 
@@ -271,7 +272,7 @@ func (self *testHookDeadline) pass() {
 }
 
 // The payload reaches the daemon whole, in hook mode with the harness named, and Claude Code's stdout stays empty,
-// since its SessionStart puts stdout into the model's context.
+// since its SessionStart puts stdout into the model's context and this daemon gives none.
 func TestHookPassesPayloadWhole(t *testing.T) {
 	directory := shortTestDirectory(t)
 	hookDaemon := startTestHookDaemon(t, directory)
@@ -570,6 +571,26 @@ func TestUrOpenHookPrompt(t *testing.T) {
 		if stdout.String() != expected {
 			t.Fatalf("%s stdout %q", item.event, stdout.String())
 		}
+	}
+}
+
+// At a session's start the hook waits for the folder's open threads and prints them as its harness's added context.
+func TestHookPrintsASessionsOpenThreads(t *testing.T) {
+	directory := shortTestDirectory(t)
+	hookDaemon := startTestHookDaemon(t, directory)
+	cli, stdout, stderr := newTestHookCli(t, filepath.Join(directory, "s"))
+	// only the context's bound is left to wait by
+	cli.ingest.HookExitTimeout = 0
+	finished := runTestHook(t.Context(), cli, `{"session_id":"s1","hook_event_name":"SessionStart","source":"startup"}`, "claude")
+	call := hookDaemon.next(t, finished)
+	if call.params.Attached == nil || call.params.Attached.Version != 1 {
+		t.Errorf("the hook asked for no context: %+v", call.params)
+	}
+	call.taskReply = &mcp.HookTaskReply{Version: 1, Session: "s1", Kind: "context", Text: "2 threads"}
+	close(call.release)
+	want := `{"hookSpecificOutput":{"additionalContext":"2 threads","hookEventName":"SessionStart"}}` + "\n"
+	if code := awaitTestHook(t, finished); code != urExitOk || stdout.String() != want || stderr.Len() != 0 {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 }
 

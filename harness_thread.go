@@ -154,6 +154,7 @@ func (self *harnessThreads) close() {
 		keptCancel()
 		self.kept.Wait()
 	}
+	self.work.carries.close()
 	if monitor != nil {
 		monitor.cancel()
 		<-monitor.done
@@ -262,6 +263,11 @@ func harnessThreadViewRuns(version *ThreadVersion, runId func(Id) string) *Harne
 	}
 	if thread.Close != nil {
 		view.Closed = thread.Close.Text
+		if who := thread.Close.Who; who != "" {
+			view.Closed += ", by " + who
+		} else if thread.State == ThreadStateGoneUnmerged && thread.Close.By == ThreadCloserUnknown {
+			view.Closed += ", by unknown"
+		}
 	}
 	view.Count = thread.Where.Count
 	return view
@@ -287,11 +293,14 @@ func (self *harnessThreads) emit(version *ThreadVersion) {
 	}
 }
 
-// The thread event's terminal line.
+// The thread event's terminal line; none for a question the last message just asked, which is on the screen above it.
 func renderHarnessThread(event *HarnessEvent) ([]string, error) {
 	view := &HarnessThreadView{}
 	if !event.Decode("thread", view) {
 		return nil, fmt.Errorf("%w: a thread event without its thread", ErrHarnessEventInvalid)
+	}
+	if view.What == harnessThreadWhatNames[ThreadWhatProse] && view.State == harnessThreadStateNames[ThreadStateOpen] {
+		return nil, nil
 	}
 	mark := ""
 	if view.Untrusted {
@@ -559,7 +568,15 @@ func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, 
 		}
 	}
 	settings := threads.store.Settings()
-	prefixes := []string{}
+	roots := []string{}
+	if call.agent != nil && call.agent.spec != nil && call.agent.spec.Folder != "" {
+		// the folder the person started the session in, whose threads it started with
+		roots = append(roots, call.agent.spec.Folder)
+	}
+	if workspace := call.Workspace(); workspace != nil && workspace.HostPath() != "" {
+		roots = append(roots, workspace.HostPath())
+	}
+	prefixes := roots
 	if request.Where != "" {
 		where := request.Where
 		if workspace := call.Workspace(); workspace != nil && !strings.Contains(where, "://") && !filepath.IsAbs(where) {
@@ -569,13 +586,13 @@ func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, 
 			}
 			where = host
 		}
-		if workspace := call.Workspace(); workspace == nil || workspace.HostPath() == "" ||
-			!harnessThreadUnder(&Thread{Where: ThreadWhere{Repository: where}}, []string{workspace.HostPath()}) || filepath.Clean(where) != where {
+		if len(roots) == 0 || !harnessThreadUnder(&Thread{Where: ThreadWhere{Repository: where}}, roots) || filepath.Clean(where) != where {
 			return nil, ErrThreadFolderRefused
 		}
-		prefixes = append(prefixes, where)
-	} else if workspace := call.Workspace(); workspace != nil && workspace.HostPath() != "" {
-		prefixes = append(prefixes, workspace.HostPath())
+		prefixes = []string{where}
+	}
+	scoped := func(thread *Thread) bool {
+		return slices.ContainsFunc(prefixes, func(prefix string) bool { return threadScoped(thread, prefix) })
 	}
 	versions, listErr := threads.store.List(ctx)
 	if listErr != nil && versions == nil {
@@ -599,7 +616,7 @@ func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, 
 		if call.run.scheduleRestricted && !inRun {
 			continue
 		}
-		if (!inRun || request.Where != "") && (len(prefixes) == 0 || !threadScoped(thread, prefixes[0])) {
+		if (!inRun || request.Where != "") && !scoped(thread) {
 			continue
 		}
 		if settings.ListMaxCount <= shown {
