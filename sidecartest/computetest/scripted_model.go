@@ -114,6 +114,9 @@ type ScriptedMatch struct {
 	// The newest tool's result answers the tool call of this id, and the model hasn't answered since. The Harness's
 	// own notes and a person's steer may follow it, which ToolCallId doesn't allow.
 	AfterToolCallId string
+	// A user message since the model's last answer holds this. The Harness's own notes may follow it, as they do a
+	// prompt that names its time, which UserText doesn't allow.
+	AfterUserText string
 }
 
 // One tool call a turn makes, with the id and arguments goldens read.
@@ -534,6 +537,18 @@ func (self *ScriptedMatch) holds(call *sidecar.InferCall) bool {
 			}
 		}
 		if newest == nil || newest.Role != sidecar.InferRoleTool || newest.ToolCallId != self.AfterToolCallId {
+			return false
+		}
+	}
+	if self.AfterUserText != "" {
+		said := false
+		for _, message := range slices.Backward(call.Request.Messages) {
+			if message != nil && message.Role == sidecar.InferRoleAssistant {
+				break
+			}
+			said = said || message != nil && message.Role == sidecar.InferRoleUser && strings.Contains(message.Text(), self.AfterUserText)
+		}
+		if !said {
 			return false
 		}
 	}
