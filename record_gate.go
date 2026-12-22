@@ -342,7 +342,7 @@ func (self *ApprovalGate) request(ctx context.Context, action *SidecarAction, st
 	// waiting, and filing another would ask them again for what they approved
 	answeredId := Id{}
 	answered := func() error {
-		approvalId, found, err := self.candidate(filedStored, filed, tainted, now)
+		approvalId, found, err := self.candidate(ctx, filedStored, filed, tainted, now)
 		if err == nil && found {
 			answeredId = approvalId
 			err = errApprovalAnswered
@@ -419,9 +419,8 @@ func (self *ApprovalGate) harnessDecision(ctx context.Context, action *SidecarAc
 // Step 3 without a decision passed: the approval the inbox holds for this action, run and agent that the spend takes,
 // and false for none, where step 4 files. An approval whose use of this action is reserved comes first, the retry
 // path, unless what that use did has ended since (SidecarEndedEffect); then the newest whose decisions approve it,
-// filed tainted first where this run is tainted, so the spend's
-// stale refusal meets only an untainted request the run has no tainted one beside. A newest decided approval that
-// denies or was cancelled refuses.
+// filed tainted first where this run is tainted, so the spend's stale refusal meets only an untainted request the run
+// has no tainted one beside. A newest decided approval that denies or was cancelled refuses.
 func (self *ApprovalGate) candidate(ctx context.Context, action *StoredCanonicalAction, sidecarAction *SidecarAction, tainted bool, now time.Time) (Id, bool, error) {
 	candidates := self.inbox.candidates(action, sidecarAction.Detail, sidecarAction.RunId, sidecarAction.AgentId)
 	approved := []Id{}
