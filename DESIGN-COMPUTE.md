@@ -17642,6 +17642,12 @@ Id `mutation`. **Goal:** show where tests don't check what changed, and add test
 
 Statement deletion and relational and conditional replacement are on; other operators earn their place as their not-useful marks allow. An equivalent mutant meets a text filter before a model judges it, and gets no test: a "Changes checks:" pull request proposes it ignored, with the reason. The order: survivors in code merged since the last run first.
 
+**The score's ratchet (TMPL-12).** The template's file is `.ur/mutation/score.json` in the repository: the killed and the covered mutants of the last delivered full run, as counts. The Harness counts both from its own reports over the languages it read, and takes no score from the worker or the agent. A run whose finished work scores below the file fails and says both scores; with no file it is held to its own base. The new counts go into the same pull request as the tests that earned them, written by the Harness after the guard has read the agent's work, so an agent's own edit of the file is refused like any other of the checks' files. A file that doesn't read stops the run as a broken check: read as nothing, it would let every score pass.
+
+**Cosmic Ray's session (TMPL-12).** Its run is three commands on one session file: `init`, `exec`, and `dump`, whose lines the template's own reader takes. A row names the first two as its `setup`, which the sandbox runs in order before the row's command, in the same tree and under the same pins and egress. A mutant with no result means the session never ended, and is a broken check. A row may also name a `report`, the file its command writes the output to, where the tool prints another form to its output. Both are in the release's signed row, so nobody's repository or agent can name one.
+
+**Swift (TMPL-12).** The table's Muter has no row in the release: no licence and no terms for it are recorded, and a release names no tool without them (41.21). Swift mutation stays unsupported and the preview says so.
+
 ### 41.17 Property tests and fuzzing
 
 Id `properties`. **Goal:** find inputs that break the code, with properties in the shapes that pay and fuzz targets on the entry points that parse input, each finding reproduced and kept as a regression test. **Why:** properties pay in a few shapes on small budgets; flaky fuzz crashes go unfixed; each new bug costs exponentially more fuzzing, so a fixed budget over many targets beats long runs on one. **Done:** a property counts only with a discard rate under 10% and a seeded mutant it catches; on a pull request, properties at the tool's default count with a fixed seed, and 60 seconds of fuzzing for each target the change touches; a finding becomes a fix pull request only if its minimized input reproduces 3 times of 3 (K-117), and otherwise is filed as flaky with its hit count; each fix commits its regression input where the gate replays it; a quiet run reports its CPU time and when coverage stopped growing, never "no bugs".
@@ -17659,6 +17665,14 @@ The shapes its detectors look for: an encoder and its decoder (a round trip); an
 
 Each scheduled run fuzzes each target for a fixed budget, 10 minutes by default and at most 60 minutes a run, in the enclave, its corpus kept in the program's EVS workspace, never in the repository. Hosted fuzzing, OSS-Fuzz and ClusterFuzzLite's images, is off the default path, since the code would leave the person's control.
 
+**A scheduled run's fuzzing (TMPL-13).** The targets are those the repository declares, in the form each language gives them: a Go `Fuzz` function of its tests, a file of `fuzz/fuzz_targets`, a Python file that starts Atheris, a `*.fuzz.js`. Each runs with one worker, so its CPU time is the time it ran, before the agent starts and on the base commit alone. A target gets 10 minutes; where more than six share the hour each gets the same part of it, never less than a minute; and half of the run's remaining time always stays for the fix and its checks. A target no time is left for is named in the result as not fuzzed. The release's row holds the whole command with four places the Harness fills in, the seconds, an input, the package and the target's name, and each takes only a word of its own kind.
+
+A crash is minimized and replayed three times by the same row. 3 of 3 is a finding: the agent reads the target and the input, and the finished work is replayed on that input three times more. Go's fix commits the input itself under `testdata/fuzz/`; in another language it is a test that failed before the fix. Less than 3 of 3 becomes a note with its hit count (41.8), and neither the agent nor a pull request sees it. A quiet target's note says its CPU time and the minute its coverage last grew.
+
+**Properties for a clean repository (TMPL-13).** A run whose checks found nothing looks for the four shapes in the names the code declares: a pair of inverse verbs, a second implementation by its name (`old`, `legacy`, `naive`, `reference`), a structure's `push` and `pop`, and a parser. Where one has no property, the agent is asked for properties there, at most 12 places a run; where all have, no agent starts and nothing is spent. Each test it adds counts only with the checker's own evidence for that test: how many inputs it generated, fewer than one in ten discarded, and a seeded mutant it fails on. Such a property holds on the code as it is and so commits no input; a property offered for a finding still must.
+
+**What isn't here yet.** The corpus kept in the program's EVS workspace: until then a run starts from the repository's committed inputs. Fuzz rows for Kotlin and Swift, whose commands with a time limit weren't verified against the tools: their properties run, and nothing claims that they were fuzzed.
+
 ### 41.18 A dead-code sweep
 
 Id `dead-code`. **Goal:** remove what nothing uses, unused code, exports, files and dependencies and calls to deprecated APIs, in small pull requests the code's owner approves. **Why:** static analysis can't prove code dead; deletions that passed CI were still incomplete; the debt comes back, so the sweep repeats. **Done:** no finding outside the baseline, which only shrinks; each deletion builds, passes the whole suite and leaves no reference, and a sweep of what it left finds nothing new; each deletion has a signal from outside the code, a removed flag, a deprecation with no callers, or the owner's word in a thread, and the owner's approval, which is the pull request's review; public API checked, by cargo-semver-checks, Kotlin's ABI check or `swift package diagnose-api-breaking-changes`; every codemod idempotent, its second run changing nothing, and the formatter clean after it.
@@ -17674,6 +17688,24 @@ Id `dead-code`. **Goal:** remove what nothing uses, unused code, exports, files 
 | Any | ast-grep rules | ast-grep rules with fixes |
 
 A finding with no outside signal is never deleted: the sweep leaves it and asks the owner in a thread. Removing public API a semver check calls breaking becomes a proposal to deprecate it instead.
+
+**Where the outside signals come from (TMPL-14).** The Harness looks for them itself, in the repository at the base commit, before the agent starts, and only a finding with one is given to the agent:
+
+```text
+a removed flag   the history of the last 180 days before the base commit, read object by object and held to the
+                 ids the base fixes: a commit took the flag out of a file of flags, named so (`flags.json`,
+                 `feature_toggles.ts`), and no file of flags of that kind has it any more. It speaks for a name
+                 that is the flag's own, that says so at its declaration, or whose use the same commit removed.
+                 Configuration and source are kept apart: a switch still declared in code that no
+                 configuration sets is itself the dead code
+a deprecation    the language's own mark at the declaration, with a finder that saw no callers
+the owner's word the answer in the thread the finding was filed in, by a person who may approve the program's
+                 work. A comment in the repository is not one
+```
+
+A name keeps its place, whatever its signal, where something outside the code can enter it: a linker directive, an exported or preserved symbol, or its name in a string of a source file. A name others can import goes only where the language's API check read the finished work against the base commit, which today is cargo-semver-checks alone; in the other languages it is asked of its owner. A finding whose fix is in a manifest or lockfile is asked too, since the program changes neither (41.11). A codemod's rewrite deletes nothing and needs no signal; its proof is its own second run.
+
+Each finding asked of the owner is a note in the result with its question (41.8), counts neither as fixed nor as a failure, and is left out of the check's action rate (41.13), which would otherwise pause a check for being careful. The rules are measured again on the finished work: an agent that deletes something it wasn't given fails the run. The formatters the repository uses run beside the suite, as Guardrails' rows for them, and a file they would change fails it as well.
 
 ### 41.19 An eval suite for rules and skills
 
