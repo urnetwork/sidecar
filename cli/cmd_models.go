@@ -691,9 +691,11 @@ func runUrModelsSettings(ctx context.Context, cli *urCli, network string, jsonOu
 func urModelsEgressAddress(addressKind string) string {
 	switch addressKind {
 	case sidecar.ModelEgressAddressDevice:
-		return "this device's own address"
+		return "this device's address, through your VPN while it is on"
 	case sidecar.ModelEgressAddressNetworkExit:
 		return "an exit's address, the network choosing it"
+	case sidecar.ModelEgressAddressEnclave:
+		return "your enclave's address"
 	}
 	return sidecar.HarnessSanitizeLine(addressKind)
 }
