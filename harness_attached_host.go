@@ -378,12 +378,22 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 	sessions := []*attachedSession{}
 	var refused error
 	for key, row := range self.sessions {
-		if !self.holdsRegistration(ctx, vault, row) || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path) {
+		held := self.holdsRegistration(ctx, vault, row) && vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path)
+		var cause error
+		if held {
+			cause = self.eligible(ctx, vault, row.relay)
+		}
+		if ctx.Err() != nil {
+			// The caller left, as a session's own relay does while its end is
+			// written. That says nothing of this session: the retry asks again.
+			break
+		}
+		if !held {
 			self.forget(key)
 			continue
 		}
-		if err := self.eligible(ctx, vault, row.relay); err != nil {
-			refused = errors.Join(refused, self.closeIneligible(ctx, vault, row, err))
+		if cause != nil {
+			refused = errors.Join(refused, self.closeIneligible(ctx, vault, row, cause))
 			if self.sessions[key] != row {
 				continue
 			}
@@ -397,7 +407,9 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 			device = name
 		}
 	}
-	err = vault.publish(ctx, device, sessions)
+	if err = ctx.Err(); err == nil {
+		err = vault.publish(ctx, device, sessions)
+	}
 	if len(sessions) > 0 || err != nil {
 		wait := vault.agents.settings.Attached.OfferRefresh
 		if err != nil {

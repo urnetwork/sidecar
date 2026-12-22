@@ -4,6 +4,8 @@ package sidecar
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -101,5 +103,64 @@ func TestAttachedOfferLifecycle(t *testing.T) {
 	read(0)
 	if err := host.Observe(ctx, relay, hook); err == nil {
 		t.Fatal("admission survived revocation")
+	}
+}
+
+// A session ends as its process does, and the relay it came by goes while the end waits for another session's
+// registration to be written. Its context is over by then, which withdraws that session alone: the device's other one
+// stays offered, and the retry writes what the caller had no time for.
+func TestAttachedSessionEndKeepsOtherSessions(t *testing.T) {
+	env := newTestAgentThreadEnv(t)
+	writer, reader := testAttachedVault(t, env.laptop), testAttachedVault(t, env.phone)
+	clock := newHarnessTestClock()
+	networkId := testConfigId("network")
+	host := &AttachedHarnessHost{sessions: map[string]*attachedHostSession{}, clock: clock,
+		vault: func() (*attachedVault, error) { return writer, nil },
+		register: func(context.Context, *attachedVault, *AttachedHarnessRelay, *AttachedHarnessHook) (AgentName, error) {
+			return env.fix.Name, nil
+		},
+		eligible: func(ctx context.Context, v *attachedVault, r *AttachedHarnessRelay) error { return ctx.Err() },
+	}
+	offered := func() []string {
+		t.Helper()
+		offers, err := reader.offers(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		names := []string{}
+		for _, offer := range offers {
+			names = append(names, offer.session.Session)
+		}
+		slices.Sort(names)
+		return names
+	}
+	observe := func(ctx context.Context, name string, pid int, end bool) error {
+		process := ProcessIdentity{Pid: pid, StartMillis: 5}
+		relay := &AttachedHarnessRelay{NetworkId: networkId, Binary: "claude", Agent: "base", Client: "claude-code", Version: "2.1.334", Process: process}
+		if row := host.sessions[name]; row != nil {
+			relay = row.relay
+		}
+		return host.Observe(ctx, relay, &AttachedHarnessHook{NetworkId: networkId, Binary: relay.Binary, Session: name, Version: relay.Version, Process: process,
+			Project: "project", Model: "opus", Effort: "max", Permission: "ask", Paths: []string{"hook"}, Start: !end, End: end, Idle: true})
+	}
+	for i, name := range []string{"kept", "left"} {
+		if err := observe(t.Context(), name, 13+i, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if names := offered(); !slices.Equal(names, []string{"kept", "left"}) {
+		t.Fatalf("offered %v", names)
+	}
+	over, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := observe(over, "left", 14, true); !errors.Is(err, context.Canceled) {
+		t.Fatalf("an end whose caller left: %v", err)
+	}
+	if host.sessions["kept"] == nil || host.sessions["left"] != nil {
+		t.Fatalf("the end of one session left the device %d", len(host.sessions))
+	}
+	clock.Advance(writer.agents.settings.WatchRetryWait)
+	if names := offered(); !slices.Equal(names, []string{"kept"}) {
+		t.Fatalf("after the retry offered %v", names)
 	}
 }
