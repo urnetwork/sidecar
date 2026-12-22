@@ -448,6 +448,11 @@ func TestStorageCurrentRemoteIgnoresAMovedResponseFromAnEarlierSelection(t *test
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
 	answer := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == sessionStoreStatusRoute {
+			// the device asks a holder that answers for its status beside the log
+			http.NotFound(w, request)
+			return
+		}
 		close(entered)
 		select {
 		case <-release:
