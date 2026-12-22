@@ -376,7 +376,6 @@ func (self *mcpHarnessRuns) finish(run *mcpHarnessRun) {
 	run.finished = true
 }
 
-
 // A not_available_yet answer from a listed tool's handler, the catalog's wire (catalog_modes.go): the tool and the
 // milestone, never an argument.
 func mcpHarnessNotAvailableYet(tool string, milestone string) error {
@@ -414,7 +413,7 @@ func mcpHarnessSessionOffers(sources *McpHarnessModelSources, call *McpCall, mod
 }
 
 // A subagent's admission's refusal as the tool answers it.
-func mcpHarnessAdmitError(err error) error {
+func mcpHarnessAdmitError(ctx context.Context, call *McpCall, err error) error {
 	var launch *sidecar.HarnessLaunchError
 	switch {
 	case errors.Is(err, ErrMcpSubagentAskerOffers):
@@ -428,11 +427,32 @@ func mcpHarnessAdmitError(err error) error {
 		errors.Is(err, sidecar.ErrHarnessShareEnded):
 		return errMcpHarnessShareRefused
 	case errors.As(err, &launch) && launch.Code == sidecar.HarnessLaunchDisclosureRequired:
-		return errMcpHarnessDisclosureRequired
+		return mcpHarnessDisclosureError(ctx, call, launch.DisclosureId)
 	case errors.Is(err, ErrMcpSubagentModelUnusable), errors.As(err, &launch):
 		return errMcpHarnessModelRefused
 	}
 	return err
+}
+
+// The refusal of a model whose provider's disclosure id is not acknowledged: the network's own check gives the summary
+// line and the fix (§15.2), and where it gives none, id and the command alone, so an unattended caller can always tell
+// its person what to read.
+func mcpHarnessDisclosureError(ctx context.Context, call *McpCall, id string) error {
+	if id == "" {
+		return errMcpHarnessDisclosureRequired
+	}
+	if network, ok := call.Network.(mcpCalendarDisclosureNetwork); ok {
+		if check, err := network.ComputeDisclosureCheck(); err == nil {
+			var required *sidecar.DisclosureRequiredError
+			if errors.As(check.Require(ctx, id, ""), &required) {
+				if refusal := mcpDisclosureRefusal(required, "Nothing was started. Pick another model"); refusal != nil {
+					return refusal
+				}
+			}
+		}
+	}
+	return NewMcpError(McpCodeRefused, sidecar.ComputeDisclosureCodeRequired+": "+id+" is not acknowledged; your person "+
+		"acknowledges it in the app's settings, or with ur disclosures ack "+id+". Nothing was started. Pick another model", false)
 }
 
 // What a subagent on this device may run on: the Harness's own check under the asking session's run, and a harness
@@ -604,7 +624,7 @@ func addHarnessRunTools(catalog *McpCatalog, server *McpServer) {
 			models := &mcpHarnessLocalModels{harness: harness, asker: asker, shares: shares, now: catalog.clock.Now()}
 			admitted, err := AdmitMcpSubagent(ctx, request, subagentAsker, models, harness.SubagentDepthMax())
 			if err != nil {
-				return nil, mcpHarnessAdmitError(err)
+				return nil, mcpHarnessAdmitError(ctx, call, err)
 			}
 			if strings.HasPrefix(in.Model, "harness/") {
 				// a Team member's granted harness model: the run goes to that member's session, entry 29's delivery
@@ -613,7 +633,7 @@ func addHarnessRunTools(catalog *McpCatalog, server *McpServer) {
 			asker.Depth = admitted.Depth
 			subagent, err := harness.startSubagent(ctx, &sidecar.HarnessSubagentStart{Asker: asker, Model: in.Model, Task: in.Task})
 			if err != nil {
-				return nil, mcpHarnessAdmitError(err)
+				return nil, mcpHarnessAdmitError(ctx, call, err)
 			}
 			runId := subagent.RunId().String()
 			if err := runs.add(runId, &mcpHarnessRun{networkId: call.NetworkId, agent: asker.Agent, agentId: asker.AgentId,
@@ -627,7 +647,7 @@ func addHarnessRunTools(catalog *McpCatalog, server *McpServer) {
 		// another device or the MCP enclave: O, kind 24, through the target that reaches it
 		admitted, err := AdmitMcpSubagent(ctx, request, subagentAsker, mcpHarnessTargetModels{}, 0)
 		if err != nil {
-			return nil, mcpHarnessAdmitError(err)
+			return nil, mcpHarnessAdmitError(ctx, call, err)
 		}
 		targets := server.subagentTargetsOf()
 		var target McpSubagentTarget
@@ -654,7 +674,7 @@ func addHarnessRunTools(catalog *McpCatalog, server *McpServer) {
 				ApprovalId: pending.ApprovalId.String()}, nil
 		}
 		if err != nil {
-			return nil, mcpHarnessAdmitError(err)
+			return nil, mcpHarnessAdmitError(ctx, call, err)
 		}
 		runId := fmt.Sprintf("%s:%s", in.On, targetRunId)
 		if err := runs.add(runId, &mcpHarnessRun{networkId: call.NetworkId, agent: asker.Agent, agentId: asker.AgentId,

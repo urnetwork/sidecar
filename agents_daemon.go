@@ -256,7 +256,7 @@ func DaemonAgentsMethods(backends *DaemonAgentsBackends) []*DaemonMethod {
 							return backends.Authorize(ctx, call, run, request)
 						}
 					}
-					result, err := daemonAgentsRunSend(ctx, client, call.Agent.Label, person, run, authorize)
+					result, err := daemonAgentsRunSend(ctx, client, call.Sidecar, call.Agent.Label, person, run, authorize)
 					if err != nil {
 						return nil, err
 					}
@@ -340,9 +340,13 @@ func DaemonAgentsMethods(backends *DaemonAgentsBackends) []*DaemonMethod {
 // another member's agents read) filed through authorize as ur agents send, broadcast or reply, with the ancestor run's
 // taint reasons (SKILL-M13-01), refused where authorize is nil. Since the push reads tainted whatever the run, so does
 // kind 24's rule: an untainted run's such send asks too, the closed reading.
-func daemonAgentsRunSend(ctx context.Context, client *AgentsClient, agent string, args *AgentPersonSendArgs, run *AgentsAncestorRun,
+func daemonAgentsRunSend(ctx context.Context, client *AgentsClient, sidecar *Sidecar, agent string, args *AgentPersonSendArgs, run *AgentsAncestorRun,
 	authorize func(ctx context.Context, request *HarnessAuthorizeRequest) (*SidecarOutcome, error)) (*AgentSendToolResult, error) {
-	tools, err := NewAgentsTools(&AgentsToolsArgs{Client: func() (*AgentsClient, error) { return client, nil }})
+	toolsArgs := &AgentsToolsArgs{Client: func() (*AgentsClient, error) { return client, nil }}
+	if sidecar != nil {
+		toolsArgs.EnclaveReach = sidecar.agentsEnclaveReach
+	}
+	tools, err := NewAgentsTools(toolsArgs)
 	if err != nil {
 		return nil, err
 	}

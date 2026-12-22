@@ -162,3 +162,18 @@ func TestSafetyComponentScoresTheSidecarsRuns(t *testing.T) {
 		t.Errorf("the run's inputs %+v", got)
 	}
 }
+
+// The Sidecar's own approver asks its calendar component for a calendar write's facts: a request of any other kind has
+// none.
+func TestSafetyAutoApproverReadsCalendarFacts(t *testing.T) {
+	approver, err := newTestSafetySidecar(t).SafetyAutoApprover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if approver.args.Calendar == nil {
+		t.Fatal("the approver has no reader of a calendar write's facts, so every tainted one asks")
+	}
+	if facts, err := approver.args.Calendar(t.Context(), &StoredApprovalRequest{}); err == nil {
+		t.Fatalf("a request naming no calendar write has facts: %+v", facts)
+	}
+}
