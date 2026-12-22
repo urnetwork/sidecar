@@ -693,7 +693,7 @@ func installUrMcpCatalog(ctx context.Context, server *mcp.McpServer, sink mcp.Mc
 	return nil
 }
 
-// Runs the daemon until ctx ends, Close, or an auto-spawned daemon's idle exit.
+// Runs the daemon until ctx ends and the gateway's calls in flight with it, Close, or an auto-spawned daemon's idle exit.
 func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr error) {
 	evsReadExtension, err := urEvsReadOption(cli.settings, options)
 	if err != nil {
@@ -739,6 +739,14 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		gateway = newUrDaemonGateway(stateDirectory, settings, log)
 		defer gateway.Close()
 	}
+	drainGateway := func(ctx context.Context) {
+		if gateway != nil {
+			drainUrDaemonGateway(ctx, gateway, log)
+		}
+	}
+	// ctx is what the daemon serves on from here: an interrupt or a terminate ends it once the gateway has drained
+	ctx, stopServing := urDaemonServingContext(ctx, drainGateway)
+	defer stopServing()
 
 	var keyStore sidecar.SidecarKeyStore
 	keyStoreKind := osKeyStorePass
@@ -1143,11 +1151,11 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// DESIGN-COMPUTE §45.10's daily check, and §45.8's restart at the idle minute once ur update put another release at
 	// ur's stable path, which ends the daemon for its unit or the next ur to start again (daemon_update.go)
 	unit, _ := options.Bool("--unit")
-	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, unit, autoSpawned, ephemeral, log)
+	update := startUrDaemonUpdate(ctx, cli, daemon, localInference, drainGateway, unit, autoSpawned, ephemeral, log)
 	defer update.stop()
-	// an interrupt or a terminate ends the run, which Accept alone would not see
-	stopOnSignal := context.AfterFunc(ctx, daemon.Close)
-	defer stopOnSignal()
+	// the serving context's end ends the run, which Accept alone would not see
+	stopRun := context.AfterFunc(ctx, daemon.Close)
+	defer stopRun()
 	log.Infof("[ur]daemon of instance %s serving", cli.instance)
 	err = daemon.Run()
 	if err != nil && !errors.Is(err, os.ErrClosed) {
