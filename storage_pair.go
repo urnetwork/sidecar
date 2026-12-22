@@ -428,6 +428,9 @@ func (self *islandPairingEngine) settings() *SidecarStoragePairingSettings {
 	if settings.PairedSshKeyMaxAge <= 0 {
 		settings.PairedSshKeyMaxAge = defaults.PairedSshKeyMaxAge
 	}
+	if settings.PairedSshKeyKeepInterval <= 0 {
+		settings.PairedSshKeyKeepInterval = defaults.PairedSshKeyKeepInterval
+	}
 	return settings
 }
 

@@ -104,10 +104,6 @@ func (self *islandPairingEngine) ownSshKey(peerId Id, peerKeySha256 [bridge.Sign
 	return signed
 }
 
-// How much of its age a kept record may lose before the same key is written again: each reach exchange states the key,
-// and a write of the keychain for each would be one a paired device every refresh.
-const sidecarPairedSshRecordAgeParts = 4
-
 // Keeps the statement a paired peer's own stream brought, in place of the last. One that does not check, and none,
 // leave what is held as it is. filed says that this device filed the peer's admission just now, which its config may
 // not show yet; the key is read only once it does (pairedSshKeys).
@@ -136,7 +132,7 @@ func (self *islandPairingEngine) takeSshKey(peerId Id, peerKeySha256 [bridge.Sig
 	if self.ctx.Err() != nil || refused || !filed && (!admission.standing || admission.identityKeySha256 != peerKeySha256) {
 		return
 	}
-	if held != nil && now.Sub(held.keptAt) < self.settings().PairedSshKeyMaxAge/sidecarPairedSshRecordAgeParts {
+	if held != nil && now.Sub(held.keptAt) < self.settings().PairedSshKeyKeepInterval {
 		if last, err := parties.sshKey(held.signed); err == nil && bytes.Equal(last.GetSshPublicKey(), statement.GetSshPublicKey()) {
 			record.keptAt = held.keptAt
 		}
