@@ -65,6 +65,16 @@ func (self *attachedOffer) name() string {
 	return agentCardIdText(self.hostId) + "/" + self.session.Session
 }
 
+// The session as the person agrees to it. A device rewrites its offers at
+// each turn's start and end (D-HARN-21), and a task to a session that became
+// busy waits or goes by its when_busy (D-HARN-24), so a turn changes nothing
+// that was agreed to.
+func (self *attachedSession) reviewed() *attachedSession {
+	reviewed := *self
+	reviewed.Idle, reviewed.Queued = false, 0
+	return &reviewed
+}
+
 // Check the complete session shape before publishing or using a model.
 func (self *attachedSession) valid(settings *SkillSettings) bool {
 	word := func(text string) bool {
