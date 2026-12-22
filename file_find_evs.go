@@ -170,9 +170,6 @@ func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*
 	if view.head.chain != head.chain || view.erasureSetUnreadable || view.newerFormat || view.writeRoot().off() {
 		return nil, ErrEvsIndexExcluded
 	}
-	if view.writeRoot().namesManifestFile == nil {
-		return self.heldFileNames(refId, "indexing")
-	}
 	key, err := self.client.args.Gkm.CurrentRepoKey(ctx, self.repoId)
 	if err != nil {
 		return nil, err
@@ -185,9 +182,54 @@ func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*
 	if err != nil {
 		return nil, err
 	}
+	after, covered := view.namesThrough(), (func(uint64, Id) bool)(nil)
+	if git {
+		// the companion commits on its own ref, and says in its rows what it holds of this one
+		horizon, writers := indexCoverageRows(view.writeRoot(), refId)
+		after = horizon
+		covered = func(version uint64, signer Id) bool { return version <= writers[signer] }
+	}
+	since, err := self.namesSince(ctx, refId, refKey, after, contentVersion, covered)
+	if err != nil {
+		return nil, err
+	}
 	out := &FileNames{HeadVersion: contentVersion, RepoId: self.repoId, RefId: refId}
+	if !since.complete {
+		if view.writeRoot().namesManifestFile == nil {
+			if out, err = self.heldFileNames(refId, "indexing"); err != nil {
+				return nil, err
+			}
+		} else {
+			out.Coverage = fmt.Sprintf("indexing, names through version %d and the newest pushes since", after)
+		}
+	}
+	held := out.Files
+	out.Files = nil
 	for docKey, file := range names {
 		if !git || indexNameKey(refKey, refId, file.Path) == docKey {
+			held = append(held, file)
+		}
+	}
+	changed := map[string]*FileName{}
+	for _, file := range since.files {
+		changed[file.Path] = file
+	}
+	for _, file := range held {
+		current := changed[file.Path]
+		switch {
+		case since.gone(file.Path):
+		case current == nil || current.Version <= file.Version:
+			delete(changed, file.Path)
+			out.Files = append(out.Files, file)
+		default:
+			row := *current
+			row.FileId = since.identity(file, current)
+			delete(changed, file.Path)
+			out.Files = append(out.Files, &row)
+		}
+	}
+	for _, file := range since.files {
+		if changed[file.Path] != nil {
 			out.Files = append(out.Files, file)
 		}
 	}
@@ -203,7 +245,9 @@ func (self *EvsRepo) FileNames(ctx context.Context, refName []byte, git bool) (*
 	if len(auth) == 0 || !bytes.Equal(auth, state.Pin().GetChain()) {
 		return nil, ErrEvsIndexExcluded
 	}
-	self.cacheFileNames(out, contentHead, store.refId, head, auth)
+	if since.complete {
+		self.cacheFileNames(out, contentHead, store.refId, head, auth)
+	}
 	return out, nil
 }
 

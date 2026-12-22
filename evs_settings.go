@@ -194,6 +194,11 @@ type EvsSettings struct {
 	ReadPathMaxEpochCount int
 	// The verified listings a client keeps in memory for lookups, by ref, directory and head version: 256.
 	ListingCacheCount int
+	// The pushes past a ref's names partition a find reads, the newest first, and a writer folds in: 256. Zero reads
+	// none, so a ref any writer without the partition pushed to reads "indexing".
+	NamePushCount int
+	// The paths those pushes change, at most, in one reading: 4,096.
+	NameChangeCount int
 	// A writer raises evs_alarm epoch_overdue this long past a due's due_by_ms: 1 h (§11.6's alarm row).
 	EpochOverdueAfter time.Duration
 	// And raises it again for the same ref and due generation at most this often: 24 h (DESIGN-DETAILS 9.2.8).
@@ -484,6 +489,8 @@ func DefaultEvsSettings() *EvsSettings {
 		EpochFreshFor:            5 * time.Second,
 		ReadEpochCount:           8,
 		ListingCacheCount:        256,
+		NamePushCount:            256,
+		NameChangeCount:          4096,
 		EpochOverdueAfter:        time.Hour,
 		ReadEpochRoundCount:      8,
 
