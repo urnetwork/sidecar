@@ -573,6 +573,7 @@ func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
 			t.Fatal(err)
 		}
 		// what the turn loop does for the item
+		agent.delivery.laterActive = 1
 		agent.startAmplifier()
 		agent.reviewer = &harnessDeliveryReviewer{agent: agent}
 		agent.reviewer.task.Task.Request = item
@@ -592,6 +593,7 @@ func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
 			t.Fatalf("the item is judged on %+v, %v", input, err)
 		}
 		agent.closeCheckout(ctx)
+		agent.closeLaterWorkspace()
 		if err := agent.workspace.undoCreatedFile("notes.md"); err != nil {
 			t.Fatal(err)
 		}
@@ -603,6 +605,21 @@ func TestHarnessDeadlineReviewAfterLaterItem(t *testing.T) {
 			t.Fatalf("after %q the delivery is judged on %+v", item, input)
 		}
 		before = agent.reviewer
+	}
+	// a review the person turned on since then has no reviewer before it, and starts from what the gate pinned
+	if err := agent.openCheckout(ctx); err != nil {
+		t.Fatal(err)
+	}
+	agent.delivery.laterActive = 1
+	agent.reviewer = &harnessDeliveryReviewer{agent: agent}
+	agent.pinReviewCheckout(ctx, nil)
+	if base := agent.reviewer.baseTree(); base != checkout.parent {
+		t.Fatalf("the item is compared with %q, want its parent %s", base, checkout.parent)
+	}
+	agent.closeCheckout(ctx)
+	agent.closeLaterWorkspace()
+	if base := agent.reviewer.baseTree(); base != checkout.original {
+		t.Fatalf("the delivery is compared with %q, want %s", base, checkout.original)
 	}
 }
 

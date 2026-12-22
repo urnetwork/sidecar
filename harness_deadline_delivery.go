@@ -536,6 +536,7 @@ func (self *harnessAgent) closeLaterWorkspace() {
 	if w != nil {
 		w.Remove()
 	}
+	self.leaveLaterReview()
 	self.delivery.laterActive = 0
 }
 
