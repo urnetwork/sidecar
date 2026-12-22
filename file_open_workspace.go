@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"io/fs"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -134,13 +135,13 @@ func (self *fileWorkspaceTarget) find(ctx context.Context, args FileFindArgs) (*
 	if scope == "" {
 		scope = "."
 	}
-	snapshot := self.agent.workspace.names.snapshot()
+	names := &self.agent.workspace.names
 	settings := DefaultFileFindSettings()
-	names, err := snapshot.candidates(scope, settings)
-	if err != nil {
-		return nil, err
+	set, held := names.findSetUnder(scope, settings)
+	if !held {
+		return nil, fs.ErrNotExist
 	}
-	result, err := findFileNames(ctx, args, settings, self.owner.clock.Now(), names, snapshot.turns, false)
+	result, err := findFileNames(ctx, args, settings, self.owner.fileNow(), []*fileNameSet{set}, &fileFindAccess{turns: names.heldTurns()})
 	if err != nil {
 		return nil, err
 	}

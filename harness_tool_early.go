@@ -122,7 +122,7 @@ func (self *harnessEarlyRead) journalAside(ctx context.Context, agent *harnessAg
 	journal := func(withDetails bool) error {
 		entry := NewHarnessPiMessageEntry(NewHarnessPiEntryId(), self.entryId, now, result.message(now.UnixMilli(), withDetails))
 		return agent.harness.journal.Journal(ctx, &HarnessJournalNode{
-			names: agent.workspaceNames(),
+			names: agent.workspaceNames(), session: agent.name,
 			RunId: agent.run.Id(), AgentId: agent.id, Entry: entry, Tainted: agent.run.Tainted(), Marks: marks,
 			Untrusted: result.untrusted, Sender: "tool " + result.toolCall.Name,
 			Tool: &HarnessJournalTool{files: files, Name: result.toolCall.Name, BuiltIn: result.builtIn, KeepFalse: !result.keep, SearchStub: result.searchStub},
