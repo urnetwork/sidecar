@@ -447,6 +447,9 @@ type urBridgeNetwork struct {
 	bridge      urTunBridge
 	links       urTunLinks
 	config      *urBridgeConfig
+	// the follower the bridge was built over, nil for none: once it has closed, as when the device joins its network's
+	// own store, the bridge follows nothing more and is built again over the next (followed)
+	follower *sidecar.SidecarConfigFollower
 	// whether the network's sidecar is a paired child, whose app's device role may hold the block (§17.11's yield)
 	paired            func() bool
 	componentSettings *sidecar.BridgeComponentSettings
@@ -535,7 +538,9 @@ type urBridgeDaemon struct {
 	coreClockChecks   map[uint64]func()
 	coreClockCheckSeq uint64
 	tun               *urTun
-	closed            bool
+	// the network whose tun ended with a retired bridge, which comes back up over the one built next; nil for none
+	owedTun *sidecar.Id
+	closed  bool
 	// what the last judgment found
 	sharedBlocks []urSharedBlock
 }
@@ -663,11 +668,14 @@ func (self *urBridgeDaemon) networkWithLock(networkId sidecar.Id, running *sidec
 	if closed {
 		return nil, errUrTunClosed
 	}
-	if network != nil {
+	if network != nil && network.followed(running) {
 		return network, nil
 	}
 	if self.build == nil || running == nil {
 		return nil, errUrBridgeUnwired
+	}
+	if network != nil {
+		self.retireWithLock(network)
 	}
 	network, err := self.build(self.ctx, networkId, running)
 	if err != nil {
@@ -680,6 +688,48 @@ func (self *urBridgeDaemon) networkWithLock(networkId sidecar.Id, running *sidec
 		return nil, err
 	}
 	return network, nil
+}
+
+// Whether the network's bridge still follows its config: the follower it was built over is running's now. True for a
+// bridge built over none, and for a caller that names no Sidecar.
+func (self *urBridgeNetwork) followed(running *sidecar.Sidecar) bool {
+	return self.follower == nil || running == nil || running.ConfigFollower() == self.follower
+}
+
+// Forgets and ends a network's bridge whose follower has closed, and the tun over it, which is owed again. Under
+// operationLock.
+func (self *urBridgeDaemon) retireWithLock(network *urBridgeNetwork) {
+	tun := func() *urTun {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.networks[network.networkId] == network {
+			delete(self.networks, network.networkId)
+		}
+		if self.tun == nil || self.tun.networkId != network.networkId {
+			return nil
+		}
+		self.owedTun = &network.networkId
+		return self.tun
+	}()
+	if tun != nil {
+		tun.close()
+	}
+	if network.close != nil {
+		network.close()
+	}
+	self.wantSharedBlocks()
+	self.log.Infof("[bridge]%s its follower closed: its bridge is built again over the next", network.networkId)
+}
+
+// Whether a tun is owed over the network's new bridge, which the caller brings up: answered once.
+func (self *urBridgeDaemon) takeOwedTun(networkId sidecar.Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.owedTun == nil || *self.owedTun != networkId {
+		return false
+	}
+	self.owedTun = nil
+	return self.tun == nil
 }
 
 // Brings the instance's tun up over the network's bridge, or answers it as it is when it carries that network
@@ -786,6 +836,7 @@ func (self *urBridgeDaemon) tunDown() bool {
 	tun := func() *urTun {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.owedTun = nil
 		return self.tun
 	}()
 	if tun == nil {
@@ -853,8 +904,10 @@ func (self *urBridgeDaemon) close() {
 
 // Builds the network's bridge once running's follower stands (QD-1478): each followed network's bridge is composed, so
 // its host serves its routes and exits and its egress links to the compute block's exits, whether or not ur tun ever
-// asks. Waits on a goroutine close joins; a follower that never stands, or a daemon that closes first, builds nothing,
-// and a build that fails is logged and left to the next command that asks for the bridge (ur tun, ur tun ip).
+// asks. Called again for the follower that replaces a closed one, whose bridge is then retired for a new one, the tun
+// it carried up again. Waits on a goroutine close joins; a follower that never stands, or a daemon that closes first,
+// builds nothing, and a build that fails is logged and left to the next command that asks for the bridge (ur tun, ur
+// tun ip).
 func (self *urBridgeDaemon) follow(running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower) {
 	if running == nil || follower == nil || self.build == nil {
 		return
@@ -881,6 +934,11 @@ func (self *urBridgeDaemon) follow(running *sidecar.Sidecar, follower *sidecar.S
 		_, err = self.bridgeNetwork(networkId, running)
 		if err != nil && !errors.Is(err, errUrTunClosed) {
 			self.log.Warningf("[bridge]%s no bridge was built as the network's follower stood: %s", networkId, err)
+		}
+		if err == nil && self.takeOwedTun(networkId) {
+			if _, err := self.tunUp(networkId, running, nil); err != nil {
+				self.log.Warningf("[tun]%s did not come back over the network's new bridge: %s", networkId, err)
+			}
 		}
 		if self.onFollowBuilt != nil {
 			self.onFollowBuilt(networkId, err)

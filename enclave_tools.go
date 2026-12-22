@@ -210,10 +210,9 @@ func (self *EnclaveTools) Cards(ctx context.Context, name string) ([]*EnclaveToo
 		card := &EnclaveSummary{EnclaveId: file.EnclaveId, Name: file.Name, Role: "agents", Shape: file.Shape, Provider: file.Provider,
 			Label: file.Label, Egress: file.Egress, State: "unavailable"}
 		if file.Provider == EnclaveProviderCathedral {
-			card.Label, card.Badge = "", EnclaveCathedralBadge
-		} else if file.Label != "" {
-			card.Badge = "anonymous holder"
+			card.Label = ""
 		}
+		card.Badge = enclaveHolderBadge(file)
 		if len(file.Incarnations) > 0 {
 			last := file.Incarnations[len(file.Incarnations)-1]
 			if last == nil {

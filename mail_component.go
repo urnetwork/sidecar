@@ -130,12 +130,16 @@ type mailComponentRun struct {
 	receiver       *MailReceiver
 	receiverCancel context.CancelFunc
 	receiverClose  func()
-	// the receiver's MTA-STS system publish while it serves one, and when a refused one is tried again
+	// the receiver's MTA-STS system publish while it serves one, the zones it was started for, and when a refused one is
+	// tried again
 	mtaSts          io.Closer
+	mtaStsZones     []string
 	mtaStsRetryTime time.Time
 	// when the member's or/ is next swept for records past their days
 	outcomeSweepTime time.Time
-	smtp             *mailComponentSmtp
+	// what the receiver follows to hear that a block set changed (mail_block_watch.go)
+	blockWatches mailBlockWatches
+	smtp         *mailComponentSmtp
 }
 
 // What the component keeps on the client beside its run: a test's seams.
@@ -522,20 +526,6 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		case <-self.clock.After(wait):
 		}
 	}
-}
-
-// Closed when the network's config follower moves to another state, which is what an unbound client waits for: a person
-// turns mail on as soon as she is signed in, not a check interval later. Nil while no follower runs.
-func (self *MailClient) configMoved() <-chan struct{} {
-	if self.sidecar == nil {
-		return nil
-	}
-	follower := self.sidecar.ConfigFollower()
-	if follower == nil {
-		return nil
-	}
-	_, moved := follower.state.Get()
-	return moved
 }
 
 // Closed when the Sidecar's store clients are replaced or a storage join ends: mail bound to the store the device left

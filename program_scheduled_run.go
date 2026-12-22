@@ -303,7 +303,7 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 		return nil, nil, ErrProgramScheduleRefused
 	}
 	switch {
-	case now.UnixMilli() > times.due.Add(catchUp).UnixMilli():
+	case now.UnixMilli() > times.due.Add(max(catchUp, settings.ScheduleStartGrace)).UnixMilli():
 		result.Outcome = ProgramScheduleSkippedLate
 	default:
 		result.Outcome = outcome

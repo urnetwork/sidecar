@@ -128,6 +128,60 @@ func TestCheckNoneModelRefusedUnattended(t *testing.T) {
 	testInferCheckRefusedBy(t, missing, "engy-glm-5.2-off", InferRefusedRuleDisclosure)
 }
 
+// Acknowledgments whose store is away: a fresh read fails with err, and kept are those last read.
+type testInferKeptAcknowledgments struct {
+	*testInferAcknowledgments
+	kept map[string]uint32
+}
+
+func (self *testInferKeptAcknowledgments) CoveringKept(ctx context.Context) (*InferAcknowledgmentSet, error) {
+	return &InferAcknowledgmentSet{Scope: self.scope, Versions: self.kept}, nil
+}
+
+// While the store that holds the acknowledgments is away, those last read let a call go on (§34.10). They never refuse
+// one: what they lack is read anew, and a read that fails refuses the call without asking the person again.
+func TestCheckNoneModelGoesOnWithAcknowledgmentsLastRead(t *testing.T) {
+	runId := NewId()
+	for _, test := range []struct {
+		name  string
+		kept  uint32
+		held  uint32
+		err   error
+		calls int
+	}{
+		{name: "covered as last read, the store away", kept: 2, err: errors.New("the store is away"), calls: 1},
+		{name: "acknowledged since on another device", held: 2, calls: 1},
+		{name: "not covered as last read, the store away", err: errors.New("the store is away")},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			world := newTestInferCheckWorld(t, func(world *testInferCheckWorld) {
+				world.asker.attached[runId] = true
+				world.asker.answer = func(ask *InferDisclosureAsk) (bool, error) {
+					t.Errorf("the person was asked for %s", ask.DisclosureId)
+					return false, nil
+				}
+				world.acks.err = test.err
+				if test.held != 0 {
+					world.acks.acknowledge("inference:engy", test.held)
+				}
+				world.sources.Acknowledgments = &testInferKeptAcknowledgments{testInferAcknowledgments: world.acks,
+					kept: map[string]uint32{"inference:engy": test.kept}}
+			})
+			err := world.infer(t, testInferRunRequest("engy-glm-5.2-off", runId))
+			if test.calls == 0 {
+				if refused := testInferErrorOf(t, err, InferErrorModelRefused); refused.Reason != InferRefusedRuleSource {
+					t.Errorf("refused as %+v", refused)
+				}
+			} else if err != nil {
+				t.Errorf("the call: %v", err)
+			}
+			if got := len(world.direct.called()); got != test.calls {
+				t.Errorf("%d calls reached the provider, want %d", got, test.calls)
+			}
+		})
+	}
+}
+
 // The previous version's acknowledgment covers through the current version's grace, measured on the gate's clock from
 // the instant the version took effect, and not at its end; a grace of 0 refuses at once; the current version covers
 // always; no acknowledgment covers nothing.

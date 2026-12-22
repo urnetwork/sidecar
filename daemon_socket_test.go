@@ -266,6 +266,13 @@ func (self *testSocketBackend) label() string {
 	return self.labelValue
 }
 
+func (self *testSocketBackend) readLabel(ctx context.Context) (string, error) {
+	if self.labelValue == "" {
+		return "", &SocketCodeError{Err: ErrSocketUnavailable}
+	}
+	return self.labelValue, nil
+}
+
 func (self *testSocketBackend) sidecarId() *Id {
 	return self.sidecar
 }

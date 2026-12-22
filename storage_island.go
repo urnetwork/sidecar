@@ -46,10 +46,16 @@ func (self *Sidecar) StorageIslandFirstUse() bool {
 	return identity != nil && *holderId == identity.SidecarId
 }
 
-// Whether this device is its own island's one config writer: a confirmed policy, as START-1's address needs, has no
-// other device to be saved on (MemberReplica.ConfirmedAclConfigRef).
+// Whether this device holds its own island, designated as the network's store or not: a confirmed policy, as START-1's
+// address needs, is saved on it (MemberReplica.ConfirmedAclConfigRef). A designation promotes the island in place, log
+// and Genesis unchanged (D-TEAM-37), so its owner's app writes the config it wrote before.
 func (self *Sidecar) holdsOwnIsland() bool {
-	return self.StorageIslandFirstUse()
+	mode, holderId, _ := self.storageModeAndHolder()
+	if mode != StorageModeIsland && mode != StorageModeNetwork || holderId == nil {
+		return false
+	}
+	identity := self.currentIdentity()
+	return identity != nil && *holderId == identity.SidecarId
 }
 
 // Whether this device may make a network's Genesis at first use (§7.9's Bootstrap). At api the network owner's first

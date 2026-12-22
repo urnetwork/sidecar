@@ -19,7 +19,7 @@
 //	               before its first POST; then `ok` once the push id is in the history and the local ref moved,
 //	               `non-fast-forward` only when the tip moved and no attempt is in the history, `remote outcome
 //	               pending` with the outcome unknown, `busy` past ReceiveWaitTimeout with nothing live, `too slow` at
-//	               ReceivePublishTimeout, and `<CODE>` otherwise
+//	               ReceivePublishTimeout, `storage full` where the store's device has no room, and `<CODE>` otherwise
 //	an owned ref   ur/<this sidecar>/...: accepted at once: the journal's RECEIVED, git update-ref new old, LOCAL, ok;
 //	               then the queue, QueueFirstDelay after and once per QueueInterval, one push for everything queued;
 //	               a final refusal, evs's or the token exchange's refusal of the push's scope for good, holds the
@@ -362,9 +362,13 @@ func (self *EvsGitReceiver) procReceive(ctx context.Context, session *EvsGitRece
 		}
 		wait.Wait()
 	}
-	for _, command := range commands {
+	for i, command := range commands {
 		for _, line := range command.lines {
 			fmt.Fprintln(stderr, line)
+		}
+		if statuses[i] == "ng "+command.gitRef+" non-fast-forward" {
+			// git advises a person only of what it finds itself, before it sends
+			fmt.Fprintf(stderr, "ur: %s holds commits this push does not: git pull, then push again\n", command.gitRef)
 		}
 	}
 	answer := []EvsPktLine{}
@@ -655,9 +659,13 @@ func (self *EvsGitReceiver) receiveShared(ctx context.Context, session *EvsGitRe
 	}
 }
 
+// What git says where the store's device is at its cap or its disk's reserve (owner decision 816), with the command that
+// shows which.
+const evsGitStorageFullRefusal = "storage full: the device that holds the store has no room, see ur storage status"
+
 // A publish's error as git hears it (DESIGN-DETAILS 8.2.8's answers): non-fast-forward only when the tip moved and no
-// attempt is in the history; an unknown outcome pending, the update kept SENT; busy for evs's waits; too slow at the
-// publish bound; the code otherwise, the update deleted.
+// attempt is in the history; an unknown outcome pending, the update kept SENT; storage full where the store's device has
+// no room; busy for evs's waits; too slow at the publish bound; the code otherwise, the update deleted.
 func (self *EvsGitReceiver) answerRefusal(ctx context.Context, refId Id, update *EvsJournalUpdate, command *evsGitReceiveCommand, err error, sent bool, publishCtx context.Context) string {
 	ng := func(reason string) string {
 		return "ng " + command.gitRef + " " + reason
@@ -694,6 +702,10 @@ func (self *EvsGitReceiver) answerRefusal(ctx context.Context, refId Id, update 
 		return ng("too slow")
 	case isEvs && evsError.OutcomeUnknown:
 		return ng("remote outcome pending")
+	case isEvs && evsError.storeFull():
+		// no wait ends it: the store's device has to get room first
+		drop()
+		return ng(evsGitStorageFullRefusal)
 	case isEvs && evsError.RefusesNothing():
 		drop()
 		return ng("busy")

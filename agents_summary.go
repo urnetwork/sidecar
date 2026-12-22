@@ -18,8 +18,8 @@
 //	          task's end, at session end and on request; at a turn's end a due summary puts a reminder in the agent's
 //	          next turn (the Harness's steer), and the next due turn's end past SummaryReminderCount reminders writes a
 //	          mechanical summary from AgentSummaryFacts (files touched, commands run, the last user request)
-//	facts     HARN's run state fills AgentSummaryFacts (RegisterAgentSummaryFacts); until it does a mechanical summary
-//	          says the Harness kept no facts, rather than inventing any
+//	facts     a Harness agent answers AgentSummaryFacts from its run (harness_summary_facts.go); of an agent that
+//	          answers none a mechanical summary says the Harness kept no facts, rather than inventing any
 //	read      held to the card's own sidecar as cards are: the newest version that sidecar pushed, every other passed
 //	          over and alarmed once a push
 //
@@ -153,34 +153,44 @@ type AgentSummaryWrite struct {
 // Writes summary/<name>.md as a new version (see the file header): ErrAgentCardAbsent where no unretired card stands at
 // the name, ErrAgentsNotWriter where it is another sidecar's agent. An agent's own summary resets its summary clock.
 func (self *AgentsClient) WriteSummary(ctx context.Context, write *AgentSummaryWrite) error {
+	_, err := self.writeSummary(ctx, write)
+	return err
+}
+
+// See WriteSummary. Answers where the version landed.
+func (self *AgentsClient) writeSummary(ctx context.Context, write *AgentSummaryWrite) (*agentSummaryRecord, error) {
 	if write == nil || write.Summary == nil {
-		return fmt.Errorf("%w: a summary write", errInvalidSettings)
+		return nil, fmt.Errorf("%w: a summary write", errInvalidSettings)
 	}
 	place, err := self.placeWithRepo()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	read, err := self.ownCard(ctx, place, write.Name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	data, err := EncodeAgentSummary(write.Summary, self.settings)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	agentId := read.Card.AgentId
-	_, err = place.agentsRepo.WritePaths(ctx, &EvsWritePathsArgs{
+	pushed, err := place.agentsRepo.WritePaths(ctx, &EvsWritePathsArgs{
 		Writes:  []*EvsPathWrite{{Path: AgentSummaryPath(write.Name), Content: bytes.NewReader(data)}},
 		AgentId: &agentId,
 		Tainted: write.Tainted,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if write.Summary.Source == AgentSummarySourceAgent {
 		agentsHarnessTurnHook.summaryWritten(agentId)
 	}
-	return nil
+	record := &agentSummaryRecord{Name: string(write.Name), RepoId: place.agentsRepoId.String(), PushId: pushed.PushId.String(), CardId: agentId.String()}
+	if len(pushed.PathVersions) == 1 {
+		record.Version = pushed.PathVersions[0]
+	}
+	return record, nil
 }
 
 // One summary path as a reader judged it.
@@ -193,6 +203,8 @@ type AgentSummaryRead struct {
 	WriterSidecarId Id
 	Provenance      *EvsPushProvenance
 	Trusted         bool
+	// For a model, a newer version is held for the sponsor's release (holdFromModel).
+	Held bool
 	// The versions passed over, newest first.
 	PassedOver []uint64
 }
@@ -267,46 +279,18 @@ func (self *AgentsClient) Summary(ctx context.Context, name AgentName) (*AgentSu
 		func(version *EvsHistoryVersion) { self.alarm(place.agentsRepoId, version) })
 }
 
-// What a mechanical summary is made from (§20.6): HARN's run state of the agent's run.
+// An agent that says what a mechanical summary is made from (§20.6), nil where it can't.
 type AgentSummaryFacts interface {
-	SummaryFacts(agentId Id, runId Id) (*AgentSummaryFactSet, error)
+	SummaryFacts() *AgentSummaryFactSet
 }
+
+var _ AgentSummaryFacts = (*harnessAgent)(nil)
 
 // One run's facts, newest last.
 type AgentSummaryFactSet struct {
 	FilesTouched    []string
 	CommandsRun     []string
 	LastUserRequest string
-}
-
-// The facts source HARN registers, nil until it does.
-var agentsSummaryFacts = struct {
-	stateLock sync.Mutex
-	facts     AgentSummaryFacts
-}{}
-
-// Sets where mechanical summaries read their facts: HARN's run state. Nil removes it.
-func RegisterAgentSummaryFacts(facts AgentSummaryFacts) {
-	agentsSummaryFacts.stateLock.Lock()
-	defer agentsSummaryFacts.stateLock.Unlock()
-	agentsSummaryFacts.facts = facts
-}
-
-// The registered facts of a run, nil where none is registered or it answers none.
-func agentsRunSummaryFacts(agentId Id, runId Id) *AgentSummaryFactSet {
-	facts := func() AgentSummaryFacts {
-		agentsSummaryFacts.stateLock.Lock()
-		defer agentsSummaryFacts.stateLock.Unlock()
-		return agentsSummaryFacts.facts
-	}()
-	if facts == nil {
-		return nil
-	}
-	set, err := facts.SummaryFacts(agentId, runId)
-	if err != nil {
-		return nil
-	}
-	return set
 }
 
 // What a turn's end asks of the agent's summary.
