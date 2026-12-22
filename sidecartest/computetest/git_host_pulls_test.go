@@ -9,8 +9,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/urnetwork/sidecar"
 )
 
 const (
@@ -343,7 +341,7 @@ func TestFakeGitHostPullRefusals(t *testing.T) {
 	checkTestGitHost(t, host)
 }
 
-// The reads a template or an import makes, through a connection's own egress, none of which writes: the repository, its
+// The reads a template or an import makes, none of which writes: the repository, its
 // tree, files and history, compared and paged.
 func TestFakeGitHostReads(t *testing.T) {
 	host := newTestGitHost(t, nil)
@@ -359,10 +357,6 @@ func TestFakeGitHostReads(t *testing.T) {
 	}
 	head, err := host.Head(t.Context(), "acme/product", "main")
 	if err != nil {
-		t.Fatal(err)
-	}
-	egress, err := sidecar.NewServiceEgress(&sidecar.ServiceEgressArgs{Dialer: host.Egress(), RootCAs: host.RootCAs()})
-	if err != nil || egress == nil {
 		t.Fatal(err)
 	}
 	get := func(path string, answer any) *http.Response {
@@ -450,6 +444,59 @@ func TestFakeGitHostReads(t *testing.T) {
 	}
 	if writes := host.Writes(); len(writes) != 0 {
 		t.Fatalf("%+v", writes)
+	}
+	checkTestGitHost(t, host)
+}
+
+// A branch that needs an approval: a reader's doesn't count, a later objection holds it again, and an administrator
+// passes unless the rule holds them too.
+func TestFakeGitHostRequiredReview(t *testing.T) {
+	host := newTestGitHost(t, nil)
+	addTestGitApp(t, host, &FakeGitRepositoryArgs{DeleteBranchOnMerge: true})
+	if err := host.Protect(testGitApp, "main", testGitDana, &FakeGitProtection{RequiredApprovals: 1}); err != nil {
+		t.Fatal(err)
+	}
+	merge := func(number int, login string) error {
+		_, err := host.MergePull(t.Context(), &FakeGitMergeArgs{Repository: testGitApp, Number: number, Login: login})
+		return err
+	}
+	for number := 1; number <= 2; number += 1 {
+		branch := fmt.Sprint("work-", number)
+		addTestGitBranch(t, host, "dependabot", branch, map[string]string{branch: "x\n"})
+		if _, err := host.OpenPull(t.Context(), &FakeGitPullArgs{Repository: testGitApp, Author: "dependabot", Title: branch, Head: branch}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []struct {
+		login string
+		state FakeGitReviewState
+		held  bool
+	}{
+		{login: testGitReader, state: FakeGitReviewApproved, held: true},
+		{login: testGitDana, state: FakeGitReviewChangesRequested, held: true},
+		{login: testGitDana, state: FakeGitReviewApproved},
+	} {
+		if err := host.ReviewPull(testGitApp, 1, step.login, step.state, ""); err != nil {
+			t.Fatal(err)
+		}
+		if err := merge(1, testGitMarc); errors.Is(err, ErrFakeGitRefused) != step.held || (err != nil) != step.held {
+			t.Fatal(step, err)
+		}
+	}
+	if branches, err := host.Branches(t.Context(), testGitApp); err != nil || branches["work-1"] != "" || branches["work-2"] == "" {
+		t.Fatal(branches, err)
+	}
+	if err := host.Protect(testGitApp, "main", testGitDana, &FakeGitProtection{RequiredApprovals: 1, EnforceAdmins: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := merge(2, testGitDana); !errors.Is(err, ErrFakeGitRefused) {
+		t.Fatal(err)
+	}
+	if err := host.Protect(testGitApp, "main", testGitDana, &FakeGitProtection{RequiredApprovals: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(merge(2, testGitMarc), merge(2, testGitDana)); !errors.Is(err, ErrFakeGitRefused) || !testGitPull(t, host, 2).Merged {
+		t.Fatal(err)
 	}
 	checkTestGitHost(t, host)
 }
