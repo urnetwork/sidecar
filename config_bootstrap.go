@@ -306,6 +306,11 @@ func BootstrapNetwork(ctx context.Context, args *ConfigBootstrapArgs) (*ConfigBo
 	return &ConfigBootstrapResult{SignedGenesis: signedGenesis, GenesisChain: genesisChain, Won: true, Pin: pin, Push: push, State: state}, nil
 }
 
+// The features a first head turns on, with no prompt (§16.6's v1 row, QD-1672). A format a later release adds is no
+// default: an Owner or Admin turns it on (Sidecar.TurnOnAuthFeature), and implicit_tag_owners only by its own reviewed
+// activation (Sidecar.ActivateImplicitTagOwners; QD-1754, QD-1801).
+const authFeaturesFirstHead = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves
+
 // Applies the automatic first-head defaults, preserving current settings. An existing record stays byte-identical
 // when it already carries those defaults. Implicit tag ownership must first be confirmed on an existing network.
 func configHeadWithAuthFeatures(head *ConfigHead, sign ConfigSignFunction, defaults AuthFeature) (*ConfigHead, error) {
@@ -317,9 +322,7 @@ func configHeadWithAuthFeatures(head *ConfigHead, sign ConfigSignFunction, defau
 	if currentFeatures&AuthFeatureImplicitTagOwners != 0 || len(current.GetImplicitTagInventorySha256()) != 0 {
 		return nil, fmt.Errorf("%w: implicit tag ownership requires separate confirmation after the first base", ErrConfigRule)
 	}
-	// implicit_tag_owners is never a first head's default: only an Owner's or Admin's reviewed activation turns it on
-	// (Sidecar.ActivateImplicitTagOwners; QD-1754, QD-1801)
-	defaults &^= AuthFeatureImplicitTagOwners
+	defaults &= authFeaturesFirstHead
 	if currentFeatures&defaults == defaults {
 		return head, nil
 	}
