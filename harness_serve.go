@@ -53,6 +53,16 @@ func (self *enclaveHarnessRole) Exec(ctx context.Context, spec *EnclaveContainer
 	return service.container.Exec(ctx, spec)
 }
 
+// The container of the running incarnation, nil while none serves.
+func (self *enclaveHarnessRole) served() HarnessContainer {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.active == nil {
+		return nil
+	}
+	return self.active.container
+}
+
 // Activate only on an otherwise unused profile. Closing an older role
 // cannot detach a different owner.
 func (self *enclaveHarnessRole) start(service *enclaveHarnessService) (func(), error) {

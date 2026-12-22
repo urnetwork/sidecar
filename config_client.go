@@ -583,6 +583,21 @@ func (self *ConfigClient) WaitFor(ctx context.Context, n uint64) (*ConfigState, 
 	return self.waitApplied(ctx, n)
 }
 
+// Waits until the log applied the newest position this device was told api holds. The answer is false where the log
+// applied it already, where api withholds it, and where ctx ends or a fork stops the client first.
+func (self *ConfigClient) waitHinted(ctx context.Context) bool {
+	hinted, withheld := func() (uint64, bool) {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.hinted, !self.withheldSince.IsZero()
+	}()
+	if state := self.State(); withheld || state == nil || hinted <= state.n {
+		return false
+	}
+	_, err := self.waitApplied(ctx, hinted)
+	return err == nil
+}
+
 // Waits as WaitFor does for a position n this device holds no proof api serves: the authorization pin of a statement
 // evs served, which its reader judges at that pin once the log reaches it (QD-1202). It asks a follow now where n is
 // past what either log applied, as a hint would, but records no hint, so a pin nobody proved, such as one a forged

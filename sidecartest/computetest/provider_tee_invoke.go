@@ -88,6 +88,10 @@ type FakeTeeToolCall struct {
 
 // One scripted answer to one opened call.
 type FakeTeeTurn struct {
+	// The model whose next call it answers, by the provider's id; empty answers the next call of any.
+	ModelId string
+	// Text the opened request holds, so calls made at once each take their own turn; empty answers any call.
+	Match string
 	// The model id the answer names; empty names the one asked for.
 	ServedModel string
 	Reasoning   string
@@ -141,7 +145,7 @@ func (self *FakeTeeCall) Header() http.Header {
 	return self.header.Clone()
 }
 
-// Appends turns, each answering one opened call in order.
+// Appends turns: an opened call takes the first one left that names its model, or none, and whose text it holds.
 func (self *FakeTeeService) Script(turns ...*FakeTeeTurn) error {
 	for _, turn := range turns {
 		switch {
@@ -394,9 +398,11 @@ func (self *FakeTeeService) serveInvoke(writer http.ResponseWriter, request *htt
 	}
 	self.stateLock.Lock()
 	var turn *FakeTeeTurn
-	if 0 < len(self.turns) {
-		turn = self.turns[0]
-		self.turns = self.turns[1:]
+	if index := slices.IndexFunc(self.turns, func(turn *FakeTeeTurn) bool {
+		return (turn.ModelId == "" || turn.ModelId == modelId) && bytes.Contains(body, []byte(turn.Match))
+	}); 0 <= index {
+		turn = self.turns[index]
+		self.turns = slices.Delete(self.turns, index, index+1)
 	}
 	self.stateLock.Unlock()
 	if turn == nil {

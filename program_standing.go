@@ -245,6 +245,14 @@ type ProgramStandingStart struct {
 	Scope *ProgramStandingApproval
 }
 
+// refusal with why this start does not proceed, for the runner's own report.
+func (self *ProgramStandingStart) refused(refusal error) error {
+	if self.Reason == "" {
+		return refusal
+	}
+	return fmt.Errorf("%w: %s", refusal, self.Reason)
+}
+
 // What a ProgramStanding runs on, which newSidecarProgramStanding fills from its Sidecar and a test from fakes.
 type ProgramStandingArgs struct {
 	// The member's record, whose vault holds the program and its schedules, read at each use.

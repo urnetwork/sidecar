@@ -1,5 +1,6 @@
 // The next month of an enclave whose reserve renews (§48.13, TIER-10): what it needs, and whether the balance covers it.
-// The warning and the balance's answer read it the same way.
+// The warning and the balance's answer read it the same way. For the mail enclave on a tier, that month ends with the
+// tier's period, and a tier that renews by the month's start brings its grant first (compute_tier_reserve.go).
 
 package controller
 
@@ -20,8 +21,8 @@ type ComputeMonthDue struct {
 	PeriodEnd time.Time
 }
 
-// What reserve's next month needs at its enclave's current price, given what is available. Nil where the month does
-// not renew, its enclave no longer stands, or available covers it.
+// What reserve's next month needs at its enclave's current price, given what is available and the network's tier renewal
+// by then, nil for none. Nil where the month does not renew, its enclave no longer stands, or they cover it.
 func computeEnclaveReserveNextInTx(
 	env operator.Env,
 	ctx context.Context,
@@ -29,6 +30,7 @@ func computeEnclaveReserveNextInTx(
 	settings *model.ComputeLedgerSettings,
 	reserve *model.ComputeReserve,
 	available int64,
+	renewal *computeTierRenewal,
 ) (*ComputeMonthDue, error) {
 	if !reserve.Renew || reserve.EnclaveId == nil || reserve.PeriodEnd == nil {
 		return nil, nil
@@ -38,6 +40,18 @@ func computeEnclaveReserveNextInTx(
 		return nil, err
 	}
 	next := reserve.PeriodEnd.Add(settings.MonthReserveTime)
+	if facts.Indexer() {
+		tier, err := model.ComputeTierGetInTx(env, ctx, tx, reserve.NetworkId, false)
+		if err != nil {
+			return nil, err
+		}
+		if end := computeTierMonthEnd(settings, tier, *reserve.PeriodEnd); end != nil {
+			next = *end
+		}
+		if renewal != nil && !reserve.PeriodEnd.Before(renewal.Time) {
+			available += renewal.GrantNanoUsd
+		}
+	}
 	need, err := ComputeEnclaveReserveAmount(facts.PricePerHourNanoUsd, *reserve.PeriodEnd, next)
 	if err != nil || need <= available {
 		return nil, err
@@ -54,6 +68,7 @@ func computeMonthsDueInTx(
 	settings *model.ComputeLedgerSettings,
 	networkId operator.Id,
 	available int64,
+	renewal *computeTierRenewal,
 	now time.Time,
 ) ([]*ComputeMonthDue, error) {
 	reserves, err := model.ComputeEnclaveReservesEndingInTx(ctx, tx, networkId, now, now.Add(settings.MonthReserveWarning))
@@ -62,7 +77,7 @@ func computeMonthsDueInTx(
 	}
 	due := []*ComputeMonthDue{}
 	for _, reserve := range reserves {
-		month, err := computeEnclaveReserveNextInTx(env, ctx, tx, settings, reserve, available)
+		month, err := computeEnclaveReserveNextInTx(env, ctx, tx, settings, reserve, available, renewal)
 		if err != nil {
 			return nil, err
 		}

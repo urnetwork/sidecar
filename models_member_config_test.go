@@ -297,6 +297,47 @@ func TestHarnessConfigEditsKeepBytes(t *testing.T) {
 	}
 }
 
+// A member with no vault yet gets one filed for the first change they confirm, and for nothing else.
+func TestHarnessConfigFirstChangeFilesTheVault(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	delete(world.authority.vaults, world.member)
+	filed, refused := 0, errors.New("the log is away")
+	allow := func(key *HarnessModelsKey) error { key.TeeOnly = true; return nil }
+	for _, row := range []struct {
+		name      string
+		sidecarId Id
+		act       *MemberHarnessConfigUpdateArgs
+		file      func(ctx context.Context) error
+		filed     int
+		want      error
+	}{
+		{name: "no person", sidecarId: world.phone, act: &MemberHarnessConfigUpdateArgs{}, want: ErrHarnessConfigRefused},
+		{name: "read-only", sidecarId: world.readOnly, act: testMemberConfigConfirmed, want: ErrHarnessConfigRefused},
+		{name: "enclave", sidecarId: world.enclave, act: testMemberConfigConfirmed, want: ErrHarnessConfigRefused},
+		{name: "refused", sidecarId: world.phone, act: testMemberConfigConfirmed, file: func(context.Context) error { return refused }, filed: 1, want: refused},
+		{name: "phone", sidecarId: world.phone, act: testMemberConfigConfirmed, filed: 1},
+		{name: "laptop", sidecarId: world.laptop, act: testMemberConfigConfirmed},
+	} {
+		filed = 0
+		store := world.storeOf(t, row.sidecarId)
+		store.args.FileVault = func(ctx context.Context) error {
+			filed += 1
+			if row.file != nil {
+				return row.file(ctx)
+			}
+			world.authority.vaults[world.member] = world.vaultId
+			return nil
+		}
+		written, err := SetHarnessModelsKey(t.Context(), store, world.settings, world.infer, row.act, allow)
+		if !errors.Is(err, row.want) || filed != row.filed || err == nil && !written.TeeOnly {
+			t.Errorf("%s: %+v, %v, with %d vaults filed", row.name, written, err, filed)
+		}
+	}
+	if world.vault.writeCount != 1 {
+		t.Errorf("%d writes for one change made twice", world.vault.writeCount)
+	}
+}
+
 func TestHarnessConfigMissingTakesDefaults(t *testing.T) {
 	world := newTestMemberConfigWorld(t)
 	check := func(label string, store *MemberHarnessConfig, source MemberHarnessConfigSource) {

@@ -210,3 +210,19 @@ func enclaveMeterSlots(settings *model.ComputeLedgerSettings, window *EnclaveRun
 	}
 	return slots, nil
 }
+
+// The grid boundaries at which the run ended, so the interval that starts
+// there is no slot of it. A pass at that instant, or one that crashed between
+// persisting a zero-second cut and its release, may have reserved it already.
+func enclaveMeterExcluded(settings *model.ComputeLedgerSettings, window *EnclaveRunWindow, now, cut time.Time) []time.Time {
+	var boundaries []time.Time
+	for _, end := range []time.Time{cut, window.RunningUntil} {
+		if end.IsZero() || end.After(now) || !end.After(now.Add(-settings.OpReleaseAfter)) || !end.Equal(end.Truncate(settings.EnclaveInterval)) {
+			continue
+		}
+		if len(boundaries) == 0 || !boundaries[0].Equal(end) {
+			boundaries = append(boundaries, end)
+		}
+	}
+	return boundaries
+}

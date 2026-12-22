@@ -91,7 +91,8 @@ func TestHarnessRemoteWatchOverSsh(t *testing.T) {
 			}
 			err = session.Watch(ctx, &HarnessWatchOptions{Agents: []string{agent.String()}, From: map[string]uint64{agent.String(): 1}, Level: "status"}, deliver)
 		} else {
-			err = session.WatchSession(ctx, 2, deliver)
+			after := uint64(2)
+			err = session.WatchSession(ctx, &after, deliver)
 		}
 		if err != nil {
 			session.Close()

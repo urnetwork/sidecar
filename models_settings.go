@@ -32,6 +32,9 @@ type ModelsKeySettings struct {
 	// How long a run's read of the file waits for the store before the file as last read answers in its place
 	// (MemberHarnessConfig.ReadKept; D-PAR-10): 2 s. Must be positive.
 	ConfigReadWaitTimeout time.Duration
+	// How a person's first change waits for the vault this device files for it (RecordVault.Ensure): one second at a
+	// time, for a minute. Nil takes the default.
+	Vault *RecordVaultSettings
 	// The most UTF-8 bytes the person's standing instructions hold (DESIGN-COMPUTE §33.7): 8 KiB, the format's own
 	// limit, which every device that reads or writes them shares. A longer text is refused, on write and on read
 	// (ErrHarnessInstructionsInvalid). Nonpositive takes the default.
@@ -65,6 +68,7 @@ func DefaultModelsKeySettings() *ModelsKeySettings {
 		ConfigReadVersionMaxCount: 32,
 		ConfigWriteAttemptCount:   4,
 		ConfigReadWaitTimeout:     2 * time.Second,
+		Vault:                     DefaultRecordVaultSettings(),
 		InstructionsMaxByteCount:  8 * 1024,
 		AllowMaxCount:             64,
 		AllowGlobWildcardMaxCount: 4,

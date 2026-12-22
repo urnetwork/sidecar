@@ -34,6 +34,8 @@ type storageLimitsCache struct {
 	// who holds the network store while the network has a store indexer: its sidecar_id and config device name, and
 	// false while there is none; nil before storage-network-store sets it
 	holderSource func() (*Id, string, bool)
+	// closed once the storage component's first ask ended, answered or not; nil on a host with no such component
+	firstAsk chan struct{}
 }
 
 // What a tier reads as (§20.5).
@@ -151,11 +153,54 @@ func (self *Sidecar) refreshStorageLimits(ctx context.Context, api *SidecarApi) 
 	return nil
 }
 
-// Asks api for the limits where no answer and no record says the mode. StorageMode reads hosted until one does, and what
-// a first device makes for its network must not go to api on that word: a Community network's Genesis is its island's.
+// Says that a storage component asks api for the limits at each generation, so learnStorageMode waits for its first ask.
+func (self *Sidecar) expectStorageLimits() {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	if self.storage.limits.firstAsk == nil {
+		self.storage.limits.firstAsk = make(chan struct{})
+	}
+}
+
+// The component's ask ended.
+func (self *Sidecar) storageLimitsAsked() {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	if self.storage.limits.firstAsk == nil {
+		return
+	}
+	select {
+	case <-self.storage.limits.firstAsk:
+	default:
+		close(self.storage.limits.firstAsk)
+	}
+}
+
+// Returns once an answer or a record says the mode: the storage component's first ask, or this one's own where that
+// failed or no component asks. StorageMode reads hosted until then, and what a first device makes for its network must
+// not go to api on that word: a Community network's Genesis is its island's.
 func (self *Sidecar) learnStorageMode(ctx context.Context) error {
-	if mode, _, _ := self.knownStorageModeAndHolder(); mode != "" {
+	known := func() bool {
+		mode, _, _ := self.knownStorageModeAndHolder()
+		return mode != ""
+	}
+	if known() {
 		return nil
+	}
+	firstAsk := func() chan struct{} {
+		self.storage.stateLock.Lock()
+		defer self.storage.stateLock.Unlock()
+		return self.storage.limits.firstAsk
+	}()
+	if firstAsk != nil {
+		select {
+		case <-firstAsk:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if known() {
+			return nil
+		}
 	}
 	if err := self.refreshStorageLimits(ctx, self.sidecarApi); err != nil {
 		return fmt.Errorf("where the network keeps its store is not known yet: %w", err)
@@ -175,7 +220,9 @@ func (self *Sidecar) storageLimitsRefreshInterval() time.Duration {
 // failed ask keeps the last answer.
 func (self *Sidecar) runStorageLimits(ctx context.Context, api *SidecarApi, after func()) {
 	for {
-		if err := self.refreshStorageLimits(ctx, api); err != nil && ctx.Err() == nil {
+		err := self.refreshStorageLimits(ctx, api)
+		self.storageLimitsAsked()
+		if err != nil && ctx.Err() == nil {
 			self.log.Infof("[storage]limits not refreshed: %s", err)
 		} else if err == nil && after != nil {
 			after()
