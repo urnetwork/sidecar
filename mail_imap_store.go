@@ -269,10 +269,12 @@ func mailImapLabelFolderValid(label string) bool {
 	return true
 }
 
-// Every message of a list, newest first, bounded by FolderMaxMessageCount.
+// Every message of a list, newest first, bounded by FolderMaxMessageCount. One page of the view holds them all, since
+// each page reads the mailbox's erasure notes at its store: at a person's page of 50, a folder of 50,000 messages would
+// ask a thousand times, and a client's every command reads its folder again.
 func (self *MailImapStore) listAll(ctx context.Context, args *MailListArgs) ([]*MailViewEntry, error) {
 	entries := []*MailViewEntry{}
-	page := &MailListArgs{Folder: args.Folder, Label: args.Label}
+	page := &MailListArgs{Folder: args.Folder, Label: args.Label, Limit: self.settings.FolderMaxMessageCount + 1}
 	for {
 		listed, err := self.view.List(ctx, page)
 		if err != nil {

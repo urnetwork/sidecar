@@ -244,7 +244,7 @@ func (self *pageHarnessRemote) Call(ctx context.Context, raw json.RawMessage) (a
 		if json.Unmarshal(raw, &fields) != nil || fields["harness"] != nil || fields["view"] != nil {
 			return nil, ErrHarnessSpecInvalid
 		}
-	case "manage", "attach", "list", "watch", "launch", "command", "respond_ui", "events", "unmanage":
+	case "manage", "attach", "list", "watch", "launch", "models", "command", "respond_ui", "events", "unmanage":
 	default:
 		return nil, ErrHarnessSpecInvalid
 	}
@@ -305,7 +305,7 @@ func pageHarnessFields(raw json.RawMessage, group string) bool {
 			}
 		case "body":
 			switch name {
-			case "reference", "session", "agent", "text", "mode", "name", "model", "tools", "instructions", "agents", "level", "id", "value", "confirmed", "cancelled", "live", "enclave":
+			case "reference", "session", "agent", "text", "mode", "name", "model", "tools", "instructions", "agents", "level", "id", "value", "confirmed", "cancelled", "live", "enclave", "task", "all":
 			case "from", "budget":
 				if !pageHarnessFields(value, name) {
 					return false

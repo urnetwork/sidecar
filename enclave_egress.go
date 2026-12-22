@@ -97,10 +97,9 @@ type EnclaveEgressState struct {
 }
 
 // The spec in force for an enclave among specs, the ledger's (BridgeLedger.Egress): the incarnation's own row where one
-// names its sidecar, as every reader takes a subject's own row first (AclState.EgressMode); else the network's policy
-// for tag:enclave, which overrides the enclave's own (ENC.md's reading of Q-ENC-2's answer); else the sponsor's row for
-// tag:enclave-<id>; nil where none stands, and auto applies. The owner's answer, QD-1698: AclState.EgressMode takes the
-// same order once the CACL enclave track's rule lands, and until then the first of the two tags' rows in subject order.
+// names its sidecar, as every reader takes a subject's own row first; else the network's policy for tag:enclave, which
+// overrides the enclave's own (ENC.md's reading of Q-ENC-2's answer); else the sponsor's row for tag:enclave-<id>; nil
+// where none stands, and auto applies. AclState.EgressMode and the bridge compiler take the same order (QD-1704).
 func enclaveEgressSpecOf(specs []*BridgeLedgerEgress, enclaveId Id, incarnationId Id) *BridgeLedgerEgress {
 	var network, own *BridgeLedgerEgress
 	for _, spec := range specs {

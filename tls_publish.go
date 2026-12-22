@@ -175,6 +175,9 @@ type TlsPublishResult struct {
 	Passthrough string
 	// A raw link: the client key and certificate's file, mode 0600. Empty otherwise.
 	ClientCertificateFile string
+	// An http link: the signed link a guest opens (tls_link.go), which admits whoever holds it until the grant ends.
+	// Only the publish that made the endpoint answers it, to its own caller: no list holds it, and it is never logged.
+	GuestLink string
 	// The target took the probe's connection.
 	Serving bool
 }
@@ -215,6 +218,9 @@ type tlsPublishBackend interface {
 	refileCurrent(successor []byte, predecessor []byte, now time.Time) bool
 	// Where a raw link's client-certificate file goes.
 	clientCertificateDirectory() (string, error)
+	// A new guest link for an http publish under audience link, on the grant this device's engine holds for name
+	// (newTlsGuestLink). lifetime bounds a link whose grant never ends.
+	guestLink(name string, host string, serverName string, port int, lifetime time.Duration, now time.Time) (string, error)
 	now() time.Time
 }
 
@@ -773,11 +779,21 @@ func (self *tlsPublisher) publish(ctx context.Context, settings *TlsPublishSetti
 		endpoint.Close()
 		return nil, err
 	}
+	guestLink := ""
+	if plan.appMode == protocol.AclAppMode_ACL_APP_MODE_HTTP && plan.audience == protocol.AclAudience_ACL_AUDIENCE_LINK {
+		// an http link admits nobody without one, so a publish that cannot sign it does not stand
+		guestLink, err = self.backend.guestLink(plan.name, plan.host, serverNames[0], plan.port, self.settings.PublishLinkCertificateLifetime, self.backend.now())
+		if err != nil {
+			endpoint.Close()
+			return nil, err
+		}
+	}
 	publish = &tlsPublish{
 		result: result, endpoint: endpoint, key: key, host: plan.host, port: plan.port, localAddress: plan.localAddress,
 		alpn: slices.Clone(plan.alpn), generation: generation,
 	}
 	copied := *result
+	copied.GuestLink = guestLink
 	return &copied, nil
 }
 
@@ -1073,6 +1089,34 @@ func (self *sidecarTlsPublishBackend) recordProbeRefusal(refusal TlsProbeRefusal
 	}
 }
 
+// What this device's own evaluation of its config grants sidecarId's publishes: what a front judges visitors by, and
+// what a guest link is signed under.
+func (self *sidecarTlsPublishBackend) frontPolicy(sidecarId Id) TlsFrontPolicy {
+	sidecar := self.sidecar
+	return NewTlsFrontConfigPolicyWithLocal(sidecarId, func() *ConfigState {
+		state, err := sidecar.configState()
+		if err != nil {
+			return nil
+		}
+		return state
+	}, func() *AclLocalPolicy {
+		// each endpoint's route table and invite list (owner decision 811), the default before a head compiled
+		if follower := sidecar.ConfigFollower(); follower != nil {
+			return follower.AclLocal()
+		}
+		return nil
+	})
+}
+
+// See tlsPublishBackend, signed by this sidecar's identity key.
+func (self *sidecarTlsPublishBackend) guestLink(name string, host string, serverName string, port int, lifetime time.Duration, now time.Time) (string, error) {
+	_, sidecarId, err := self.identity()
+	if err != nil {
+		return "", err
+	}
+	return newTlsGuestLink(self.frontPolicy(sidecarId), sidecarId, name, host, serverName, port, lifetime, now, self.sidecar.Sign)
+}
+
 // See tlsPublishBackend: Sidecar.Listen, then §13.7's front on the listener, which presents an issued certificate
 // alone and judges visitors by this device's own evaluation of its config.
 func (self *sidecarTlsPublishBackend) serve(ctx context.Context, target *TlsFrontTarget, settings *SocketListenSettings) (tlsPublishEndpoint, error) {
@@ -1106,19 +1150,7 @@ func (self *sidecarTlsPublishBackend) serve(ctx context.Context, target *TlsFron
 		Listener:              listener,
 		NetworkId:             networkId,
 		SidecarId:             sidecarId,
-		Policy: NewTlsFrontConfigPolicyWithLocal(sidecarId, func() *ConfigState {
-			state, err := sidecar.configState()
-			if err != nil {
-				return nil
-			}
-			return state
-		}, func() *AclLocalPolicy {
-			// each endpoint's route table and invite list (owner decision 811), the default before a head compiled
-			if follower := sidecar.ConfigFollower(); follower != nil {
-				return follower.AclLocal()
-			}
-			return nil
-		}),
+		Policy:                self.frontPolicy(sidecarId),
 		Certificate: func(serverName string) (*tls.Certificate, error) {
 			// an issued certificate alone: a visitor is never shown the self-signed leaf
 			return component.manager.PublishCertificate([]string{serverName})
