@@ -449,6 +449,12 @@ func (self *HarnessRun) replayWork(ctx context.Context, nodes []*HarnessJournalN
 			}
 			continue
 		}
+		if entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessProgramWorkEntry {
+			if err := self.replayProgramWork(ctx, entry, settings); err != nil {
+				return time.Time{}, err
+			}
+			continue
+		}
 		if entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessStepEntry {
 			receipt := &harnessStepReceipt{}
 			if !entry.object.decode("data", receipt) || self.work.applyStep(receipt, entry.Timestamp()) != nil {

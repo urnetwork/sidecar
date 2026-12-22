@@ -132,7 +132,9 @@ type HarnessCall struct {
 	parkedInvocation Id
 	timer            *harnessTimedAction
 	job              *harnessJob
-	readback         harnessReadback
+	// Set by a command the kernel ended for memory, for its own lease.
+	memoryKill harnessMemoryKill
+	readback   harnessReadback
 	// A plan-first turn may execute only reads.
 	planFirst     bool
 	enclaveDir    string

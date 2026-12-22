@@ -903,6 +903,10 @@ func (self *EvsConfigHeadReader) readFiles(ctx context.Context, head *EvsVerifie
 			if err != nil {
 				return nil, err
 			}
+			// who wrote the version, which the push's own signature proved before the tree took it
+			if file.signerId, err = IdFromBytes(path.push.GetSignerSidecarId()); err != nil {
+				return nil, fmt.Errorf("the signer of %q's push: %w", filePath, err)
+			}
 			// the version is its blob's now: its entry, which carries a file of up to EvsInlineMaxByteCount sealed
 			// inline, and its push's payload it slices are let go (owner decision 815)
 			path.file = file

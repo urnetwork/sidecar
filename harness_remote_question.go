@@ -8,6 +8,8 @@ package sidecar
 import (
 	"cmp"
 	"context"
+	"encoding/json"
+	"maps"
 	"slices"
 )
 
@@ -40,6 +42,36 @@ func (self *harnessRemoteControlView) followQuestion(agent Id, event *HarnessEve
 		}
 	}
 	return true
+}
+
+// Reads what agent's run still asks from its host, so a view opened after the question was asked shows it too.
+func (self *harnessRemoteControlView) readQuestions(ctx context.Context, agent, run Id) error {
+	if self.joined {
+		return ErrHarnessRpcRefused
+	}
+	params, err := json.Marshal(&HarnessRunQuestions{Run: run})
+	if err != nil {
+		return err
+	}
+	raw, err := self.link.PersonAct(ctx, agent, HarnessRpcQuestions, params)
+	if err != nil {
+		return err
+	}
+	var asked []*HarnessQuestionRequest
+	if json.Unmarshal(raw, &asked) != nil || slices.ContainsFunc(asked, func(question *HarnessQuestionRequest) bool {
+		return question == nil || question.AgentId != agent || question.RunId != run || !question.Attended
+	}) {
+		return ErrHarnessRpcRefused
+	}
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	maps.DeleteFunc(self.questions, func(_ Id, question *HarnessQuestionRequest) bool {
+		return question.AgentId == agent && question.RunId == run
+	})
+	for _, question := range asked {
+		self.questions[question.Id] = question
+	}
+	return nil
 }
 
 // What agent's run still asks, oldest first.

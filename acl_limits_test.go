@@ -79,6 +79,27 @@ func TestAclTlsEndpointsTable(t *testing.T) {
 	}
 }
 
+// A custom host's unit pays for the endpoint it maps to, so that endpoint takes none of its own, active or asked for.
+// Another endpoint still takes one.
+func TestAclTlsEndpointsLeaveOutACustomHostsOwner(t *testing.T) {
+	const nowMs = int64(1_800_000_000_000)
+	const web, other = "tls/443/web", "tls/443/other"
+	// the caller has taken the custom host's unit from the limit of 1
+	if refusal := AclCheckTlsEndpoints(testingRowsState(), testingPublishAsk(web), nowMs, 0, true, web); refusal != nil {
+		t.Errorf("the owner of a custom host: refusal %+v", refusal)
+	}
+	active := testingRowsState(testingPublishRule(0, web))
+	if refusal := AclCheckTlsEndpoints(active, testingPublishAsk(other), nowMs, 1, true, web); refusal != nil {
+		t.Errorf("another endpoint within the limit: refusal %+v", refusal)
+	}
+	if refusal := AclCheckTlsEndpoints(active, testingPublishAsk(other), nowMs, 0, true, web); refusal == nil || refusal.Used != 0 {
+		t.Errorf("another endpoint past the limit: refusal %+v", refusal)
+	}
+	if refusal := AclCheckTlsEndpoints(active, testingPublishAsk("tls/8443/web"), nowMs, 0, true, web); refusal == nil {
+		t.Error("another port of the owner took no unit")
+	}
+}
+
 // The writer reads its limits from GET /sidecar/limits: tls_endpoints absent reads 0 and refuses, so a limit
 // this build does not know fails closed; Team's refusal names no upgrade.
 func TestAclCheckGrantActivateQuotaReadsTheWritersLimits(t *testing.T) {

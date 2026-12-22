@@ -194,6 +194,9 @@ func (self *computeTeePostgresOperations) consumeAndHold(ctx context.Context, pi
 		Provider: int16(ComputeProviderCodeChutes), PriceRead: &terms.priceRead, ProviderRef: &reference,
 		HoldNanoUsd: hold, ReserveNanoUsd: hold, Lines: lines, Budgets: budgets,
 	})
+	if err == nil && answer != nil && !answer.Admitted && answer.Refusal != nil {
+		return empty, &computeTeeHoldRefused{refusal: computeLedgerRefusal(answer.Refusal)}
+	}
 	if err != nil || answer == nil || !answer.Admitted || answer.Finished || answer.OpKey == (sidecar.Id{}) {
 		return empty, errComputeTeeRefused
 	}

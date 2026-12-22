@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"sync"
 )
@@ -113,6 +114,10 @@ func (self *harnessAgent) placeStep(ctx context.Context, receipt *harnessStepRec
 	if later {
 		work.rank = harnessHostLater
 	}
+	if resolution, err := self.harness.turnModelEntry(ctx, step.Agent.Model); err == nil {
+		// a child on a local model thinks on its host's own processor
+		work.heavy = resolution.Entry.Kind == InferCatalogKindLocal
+	}
 	if plan != nil {
 		if graph, err := plan.Graph(); err == nil {
 			work.critical = slices.Contains(graph.CriticalPath, step.Id)
@@ -176,7 +181,7 @@ func (self *harnessAgent) receiveHostStep(receipt *harnessStepReceipt, source Ha
 	}
 	origin := HarnessRunOrigin(self.run.Id(), self.id, self.run.Tainted())
 	state := AgentWorkFailed
-	text := "A plan child did not return a usable answer."
+	text := fmt.Sprintf("Step %q stopped: its host returned no usable answer. The steps that need it cannot start.", receipt.Step)
 	if child.Checked() && limit.available() && source.Allowed(ctx) && ctx.Err() == nil {
 		caller, answer, err := child.parentAnswer(ctx)
 		canonical, _, check := reader.answer(answer)
