@@ -183,6 +183,11 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 				if err != nil {
 					return nil, err
 				}
+				// its Harness reads its sponsor's mail as their other devices do (DESIGN-COMPUTE 11.4), once the
+				// component has bound; without it the mail tools alone say they are not ready
+				if _, err := running.StartMail(); err != nil && boot.Settings.Log != nil {
+					boot.Settings.Log.Info("[enclave] mail unavailable")
+				}
 				if err := sshBinding.Enable(); err != nil {
 					service.Close()
 					return nil, err

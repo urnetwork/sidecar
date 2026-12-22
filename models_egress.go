@@ -182,10 +182,25 @@ func (self *HarnessModelsKey) modelEgressOnLeg(provider string, plan bool, page 
 			choice = ModelEgressDevice
 		}
 	}
-	if page && choice == ModelEgressDevice {
+	return choice.onLeg(page)
+}
+
+// The way out a choice takes from a page or from another leg: a page opens no connection of its own, so this device's
+// way is URnetwork's there (§30.8's ur.io paragraph). The person's choice stays what they chose.
+func (self ModelEgress) onLeg(page bool) ModelEgress {
+	if page && self == ModelEgressDevice {
 		return ModelEgressAuto
 	}
-	return choice
+	return self
+}
+
+// Whether this device's calls leave as a page's do: in ur.io's Worker, and on a device that stands in for it in a test.
+func (self *Sidecar) modelEgressPage() bool {
+	if modelEgressInPage {
+		return true
+	}
+	plans, err := sidecarComputeComponent[sidecarPlans](self, planComponentName)
+	return err == nil && plans.standsForPage.Load()
 }
 
 // Whether the Team's policy allows the choice, independently of the availability of its route.
@@ -220,7 +235,7 @@ func (self *Sidecar) ModelEgresses() ([]ModelEgressChoice, error) {
 	}
 	view := NewComputePolicyView(installed.local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy))
 	// Named exits need the sink's accepted route links. The BridgeComponent exposes attempted compiles.
-	choices := modelEgressChoices(view.ModelEgressPolicy(), installed.state.EgressMode(installed.self), modelEgressInPage)
+	choices := modelEgressChoices(view.ModelEgressPolicy(), installed.state.EgressMode(installed.self), self.modelEgressPage())
 	return append(choices, self.modelEnclaveChoices(state, installed.self.Id, view.ModelEgressPolicy())...), nil
 }
 

@@ -13,9 +13,11 @@
 //	Pair       attest_policy_root.go's RSA line, cmd_release_verify.go's ML-DSA-87 line and cmd_update_keys.go's number
 //	Featured   program_import_featured.go's embedded list and its reserved names (featured.go)
 //	Models     infer_manifest.json, the engines and local models the release offers
-//	Goos       the system it takes itself to be on where it finds its state, its socket and its unit, and where it asks
-//	           who updates it, for a computer laid out as another system's (package computer's Macos)
+//	Goos       the system it takes itself to be on where it finds its state, its socket and its unit, where it asks who
+//	           updates it and where ur install looks for harnesses, for a computer laid out as another system's (package
+//	           computer's Macos, FakeHomeWindows)
 //	Harnesses  settings_mcp.go's InstallHarnesses, the harnesses ur install offers
+//	Lacks      acl_compute_features.go's registrations, the authorization features an older release does not implement
 //	GrokTui    cmd_install_find.go's switch for the entries of Grok Build's TUI
 //	ChromeIds  the extension ids native_host_ids.json gets at a release, which the native host's manifests name and it
 //	           serves (commands.go)
@@ -75,6 +77,7 @@ type fakeReleaseRegion struct {
 	Harnesses  []string          `json:"harnesses,omitempty"`
 	GrokTui    bool              `json:"grokTui,omitempty"`
 	ChromeIds  []string          `json:"chromeIds,omitempty"`
+	Lacks      []string          `json:"lacks,omitempty"`
 }
 
 // The file the overlay adds to the root package.
@@ -84,6 +87,7 @@ import (
 	_ "embed"
 	"encoding/binary"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -102,6 +106,11 @@ type ComputetestReleaseRegion struct {
 	Harnesses   []string
 	GrokTui     bool
 	ChromeIds   []string
+	Lacks       []string
+}
+
+func computetestLacks(feature AuthFeature) bool {
+	return slices.Contains(ComputetestRelease().Lacks, feature.String())
 }
 
 func ComputetestNativeHostIds(shipped []byte) []byte {
@@ -197,7 +206,10 @@ var fakeReleaseReplacements = []*fakeReleaseReplacement{
 	{"cli/cmd_update.go", regexp.MustCompile(`(?m)^(\t\tgoos: +)runtime\.GOOS,$`), `${1}sidecar.ComputetestGoos(runtime.GOOS),`},
 	{"cli/unit_linux.go", regexp.MustCompile(`(?m)^(\t\tgoos: +)"linux",$`), `${1}sidecar.ComputetestGoos("linux"),`},
 	{"settings_mcp.go", regexp.MustCompile(`(?m)^(\t+InstallHarnesses:\s+)(\[\]string\{.*\}),$`), `${1}computetestHarnesses(${2}),`},
-	{"cli/cmd_install_find.go", regexp.MustCompile(`(?m)^(\tsettings := &urInstallSettings\{)`), `${1}grokTui: sidecar.ComputetestRelease().GrokTui, `},
+	{"cli/cmd_install_find.go", regexp.MustCompile(`(?m)^(\tsettings := &urInstallSettings\{system: )runtime\.GOOS,`),
+		`${1}sidecar.ComputetestGoos(runtime.GOOS), grokTui: sidecar.ComputetestRelease().GrokTui,`},
+	{"acl_compute_features.go", regexp.MustCompile(`(?m)^(func registerAuthFeature\(feature AuthFeature, fragment \[\]byte\) \{)$`),
+		"${1}\n\tif computetestLacks(feature) {\n\t\treturn\n\t}"},
 	{"cli/commands.go", regexp.MustCompile(`(?m)^(\t+nativeHostIds:\s+)embeddedNativeHostIds,$`),
 		`${1}func() (*nativeHostIds, error) { return parseNativeHostIds(sidecar.ComputetestNativeHostIds(nativeHostIdsJson)) },`},
 }
@@ -361,12 +373,16 @@ type FakeReleaseUrArgs struct {
 	Featured *FakeFeaturedRelease
 	// infer_manifest.json as the release writes it, for a ur that offers local models; nil keeps the tree's, which has none.
 	Models []byte
-	// The system it takes itself to be on, darwin for a computer laid out as a Mac; empty is the one it was built for.
+	// The system it takes itself to be on, darwin for a computer laid out as a Mac and windows for a home laid out as
+	// Windows'; empty is the one it was built for.
 	Goos string
 	// The harnesses ur install offers, as a later release's; nil keeps the tree's.
 	Harnesses []string
 	// ur install grok writes the entries of Grok Build's TUI too, as a release that turned them on.
 	GrokTui bool
+	// The authorization features the release does not implement yet, by name (sidecar.AuthFeature.Names), as an older
+	// release's: a network's log that turns one on holds it there until an update. Nil implements all the tree does.
+	Lacks []string
 	// The Chromium extension ids the release was given, whose native host manifests ur install-daemon writes; nil keeps
 	// the tree's list, which is empty until the extension is published.
 	ChromeIds []string
@@ -375,7 +391,7 @@ type FakeReleaseUrArgs struct {
 // The release's two programs: this `ur` as args has it, and a stand-in for ur-engine, which needs an engine's build.
 func (self *FakeReleaseUr) Program(args *FakeReleaseUrArgs) (*FakeReleaseProgram, error) {
 	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1, Goos: args.Goos, Harnesses: args.Harnesses, GrokTui: args.GrokTui,
-		ChromeIds: args.ChromeIds}
+		ChromeIds: args.ChromeIds, Lacks: args.Lacks}
 	if args.Pair != nil {
 		region.Rsa, region.Mldsa, region.Number = args.Pair.RsaLine(), args.Pair.MldsaLine(), args.Pair.Number
 	}

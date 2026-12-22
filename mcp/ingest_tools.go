@@ -4,6 +4,8 @@
 //
 //	tool_call    a PostToolUse-family event, source hook, with the harness's tool_use_id as the action's id; the
 //	             daemon's own MCP calls, source observed, through RecordMcpCall, which MCP-M3-12's McpCallSink fills.
+//	             The hook of a call the daemon recorded so writes no second entry: one call is one tool_call (RECORD.md
+//	             section 6.3).
 //	             A harness event with no tool_use_id takes 32 random bytes for its action_id and counts no_tool_id.
 //	             input and output are the payload's tool_input and tool_response (Cursor: its own fields), redacted,
 //	             at most PayloadByteCount together, the rest cut with truncated set and a truncation gap
@@ -89,8 +91,41 @@ func (self *Ingest) cutToolBodyWithLock(ctx context.Context, run *ingestRun, inp
 	return input, output, truncated
 }
 
-// A PostToolUse-family event as a tool_call entry, source hook.
+// A call of ur's own that the run's record holds and no hook has reported yet.
+type ingestObservedCall struct {
+	toolName        string
+	argumentsSha256 []byte
+}
+
+// Keeps a call the daemon recorded until its harness's hook reports it, the newest ObservedCallCount of them.
+func (self *Ingest) noteObservedCallWithLock(run *ingestRun, toolName string, arguments []byte) {
+	run.observedCalls = append(run.observedCalls, &ingestObservedCall{toolName: toolName, argumentsSha256: hookToolInputSha256(arguments)})
+	if count := max(self.settings.ObservedCallCount, 0); count < len(run.observedCalls) {
+		run.observedCalls = slices.Clone(run.observedCalls[len(run.observedCalls)-count:])
+	}
+}
+
+// Whether event reports a call the daemon recorded itself, by its tool and its arguments' hash, or by the tool alone
+// where the harness gives no arguments. Each recorded call answers one report.
+func (self *Ingest) takeObservedCallWithLock(run *ingestRun, event *HookEvent) bool {
+	if event.ToolServer != urMcpServerName {
+		return false
+	}
+	at := slices.IndexFunc(run.observedCalls, func(call *ingestObservedCall) bool {
+		return call.toolName == event.ToolName && (len(event.ToolInputSha256) == 0 || slices.Equal(call.argumentsSha256, event.ToolInputSha256))
+	})
+	if at < 0 {
+		return false
+	}
+	run.observedCalls = slices.Delete(run.observedCalls, at, at+1)
+	return true
+}
+
+// A PostToolUse-family event as a tool_call entry, source hook, unless the daemon's own entry of the call is there.
 func (self *Ingest) captureToolCallWithLock(ctx context.Context, run *ingestRun, redactor *sidecar.Redactor, event *HookEvent, payload []byte) {
+	if self.takeObservedCallWithLock(run, event) {
+		return
+	}
 	state := run.state
 	name := event.ToolName
 	if event.ToolServer != "" {
@@ -271,7 +306,7 @@ func (self *Ingest) RecordMcpCall(ctx context.Context, call *McpCall, toolName s
 	if callErr != nil {
 		exitCode = 1
 	}
-	self.appendWithLock(ctx, run, &ingestEntry{
+	recorded := self.appendWithLock(ctx, run, &ingestEntry{
 		kind:     sidecar.RecordKindToolCall,
 		source:   sidecar.RecordSourceObserved,
 		actionId: self.toolActionIdWithLock(ctx, run, "", false),
@@ -288,6 +323,9 @@ func (self *Ingest) RecordMcpCall(ctx context.Context, call *McpCall, toolName s
 		byteCount:      int64(len(input) + len(output)),
 		coverageSource: sidecar.RecordCoverageSourceMcp,
 	})
+	if recorded {
+		self.noteObservedCallWithLock(run, toolName, arguments)
+	}
 }
 
 // Notes a touched path for the run card, as cardPathWithLock gives it, up to RunCardPathCount.

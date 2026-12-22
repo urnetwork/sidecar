@@ -445,6 +445,13 @@ func (self *Sidecar) setMemberEvsHooks(args *EvsClientArgs) {
 	args.QueueChanged = self.StorageChanged
 	args.QueueFirst = self.postQueuedRevocations
 	args.RegisterStatus = self.RegisterStorageStatusSource
+	args.CacheCap = func() (int64, error) {
+		record, err := self.storageStateRecord()
+		if err != nil {
+			return 0, err
+		}
+		return record.cacheByteCount(self.storageSettings()), nil
+	}
 }
 
 // What a prefix rule subject's text is read against: the verified state's members and rows, and the names the

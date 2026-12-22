@@ -8,8 +8,11 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -64,6 +67,43 @@ func TestAttachedHookEndOfTurn(t *testing.T) {
 		if got := reply.Answer(event, int64(len(expected)-1)); got != nil {
 			t.Fatal("truncated reply")
 		}
+	}
+}
+
+// Only a session's start takes the open threads, in the shape its harness adds as context, and only from the harnesses
+// that document one.
+func TestAttachedHookContextAtSessionStart(t *testing.T) {
+	ingest := sidecar.DefaultSidecarSettings().Ingest
+	const payload = `{"session_id":"ours","hook_event_name":"SessionStart","source":"startup"}`
+	reply := &HookTaskReply{Version: 1, Session: "ours", Kind: "context", Text: "2 threads"}
+	const want = `{"hookSpecificOutput":{"additionalContext":"2 threads","hookEventName":"SessionStart"}}`
+	for _, harness := range []string{claudeHookHarness, codexHookHarness} {
+		adapter, ok := HookAdapterFor(harness)
+		if !ok {
+			t.Fatalf("no adapter for %s", harness)
+		}
+		event, err := adapter.Parse([]byte(payload), ingest)
+		if err != nil {
+			t.Fatalf("%s: %v", harness, err)
+		}
+		if got := string(reply.Answer(event, ingest.PayloadByteCount)); got != want || !HookTakesContext(event) {
+			t.Errorf("%s answered %q, want %q", harness, got, want)
+		}
+		event.Harness = geminiHookHarness
+		if got := reply.Answer(event, ingest.PayloadByteCount); got != nil || HookTakesContext(event) {
+			t.Errorf("a harness whose shape is not known was answered %q", got)
+		}
+	}
+	adapter, _ := HookAdapterFor(claudeHookHarness)
+	prompt, err := adapter.Parse([]byte(`{"session_id":"ours","hook_event_name":"UserPromptSubmit","prompt":"go"}`), ingest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reply.Answer(prompt, ingest.PayloadByteCount); got != nil {
+		t.Errorf("a prompt was answered %q", got)
+	}
+	if ingest.HookContextTimeout <= sidecar.DefaultThreadSettings().OpeningWait {
+		t.Error("the hook leaves before the daemon answers")
 	}
 }
 
@@ -200,6 +240,97 @@ func TestAttachedHookWithNoTaskIsNotHeld(t *testing.T) {
 		t.Error("the turn's end waited for the registration")
 	}
 	close(release)
+}
+
+// What the server warns of.
+type testHookWarnings struct {
+	sidecar.Logger
+	stateLock sync.Mutex
+	lines     []string
+}
+
+func (self *testHookWarnings) Warningf(format string, args ...any) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.lines = append(self.lines, fmt.Sprintf(format, args...))
+}
+
+// A turn's end that asks for no task, its question unanswered in time, still ends the task that ran in the turn. The
+// host here has no session to end it in, which the server warns of: once for the running task's own turn, and never for
+// a task that waits, another session's turn or a subagent's.
+func TestAttachedHookEndsTheTurnsTask(t *testing.T) {
+	env := newHookTestEnv(t)
+	log := &testHookWarnings{Logger: sidecar.NewNoopLogger()}
+	env.server.log = log
+	env.server.SetHookCapture(func(ctx context.Context, captured *HookCaptured) error {
+		captured.Event.attached = &attachedRecordTarget{run: &ingestRun{threadAssistant: "checked"}}
+		return nil
+	})
+	harness := env.harness(claudeHookHarness)
+	queue := testAttachedHookRelay(env, harness, func() bool { return false })
+	check := func(when, session, event string, want int) {
+		t.Helper()
+		if err := harness.Hook(harness.Payload(session, event, nil)); err != nil {
+			t.Fatal(err)
+		}
+		log.stateLock.Lock()
+		defer log.stateLock.Unlock()
+		if len(log.lines) != want {
+			t.Fatalf("%s: warned %q, want %d", when, log.lines, want)
+		}
+	}
+	id := sidecar.NewId()
+	facts := sidecar.HarnessSessionFacts{Session: env.networkId.String() + "/" + claudeHookHarness + "/ours", Busy: true}
+	if _, err := queue.Offer(facts, sidecar.HarnessSessionRequest{Id: id, WhenBusy: sidecar.HarnessWhenBusyQueue}); err != nil {
+		t.Fatal(err)
+	}
+	check("a waiting task", "ours", "Stop", 0)
+	if _, ok := queue.Idle(facts.Session); !ok {
+		t.Fatal("the task did not start")
+	}
+	if _, err := queue.Take(id); err != nil {
+		t.Fatal(err)
+	}
+	check("another session's turn", "another", "Stop", 0)
+	check("a subagent's turn", "ours", "SubagentStop", 0)
+	check("the task's turn", "ours", "Stop", 1)
+	queue.Finish(id)
+	check("a finished task", "ours", "Stop", 1)
+}
+
+// `ur hook` leaves after 300 ms, so on a busy machine it is gone while the daemon still takes its event. The task of the
+// session it spoke for is found all the same: the host is asked to end it, and warned of as above, having no session.
+func TestAttachedHookGoneBeforeItsTaskIsTold(t *testing.T) {
+	env := newHookTestEnv(t)
+	log := &testHookWarnings{Logger: sidecar.NewNoopLogger()}
+	env.server.log = log
+	harness := env.harness(claudeHookHarness)
+	hook := harness.ShellChild("ur")
+	env.server.SetHookCapture(func(ctx context.Context, captured *HookCaptured) error {
+		captured.Event.attached = &attachedRecordTarget{run: &ingestRun{threadAssistant: "checked"}}
+		env.table.Exit(hook.Identity.Pid)
+		return nil
+	})
+	queue := testAttachedHookRelay(env, harness, func() bool { return false })
+	id := sidecar.NewId()
+	facts := sidecar.HarnessSessionFacts{Session: env.networkId.String() + "/" + claudeHookHarness + "/ours"}
+	if _, err := queue.Offer(facts, sidecar.HarnessSessionRequest{Id: id, WhenBusy: sidecar.HarnessWhenBusyQueue}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := queue.Take(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := harness.HookFrom(hook, harness.Payload("ours", "Stop", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.table.Process(hook.Identity.Pid); err == nil {
+		t.Fatal("the hook is still there")
+	}
+	log.stateLock.Lock()
+	defer log.stateLock.Unlock()
+	if len(log.lines) != 1 || strings.Contains(log.lines[0], errHookTaskUnavailable.Error()) {
+		t.Fatalf("the task of a hook that left was not found: warned %q", log.lines)
+	}
 }
 
 // No task reply overrides an outward permission check or grants standing access.

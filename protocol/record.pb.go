@@ -9270,6 +9270,7 @@ type ThreadBody struct {
 	DefaultChoice string                 `protobuf:"bytes,16,opt,name=default_choice,json=defaultChoice,proto3" json:"default_choice,omitempty"` // for a question, the choice the agent takes meanwhile (§7.5)
 	Found         bool                   `protobuf:"varint,17,opt,name=found,proto3" json:"found,omitempty"`                                     // the end check found it and the agent did not file it (§36.10)
 	Unverified    bool                   `protobuf:"varint,18,opt,name=unverified,proto3" json:"unverified,omitempty"`                           // the check could not decide it (§36.10)
+	DropMs        int64                  `protobuf:"varint,19,opt,name=drop_ms,json=dropMs,proto3" json:"drop_ms,omitempty"`                     // when the person dropped it from a device that does not hold its folder, the drop waiting for that one (K-99); 0 for none
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -9428,6 +9429,13 @@ func (x *ThreadBody) GetUnverified() bool {
 		return x.Unverified
 	}
 	return false
+}
+
+func (x *ThreadBody) GetDropMs() int64 {
+	if x != nil {
+		return x.DropMs
+	}
+	return 0
 }
 
 type ThreadSource struct {
@@ -10916,7 +10924,7 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\bfixed_in\x18\x0f \x01(\tR\afixedIn\x12\x1f\n" +
 	"\vapproval_id\x18\x10 \x01(\fR\n" +
 	"approvalId\x12-\n" +
-	"\x12disclosure_version\x18\x11 \x01(\rR\x11disclosureVersion\"\xb3\x04\n" +
+	"\x12disclosure_version\x18\x11 \x01(\rR\x11disclosureVersion\"\xcc\x04\n" +
 	"\n" +
 	"ThreadBody\x12\x1b\n" +
 	"\tthread_id\x18\x01 \x01(\fR\bthreadId\x12\x1a\n" +
@@ -10940,7 +10948,8 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\x05found\x18\x11 \x01(\bR\x05found\x12\x1e\n" +
 	"\n" +
 	"unverified\x18\x12 \x01(\bR\n" +
-	"unverified\"\xd5\x01\n" +
+	"unverified\x12\x17\n" +
+	"\adrop_ms\x18\x13 \x01(\x03R\x06dropMs\"\xd5\x01\n" +
 	"\fThreadSource\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\rR\x04kind\x12\x15\n" +
 	"\x06run_id\x18\x02 \x01(\fR\x05runId\x12\x18\n" +
