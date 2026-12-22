@@ -48,8 +48,8 @@ const HarnessModelChangedByPrice = "price"
 // Tokens in the million a catalog price is per.
 const harnessTokensPerMillion = 1_000_000
 
-// A router that names the wire form a model's route speaks where the catalog's kinds cannot say: a test's, speaking a
-// form no route of this build does, whose leg a test runs before entry 20's routes bring it.
+// A router that names the wire form a model's route speaks where the catalog's kinds cannot say: a direct seller whose
+// half speaks another than Chat Completions.
 type harnessApiFormRouter interface {
 	apiForm(model string, entry *InferCatalogEntry) InferApiForm
 }
