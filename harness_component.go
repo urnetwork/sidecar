@@ -344,6 +344,10 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 		// the release's support switch (§28.21): off, no agent lists the support tools or their skill
 		support = sidecar.Support
 	}
+	clock := settings.clock
+	if clock == nil {
+		clock = sidecar.settings.ClockOrReal()
+	}
 	// the session journal's recorder observes the Harness's events (harness_record.go)
 	var observer func(agentId Id, event *HarnessEvent)
 	observed, hasObserver := sources.Journal.(harnessObservedJournal)
@@ -359,29 +363,29 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 			return record.Flush(ctx)
 		}}
 	harness, err := NewHarness(&HarnessArgs{
-		FirstPassWake: notice.send,
-		Container:     settings.container,
-		Settings:      settings,
-		Log:           sidecar.log,
-		Clock:         sidecar.settings.ClockOrReal(),
-		Router:        &harnessSidecarRouter{sidecar: sidecar},
-		Journal:       sources.Journal,
-		Skill:         sources.Skill,
-		Runs:          &harnessSidecarRuns{sidecar: sidecar},
-		Gate:          sidecar,
-		Approvals:     &harnessSidecarApprovals{sidecar: sidecar},
-		AutoVerdicts:  sources.AutoVerdicts,
-		Acks:          sources.Acks,
-		Purchases:     sources.Purchases,
-		BudgetRaiser:  sources.BudgetRaiser,
-		RunBudgets:    sources.RunBudgets,
-		Foreground:    sources.Foreground,
-		Support:       support,
-		Network:       &harnessSidecarNetwork{sidecar: sidecar},
-		Observer:      observer,
+		Container:    settings.container,
+		Settings:     settings,
+		Log:          sidecar.log,
+		Clock:        clock,
+		Router:       &harnessSidecarRouter{sidecar: sidecar},
+		Journal:      sources.Journal,
+		Skill:        sources.Skill,
+		Runs:         &harnessSidecarRuns{sidecar: sidecar},
+		Gate:         sidecar,
+		Approvals:    &harnessSidecarApprovals{sidecar: sidecar},
+		AutoVerdicts: sources.AutoVerdicts,
+		Acks:         sources.Acks,
+		Purchases:    sources.Purchases,
+		BudgetRaiser: sources.BudgetRaiser,
+		RunBudgets:   sources.RunBudgets,
+		Foreground:   sources.Foreground,
+		Support:      support,
+		Network:      &harnessSidecarNetwork{sidecar: sidecar},
+		Observer:     observer,
 		OpenRuns: &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(harnessComponentName, harnessComponentName)
 		}},
+		FirstPassWake: notice.send,
 		RunReader:     &harnessSidecarRunReader{sidecar: sidecar},
 		Untaken:       sources.Untaken,
 		SkillSettings: sidecar.settings.Skill,
