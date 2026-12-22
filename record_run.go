@@ -146,9 +146,11 @@ type RunFile struct {
 	// The run's marks (DESIGN-COMPUTE §7.8, §25.10), each once, in the order first given: never cleared.
 	Marks []string `json:"marks,omitempty"`
 	// RECORD.md section 6.4's codes, each "code" or "code:count".
-	Gaps     []string `json:"gaps"`
-	FirstSeq uint64   `json:"first_seq"`
-	LastSeq  uint64   `json:"last_seq"`
+	Gaps []string `json:"gaps"`
+	// Its finds and what became of the files opened from it, for its Coverage. Nil for none.
+	Files    *RunFileCounts `json:"files,omitempty"`
+	FirstSeq uint64         `json:"first_seq"`
+	LastSeq  uint64         `json:"last_seq"`
 	// The harness process, for the ancestry rules: its pid and start time. Zero when unknown.
 	ProcessId          int   `json:"process_id"`
 	ProcessStartMillis int64 `json:"process_start_millis"`
@@ -172,6 +174,7 @@ func (self *RunFile) clone() *RunFile {
 	cloned.TaintReasons = slices.Clone(self.TaintReasons)
 	cloned.Marks = slices.Clone(self.Marks)
 	cloned.Gaps = slices.Clone(self.Gaps)
+	cloned.Files = self.Files.clone()
 	if self.Program != nil {
 		program := *self.Program
 		cloned.Program = &program

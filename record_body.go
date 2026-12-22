@@ -1131,6 +1131,7 @@ func recordCoverageValidate(body *protocol.Coverage) error {
 	checks := []error{
 		recordBodyRule(recordBodyLength(body.GetRunId(), recordIdByteCount, true), "run_id of %d bytes", len(body.GetRunId())),
 		recordBodyRule(body.GetFirstSeq() <= body.GetLastSeq(), "first_seq %d past last_seq %d", body.GetFirstSeq(), body.GetLastSeq()),
+		recordBodyRule(runFindCountsValid(body.GetFiles().GetFinds()), "find counts out of order, or of a tier no find has"),
 	}
 	for _, source := range body.GetSources() {
 		checks = append(checks, recordBodyRule(RecordCoverageSourceKnown(source), "a coverage source section 6.4 does not name"))

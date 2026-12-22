@@ -428,6 +428,9 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 			return nil, err
 		}
 	}
+	if call != nil && call.Run() != nil {
+		call.Run().countFind(ctx, found)
+	}
 	results := found.Lines()
 	if len(results) == 0 {
 		results = append(results, "No files found matching pattern")
