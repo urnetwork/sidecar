@@ -200,7 +200,6 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 		return nil, err
 	}
 	preview.PlacesCounted = preview.PlacesCounted && readErr == nil
-	preview.NeverLeft = preview.NeverLeft && preview.PlacesCounted
 	if len(preview.fileNames) != 0 {
 		current := record.writer.auth()
 		config, ok := current.(*configRecordAuth)
@@ -219,6 +218,7 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 	if !record.writer.auth().Reads(route.logId, record.writer.sidecarId) {
 		return nil, ErrRecordNotReader
 	}
+	preview.NeverLeft = preview.NeverLeft && preview.PlacesCounted
 	return preview, nil
 }
 
@@ -271,8 +271,8 @@ func (self *Sidecar) RedactValue(ctx context.Context, value []byte) (*RedactionD
 	if preview, err := self.PreviewRedaction(ctx, value); err == nil && self.historyList() == list {
 		decided.FileRepositories = preview.FileRepositories
 		decided.Caveats = preview.Caveats
-		decided.NeverLeft = preview.NeverLeft
 		decided.Exports = preview.Exports
+		decided.NeverLeft = preview.NeverLeft
 	}
 	return decided, nil
 }
