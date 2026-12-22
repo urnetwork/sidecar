@@ -468,7 +468,12 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 		return self.threads.work.drops.applyBatch(ctx, decision.batch)
 	}
 	if decision.work != nil {
-		return decision.applyWork(ctx, self, choice)
+		if choice.Verb == ThreadFinish {
+			return self.threads.work.carries.carry(ctx, digest, func(ctx context.Context, tell func(error)) error {
+				return decision.applyWork(ctx, self, choice, tell)
+			})
+		}
+		return decision.applyWork(ctx, self, choice, nil)
 	}
 	if decision.agent != nil || decision.sessions != nil {
 		return decision.applyContinue(ctx, self)

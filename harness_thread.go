@@ -144,6 +144,7 @@ func (self *harnessThreads) close() {
 		openingCancel()
 		self.openings.Wait()
 	}
+	self.work.carries.close()
 	if monitor != nil {
 		monitor.cancel()
 		<-monitor.done
