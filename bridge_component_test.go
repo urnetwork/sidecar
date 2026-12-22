@@ -260,6 +260,8 @@ type testBridgeComponentWorld struct {
 	// the config's generation keys a component built after it is set opens sealed bodies with, nil for none held
 	repoKeyAt func(generation uint64) *EvsRepoKey
 	pairing   BridgePairingSource
+	// the zones a component built after it is set names devices under, nil for none
+	nameZones func() []string
 }
 
 func newTestBridgeComponentWorld(t *testing.T) *testBridgeComponentWorld {
@@ -305,6 +307,7 @@ func (self *testBridgeComponentWorld) componentOver(heads ConfigHeadReader, log 
 		RepoKeyAt:    self.repoKeyAt,
 		ServedRoutes: self.servedRoutes,
 		Pairing:      self.pairing,
+		NameZones:    self.nameZones,
 		Emit: func(event SidecarEvent) {
 			if event.Kind == SidecarEventBridgeAlarm {
 				self.stateLock.Lock()
