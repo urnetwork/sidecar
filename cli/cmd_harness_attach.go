@@ -25,8 +25,10 @@ type urHarnessAttach struct {
 	name   string
 	handle string
 	// The view of the agent's own session, which carries its files. Opened by the first /open and held until this
-	// terminal leaves, so that a save the host was away for goes on when a later /open reaches it.
+	// terminal leaves. Once a file was asked for, the session is held again whenever the host comes back, so that a save
+	// that waited goes on by itself.
 	files string
+	filed bool
 	// The person's editor calls on this daemon, and the terminal an editor takes.
 	edit   func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error)
 	tty    urTty
@@ -291,6 +293,9 @@ func (self *urHarnessAttach) show(ctx context.Context, reply *sidecar.HarnessRem
 			self.view.notice("Reconnecting to the enclave.")
 		} else {
 			self.view.notice("Reattached to the enclave.")
+			if self.filed {
+				self.attachFiles(ctx)
+			}
 		}
 	}
 	for _, raw := range reply.Events {

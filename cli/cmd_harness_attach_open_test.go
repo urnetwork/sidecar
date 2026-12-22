@@ -19,8 +19,9 @@ type testUrAttachedFiles struct {
 	held  string
 	count int
 	calls []string
-	// Whether the host answers.
-	away bool
+	// Whether the host answers, and what the terminal is told of it.
+	away         bool
+	reconnecting bool
 }
 
 func (self *testUrAttachedFiles) Call(_ context.Context, method string, params any, confirmed bool, result any) error {
@@ -29,6 +30,7 @@ func (self *testUrAttachedFiles) Call(_ context.Context, method string, params a
 		self.t.Errorf("the terminal called %s with %+v", method, p)
 	}
 	if p.Operation == "events" {
+		reply.Reconnecting = self.reconnecting
 		return nil
 	}
 	if self.away && p.Operation != "unmanage" {
@@ -104,6 +106,20 @@ func TestUrHarnessAttachOpensTheAgentsFile(t *testing.T) {
 	if want := []string{"attach failed", "unmanage", "manage failed", "attach failed"}; !slices.Equal(daemon.calls, want) || !slices.Equal(asked, []string{card, open}) {
 		t.Errorf("with its host away the terminal asked %q and the editor %q", daemon.calls, asked)
 	}
+
+	// The host is back: the terminal holds the session again by itself, and a save that waited goes on.
+	daemon.calls, daemon.reconnecting = nil, true
+	if err := remote.events(t.Context()); err != nil || len(daemon.calls) != 0 {
+		t.Fatalf("while the terminal waits for its host it asked %q: %v", daemon.calls, err)
+	}
+	daemon.away, daemon.reconnecting = false, false
+	if err := remote.events(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"manage", "attach"}; !slices.Equal(daemon.calls, want) || remote.files == "" || remote.files != daemon.held {
+		t.Errorf("with its host back the terminal asked %q and holds %q", daemon.calls, remote.files)
+	}
+	remote.leaveFiles(t.Context())
 	daemon.calls = nil
 	if remote.leaveFiles(t.Context()); len(daemon.calls) != 0 {
 		t.Errorf("a terminal that holds no session let %q go", daemon.calls)

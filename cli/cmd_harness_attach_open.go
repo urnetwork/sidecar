@@ -60,6 +60,7 @@ func (self *urHarnessAttach) open(ctx context.Context, words string) error {
 // Holds a link of the agent's session for its files, one for the terminal's life while it stands. A host that cannot be
 // reached is told by the file's own card, so no failure is told here.
 func (self *urHarnessAttach) attachFiles(ctx context.Context) {
+	self.filed = true
 	agent := self.view.agent
 	if self.files != "" {
 		if _, err := self.requestOn(ctx, self.files, "attach", map[string]string{"session": agent.Run}); err == nil {
@@ -114,6 +115,10 @@ func (self *urHarnessAttach) aside(ctx context.Context, work func() error) error
 			if err != nil {
 				ended <- err
 				return
+			}
+			if reconnecting && !reply.Reconnecting && self.filed {
+				// a save in the editor may wait for the host
+				self.attachFiles(ctx)
 			}
 			if len(reply.Events) != 0 || reply.Reconnecting != reconnecting {
 				held, reconnecting = append(held, reply), reply.Reconnecting
