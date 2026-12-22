@@ -548,7 +548,10 @@ const (
 
 // What a settlement came to.
 type ComputeSettleAnswer struct {
+	// What of a direct call's amount ran past its budget reservation, and the budget that bound it, empty where none did
+	// or the row names none (QD-1976, QD-1979).
 	OverrunNanoUsd int64
+	BindingBudget  string
 	State          ComputeSettleState
 	// For settled and repeat: the outcome the row holds, its amount cut to the hold where a kind held at its worst case
 	// passed it, a direct call's the provider's whole charge, which its network is charged (QD-1678); its absorbed
@@ -599,12 +602,15 @@ func ComputeSettle(env operator.Env, ctx context.Context, settings *model.Comput
 	case model.ComputeOpStateVoid:
 		return &ComputeSettleAnswer{State: ComputeSettleReleased}, nil
 	case model.ComputeOpStateApplied:
-		return &ComputeSettleAnswer{State: ComputeSettleRepeat, Outcome: op.Outcome}, nil
+		answer := &ComputeSettleAnswer{State: ComputeSettleRepeat, Outcome: op.Outcome}
+		answer.setOverrun(op)
+		return answer, nil
 	case model.ComputeOpStateSettled:
 	default:
 		return nil, fmt.Errorf("compute ledger: a settlement left its row %s", op.State)
 	}
-	answer := &ComputeSettleAnswer{State: ComputeSettleRepeat, Outcome: op.Outcome, OverrunNanoUsd: model.ComputeOpOverrunNanoUsd(op)}
+	answer := &ComputeSettleAnswer{State: ComputeSettleRepeat, Outcome: op.Outcome}
+	answer.setOverrun(op)
 	committedAt := op.Outcome.SettleTime
 	if moved.Moved {
 		answer.State = ComputeSettleSettled
@@ -623,6 +629,14 @@ func ComputeSettle(env operator.Env, ctx context.Context, settings *model.Comput
 		answer.Projected = computeSettleScript(env, ctx, settings, request.Path, request.Budgets, op)
 	}
 	return answer, nil
+}
+
+// Takes op's overrun and the budget it ran past.
+func (self *ComputeSettleAnswer) setOverrun(op *model.ComputeOp) {
+	self.OverrunNanoUsd = model.ComputeOpOverrunNanoUsd(op)
+	if 0 < self.OverrunNanoUsd && op.BindingBudget != nil {
+		self.BindingBudget = *op.BindingBudget
+	}
 }
 
 // The settlement's script for a settled row: whether it ran and answered.
