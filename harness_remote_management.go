@@ -321,7 +321,13 @@ func (self *HarnessManagement) Close() error {
 // Every action is a fresh admission on the exact owned link.
 func (self *HarnessManagement) currentWithLock(ctx context.Context) (*HarnessRemoteSession, error) {
 	host := self.host
-	if _, run := HarnessCallFromContext(ctx); run || !host.owners[self] || self.life.Err() != nil || host.link == nil || !host.link.allowed(ctx) {
+	if _, run := HarnessCallFromContext(ctx); run || !host.owners[self] || self.life.Err() != nil || host.link == nil {
+		return nil, ErrHarnessRpcRefused
+	}
+	if err := host.link.refusal(ctx, host.link.codec.Mode()); err != nil {
+		if !host.link.down() && ctx.Err() == nil && host.core != nil && host.core.log != nil {
+			host.core.log.Infof("[harness]the link to %s may not be used: %v", host.name, err)
+		}
 		return nil, ErrHarnessRpcRefused
 	}
 	return host.link, nil
@@ -332,14 +338,7 @@ func (self *HarnessManagement) currentWithLock(ctx context.Context) (*HarnessRem
 // sent, so nothing is replayed.
 func (self *HarnessManagement) dialedWithLock(ctx context.Context) (*HarnessRemoteSession, error) {
 	host := self.host
-	down := host.link == nil
-	if !down {
-		select {
-		case <-host.link.closed:
-			down = true
-		default:
-		}
-	}
+	down := host.link == nil || host.link.down()
 	if _, run := HarnessCallFromContext(ctx); down && !run && ctx.Err() == nil && host.owners[self] && self.life.Err() == nil && host.grant != nil {
 		host.disconnectWithLock()
 		if err := host.connectWithLock(); err != nil {
