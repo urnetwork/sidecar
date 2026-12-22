@@ -118,6 +118,7 @@ type inferTeePlacement struct {
 	member           ComputeResidency
 	anonymousPrivate bool
 	anonymousEu      bool
+	unapprovedEu     bool
 	outsideEuAndUk   bool
 	private          bool
 }
@@ -130,6 +131,7 @@ func inferTeePlacementOf(network *ComputeNetworkModels, key *HarnessModelsKeyRea
 		result.anonymousPrivate = network.AnonymousPrivate
 		result.outsideEuAndUk = network.outsideEuAndUk
 		result.anonymousEu = network.AnonymousEu && network.ownerApprovedAnonymousEu
+		result.unapprovedEu = network.AnonymousEu && network.unapprovedAnonymousEu
 	}
 	if key != nil && key.Key != nil {
 		result.member = key.Key.Residency
@@ -154,6 +156,8 @@ func (self inferTeePlacement) refusal(custody *inferTeeCustody) string {
 		return "residency requires a verified custodian"
 	case self.private && !self.anonymousPrivate:
 		return "anonymous_private is off for this private run"
+	case !self.outsideEuAndUk && !self.anonymousEu && self.unapprovedEu:
+		return "anonymous_eu is on, but not by a current device of the network's Owner, who can approve it by turning it off and on again"
 	case !self.outsideEuAndUk && !self.anonymousEu:
 		return "anonymous_eu has no verified exception for this network"
 	}

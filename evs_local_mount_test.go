@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -219,22 +220,29 @@ func TestEvsMountSitsBesideItsSealedMirror(t *testing.T) {
 			t.Fatal(err)
 		}
 		oid := strings.TrimSpace(string(out))
-		// the user's alone: no group or other bit, on the tree and on an object git wrote after init (read-only)
-		for _, path := range []string{
-			filepath.Join(networkDir, "git"),
-			mount.BareDir,
-			mount.HooksDir,
-			filepath.Join(mount.BareDir, "config"),
-			filepath.Join(mount.BareDir, "objects", oid[:2]),
-			filepath.Join(mount.BareDir, "objects", oid[:2], oid[2:]),
-		} {
-			info, err := os.Stat(path)
+		// the user's alone: no group or other bit on anything of the tree, git's sample hooks and an object git wrote
+		// after init (read-only) among it
+		object := filepath.Join(mount.BareDir, "objects", oid[:2], oid[2:])
+		seen := map[string]bool{}
+		if err := filepath.WalkDir(filepath.Join(networkDir, "git"), func(path string, entry fs.DirEntry, err error) error {
 			if err != nil {
-				t.Errorf("%s: %v", path, err)
-				continue
+				return err
 			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			seen[path] = true
 			if info.Mode().Perm()&0o077 != 0 {
 				t.Errorf("%s: mode %o", path, info.Mode().Perm())
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{mount.HooksDir, filepath.Join(mount.BareDir, "config"), object} {
+			if !seen[path] {
+				t.Errorf("%s is not in the tree", path)
 			}
 		}
 	}

@@ -78,8 +78,10 @@ message ConfigRecord { bytes id = 1; uint64 n = 2; int64 time_ms = 3; uint32 kin
 message ConfigFold { uint64 after = 1; uint64 folded_through = 2; repeated ConfigRecord records = 3; }
 // §7.7's names file: the resolution names it a deterministically encoded protobuf and gives no fields, so these
 // are TEAM-M2-08's reading, open until §7.9's records freeze.
-message ConfigNameTable { repeated ConfigName names = 1; }
+message ConfigNameTable { repeated ConfigName names = 1; repeated ConfigAuthKeyName auth_keys = 2; }
 message ConfigName { bytes sidecar_id = 1; string name = 2; }
+// QD-1763's names, which §7.5 keeps under each auth key's id in the encrypted config and gives no fields.
+message ConfigAuthKeyName { bytes auth_key_id = 1; string name = 2; }
 // plan-TEAM-config-head-format #1's tags, groups, rules, labels and resolve files, which the answers name as
 // deterministically encoded protobufs: the tables plan-ACL-atom-and-rule-ids #1 and #3 and
 // plan-ACL-selector-resolution describe, ACL-M2-04's reading of their fields, open until §7.9's records freeze.
@@ -666,7 +668,7 @@ message ListenersAskerView {
 message ComputeBudgetRaiseRequest { repeated bytes decisions = 1; bytes action = 2; }
 message ComputeBudgetRaiseAnswer {
   bytes approval_id = 1; uint32 use_index = 2; bytes subject_id = 3; uint32 period = 4; uint64 amount = 5;
-  int64 expire_ms = 6; bool device_only = 7;
+  int64 expire_ms = 6; bool device_only = 7; int64 create_ms = 8;
 }
 
 // sidecar/protocol/enclave.proto

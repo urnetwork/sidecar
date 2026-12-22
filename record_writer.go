@@ -698,6 +698,14 @@ func (self *recordWriter) auth() RecordAuthView {
 	return resolveRecordAuth(auth)
 }
 
+// Whether this device has signed an entry of logId since its chain ended at head. An unreadable chain shows none.
+func (self *recordWriter) wrotePast(logId Id, head RecordChainHead) bool {
+	self.sealLock.RLock()
+	defer self.sealLock.RUnlock()
+	current, err := self.chain.Head(logId)
+	return err == nil && current != head
+}
+
 // Resolves a captured binding's authorization outside the writer lock.
 func resolveRecordAuth(auth func() RecordAuthView) RecordAuthView {
 	if auth != nil {
@@ -996,8 +1004,8 @@ func (self *recordWriter) routesOf(draft *recordSpoolDraft) (*recordRoutes, erro
 			if recordDisclosureValidate(&body) != nil || draft.LogId == nil || draft.TeamOnly {
 				return nil, ErrRecordDraftInvalid
 			}
-			vault, err := recordVaultRoute(auth, self.sidecarId)
-			if err != nil || vault.deposit || vault.logId != *draft.LogId || !auth.Reads(vault.logId, self.sidecarId) {
+			vault, ok := recordDisclosureVault(auth, self.sidecarId)
+			if !ok || vault.logId != *draft.LogId {
 				return nil, ErrRecordRouteNoLog
 			}
 			return &recordRoutes{vault: vault, vaultEntry: true}, nil

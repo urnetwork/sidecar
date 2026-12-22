@@ -51,9 +51,15 @@ type memAudit struct {
 	// what the next append of a kind, and the next read of one, fail with
 	appendErrs map[string]error
 	readErrs   map[string]error
+	// runs once, as the next append starts
+	beforeAppend func()
 }
 
 func (self *memAudit) Append(ctx context.Context, entry *AuditEntry) error {
+	if before := self.beforeAppend; before != nil {
+		self.beforeAppend = nil
+		before()
+	}
 	self.lock.Lock()
 	defer self.lock.Unlock()
 	if err := self.appendErrs[entry.Kind]; err != nil {
@@ -291,6 +297,44 @@ func TestAnAnswerHoldsOnceItIsAudited(t *testing.T) {
 	}
 	if err := acks.Consume(id, "mail_send", args); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A person who attaches while an acknowledgment or an answer is on its way
+// into the audit is handed a list without it, so it doesn't hold.
+func TestNothingHoldsPastAPersonAttaching(t *testing.T) {
+	for _, allows := range []bool{false, true} {
+		authority, _, _, audit := newTestAuthority()
+		if _, err := authority.Birth(context.Background(), testAgentSession, "inc-1"); err != nil {
+			t.Fatal(err)
+		}
+		acks := &AgentAcks{Authority: authority, Disclosures: fakeTexts{}, Audit: audit, Now: authority.Now}
+		args := []string{"--to", "a@example.com", "hello"}
+		id, err := acks.Request(context.Background(), testAgentSession, "mail_send", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read, err := acks.DisclosureAck(context.Background(), testAgentSession, "enclave:cathedral", 0, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		audit.beforeAppend = func() {
+			attachment, err := authority.PersonAttaches(context.Background(), "phone", "inc-1")
+			if err != nil || len(attachment.Acknowledged) != 0 || len(attachment.Answered) != 0 {
+				t.Errorf("attaching: %+v, %v", attachment, err)
+			}
+		}
+		if allows {
+			_, err = acks.ApprovalAnswer(context.Background(), testAgentSession, id, true)
+		} else {
+			_, err = acks.DisclosureAck(context.Background(), testAgentSession, "enclave:cathedral", read.Version, read.TextSha256)
+		}
+		if !errors.Is(err, ErrNotAgentOnly) {
+			t.Errorf("it held though the person was not handed it: %v", err)
+		}
+		if err := acks.Consume(id, "mail_send", args); !errors.Is(err, ErrNoApproval) {
+			t.Errorf("the action ran under an answer the person was not handed: %v", err)
+		}
 	}
 }
 

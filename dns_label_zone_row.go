@@ -70,3 +70,23 @@ func (self *Sidecar) networkLabelZoneRow(ctx context.Context) (*DnsZone, Network
 	}
 	return zone, row, nil
 }
+
+// The network's row as its label table last kept it, for a start that reaches no dns service: a label never changes
+// (§12.5, owner decision 14), so a device with no network still spells its own addresses. The aliases may be behind the
+// zone's until it is read. False where the table does not open, or keeps no row of the network, or keeps one under each
+// of several roots, since nothing here says which is the network's.
+func (self *Sidecar) networkLabelKeptRow() (NetworkLabelRow, bool) {
+	networkId := self.NetworkId()
+	if networkId == nil {
+		return NetworkLabelRow{}, false
+	}
+	labels, err := self.NetworkLabels()
+	if err != nil {
+		return NetworkLabelRow{}, false
+	}
+	rows := slices.DeleteFunc(labels.Networks(), func(row NetworkLabelRow) bool { return row.NetworkId != *networkId })
+	if len(rows) != 1 {
+		return NetworkLabelRow{}, false
+	}
+	return rows[0], true
+}
