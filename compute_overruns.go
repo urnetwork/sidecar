@@ -42,6 +42,7 @@ type ComputeProviderStatus struct {
 type ComputeOverrunItem struct {
 	ChargeId       Id                  `json:"charge_id"`
 	AgentId        *Id                 `json:"agent_id,omitempty"`
+	MemberId       *Id                 `json:"member_id,omitempty"`
 	AgentName      *ComputeDisplayName `json:"agent_name,omitempty"`
 	ProviderSlug   string              `json:"provider_slug"`
 	Provider       int16               `json:"provider"`
@@ -51,6 +52,13 @@ type ComputeOverrunItem struct {
 	AmountNanoUsd  int64               `json:"amount_nano_usd"`
 	OverrunNanoUsd int64               `json:"overrun_nano_usd"`
 	SettleTimeMs   int64               `json:"settle_time_ms"`
+}
+
+// Names the call's provider and agent as this device may: another member's agent, whose card it does not read, by its
+// member (§9.13).
+func (self *ComputeOverrunItem) nameBy(names *ComputeLabeler) {
+	self.ProviderSlug = computeProviderSlugs[self.Provider]
+	self.AgentName = names.Agent(self.AgentId, self.MemberId)
 }
 
 // The charge in the words a call's own usage event has (§44.4).
@@ -282,8 +290,7 @@ func (self *ComputeClient) Overruns(ctx context.Context, cursor string) (*Comput
 		}
 	}
 	for _, item := range result.Overruns {
-		item.ProviderSlug = computeProviderSlugs[item.Provider]
-		item.AgentName = names.Agent(item.AgentId, nil)
+		item.nameBy(names)
 	}
 	device, ok := self.host.(*Sidecar)
 	result.CanAnswer = result.CanAnswer && ok && device.mayAnswerOverrun()

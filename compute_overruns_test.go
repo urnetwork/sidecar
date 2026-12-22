@@ -71,3 +71,23 @@ func TestComputeOverrunAnswerLiftsThePauseHere(t *testing.T) {
 		t.Fatalf("an older answer lifted a pause: %v", client.pausedProviders)
 	}
 }
+
+// An admin's device names the agent of another member's call by its member, since it reads only its own person's agent
+// cards, and the member's own device names the agent.
+func TestComputeOverrunNamesAnotherMembersAgent(t *testing.T) {
+	world := newTestComputeLabelWorld()
+	memberId, agentId := NewId(), NewId()
+	world.members[memberId] = "cleo"
+	item := &ComputeOverrunItem{Provider: 3, AgentId: &agentId, MemberId: &memberId, AmountNanoUsd: 2_000_000_000, OverrunNanoUsd: 1_950_000_000, BindingBudget: "agent_day"}
+	for _, want := range []string{"agent of cleo", "build-helper"} {
+		item.nameBy(world.labeler())
+		if item.ProviderSlug != "saygm" || item.AgentName == nil || item.AgentName.Text != want || item.AgentName.Trust != ComputeNamePlain {
+			t.Errorf("the overrun is %s's, %+v, want %s", item.ProviderSlug, item.AgentName, want)
+		}
+		if text := item.DirectCharge().Text(); text != "SayGM charged $2.00: $1.95 past "+want+"'s daily budget." {
+			t.Errorf("the overrun reads %q", text)
+		}
+		world.members[memberId] = "you"
+		world.agents[agentId] = &ComputeAgentCard{Name: "build-helper", MemberId: &memberId, Trusted: true}
+	}
+}
