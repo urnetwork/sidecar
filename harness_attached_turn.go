@@ -6,6 +6,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -18,7 +19,7 @@ func (self *AttachedHarnessHost) active(ctx context.Context, relay *AttachedHarn
 	}
 	var active *attachedReservation
 	for _, held := range session.tasks {
-		if held.started {
+		if held.inSession() {
 			if active != nil {
 				return nil, nil, nil, nil, nil, errAttachedStale
 			}
@@ -95,6 +96,11 @@ func (self *AttachedHarnessHost) Working(ctx context.Context, relay *AttachedHar
 	if err != nil || held == nil {
 		return err
 	}
+	return self.working(ctx, vault, held, card)
+}
+
+// The periodic notice of one started run, once its interval has passed.
+func (self *AttachedHarnessHost) working(ctx context.Context, vault *attachedVault, held *attachedReservation, card *attachedCard) error {
 	settings := vault.agents.settings.Attached
 	now := self.clock.Now()
 	if card.State == "waiting" || card.withdrawing || int(card.latest) >= settings.ProgressMaxCount-1 ||
@@ -102,7 +108,7 @@ func (self *AttachedHarnessHost) Working(ctx context.Context, relay *AttachedHar
 		return nil
 	}
 	text := "still working"
-	_, err = vault.reply(ctx, card, &AgentAttachedRun{Op: "progress", State: "working", Text: &text}, AgentMessageId{})
+	_, err := vault.reply(ctx, card, &AgentAttachedRun{Op: "progress", State: "working", Text: &text}, AgentMessageId{})
 	if err == nil {
 		held.last = now
 	}
@@ -195,7 +201,7 @@ func (self *AttachedHarnessHost) Resumed(ctx context.Context, relay *AttachedHar
 		return nil
 	}
 	for _, held := range session.tasks {
-		if held.started {
+		if held.inSession() {
 			held.resumed = held.prompted
 		}
 	}
@@ -224,7 +230,7 @@ func (self *AttachedHarnessHost) tellResumedWithLock(ctx context.Context, sessio
 // Whether a started task has shown a prompt that no tool call has followed.
 func (self *attachedHostSession) prompted() bool {
 	for _, held := range self.tasks {
-		if held.started && held.prompted {
+		if held.inSession() && held.prompted {
 			return true
 		}
 	}
@@ -235,7 +241,7 @@ func (self *attachedHostSession) prompted() bool {
 // to be told.
 func (self *attachedHostSession) resumed() bool {
 	for _, held := range self.tasks {
-		if held.started && held.resumed {
+		if held.inSession() && held.resumed {
 			return true
 		}
 	}
@@ -257,20 +263,34 @@ func (self *AttachedHarnessHost) decision(ctx context.Context, relay *AttachedHa
 	if card.Prompt != nil && card.Prompt.Id == prompt.String() && card.Prompt.Relayed {
 		return "", min(vault.agents.settings.WatchPassMinInterval, deadline.Sub(self.clock.Now())), nil
 	}
-	last := thread.Messages[len(thread.Messages)-1]
+	answer, err := self.answer(ctx, vault, session, held, card, thread, prompt, deadline)
+	return answer, 0, err
+}
+
+// The person's own answer to one prompt, taken once: signed on their input path
+// by the device that sent the run, for this prompt and before its deadline. A
+// steer may follow it in the thread.
+func (self *AttachedHarnessHost) answer(ctx context.Context, vault *attachedVault, session *attachedHostSession, held *attachedReservation, card *attachedCard, thread *AgentThreadRead, prompt AgentMessageId, deadline time.Time) (string, error) {
+	index := slices.IndexFunc(thread.Messages, func(read *AgentMessageRead) bool {
+		return read.Message.Run != nil && read.Message.Run.Op == "answer" && read.Message.Run.Prompt == prompt.String()
+	})
+	if index < 0 {
+		return "", errAttachedStale
+	}
+	last := thread.Messages[index]
 	op := last.Message.Run
-	if op.Op != "answer" || op.Prompt != prompt.String() || !vault.place.attachedSender(last, true) ||
+	if !vault.place.attachedSender(last, true) ||
 		last.SignerSidecarId != held.opening.SignerSidecarId || held.handled[prompt] || op.Decision != "allow" && op.Decision != "deny" {
-		return "", 0, errAttachedStale
+		return "", errAttachedStale
 	}
 	if err := self.checkTask(ctx, vault, session, card); err != nil {
-		return "", 0, err
+		return "", err
 	}
 	if !self.clock.Now().Before(deadline) || ctx.Err() != nil {
-		return "", 0, errAttachedStale
+		return "", errAttachedStale
 	}
 	held.handled[prompt] = true
-	return op.Decision, 0, nil
+	return op.Decision, nil
 }
 
 // Only allow or deny for this one live prompt may be returned. No answer,
@@ -328,6 +348,7 @@ func (self *AttachedHarnessHost) arm() {
 		for _, session := range collected {
 			ctx := context.Background()
 			self.pollDelivery(ctx, session)
+			self.pollNewSessions(ctx, session)
 			func() {
 				self.stateLock.Lock()
 				defer self.stateLock.Unlock()

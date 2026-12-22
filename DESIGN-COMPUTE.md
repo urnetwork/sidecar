@@ -3385,7 +3385,7 @@ A tainted run’s request and steer are outward kind 24 under rule 17. Count MCP
 
 ```text
 request  {"op":"request", "model", "effort", "task" (markdown, at most 32 KiB), "offer", "refs"?, "when_busy"?,
-         "dir"?, "read_only"?}: §7.10's prompt; when_busy is auto, new_session or queue, auto by default; dir is
+         "dir"?, "read_only"?, "program"?}: §7.10's prompt; when_busy is auto, new_session or queue, auto by default; dir is
          the folder the run works in, the session's own by default; read_only sends it in the harness's
          read-only mode where it has one (§34.11)
 queued   the session is busy, a turn in progress or a run ahead of it, and the run starts no new session
@@ -3409,16 +3409,16 @@ refused  the reason in words: not one of the person's own devices, no such offer
 
 | Operation | Members and meaning |
 |---|---|
-| `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. |
+| `request` | `model`, `effort`, `task`, `offer`, optional `refs` inside the request, and optional `when_busy`, `dir` and `read_only`. A person's own request may name the `program` it is work of, a 32-hex id, which decides only whether the run queues behind that program's work (§34.11). An agent's request leaves it out: its card says it. |
 | `queued` | `device`, `label`, `place`, optional `reason`. Show why the run queued under §34.11. Omit `reason` where its sender chose Queue. |
-| `started` | `path`. Show why that delivery was chosen under §34.11. |
+| `started` | `path`, and with the path `new-session` alone the required `reason`. Show why that delivery was chosen under §34.11. |
 | `progress` | `state` (working or waiting), optional `tool`, `text` and `notice` (cannot stop, after the turn, starts after the next turn). Keep tool output out of progress. |
 | `prompt` | `tool`, `text` and `at` (relay or session). |
 | `answer` | `prompt` and `decision` (allow or deny) for that one prompt. |
 | `steer` | `mode` (steer or follow_up) and `text`. |
 | `stop` | No other member. Withdraw before start or stop where the harness supports it. |
 | `result` | `text`, `stop_reason` and optional `limit`. Close the thread. |
-| `refused` | `code` and `reason`. |
+| `refused` | `code` and `reason`. `no_folder`: the device has no folder `dir` names. `no_new_session`: the open session can't take the run as asked, and no session of its own could start (§34.11). |
 
 A run arriving while the person is using the session goes as its sender picks, `when_busy` (§34.11, Q-PAR-1; CO-68): New session, Queue, or Auto, the default, which starts a new session only for separate work, not a follow-up of the session's current work, that works in another folder or is sent read-only. At most 2 extra sessions that sidecar started run at a time per device, and a new session starts only where the harness documents a way. A run that queues waits until the session is idle, as the owner decided (Q-HARN-18): "The run queues and starts when the session finishes its current work." The card says which and why, with one tap to switch; a queued run shows waiting, with the device and session named, and may be withdrawn at any time before it starts. The device tells the session is idle by what the harness reports: Codex's `thread/status/changed`, Claude Code's Notification hook's `idle_prompt`, and every harness's end-of-turn hook. Runs from runs count toward §20.7's wakes, at most 20 an hour and 5 for one asking device, so two agents cannot keep a session busy for each other.
 
@@ -13110,6 +13110,35 @@ record    the new session is recorded as any session of that harness is, through
 
 - `waits` is the run's time waiting so far, by cause (34.5).
 - `parallel` is its work time over its wall time: the time its agents spent in a model call or a tool, and its jobs ran, summed, over the time since the run started.
+**How a second session runs.** What the choices above leave open, each read the narrow way:
+
+```text
+where     in the folder the run works in, dir or else the busy session's own, its links resolved; sidecar makes
+          no checkout for it; a dir the device doesn't have refuses the run, no_folder
+apart     a run the open session can't take as its sender asked, to only read where that session may write, or
+          to work in another folder, never enters it: with that session idle too, it gets a session of its own,
+          and where none can start it is refused, no_new_session, not run some other way
+widening  the harness itself says which folder and which permission mode it opened; anything but the busy
+          session's own mode, or its read-only mode, is closed before a word of the run is handed over, and so
+          is a session whose busy one narrowed meanwhile; a busy session whose mode isn't known starts none
+waiting   a run held back by the limit alone starts when an extra session ends; one its sender queued, which the
+          open session can't take, starts once that session is idle and the device has a place
+program   a run's program is what the sending agent's card says, or for the person the request's program member;
+          it decides only what queues
+prompts   relayed to the device that asked; one nobody answers in time is denied and the run told, since the
+          session has no terminal to leave it at (K-124)
+record    the session's own start hook binds its record, and the run's entry is sealed there before the run's
+          text is handed over; a harness whose hooks report no session start, Codex and Grok today, therefore
+          starts none, and its runs queue
+once      an open that fails has sent nothing and refuses the run; a hand-over whose outcome is unknown ends it,
+          delivery_unknown, and is never repeated
+ends      with the run, or with the open session it was started beside; it is offered to nobody and takes no
+          other run
+release   a path of its own, new-session, in the delivery manifest, one row a harness version, closed until a
+          live run of that version passes; Codex, Claude Code, Antigravity and Gemini CLI have rows, all open
+          now, and Copilot CLI and Grok have none
+```
+
 - `hedges` counts the router's hedged calls and what their second copies cost (34.9).
 - §7.6's `usage` carries the same, and the share of the run's time spent inside tools, which bounds what running at once can save (TomasuLLM).
 

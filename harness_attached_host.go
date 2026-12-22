@@ -61,6 +61,9 @@ type AttachedHarnessHook struct {
 	Idle         bool
 	// Authenticated on the original daemon peer, outside the host lock.
 	Codex *AttachedCodexDelivery
+	// Starts further sessions of the harness while this one is busy (§34.11),
+	// from the same verified process owner. Nil where no release adapter does.
+	Starter AttachedSessionStarter
 }
 
 // The host projection kept until the associated relay closes.
@@ -95,6 +98,8 @@ type AttachedHarnessHost struct {
 	eligible       func(ctx context.Context, vault *attachedVault, relay *AttachedHarnessRelay) error
 	next           time.Time
 	stop           func() bool
+	// The harness sessions this host started for runs. Their hooks reach it as any session's do.
+	ownSessions map[string]bool
 }
 
 // No gateway grant or active run handle may offer models as the person's
@@ -179,6 +184,13 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		relay.NetworkId == (Id{}) || event.NetworkId != relay.NetworkId || !AttachedHarnessClient(relay.Binary, relay.Client) {
 		return errAttachedSession
 	}
+	if self.ownSessions[event.Session] {
+		// a run's own session is recorded by its hooks and offered to nobody
+		if event.End {
+			delete(self.ownSessions, event.Session)
+		}
+		return errAttachedSession
+	}
 	previous := self.sessions[event.Session]
 	if previous != nil && previous.relay != relay {
 		if previous.claim != nil && previous.claim.lease.verify(ctx) {
@@ -227,10 +239,13 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	if previous != nil {
 		name = previous.session.Agent
 		hook.Codex = previous.hook.Codex
+		if hook.Starter == nil {
+			hook.Starter = previous.hook.Starter
+		}
 		if previous.codex != nil {
 			temporary := previous.codex.leaving && previous.session.Path == "app-server"
 			for _, task := range previous.tasks {
-				temporary = temporary || task.started
+				temporary = temporary || task.inSession()
 			}
 			if temporary {
 				// A temporary turn model cannot replace the user's settings.
