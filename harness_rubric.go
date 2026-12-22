@@ -259,5 +259,11 @@ func (self *harnessAgent) grade(ctx context.Context, report, evidence string, ch
 	if verdict.status == "passed" {
 		self.memory.approach = approach
 	}
+	if mode == harnessAdvisoryDelivery && verdict.status == "failed" {
+		// The repaired result is new work, which the mentor grades again. MentorConsultCount still bounds its calls.
+		self.stateLock.Lock()
+		self.mentor.changed = true
+		self.stateLock.Unlock()
+	}
 	return &harnessGrade{verdict: verdict}
 }
