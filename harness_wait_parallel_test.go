@@ -4,6 +4,7 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -14,6 +15,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -297,6 +300,13 @@ func TestHarnessParallelParkedApproval(t *testing.T) {
 	}
 }
 
+// A raise's effect at the broker.
+type harnessTestRaiseEffect func() ([]byte, error)
+
+func (self harnessTestRaiseEffect) Run(ctx context.Context, effectKey []byte) ([]byte, error) {
+	return self()
+}
+
 // Like the gate, keep a separate approval for each distinct canonical payload.
 type harnessTestPayloadGate struct {
 	stateLock sync.Mutex
@@ -352,6 +362,86 @@ func TestHarnessParallelParkedChangedFile(t *testing.T) {
 		t.Fatalf("approved action %+v, effects %+v", got, network.effects)
 	}
 	log.until(t, HarnessEventAgentSettled)
+}
+
+// An approved raise of the agent's budget runs once on its first approval, though its detail is sealed afresh each time
+// the raise is made.
+func TestHarnessParallelParkedBudgetRaise(t *testing.T) {
+	registered := computeBudgetRaiseEffectSource
+	t.Cleanup(func() { computeBudgetRaiseEffectSource = registered })
+	const amountNanoUsd = 5_000_000_000
+	var stateLock sync.Mutex
+	raised := [][]byte{}
+	computeBudgetRaiseEffectSource = func(client *ComputeClient, action *StoredCanonicalAction) SidecarEffect {
+		return harnessTestRaiseEffect(func() ([]byte, error) {
+			stateLock.Lock()
+			defer stateLock.Unlock()
+			raised = append(raised, action.Bytes)
+			return proto.Marshal(&protocol.ComputeBudgetRaiseAnswer{ApprovalId: NewId().Bytes(), Period: approvalComputeBudgetPeriodDay,
+				Amount: amountNanoUsd, ExpireMs: 1_795_651_200_000})
+		})
+	}
+	approvals := newHarnessTestApprovals()
+	gate := &harnessTestPayloadGate{gate: &harnessTestGate{approvals: approvals}, ids: map[[sha256.Size]byte]Id{}}
+	tool := &computeHarnessTool{tools: NewComputeTools(newTestComputeToolHost(t, ComputeAccountStateActive)), name: HarnessToolComputeBudgetRaise}
+	spec := harnessTestSpec(tool, true, HarnessProfileLocal)
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{spec.Name: spec}, &HarnessArgs{Gate: gate, Approvals: approvals})
+	gate.gate.runs = world.runs
+	agent := world.agent(t, nil)
+	log := harnessCollect(t, agent)
+	world.router.script(harnessToolsCall([3]string{"raise", spec.Name, `{"period":"day","amount_usd":5,"reason":"two more runs"}`}),
+		harnessTextCall("waiting"), harnessTextCall("complete"))
+	harnessPromptIdle(t, agent, "build it")
+	parked := log.until(t, HarnessEventCallParked)
+	asked := parked[len(parked)-1].ParkedCall()
+	log.until(t, HarnessEventAgentSettled)
+	approvals.decide(asked.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+	resumed := log.until(t, HarnessEventCallResumed)
+	if got := resumed[len(resumed)-1].ParkedCall(); got == nil || got.Outcome != HarnessParkedRan || got.ApprovalId != asked.ApprovalId {
+		t.Fatalf("the approved raise came out as %+v", got)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	stateLock.Lock()
+	defer stateLock.Unlock()
+	if len(raised) != 1 || len(gate.ids) != 1 || gate.ids[sha256.Sum256(raised[0])] != asked.ApprovalId {
+		t.Fatalf("%d raises over %d approvals", len(raised), len(gate.ids))
+	}
+}
+
+// Another amount is another raise, which the approval of the first does not cover.
+func TestComputeBudgetRaiseAgainKeepsItsAction(t *testing.T) {
+	registered := computeBudgetRaiseEffectSource
+	t.Cleanup(func() { computeBudgetRaiseEffectSource = registered })
+	computeBudgetRaiseEffectSource = func(*ComputeClient, *StoredCanonicalAction) SidecarEffect { return &testComputeEffect{} }
+	tool := &computeHarnessTool{tools: NewComputeTools(newTestComputeToolHost(t, ComputeAccountStateActive)), name: HarnessToolComputeBudgetRaise}
+	call := &HarnessCall{agentId: NewId(), profile: HarnessProfileLocal}
+	outward := func(call *HarnessCall, arguments string) *StoredCanonicalAction {
+		t.Helper()
+		request, err := tool.Outward(t.Context(), call, []byte(arguments))
+		if err != nil {
+			t.Fatalf("raise by %s: %v", arguments, err)
+		}
+		return request.Action
+	}
+	const asked = `{"period":"day","amount_usd":5,"reason":"two more runs"}`
+	first := outward(call, asked)
+	if fresh := outward(call, asked); bytes.Equal(fresh.Bytes, first.Bytes) {
+		t.Fatal("a second raise sealed the same bytes, so this test shows nothing")
+	}
+	call.parkedAction = first
+	if again := outward(call, asked); !bytes.Equal(again.Bytes, first.Bytes) {
+		t.Fatal("the raise made again is not the one the person saw")
+	}
+	other := &HarnessCall{agentId: NewId(), profile: HarnessProfileLocal, parkedAction: first}
+	for name, action := range map[string]*StoredCanonicalAction{
+		"amount": outward(call, `{"period":"day","amount_usd":6,"reason":"two more runs"}`),
+		"period": outward(call, `{"period":"month","amount_usd":5,"reason":"two more runs"}`),
+		"agent":  outward(other, asked),
+	} {
+		if bytes.Equal(action.Bytes, first.Bytes) {
+			t.Errorf("a raise of another %s passed as the first", name)
+		}
+	}
 }
 
 // A dialog decision from an earlier check cannot confirm a different target.

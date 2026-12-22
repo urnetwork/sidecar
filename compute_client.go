@@ -39,6 +39,8 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
@@ -977,6 +979,39 @@ func (self *ComputeClient) BudgetRaiseAction(ctx context.Context, args *ComputeB
 		return nil, nil, ErrComputeBudgetRaiseUnavailable
 	}
 	return stored, effect, nil
+}
+
+// BudgetRaiseAction for a raise made again after kept, the action its approval was asked for, nil for none. A raise
+// that asks for the same answers kept itself: the new one's detail is sealed under another nonce, so the decision on
+// kept would not count for it, and the person would be asked again each time. A host that cannot open kept's detail
+// answers the new one.
+func (self *ComputeClient) budgetRaiseActionAgain(ctx context.Context, args *ComputeBudgetRaiseArgs, kept *StoredCanonicalAction) (*StoredCanonicalAction, SidecarEffect, error) {
+	stored, effect, err := self.BudgetRaiseAction(ctx, args)
+	if err != nil || kept == nil {
+		return stored, effect, err
+	}
+	opener, ok := self.host.(CanonicalActionDetail5Opener)
+	if !ok {
+		return stored, effect, nil
+	}
+	same := proto.Clone(stored.Action).(*protocol.CanonicalAction)
+	same.SealedDetail = kept.Action.GetSealedDetail()
+	if !proto.Equal(kept.Action, same) {
+		return stored, effect, nil
+	}
+	keptDetail, err := opener.OpenActionDetail5(kept)
+	if err != nil {
+		return stored, effect, nil
+	}
+	detail, err := opener.OpenActionDetail5(stored)
+	if err != nil || !proto.Equal(keptDetail, detail) {
+		return stored, effect, nil
+	}
+	keptEffect := computeBudgetRaiseEffectSource(self, kept)
+	if keptEffect == nil {
+		return nil, nil, ErrComputeBudgetRaiseUnavailable
+	}
+	return kept, keptEffect, nil
 }
 
 // A hold the broker refused for the balance (insufficient_quota's balance, 402 COMPUTE_BALANCE): asks a read of the
