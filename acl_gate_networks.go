@@ -8,6 +8,7 @@
 //	SidecarNetwork      the one loaded network whose state holds a sidecar's row, a revoked tombstone's included
 //	AddInstallCallback  a callback run after each new snapshot is installed, the index already moved, so what it wakes
 //	                    reads the new snapshot through State
+//	AwaitVersion        a load now, and the wait for the state it installs, for a holder that lands an entry itself
 //	AclGateSnapshot.Entry  the time and signer of an entry the gate's log still keeps
 //
 // Changed is an input: it says a log moved, and returns before any load. The install callback is the output that
@@ -24,6 +25,7 @@
 package sidecar
 
 import (
+	"context"
 	"slices"
 	"sync"
 )
@@ -52,6 +54,33 @@ func (self *AclGateCache) AddInstallCallback(callback AclGateInstallFunction) (r
 			return other == entry
 		})
 		self.installCallbacks.Store(&next)
+	}
+}
+
+// Loads networkId's log and returns once the cache holds its state at version or past it, or with ctx's error, or the
+// cache's once it closed. The caller must not be the source the load reads.
+func (self *AclGateCache) AwaitVersion(ctx context.Context, networkId Id, version uint64) error {
+	installed := make(chan struct{}, 1)
+	defer self.AddInstallCallback(func(id Id, snapshot *AclGateSnapshot) {
+		if id == networkId && version <= snapshot.Pin.GetVersion() {
+			select {
+			case installed <- struct{}{}:
+			default:
+			}
+		}
+	})()
+	self.Changed(networkId)
+	// a load that installed it before the callback stood
+	if snapshot, _ := self.State(networkId); snapshot != nil && version <= snapshot.Pin.GetVersion() {
+		return nil
+	}
+	select {
+	case <-installed:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-self.ctx.Done():
+		return self.ctx.Err()
 	}
 }
 

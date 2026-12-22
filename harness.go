@@ -841,6 +841,10 @@ func (self *Harness) Close() {
 	// after closed is set, so no agent's start listens again
 	self.unlistenSupport()
 	self.threads.close()
+	// before the agents, so no message wakes one that is closing
+	if inboxes := self.inboxes(); inboxes != nil {
+		inboxes.close()
+	}
 	for _, agent := range agents {
 		agent.Close()
 		agent.waitWorkClosed()

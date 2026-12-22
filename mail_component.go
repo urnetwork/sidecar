@@ -436,6 +436,8 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 			defer self.stateLock.Unlock()
 			return self.changed
 		}()
+		// read before the pass, so a configuration that comes to stand meanwhile is not slept through
+		configMoved := self.configMoved()
 		wait := self.settings.CheckInterval
 		if verifyServer && run.env != nil && run.env.SidecarApi != nil {
 			verifyServer = false
@@ -443,7 +445,12 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		}
 		if !self.pass(run) {
 			wait = self.settings.UnboundCheckInterval
+			if configMoved == nil {
+				// an app's first pass opens its replica, whose follower starts then
+				configMoved = self.configMoved()
+			}
 		} else {
+			configMoved = nil
 			if retry := self.passMailBlocks(run); retry > 0 && retry < wait {
 				wait = retry
 			}
@@ -463,6 +470,7 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		select {
 		case <-run.ctx.Done():
 		case <-changed:
+		case <-configMoved:
 		case <-run.verifyRecords:
 			verifyServer = true
 			nextRecords = time.Time{}
@@ -474,6 +482,20 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 		case <-self.clock.After(wait):
 		}
 	}
+}
+
+// Closed when the network's config follower moves to another state, which is what an unbound client waits for: a person
+// turns mail on as soon as she is signed in, not a check interval later. Nil while no follower runs.
+func (self *MailClient) configMoved() <-chan struct{} {
+	if self.sidecar == nil {
+		return nil
+	}
+	follower := self.sidecar.ConfigFollower()
+	if follower == nil {
+		return nil
+	}
+	_, moved := follower.state.Get()
+	return moved
 }
 
 // Stops what run started: its MTA-STS publish, its sender, its group repos' goroutines, which it joins, its ingestor

@@ -404,6 +404,59 @@ func TestStorageServiceHintsCarryTheLogsTeam(t *testing.T) {
 	}
 }
 
+// An evs engine that gives the service its gate, as the holder's own does.
+type storageServiceTestGatedEngine struct {
+	sidecar.HttpEngine
+	gate *sidecar.AclGateCache
+}
+
+func (self *storageServiceTestGatedEngine) GateCache() *sidecar.AclGateCache {
+	return self.gate
+}
+
+// The gate evs and gkm judge every caller by holds each entry by the time its append is answered: a device that made a
+// repo is let into it at once, and one revoked is let into nothing. On this clock the gate's poll never comes.
+func TestStorageServiceGateHoldsEachEntryOnceAnswered(t *testing.T) {
+	world := newStorageServiceTestWorld()
+	log := sidecartest.NewConfigLogSuiteWorldFor(t.Context(), nil, world.networkId, sidecar.NewId(), sidecar.NewId())
+	world.clock = log.Clock()
+	world.osClock = newStorageTestOsClock(world.clock)
+	engines := &storageServiceTestEngines{}
+	args := world.args(engines)
+	var gate *sidecar.AclGateCache
+	args.Engines = func(host *sidecar.ServiceHost) (sidecar.HttpEngine, sidecar.HttpEngine, error) {
+		evs, gkm, err := engines.build(host)
+		settings := sidecar.DefaultAclGateSettings()
+		gate = sidecar.NewAclGateCache(t.Context(), sidecar.NewAclGateDirectSource(host.Redis, host.Blobs, settings), world.clock, settings)
+		return &storageServiceTestGatedEngine{HttpEngine: evs, gate: gate}, gkm, err
+	}
+	service, err := sidecar.OpenStorageService(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		service.Close()
+		gate.CloseAndWait()
+	})
+	requireVersion := func(version uint64) {
+		t.Helper()
+		snapshot, status := gate.State(world.networkId)
+		if status != sidecar.AclGateLoaded || snapshot.Pin.GetVersion() != version {
+			t.Fatalf("the gate is at %v, status %d, once the log answered %d", snapshot, status, version)
+		}
+	}
+	sequencer := sidecartest.ConfigSequencerAdmission{Core: service.ConfigSequencer()}
+	if err := log.Start(sequencer); err != nil {
+		t.Fatal(err)
+	}
+	requireVersion(1)
+	pin, err := sequencer.AppendStatement(t.Context(), world.networkId, log.MemberAdmit())
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireVersion(pin.GetVersion())
+}
+
 // A second store, while a migration runs, opens beside the first in <network_id>-<g8>, with its own lock and its own
 // objects; the first's directory is untouched by the second's push.
 func TestStorageServiceOpensASecondStoreBesideTheFirst(t *testing.T) {
