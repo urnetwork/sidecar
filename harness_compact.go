@@ -536,6 +536,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		// the answer is kept whole beside the path, and the call is signed with it as any call of the run is (§6.8)
 		receipt.usage, receipt.attestation = usage, attestation
 		answered := err == nil && failure == nil && text.Len() != 0
+		receipt.cut = !answered
 		if answered {
 			answer := NewHarnessPiCustomMessageEntry(NewHarnessPiEntryId(), inputNodeId, self.harness.clock.Now(),
 				harnessCompactionCustomType, text.String(), false)
