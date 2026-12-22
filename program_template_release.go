@@ -63,7 +63,8 @@ func readTemplateRelease(files fs.FS) []*Program {
 			continue
 		}
 		template := archive.definition.Template
-		if archive.definition.hasReviewerChoice() || template == nil || template.Id != entry.Id || template.Version != entry.Version || template.Selection != nil || template.Sha256 != "" {
+		if archive.definition.hasReviewerChoice() || template == nil || template.Id != entry.Id || template.Version != entry.Version || template.Selection != nil || template.Sha256 != "" ||
+			template.licenceRefusal(templateRefusedTools) != nil {
 			continue
 		}
 		template.Sha256 = fmt.Sprintf("%x", sha256.Sum256(archive.manifest))

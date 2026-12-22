@@ -103,7 +103,9 @@ type ProgramTemplatePreview struct {
 	// Private to the installation. Only the verified lock digests are part of the preview.
 	baseLocks map[string]string
 	// The checks by name that a recurring run adds for the repository's own tests (addSuite).
-	suites             map[string]bool
+	suites map[string]bool
+	// What Guardrails' job looks for on a pull request beside its own checks (addFinders).
+	finders            []ProgramTemplateCheck
 	Instructions       string                  `json:"instructions"`
 	Tests              *ProgramTemplateTests   `json:"tests,omitempty"`
 	Line               *ProgramTemplateLine    `json:"line,omitempty"`
@@ -340,6 +342,7 @@ func templateOptions(files map[string]string) map[string]bool {
 			selected["mypy"] = true
 		}
 	}
+	selected["cargo-package"] = templateCargoLints(files["Cargo.toml"])
 	selected["biome"] = !selected["eslint"] || !selected["prettier"]
 	selected["biome-check"] = !selected["eslint"] && !selected["prettier"]
 	selected["biome-format"] = selected["eslint"] && !selected["prettier"]
@@ -374,6 +377,24 @@ func templateLineChange(files map[string]string, line string) *ProgramTemplateCh
 		break
 	}
 	return change
+}
+
+// Whether a manifest can have lints of its own: cargo refuses them in a workspace's virtual manifest, and beside the
+// ones a package takes from its workspace.
+func templateCargoLints(manifest string) bool {
+	table, isPackage := "", false
+	for line := range strings.Lines(manifest) {
+		if header := templateTomlTable.FindStringSubmatch(strings.TrimRight(line, "\r\n")); header != nil {
+			table = header[1]
+			isPackage = isPackage || table == "package"
+			continue
+		}
+		key, value, _ := strings.Cut(strings.ReplaceAll(line, " ", ""), "=")
+		if table == "lints" && key == "workspace" && strings.HasPrefix(value, "true") || table == "" && key == "lints.workspace" {
+			return false
+		}
+	}
+	return isPackage
 }
 
 // Plans a release install from the member's read-only snapshot. A missing runner still allows a preview.
@@ -589,6 +610,7 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 	}
 	options := preview.detectChecks(template, snapshot)
 	if len(preview.Checks) != 0 {
+		preview.addFinders(snapshot)
 		files, err := preview.writtenFiles(template, snapshot.Files, options)
 		if err != nil {
 			return nil, err
@@ -596,8 +618,10 @@ func (self *ProgramStanding) detectTemplate(request *ProgramTemplateRequest, pro
 		// what the version it updates wrote, which this one replaces where nobody changed it since
 		written := map[string]string{}
 		if previous != nil {
-			prior := &ProgramTemplatePreview{Template: template.Id, Actions: preview.Actions}
-			priorFiles, err := prior.writtenFiles(previous.Program.Template, snapshot.Files, prior.detectChecks(previous.Program.Template, snapshot))
+			prior := &ProgramTemplatePreview{Template: template.Id, Name: previous.Program.Name, Actions: preview.Actions, Baseline: preview.Baseline}
+			priorOptions := prior.detectChecks(previous.Program.Template, snapshot)
+			prior.addFinders(snapshot)
+			priorFiles, err := prior.writtenFiles(previous.Program.Template, snapshot.Files, priorOptions)
 			if err != nil {
 				return nil, err
 			}
