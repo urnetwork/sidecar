@@ -34,6 +34,8 @@ type McpToolNetwork interface {
 	RepoKind(repoId sidecar.Id) protocol.RepoKind
 	// The credentials no result may carry, read now; an error while Locked or unenrolled.
 	SecretMatcher() (*sidecar.SecretMatcher, error)
+	// The secrets a write to a repo other people read is refused for: every match the person has not kept.
+	ScanSharedWrite(text []byte) ([]sidecar.RedactMatch, error)
 }
 
 // One grant a call needs from §8's local evaluation: the action on the resource, for the session's subject.

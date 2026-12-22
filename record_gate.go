@@ -476,6 +476,9 @@ type ApprovalGateSources struct {
 	// ACL-M4-02's standing grants, an exposure's standing rules too where it implements ApprovalStandingRules, as
 	// AclEngine does; nil for none.
 	Grants ApprovalStandingGrants
+	// The approvals of requested grants in the network's log (AclGrantActivations), which a requester that reads no vault
+	// takes; nil for none.
+	Activations ApprovalActivations
 	// MCP-M3-10's harness evidence; nil for none.
 	Harness ApprovalHarnessEvidence
 	// SAFE-M13-09's automatic decision (SafetyAutoApprover); nil files every taint-driven request for the person.
@@ -556,6 +559,7 @@ func (self *Sidecar) newApprovalGate(sources *ApprovalGateSources) (*ApprovalGat
 	if err != nil {
 		return nil, err
 	}
+	args.Activations = sources.Activations
 	inbox, err := NewApprovalInbox(args)
 	if err != nil {
 		return nil, err
