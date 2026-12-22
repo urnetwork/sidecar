@@ -11,6 +11,7 @@
 //	redactions.drop     {ask}: the review's Drop, the ask's values kept as written, kept by you
 //	redactions.preview  {value}: what `redact` would do, before the person confirms; nothing of the value is kept
 //	redactions.redact   {value}: `redact`, the value joining the list as redact; never logged, never kept
+//	redactions.display  {value}: text the app drew, as it may draw it now; never logged, never kept
 //
 // No MCP tool and no agent tool reaches these (Q-SCRUB-16): an agent that could redact could hide what it did.
 
@@ -102,6 +103,21 @@ func RedactionsDaemonMethods(underHarness func(context.Context, *DaemonCall) boo
 				}
 				defer clear(params.Value)
 				return call.Sidecar.PreviewRedaction(ctx, params.Value)
+			},
+		},
+		{
+			Name:    RedactionsDaemonMethodDisplay,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				if err := redactionsPersonCall(ctx, call, underHarness, false); err != nil {
+					return nil, err
+				}
+				params := &RedactionsValueParams{}
+				if err := harnessDaemonParams(call, params); err != nil {
+					return nil, err
+				}
+				defer clear(params.Value)
+				return call.Sidecar.RedactedDisplay(params.Value)
 			},
 		},
 		{
