@@ -86,6 +86,7 @@ type inferCacheBlock struct {
 
 // Applies exactly the caller's marks at the gateway. For the Harness, marks the
 // last head block, last summary and tail, plus a previous tail beyond lookback.
+// A keep-alive ping marks only the head it renews (§50.9).
 // The receipt and the recorded request never acquire any of these fields.
 func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*inferCacheBlock, head int, summary int, prior int, remaining int) error {
 	request := args.Call.Request
@@ -102,7 +103,12 @@ func (self *InferCacheForm) mark(args *InferProviderRequestArgs, blocks []*infer
 		if tail-prior < self.Settings.LookbackBlockCount {
 			prior = -1
 		}
-		for _, index := range []int{head, summary, tail, prior} {
+		places := []int{head, summary, tail, prior}
+		if request.cachePing != nil {
+			// A mark on a renewal's own last word would be the entry its next one reads, and the head's would lapse.
+			places = []int{head}
+		}
+		for _, index := range places {
 			if index >= 0 && index <= tail && len(selected) < remaining {
 				selected[index] = true
 			}

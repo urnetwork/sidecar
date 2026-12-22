@@ -248,8 +248,37 @@ func (self *Sidecar) postPendingRemove(ctx context.Context, remove *sidecarPendi
 	}
 	if err != nil {
 		self.log.Warningf("[identity]api refused the removal of statement %s: %s", remove.id, err)
+	} else {
+		self.noteOwnClientRemoved(remove.signed)
 	}
 	return secrets.Delete(sidecarPendingRemovePrefix + remove.id)
+}
+
+// Notes that api removed this device's own client, where signed is its own sign-out: api takes that client's token no
+// more, so Logout does not ask for the removal again. A device killed here learns it as its next generation is refused.
+func (self *Sidecar) noteOwnClientRemoved(signedBytes []byte) {
+	signed, revoke := &bridge.Signed{}, &bridge.SidecarRevoke{}
+	if proto.Unmarshal(signedBytes, signed) != nil || bridge.SignedType(signed.GetType()) != bridge.SignedType_SIGNED_SIDECAR_REVOKE ||
+		proto.Unmarshal(signed.GetBody(), revoke) != nil {
+		return
+	}
+	revokedId, err := IdFromBytes(revoke.GetSidecarId())
+	if err != nil {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.identity != nil && self.identity.SidecarId == revokedId {
+		clientId := self.identity.ClientId
+		self.removedClientId = &clientId
+	}
+}
+
+// Whether api removed clientId, this device's own, on its signed sign-out.
+func (self *Sidecar) ownClientRemoved(clientId Id) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.removedClientId != nil && *self.removedClientId == clientId
 }
 
 // Posts each of removes once, in order, whatever the holder's state. Answers how many stay, and the first error that

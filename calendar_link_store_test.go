@@ -810,6 +810,8 @@ func TestCalendarLinkSecretNeverLogged(t *testing.T) {
 	member := NewId()
 	desktop := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
 	laptop := newTestCalendarLinkDevice(t, world, &testDeviceSealDeviceArgs{member: &member, consented: true}, nil)
+	// the laptop joins as the links are saved, so it holds no entry
+	world.unseen(laptop.id)
 	canaryPassword := "canary-password-7f3a9c"
 	canaryToken := "canary-ics-token-91b2"
 	canaryAddress := "https://feeds.calendar.example/" + canaryToken + "/basic.ics"

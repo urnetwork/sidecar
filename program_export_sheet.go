@@ -184,6 +184,9 @@ func (self *Sidecar) ProgramExport() (*ProgramExport, error) {
 // The member's verified definition of id from their own vault, its first version's capture time and their signed
 // scope. ErrProgramNotFound where the member has no definition of id.
 func (self *Sidecar) programExportRead(ctx context.Context, id Id) (*programExportSource, error) {
+	if self.settings.Program == nil {
+		return nil, errProgramExportUnavailable
+	}
 	store, err := self.ProgramStore()
 	if err != nil {
 		return nil, err
@@ -192,7 +195,10 @@ func (self *Sidecar) programExportRead(ctx context.Context, id Id) (*programExpo
 	if err != nil {
 		return nil, err
 	}
-	scope, err := self.CaptureMemberTeamScope(ctx, vault.memberId)
+	// a keychain write or another check that holds what the capture reads is no answer about the person
+	settled, _, end := serviceCallContext(ctx, self.settings.Program.ReviewCheckTimeout, self.settings.ClockOrReal())
+	defer end()
+	scope, err := self.captureSettledMemberTeamScope(settled, vault.memberId)
 	if err != nil {
 		return nil, ErrProgramVaultUnavailable
 	}

@@ -47,8 +47,10 @@ func urContainerGatewayInstall(ctx context.Context, call urContainerCall, args *
 	if err != nil {
 		return nil, nil, err
 	}
+	// The label the install was asked for, as the host's own install writes it: Claude Code's settings refuse another
+	// one, and none means the grant's, which urContainerGatewayGrant checked is the harness's name.
 	gateway := &mcp.HarnessGateway{
-		NetworkId: grant.NetworkId, Port: grant.Port, Agent: grant.Agent, Tiers: grant.Tiers,
+		NetworkId: grant.NetworkId, Port: grant.Port, Agent: args.Agent, Tiers: grant.Tiers,
 		StreamIdleTimeoutMillis: sidecar.DefaultGatewaySettings().HarnessStreamIdleTimeout.Milliseconds(),
 	}
 	for _, model := range grant.Models {

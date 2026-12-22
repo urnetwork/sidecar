@@ -10,6 +10,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -127,6 +129,22 @@ func TestFakeRegistryLocksAndRefuses(t *testing.T) {
 	if !bytes.Contains(manifest, []byte(`"fixture-tool": "1.0.0"`)) || bytes.Contains(manifest, []byte("fixture-words")) {
 		t.Fatalf("package.json reads %s", manifest)
 	}
+	// a project cannot hold two versions of one package, and latest is the highest number
+	for _, version := range []string{"1.10.0", "1.9.0", "1.11.0-rc.1"} {
+		if _, err := registry.Publish(&computetest.FakeRegistryPackage{Channel: computetest.FakeRegistryNpm, Name: "fixture-count", Version: version,
+			Dependencies: map[string]string{"fixture-words": "2.0.0"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count struct {
+		Tags map[string]string `json:"dist-tags"`
+	}
+	if _, body := fileSiteGet(t, registry.Site, computetest.FakeRegistryNpmUrl+"/fixture-count"); json.Unmarshal(body, &count) != nil || count.Tags["latest"] != "1.10.0" {
+		t.Fatalf("the highest of 1.10.0 and 1.9.0 is %v", count.Tags)
+	}
+	if _, _, err := registry.PackageLock("web", "fixture-count@1.9.0", "fixture-count@1.10.0"); !errors.Is(err, computetest.ErrFakeRegistryArgs) {
+		t.Fatalf("a project with two versions of one package: %v", err)
+	}
 	if _, _, err := registry.PackageLock("web", "unheard-of@1.0.0"); !errors.Is(err, computetest.ErrFakeRegistryUnscripted) {
 		t.Fatal(err)
 	}
@@ -141,5 +159,72 @@ func TestFakeRegistryLocksAndRefuses(t *testing.T) {
 	}
 	if err := registry.Site.Err(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// pip and cargo themselves install a published package through the site's proxy, and refuse one whose bytes changed behind
+// its metadata, where the machine has them. npm's twin is sidecare2e's TestE2eReleaseKitServesARegistryToNpm.
+func TestFakeRegistryServesPipAndCargo(t *testing.T) {
+	for _, test := range []struct {
+		program string
+		// asks whether the program can install at all
+		has      []string
+		channel  computetest.FakeRegistryChannel
+		name     string
+		install  []string
+		refusal  string
+		installs string
+	}{
+		{"python3", []string{"-m", "pip", "--version"}, computetest.FakeRegistryWheel, "fixture-report",
+			[]string{"-m", "pip", "install", "--isolated", "--no-cache-dir", "--no-input", "--disable-pip-version-check", "--target", "out", "fixture-report==2.1.0"},
+			"THESE PACKAGES DO NOT MATCH THE HASHES", "out/fixture_report/__init__.py"},
+		{"cargo", []string{"--version"}, computetest.FakeRegistryCrate, "fixture-lint",
+			[]string{"install", "--quiet", "--root", "out", "--version", "=2.1.0", "fixture-lint"},
+			"failed to verify the checksum", "out/bin/fixture-lint"},
+	} {
+		program, err := exec.LookPath(test.program)
+		if err != nil || exec.CommandContext(t.Context(), program, test.has...).Run() != nil {
+			t.Logf("%s cannot install on this machine", test.program)
+			continue
+		}
+		registry := newRegistry(t)
+		if _, err := registry.Publish(&computetest.FakeRegistryPackage{Channel: test.channel, Name: test.name, Version: "2.1.0"}); err != nil {
+			t.Fatal(err)
+		}
+		proxy, err := registry.Site.Proxy("127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		install := func() (string, string, error) {
+			directory := t.TempDir()
+			root := filepath.Join(directory, "root.pem")
+			if err := os.WriteFile(root, registry.Site.RootPem(), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			command := exec.CommandContext(t.Context(), program, test.install...)
+			command.Dir = directory
+			command.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + directory, "TMPDIR=" + directory, "HTTPS_PROXY=" + proxy, "PIP_PROXY=" + proxy,
+				"PIP_CERT=" + root, "SSL_CERT_FILE=" + root, "REQUESTS_CA_BUNDLE=" + root, "CARGO_HOME=" + filepath.Join(directory, "cargo"), "CARGO_HTTP_CAINFO=" + root,
+				"CARGO_NET_RETRY=0"}
+			output, err := command.CombinedOutput()
+			return directory, string(output), err
+		}
+		directory, output, err := install()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", test.program, err, output)
+		}
+		if _, err := os.Stat(filepath.Join(directory, test.installs)); err != nil {
+			t.Fatalf("%s installed nothing: %v\n%s", test.program, err, output)
+		}
+		fault, err := registry.Tamper(test.channel, test.name, "2.1.0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, output, err := install(); err == nil || !strings.Contains(output, test.refusal) || fault.Acted() == 0 {
+			t.Fatalf("%s took a changed package, sent %d times: %v\n%s", test.program, fault.Acted(), err, output)
+		}
+		if err := registry.Site.Err(); err != nil {
+			t.Fatalf("%s: %v", test.program, err)
+		}
 	}
 }

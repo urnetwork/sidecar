@@ -8,6 +8,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 )
@@ -66,12 +67,34 @@ func (self *HarnessRemoteSession) allowed(ctx context.Context) bool {
 // Before Hello only the proposed mode is known. Once it succeeds,
 // every authorization check uses the actual negotiated mode.
 func (self *HarnessRemoteSession) allowedInMode(ctx context.Context, mode HarnessRpcMode) bool {
+	return self.refusal(ctx, mode) == nil
+}
+
+// Why the session may not be used now, for this device's own log, or nil
+// where it may.
+func (self *HarnessRemoteSession) refusal(ctx context.Context, mode HarnessRpcMode) error {
 	header := self.codec.Header()
-	return ctx.Err() == nil && self.codec.endedErr() == nil && self.peer != (Id{}) &&
-		header.SidecarId == self.peer && header.Mode == HarnessAttachModeCarried &&
-		harnessOriginCheck(header.Origin) == nil &&
-		self.validOrigin(header.Origin, mode) &&
-		self.authorize(ctx, self.codec.link, self.peer) == nil && ctx.Err() == nil && self.codec.endedErr() == nil
+	if err := errors.Join(ctx.Err(), self.codec.endedErr()); err != nil {
+		return err
+	}
+	if self.peer == (Id{}) || header.SidecarId != self.peer || header.Mode != HarnessAttachModeCarried ||
+		harnessOriginCheck(header.Origin) != nil || !self.validOrigin(header.Origin, mode) {
+		return ErrHarnessRpcRefused
+	}
+	if err := self.authorize(ctx, self.codec.link, self.peer); err != nil {
+		return err
+	}
+	return errors.Join(ctx.Err(), self.codec.endedErr())
+}
+
+// Whether the session ended.
+func (self *HarnessRemoteSession) down() bool {
+	select {
+	case <-self.closed:
+		return true
+	default:
+		return self.codec.endedErr() != nil
+	}
 }
 
 // Own a previously verified link for the lifetime of the host context.
@@ -163,6 +186,15 @@ func (self *HarnessRemoteSession) Close() error {
 	return nil
 }
 
+// End the session for a reason this device's own log then shows. The first
+// one stands.
+func (self *HarnessRemoteSession) fail(why error) {
+	if why != nil {
+		self.codec.end(fmt.Errorf("%w: %w", ErrHarnessRpcClosed, why))
+	}
+	self.Close()
+}
+
 // Perform one request. Once sent, cancellation ends this link so a late
 // answer cannot be consumed by the next request. Never retry a write.
 func (self *HarnessRemoteSession) Call(ctx context.Context, cmd *HarnessRpcCommand) (*HarnessRpcResponse, error) {
@@ -224,8 +256,8 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 	if watch != nil && self.stream != nil || watch == nil && (cmd.Type == HarnessRpcSubscribe || cmd.Type == HarnessRpcManageSubscribe && !self.runLaunch) {
 		return nil, ErrHarnessRpcRefused
 	}
-	if !self.allowed(ctx) {
-		self.Close()
+	if err := self.refusal(ctx, self.codec.Mode()); err != nil {
+		self.fail(err)
 		return nil, ErrHarnessRpcRefused
 	}
 	stop := context.AfterFunc(ctx, func() { self.Close() })
@@ -242,8 +274,9 @@ func (self *HarnessRemoteSession) callStream(ctx context.Context, cmd *HarnessRp
 	if err != nil {
 		return nil, err
 	}
-	if !stop() || !self.allowed(ctx) {
-		self.Close()
+	refused := self.refusal(ctx, self.codec.Mode())
+	if !stop() || refused != nil {
+		self.fail(refused)
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}

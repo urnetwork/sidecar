@@ -97,6 +97,8 @@ var (
 	ErrRecordDraftUnspoolable = errors.New("record draft too large to spool")
 	// A program version could not reach its direct journal and has no predecessor entry id to return.
 	ErrProgramJournalUnavailable = errors.New("program versions require a direct journal")
+	// Another entry took the head this one was to follow, so nothing was signed: a fresh read names the new head.
+	errRecordHeadChanged = fmt.Errorf("%w: the writer's head changed before signing", ErrProgramJournalUnavailable)
 	// An open thread's version could not reach the person's own vault stream now (DESIGN-COMPUTE §36.5): nothing was
 	// written, and the thread is not filed.
 	ErrThreadVaultUnavailable = errors.New("open threads require the person's own vault stream")
@@ -337,7 +339,7 @@ func (self *SidecarRecord) takeIngestDue() bool {
 // it writes its stream, as a log admin's device or a designated indexer (RECORD.md section 5.4's ingester row).
 func (self *SidecarRecord) ingestedLogs(auth RecordAuthView) []Id {
 	logIds := []Id{}
-	if route, err := recordVaultRoute(auth, self.writer.sidecarId); err == nil && !route.deposit {
+	if route, err := recordVaultRoute(auth, self.writer.sidecarId); err == nil && recordIngests(auth, self.writer.sidecarId, route.logId) {
 		logIds = append(logIds, route.logId)
 	}
 	if teamRecordId, _ := recordTeamLogs(auth); teamRecordId != nil && recordIngests(auth, self.writer.sidecarId, *teamRecordId) {
@@ -1053,7 +1055,14 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, route *recordRoute, 
 	}
 	auth := self.auth()
 	if draft.requiredVault != nil {
-		routes, err := recordRoutesFor(auth, self.sidecarId, kind, false)
+		var routes *recordRoutes
+		var err error
+		if draft.programRunner {
+			// an enclave has no public route to its sponsor's vault, so its own grant is what must still stand
+			routes, err = self.routesOf(draft)
+		} else {
+			routes, err = recordRoutesFor(auth, self.sidecarId, kind, false)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -1259,7 +1268,7 @@ func (self *recordWriter) sealOne(env *RecordSealEnv, draft *recordSpoolDraft, r
 			return nil, errors.Join(ErrProgramJournalUnavailable, err)
 		}
 		if head != *draft.expectedHead {
-			return nil, fmt.Errorf("%w: the writer's head changed before signing", ErrProgramJournalUnavailable)
+			return nil, errRecordHeadChanged
 		}
 	}
 	args, err := self.sealArgs(draft, route, kind, body, content, captureId)

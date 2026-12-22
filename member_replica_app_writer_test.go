@@ -42,7 +42,8 @@ func TestMemberReplicaAppSignsConfirmedConfig(t *testing.T) {
 	memberCore, memberReplica, _ := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{running: true}, net, memberId, device)
 	app(memberCore)
 	memberRef := memberReplica.ConfirmedAclConfigRef().(*memberConfigRef)
-	if err := memberRef.standing(); !errors.Is(err, ErrSidecarApprovalNotEligible) {
+	// her device may approve, and only an Owner's or Admin's writes the config
+	if err := memberRef.standing(); !errors.Is(err, ErrConfigHeadMismatch) {
 		t.Fatalf("a plain member's app may sign the network's config: %v", err)
 	}
 	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{

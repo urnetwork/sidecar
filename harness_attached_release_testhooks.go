@@ -55,6 +55,15 @@ func OpenAttachedReleaseForTest(t testing.TB, commit string, open ...AttachedRel
 	t.Cleanup(func() { attachedRelease = previous })
 }
 
+// Opens a preview path beside the rows already open. The answer closes it
+// again, as a live run that finds the vendor's preview changed would.
+func OpenAttachedPreviewForTest(t testing.TB, commit string, preview AttachedReleasePathForTest) func() {
+	t.Helper()
+	before := attachedRelease
+	OpenAttachedReleaseForTest(t, commit, preview)
+	return func() { attachedRelease = before }
+}
+
 // A task as a release before the asking device's own model check sent it: the
 // same signed request in the same thread, with no gate read first. The session
 // has to be one the vault offers now, so only the daemon's check can refuse it.

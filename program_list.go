@@ -167,6 +167,9 @@ type ProgramLocalAgent struct {
 	// registered, or for a subagent the agent that asked. Zero for a run that ended.
 	billingAgentId Id
 	subagent       bool
+	// The id its card and spend go by, which registering its name gave: the Harness's own id for it is new each run.
+	// Zero where it registered none.
+	cardId Id
 	// Zero for an agent of no program.
 	Program Id
 	Model   string
@@ -556,7 +559,8 @@ type programLiveAgent struct {
 	local      *ProgramLocalAgent
 }
 
-// Merges cards and this device's agents by agent id, this device's Harness deciding whether its own agents run.
+// Merges cards and this device's agents by the id each registered, this device's Harness deciding whether its own
+// agents run.
 func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 	agents := []*programLiveAgent{}
 	byId := map[Id]*programLiveAgent{}
@@ -579,7 +583,11 @@ func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 		if local == nil {
 			continue
 		}
-		if agent, ok := byId[local.AgentId]; ok && agent.place.Kind == ProgramPlaceThisDevice {
+		cardId := local.cardId
+		if cardId == (Id{}) {
+			cardId = local.AgentId
+		}
+		if agent, ok := byId[cardId]; ok && agent.place.Kind == ProgramPlaceThisDevice {
 			// this device's Harness knows its own agents' state, run and measure, and its own program for each
 			agent.running, agent.program = local.Running && !agent.retired, local.Program
 			agent.local, agent.measured = local, local.Measured

@@ -6,6 +6,7 @@ package main
 
 import (
 	"bufio"
+	"io"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -30,8 +31,8 @@ func (self *osTty) Write(p []byte) (int, error) {
 	return self.file.Write(p)
 }
 
-// A line typed with ECHO off, the terminal's settings put back after.
-func (self *osTty) readSecretLine() ([]byte, error) {
+// Asked and typed with ECHO off, the terminal's settings put back after.
+func (self *osTty) readSecretLine(prompt string) ([]byte, error) {
 	fd := int(self.file.Fd())
 	termios, err := unix.IoctlGetTermios(fd, ttyGetTermios)
 	if err != nil {
@@ -45,6 +46,9 @@ func (self *osTty) readSecretLine() ([]byte, error) {
 		return nil, err
 	}
 	defer unix.IoctlSetTermios(fd, ttySetTermios, termios)
+	if _, err := io.WriteString(self, prompt); err != nil {
+		return nil, err
+	}
 	return readTtyLine(self.reader)
 }
 

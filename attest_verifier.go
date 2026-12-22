@@ -758,7 +758,7 @@ func newSidecarAttestVerifier(sidecar *Sidecar) (*AttestVerifier, error) {
 		settings = DefaultAttestSettings()
 	}
 	dialer := &attestSidecarDialer{sidecar: sidecar}
-	nras, err := NewAttestNrasClient(&AttestNrasClientArgs{Dialer: dialer, Settings: settings, Clock: sidecar.clock})
+	nras, err := NewAttestNrasClient(&AttestNrasClientArgs{Dialer: dialer, Settings: settings, Clock: sidecar.inferClock()})
 	if err != nil {
 		return nil, err
 	}
@@ -774,7 +774,7 @@ func newSidecarAttestVerifier(sidecar *Sidecar) (*AttestVerifier, error) {
 		Gpus:       nras,
 		Dialer:     dialer,
 		Settings:   settings,
-		Clock:      sidecar.clock,
+		Clock:      sidecar.inferClock(),
 		Log:        sidecar.log,
 	})
 }

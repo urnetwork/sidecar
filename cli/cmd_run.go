@@ -208,8 +208,11 @@ func urRunSummary(card *sidecar.DaemonRunCard) string {
 	if card.Result != "" {
 		text += "\n" + sidecar.HarnessUntrustedText("connected harness", urRunDisplay(card.Result))
 	}
-	if card.Prompt != nil {
+	if card.Prompt != nil && card.Prompt.Relayed {
 		text += "\nPrompt " + urSearchSafe(card.Prompt.Id) + "\n" + urRunDisplay(card.Prompt.Text)
+	} else if card.Prompt != nil {
+		// no answer reaches this harness from here, so the id would only invite one
+		text += "\nIt waits for your answer at " + urSearchSafe(card.Prompt.Device) + "\n" + urRunDisplay(card.Prompt.Text)
 	}
 	return text
 }

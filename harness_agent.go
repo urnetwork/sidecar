@@ -224,6 +224,8 @@ type harnessAgent struct {
 	model     string
 	// the strength the context was built for (harness_strength_dispatch.go)
 	strength HarnessStrength
+	// whether the model's calls spend the compute balance, as a local model's and a plan's don't
+	spends bool
 	// Immutable for the lifetime of this run.
 	controls         HarnessModelSettings
 	deadlineDefaults HarnessDeadlineDefaults
@@ -315,6 +317,9 @@ type harnessAgent struct {
 	workSlotHeld bool
 	runSlotsOnce sync.Once
 	runSlots     chan struct{}
+	// parkedWorkers whose outcome will wake the agent, and who hears that some of its work ended (harness_agent_rest.go)
+	wakingCount int
+	onWorkEnded func()
 	// the last run's final assistant message and its stop reason, which agent_wait answers
 	lastMessage    *HarnessPiMessage
 	lastLeftOpen   []*HarnessThreadView
@@ -332,6 +337,8 @@ type harnessAgent struct {
 	remoteChildren map[Id]harnessRemoteReference
 	ordinaryPrompt bool
 	promptProgram  *harnessPromptProgram
+	// The run's program is the one its own first prompt, or its parent's, was filed as.
+	filedProgram bool
 	// the plan the program declares, until the first prompt starts from it, and the one the person approved, until the
 	// run settles (program_kept_work.go)
 	programWork         *AgentWorkPlan
@@ -634,12 +641,14 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		lifeCancel:       lifeCancel,
 		model:            resolution.Name,
 		strength:         strength,
+		spends:           harnessRunBudgetBinds(resolution.Entry),
 		controls:         controls,
 		deadlineDefaults: deadlineDefaults,
 		idle:             make(chan struct{}),
 		parent:           start.parent, step: start.step, paths: slices.Clone(start.paths),
 		restrictedProgram: start.restrictedProgram,
 		depth:             max(start.depth, 1),
+		filedProgram:      newPromptProgram || start.parent != nil && start.parent.filedProgram,
 	}
 	for _, name := range head.tools.names {
 		if _, _, held := toolSet.tool(name); !held {
@@ -1017,8 +1026,10 @@ type harnessQueued struct {
 	// what the Harness decided for the person in text, which the prompt that hears it lists at its end
 	decisions []HarnessQuestionDecision
 	wake      bool
-	text      string
-	origin    *HarnessOrigin
+	// a wake that opens a prompt of its own once no work remains, rather than joining the turn that runs
+	followUp bool
+	text     string
+	origin   *HarnessOrigin
 }
 
 // The texts of queued, in order.
@@ -1194,6 +1205,7 @@ func (self *harnessAgent) endRun() {
 	}
 	self.refreshEntryWorkProgress()
 	self.workActivityChanged()
+	self.workEnded()
 }
 
 // Queues text for after the current turn, as the person's.
@@ -1461,6 +1473,7 @@ func (self *harnessAgent) closeAgent() bool {
 		self.harness.openRunClosed(self)
 	}
 	self.lease.release()
+	self.workEnded()
 	return true
 }
 

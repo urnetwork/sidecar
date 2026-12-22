@@ -48,8 +48,7 @@ func runUrPlanGoogle(ctx context.Context, cli *urCli, args *sidecar.DaemonPlanPa
 		return errUrNoTty
 	}
 	defer tty.Close()
-	fmt.Fprintf(tty, "Open %s and paste Google's code here. ", sidecar.HarnessSanitizeLine(challenge.Url))
-	code, err := tty.readSecretLine()
+	code, err := tty.readSecretLine(fmt.Sprintf("Open %s and paste Google's code here. ", sidecar.HarnessSanitizeLine(challenge.Url)))
 	defer clear(code)
 	fmt.Fprint(tty, "\n")
 	if err != nil || len(code) == 0 || challenge.Host == "" {

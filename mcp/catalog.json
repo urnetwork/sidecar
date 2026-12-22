@@ -8659,6 +8659,9 @@
                 ],
                 "additionalProperties": false
               },
+              "message": {
+                "type": "string"
+              },
               "result": {
                 "type": "string"
               },
@@ -8667,9 +8670,6 @@
               },
               "position": {
                 "type": "integer"
-              },
-              "message": {
-                "type": "string"
               },
               "reason": {
                 "type": "string"

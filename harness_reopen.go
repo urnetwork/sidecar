@@ -64,9 +64,11 @@ type harnessOpenRun struct {
 	// continuation's continued run (harness_cache_affinity.go); a record without it reopens on the run's own.
 	AffinityRunId *Id `json:"affinity_run_id,omitempty"`
 	// The run's program (§29.5), and whether it is a new session's prompt program this Harness drew, whose first
-	// version a reopened run's next prompt writes where none stands yet (program_session.go).
+	// version a reopened run's next prompt writes where none stands yet (program_session.go). The second mark goes once
+	// that version stands, and the third stays, so the run never becomes a program's (harness_long_run.go).
 	Program       *Id                   `json:"program,omitempty"`
 	PromptProgram bool                  `json:"prompt_program,omitempty"`
+	FiledProgram  bool                  `json:"filed_program,omitempty"`
 	PendingPrompt *harnessPendingPrompt `json:"pending_prompt,omitempty"`
 
 	// Slots spent before their reminder messages reach the vault.
@@ -325,7 +327,7 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 		Mentor: agent.pairedMentor(), CardMentor: agent.cardMentor, MentorLabelAcknowledged: agent.spec.MentorLabelAcknowledged, Fallback: agent.spec.Fallback, Test: agent.spec.Test,
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
-		PromptProgram: agent.promptProgram != nil}
+		PromptProgram: agent.promptProgram != nil, FiledProgram: agent.filedProgram}
 	if agent.parent != nil {
 		parentId := agent.parent.id
 		run.Parent = &parentId
@@ -634,12 +636,14 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		lifeCancel:   lifeCancel,
 		model:        resolution.Name,
 		strength:     strength,
+		spends:       harnessRunBudgetBinds(resolution.Entry),
 		controls:     controls,
 		idle:         make(chan struct{}),
 		depth:        max(open.Depth, 1),
 		systemNodeId: systemKey,
 		leafNodeId:   leafKey,
 		meter:        harnessRestoreMeter(originals),
+		filedProgram: open.FiledProgram || open.PromptProgram,
 
 		strengthPatchSections: strengthSections,
 		toolsLoad:             toolsLoad,
