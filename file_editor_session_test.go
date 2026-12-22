@@ -94,6 +94,28 @@ func TestFileEditorPendingSaveRestart(t *testing.T) {
 	}
 }
 
+// The review's Finish saves the draft another device left, beside a change that does not touch it. Where the two cross,
+// nothing is written and the draft stays for the person to choose.
+func TestFileEditorFinishesDraft(t *testing.T) {
+	store := &testFileEditorStore{version: &fileEditorVersion{path: "notes.md", token: "1", data: []byte("a\nanchor\nb\n")}}
+	if _, err := store.open().finish(t.Context()); !errors.Is(err, ErrFileConflictChoice) || store.saved != 0 {
+		t.Fatalf("finished a file with no draft: %v", err)
+	}
+	if err := store.open().draft(t.Context(), "A\nanchor\nb\n"); err != nil {
+		t.Fatal(err)
+	}
+	store.version = &fileEditorVersion{path: "notes.md", token: "2", data: []byte("c\nanchor\nb\n")}
+	view, err := store.open().finish(t.Context())
+	if err != nil || view.State != "conflict" || store.saved != 0 || string(store.edit) != "A\nanchor\nb\n" || store.waiting {
+		t.Fatalf("crossing changes answered %+v, %v, and left the draft %q", view, err, store.edit)
+	}
+	store.version = &fileEditorVersion{path: "notes.md", token: "3", data: []byte("a\nanchor\nB\n")}
+	view, err = store.open().finish(t.Context())
+	if err != nil || view.State != "merged" || store.saved != 1 || string(store.version.data) != "A\nanchor\nB\n" || store.edit != nil {
+		t.Fatalf("finish %+v %v", view, err)
+	}
+}
+
 // Every conflict choice is explicit and still depends on the version
 // the person just saw. Neither a second merge nor an unresolved save
 // gets through after a competing change.

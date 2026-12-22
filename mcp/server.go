@@ -210,7 +210,7 @@ type McpServer struct {
 	// nil refuses every subscription
 	subscribeCheck McpSubscribeCheck
 	// run_restore's points (tools_restore.go); nil answers unavailable
-	threadSource  func(networkId sidecar.Id, runId sidecar.Id) (sidecar.ThreadSource, bool)
+	threadSession func(networkId sidecar.Id, runId sidecar.Id) (sidecar.ThreadSource, int64, bool)
 	restorePoints *RestorePoints
 	// the bridge tools' filings and listing (tools_bridge.go); nil answers unavailable
 	bridges McpBridges

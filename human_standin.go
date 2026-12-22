@@ -28,7 +28,7 @@ var (
 	ErrHumanInputUnavailable = errors.New("human input: use a device with a secure dialog and registered presence key")
 	ErrHumanInputDeclined    = errors.New("declined")
 	ErrHumanInputRepeated    = errors.New("declined twice")
-	ErrHumanInputEnclave     = errors.New("ur bash runs only in your enclaves. Start one in Harness › Enclaves")
+	ErrHumanInputEnclave     = errors.New("ur bash runs only in your enclaves; start one in Harness › Enclaves")
 )
 
 // What a person sees, supplied by the agent. The name of a saved value

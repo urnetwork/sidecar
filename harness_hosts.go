@@ -357,7 +357,16 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 		cancel()
 	}
 	if !ok {
-		return nil, errors.New("host sample unavailable")
+		// Each reason is a constant, so a log of it carries nothing the host answered.
+		switch {
+		case err != nil || sample == nil:
+			return nil, errors.New("host sample unavailable")
+		case !sample.valid() || sample.SidecarId != source.SidecarId:
+			return nil, errors.New("host sample refused")
+		case sample.At.After(now) || now.Sub(sample.At) > self.settings.MaximumAge:
+			return nil, errors.New("host sample out of date")
+		}
+		return nil, errors.New("host link ended")
 	}
 	if save && source.Local && source.Save != nil && source.Allowed(ctx) {
 		if err := source.Save(ctx, sample.clone()); err != nil {

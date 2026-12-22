@@ -14,7 +14,8 @@
 //     sign-in itself (CloudCredentialStore refuses the zero stack id), and the GCP adapter's sign-in (T66) and the AWS
 //     adapter's quick-create link (T67) run against their own fakes in their own tests.
 //   - The member's vault holds the stack records in the product (NewCloudVaultStackStore); CloudWorldStacks keeps them
-//     in memory beside the device, so a kill of the wizard's device drops its memory and not its records.
+//     in memory beside the device, so a kill of the wizard's device drops its memory and not its records. The settings
+//     of the member's agents' enclaves are the product's store over a vault kept the same way (EnclaveFiles).
 //   - The device's keychain namespace for its cloud keys and kept credentials is an in-memory SidecarSecrets of the
 //     world's, which the wizard's keyring and credential store alone read. Every credential identifier a sign-in makes is
 //     a secret of the Net's privacy capture, so §22.7's scan finds one that reaches CC1 to CC5.
@@ -169,6 +170,8 @@ type CloudWorld struct {
 	secrets     *cloudWorldSecrets
 	credentials *sidecar.CloudCredentialStore
 	stacks      *CloudWorldStacks
+	// the member's settings of its agents' enclaves
+	enclaveFiles *sidecar.EnclaveSettingsStore
 
 	wizardLock sync.Mutex
 	wizard     *sidecar.CloudWizard
@@ -214,6 +217,11 @@ func NewCloudWorld(t AdmissionT, net *Net, settings *CloudWorldSettings) *CloudW
 	}
 	self.credentials = sidecar.NewCloudCredentialStore(self.secrets)
 	self.Host = world.AddHost("device", owner.MemberId, owner, 0)
+	enclaveFiles, err := newCloudWorldEnclaveFiles(owner.SidecarId, owner.MemberId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.enclaveFiles = enclaveFiles
 	for _, cloud := range settings.Clouds {
 		if _, ok := settings.Accounts[cloud]; !ok {
 			t.Fatalf("no account to sign in with on %s", cloud)
@@ -307,6 +315,11 @@ func (self *CloudWorld) Stacks() *CloudWorldStacks {
 	return self.stacks
 }
 
+// The settings of the member's agents' enclaves, as the member's vault would hold them.
+func (self *CloudWorld) EnclaveFiles() *sidecar.EnclaveSettingsStore {
+	return self.enclaveFiles
+}
+
 // The next number of the world's order.
 func (self *CloudWorld) next() uint64 {
 	self.stateLock.Lock()
@@ -360,8 +373,8 @@ func (self *CloudWorld) newWizard() (*sidecar.CloudWizard, error) {
 	clock := self.net.Clock()
 	return sidecar.NewCloudWizard(&sidecar.CloudWizardArgs{
 		Sidecar: self.Host.Sidecar.Sidecar(), Adapters: adapters, Stacks: self.stacks, Keyring: keyring,
-		Credentials: self.credentials, Minter: &cloudWorldMinter{world: self}, Enclaves: self.enclaveProvider(), Clock: clock,
-		Settings: self.cloudSettings,
+		Credentials: self.credentials, Minter: &cloudWorldMinter{world: self}, Enclaves: self.enclaveProvider(),
+		EnclaveFiles: self.enclaveFiles, Clock: clock, Settings: self.cloudSettings,
 		Wait: func(ctx context.Context, delay time.Duration) error {
 			// the timer is set before the baton goes, so a step that moves the clock after this one finds it
 			fired := clock.After(delay)

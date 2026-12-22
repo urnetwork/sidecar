@@ -12,9 +12,9 @@
 //	          paired), so the calls go to it. on_receiver: neither, so every call answers *MailOnReceiverError naming
 //	          the receiver where the list shows it (the app resolves its name by client id, the CLI showing a short
 //	          sidecar id; STORAGE-814.md section 7's reading)
-//	calls     the reads (list, list_address, read, read_message, unread, aliases, status, coverage, changes,
-//	          lookup) and the acts (flags, alias_create, alias_delete, send): one route each under
-//	          MailRemoteRoutePrefix (mail_remote_wire.go). The apps' calls beside them (D-SDK-41; STORAGE-814.md
+//	calls     the reads (list, list_address, list_selected, read, read_message, unread, aliases, status, coverage,
+//	          changes, lookup), a search of the receiver's mailbox (search) and the acts (flags, alias_create,
+//	          alias_delete, send): one route each under MailRemoteRoutePrefix (mail_remote_wire.go). The apps' calls beside them (D-SDK-41; STORAGE-814.md
 //	          T63): the burners, the vault, the one-time codes, the groups and the people, read and changed through
 //	          the receiver alike (mail_remote_wire.go's app calls; their paired halves beside each call's own code)
 //	acts      an act's approval stays with the device it starts on: this device's own gate passes the act before
@@ -23,7 +23,8 @@
 //	          receiver is away answers EVS_HOLDER_OFFLINE naming it
 //	cache     reads are kept sealed in this device's mail directory within the cache cap, least recently used out
 //	          first (mail_remote_cache.go); while the receiver is away a read answers from it and Place says
-//	          offline, and a read the cache lacks answers EVS_HOLDER_OFFLINE
+//	          offline, a read the cache lacks answers EVS_HOLDER_OFFLINE, and a search covers what the cache holds
+//	          (mail_search_messages.go)
 //	unpair    the place is looked at each call: once this island no longer lists the receiver among its paired peers,
 //	          the cache is purged and every call answers MAIL_ON_RECEIVER, so remote mail ends at once
 //	sends     an internet send, or a tainted run's, passes this device's own gate as one mail_send action and goes by
@@ -51,29 +52,33 @@ const MailRemoteRoutePrefix = "/mail/v1/remote/"
 const (
 	MailRemoteCallList        = "list"
 	MailRemoteCallListAddress = "list_address"
-	MailRemoteCallRead        = "read"
-	MailRemoteCallReadMessage = "read_message"
-	MailRemoteCallUnread      = "unread"
-	MailRemoteCallFlags       = "flags"
-	MailRemoteCallAliases     = "aliases"
-	MailRemoteCallAliasCreate = "alias_create"
-	MailRemoteCallAliasDelete = "alias_delete"
-	MailRemoteCallSend        = "send"
-	MailRemoteCallStatus      = "status"
-	MailRemoteCallCoverage    = "coverage"
-	MailRemoteCallChanges     = "changes"
-	MailRemoteCallLookup      = "lookup"
+	// The apps' page of a selection (MailClient.ListSelected)
+	MailRemoteCallListSelected = "list_selected"
+	MailRemoteCallRead         = "read"
+	MailRemoteCallReadMessage  = "read_message"
+	MailRemoteCallUnread       = "unread"
+	MailRemoteCallFlags        = "flags"
+	MailRemoteCallAliases      = "aliases"
+	MailRemoteCallAliasCreate  = "alias_create"
+	MailRemoteCallAliasDelete  = "alias_delete"
+	MailRemoteCallSend         = "send"
+	MailRemoteCallStatus       = "status"
+	MailRemoteCallCoverage     = "coverage"
+	MailRemoteCallChanges      = "changes"
+	MailRemoteCallLookup       = "lookup"
 	// The record an alias_delete names, read fresh before this device's gate holds the act (mailRemoteCall.deleteAlias):
 	// never cached, since an approval of a removal names the record's head as it stands
 	MailRemoteCallAliasRecord = "alias_record"
+	// A search of the receiver's mailbox (MailClient.SearchMessages): never cached, a query being no read of the mailbox
+	MailRemoteCallSearch = "search"
 )
 
 // Whether call is a read, which the paired device caches and may answer from its cache while the receiver is away.
 // Every other call is an act, never cached and never queued.
 func mailRemoteCallIsRead(call string) bool {
 	switch call {
-	case MailRemoteCallList, MailRemoteCallListAddress, MailRemoteCallRead, MailRemoteCallReadMessage, MailRemoteCallUnread,
-		MailRemoteCallAliases, MailRemoteCallStatus, MailRemoteCallCoverage:
+	case MailRemoteCallList, MailRemoteCallListAddress, MailRemoteCallListSelected, MailRemoteCallRead, MailRemoteCallReadMessage,
+		MailRemoteCallUnread, MailRemoteCallAliases, MailRemoteCallStatus, MailRemoteCallCoverage:
 		return true
 	}
 	return mailRemoteAppCallIsRead(call)
@@ -83,7 +88,7 @@ func mailRemoteCallIsRead(call string) bool {
 func mailRemoteCallKnown(call string) bool {
 	switch call {
 	case MailRemoteCallFlags, MailRemoteCallAliasCreate, MailRemoteCallAliasDelete, MailRemoteCallSend, MailRemoteCallChanges,
-		MailRemoteCallLookup, MailRemoteCallAliasRecord:
+		MailRemoteCallLookup, MailRemoteCallAliasRecord, MailRemoteCallSearch:
 		return true
 	}
 	return mailRemoteCallIsRead(call) || mailRemoteAppCallKnown(call) || mailRemoteSendCallKnown(call)

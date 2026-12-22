@@ -488,3 +488,42 @@ func TestDirectoryRequestExpiryNeverReadsAsDenied(t *testing.T) {
 		t.Fatalf("a life of 31 days answered %v", err)
 	}
 }
+
+// A decision that endorses one request (DirectoryEndorsed.Once): the agent's ask again answers the request already
+// filed, before and after this copy reads it back, and files no second entry; a new decision files another; and once
+// the request is decided the spent endorsement files nothing.
+func TestDirectoryRequestEndorsedOnceFilesOnce(t *testing.T) {
+	env := newTestDecideEnv(t)
+	runId, agentId := sidecar.NewId(), sidecar.NewId()
+	agentAsk := func() *sidecar.DirectoryRequestAsk {
+		ask := env.ask()
+		ask.FiledBy, ask.RunId, ask.AgentId = sidecar.DirectoryFiledByAgent, &runId, &agentId
+		return ask
+	}
+	env.endorsed = &sidecar.DirectoryEndorsed{
+		Channel: protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, DecisionSha256: bytes.Repeat([]byte{0x41}, 32), Once: true,
+	}
+	filed := env.mustFile(env.requester, agentAsk())
+	if again := env.mustFile(env.requester, agentAsk()); again.RequestId != filed.RequestId || again.NoticePath != filed.NoticePath {
+		t.Fatalf("the ask again before a sync answered %+v, not %+v", again, filed)
+	}
+	env.requester.mustSync(t)
+	if again := env.mustFile(env.requester, agentAsk()); again.RequestId != filed.RequestId || !again.NoticeWritten {
+		t.Fatalf("the ask again after a sync answered %+v, not %+v", again, filed)
+	}
+	if views := env.requests(env.requester, &sidecar.DirectoryRequestFilter{Mine: true}); len(views) != 1 {
+		t.Fatalf("one endorsement filed %d requests", len(views))
+	}
+
+	env.endorsed.DecisionSha256 = bytes.Repeat([]byte{0x42}, 32)
+	if other := env.mustFile(env.requester, agentAsk()); other.RequestId == filed.RequestId {
+		t.Fatal("another decision answered the first's request")
+	}
+
+	env.mustDecide(env.approver, filed.RequestId, false)
+	env.requester.mustSync(t)
+	env.endorsed.DecisionSha256 = bytes.Repeat([]byte{0x41}, 32)
+	if _, err := env.requester.client.Request(t.Context(), agentAsk()); !errors.Is(err, sidecar.ErrDirectoryRequestDecided) {
+		t.Fatalf("a spent endorsement answered %v", err)
+	}
+}

@@ -923,7 +923,7 @@ func (self *recordReadLog) lockSync(ctx context.Context) error {
 
 // Takes lock once its holder lets it go, or answers ctx's error where ctx ends first; the lock, taken after that, goes
 // back at once. The goroutine waiting for it ends as the holder lets go.
-func recordLockContext(ctx context.Context, lock *sync.Mutex) error {
+func recordLockContext(ctx context.Context, lock sync.Locker) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
