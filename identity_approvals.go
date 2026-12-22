@@ -60,6 +60,9 @@ var (
 	ErrSidecarApprovalNotEligible = errors.New("this device may not sign it")
 	// The signature needs k of n, which this device does not gather.
 	ErrSidecarApprovalAuthority = errors.New("this needs more than one counted signer, which this device cannot gather yet")
+	// The network's self_admit is off, so a member's own device lets in none of that member's others. An
+	// ErrSidecarApprovalAuthority too.
+	ErrSidecarAdmissionAdmin error = &sidecarAdmissionAdminError{}
 	// The decision's effect is another task's, not built yet. No kind of this file answers it now: a track whose
 	// kind's effect waits on another task does.
 	ErrSidecarApprovalUnbuilt = errors.New("that decision's effect is not built yet")
@@ -180,12 +183,33 @@ func (self *Sidecar) consentedFor(authority SidecarAuthority, memberId Id) bool 
 	return identity != nil && authority.Consented(identity.SidecarId, memberId)
 }
 
-// Whether this device may sign the admission of memberId's new device sidecarId: the member's consented device, or for
-// another member's an approval-capable device whose one signature the log takes, an admin's (§7.9's SidecarAdmit row). A
-// browser's admission is its own member's alone.
+// Whether each member's own device lets in that member's others: the network's self_admit, on where the authority names
+// no settings.
+func sidecarSelfAdmits(authority SidecarAuthority) bool {
+	proposals, ok := authority.(SidecarAuthorityProposals)
+	return !ok || proposals.Settings().GetSelfAdmit() != uint32(protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF)
+}
+
+// ErrSidecarAdmissionAdmin, which its caller also reads as the ErrSidecarApprovalAuthority it is a case of.
+type sidecarAdmissionAdminError struct{}
+
+func (self *sidecarAdmissionAdminError) Error() string {
+	return "this network lets in a new device only with an Owner's or an Admin's approval: ask one of them to approve it on their device, by the same number"
+}
+
+func (self *sidecarAdmissionAdminError) Is(target error) bool {
+	return target == ErrSidecarApprovalAuthority
+}
+
+// Whether this device may sign the admission of memberId's new device sidecarId: the member's consented device, whose
+// signature the log takes alone while self_admit is on, or for another member's an approval-capable device whose one
+// signature the log takes, an admin's (§7.9's SidecarAdmit row). With self_admit off a member's own device admits only
+// where it is an admin's too. A browser's admission is its own member's alone.
 func (self *Sidecar) admitsFor(authority SidecarAuthority, sidecarId Id, memberId Id, browser *BrowserAdmissionTerms) bool {
+	identity := self.currentIdentity()
+	admissions, judges := authority.(SidecarAdmissionAuthority)
 	if self.consentedFor(authority, memberId) {
-		return true
+		return sidecarSelfAdmits(authority) || !judges || admissions.AdmitsAlone(identity.SidecarId, sidecarId, memberId)
 	}
 	if browser != nil {
 		return false
@@ -194,9 +218,15 @@ func (self *Sidecar) admitsFor(authority SidecarAuthority, sidecarId Id, memberI
 	if !ok || own.MemberId == memberId {
 		return false
 	}
-	identity := self.currentIdentity()
-	admissions, ok := authority.(SidecarAdmissionAuthority)
-	return ok && identity != nil && admissions.AdmitsAlone(identity.SidecarId, sidecarId, memberId)
+	return judges && admissions.AdmitsAlone(identity.SidecarId, sidecarId, memberId)
+}
+
+// Why admitsFor says no for memberId's device.
+func (self *Sidecar) admissionRefusal(authority SidecarAuthority, memberId Id) error {
+	if self.consentedFor(authority, memberId) && !sidecarSelfAdmits(authority) {
+		return ErrSidecarAdmissionAdmin
+	}
+	return ErrSidecarApprovalAuthority
 }
 
 // An admission: the member's consented device approves it, or an admin's for another member; anyone may dismiss.

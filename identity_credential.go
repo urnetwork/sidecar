@@ -187,8 +187,17 @@ const (
 	sidecarEnrollCodeNotPreview = "not_preview"
 )
 
-// The reason and api's status and code, none of the server's text.
+// api's code for a key that enrolls nobody: unknown, spent, expired or revoked, or its maker may make no such key
+// now, which api says alike (§7.8).
+const sidecarEnrollCodeAuthKeyInvalid = "auth_key_invalid"
+
+// The reason and api's status and code, none of the server's text. A key that enrolls nobody says what can be wrong
+// with it and what to do.
 func (self *SidecarEnrollError) Error() string {
+	if self.Api.Code == sidecarEnrollCodeAuthKeyInvalid {
+		return fmt.Sprintf("enrollment %s: the auth key is not valid: it is spent, expired or revoked, or its maker may not make it any more. "+
+			"Make a new key and use that one (%s)", self.Reason, self.Api.Error())
+	}
 	return fmt.Sprintf("enrollment %s: %s", self.Reason, self.Api.Error())
 }
 
