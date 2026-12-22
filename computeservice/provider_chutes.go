@@ -303,9 +303,59 @@ type computeChutesEvidenceEntry struct {
 // See ComputeProvider: the instance's entry of the chute's evidence for nonce (the file header's Evidence row). An
 // answer that is not whole, names the instance in no entry or in more than one, or comes past its bound is refused.
 func (self *chutesProvider) Evidence(ctx context.Context, modelId string, instanceId string, nonce []byte) (*ComputeEvidence, error) {
+	if instanceId == "" || self.settings.Attest.ChutesInstanceIdMaxByteCount < len(instanceId) {
+		return nil, fmt.Errorf("%w: no instance to read evidence for", errComputeChutesProvider)
+	}
+	entries, err := self.evidenceEntries(ctx, modelId, nonce)
+	if err != nil {
+		return nil, err
+	}
+	var found json.RawMessage
+	for _, entry := range entries {
+		if entry.instanceId != instanceId {
+			continue
+		}
+		if found != nil {
+			return nil, fmt.Errorf("%w: evidence names the instance twice", errComputeChutesProvider)
+		}
+		found = entry.document
+	}
+	if found == nil {
+		return nil, fmt.Errorf("%w: evidence names no such instance", errComputeChutesProvider)
+	}
+	return &ComputeEvidence{Scheme: sidecar.ComputePolicySchemeChutesE2e, Document: bytes.Clone(found)}, nil
+}
+
+var _ computeModelEvidenceProvider = (*chutesProvider)(nil)
+
+// See computeModelEvidenceProvider: every instance's entry of one read of the chute's evidence for nonce, which is how
+// Chutes answers it. An answer that names an instance twice is refused whole.
+func (self *chutesProvider) ModelEvidence(ctx context.Context, modelId string, nonce []byte) (map[string]*ComputeEvidence, error) {
+	entries, err := self.evidenceEntries(ctx, modelId, nonce)
+	if err != nil {
+		return nil, err
+	}
+	evidence := make(map[string]*ComputeEvidence, len(entries))
+	for _, entry := range entries {
+		if _, repeated := evidence[entry.instanceId]; repeated {
+			return nil, fmt.Errorf("%w: evidence names an instance twice", errComputeChutesProvider)
+		}
+		evidence[entry.instanceId] = &ComputeEvidence{Scheme: sidecar.ComputePolicySchemeChutesE2e, Document: bytes.Clone(entry.document)}
+	}
+	return evidence, nil
+}
+
+// One entry of Chutes' evidence answer: its instance id, and the entry whole.
+type computeChutesEvidence struct {
+	instanceId string
+	document   json.RawMessage
+}
+
+// One read of the chute's evidence for nonce, at the endpoint the policy pins: its entries as answered.
+func (self *chutesProvider) evidenceEntries(ctx context.Context, modelId string, nonce []byte) ([]computeChutesEvidence, error) {
 	attest := self.settings.Attest
-	if instanceId == "" || attest.ChutesInstanceIdMaxByteCount < len(instanceId) || len(nonce) == 0 {
-		return nil, fmt.Errorf("%w: no instance or nonce to read evidence for", errComputeChutesProvider)
+	if len(nonce) == 0 {
+		return nil, fmt.Errorf("%w: no nonce to read evidence for", errComputeChutesProvider)
 	}
 	provider, err := self.policyLine()
 	if err != nil {
@@ -347,24 +397,15 @@ func (self *chutesProvider) Evidence(ctx context.Context, modelId string, instan
 	if json.Unmarshal(document, list) != nil || list.Evidence == nil {
 		return nil, fmt.Errorf("%w: evidence is not Chutes' answer", errComputeChutesProvider)
 	}
-	var found json.RawMessage
+	entries := make([]computeChutesEvidence, 0, len(list.Evidence))
 	for _, raw := range list.Evidence {
 		entry := &computeChutesEvidenceEntry{}
 		if json.Unmarshal(raw, entry) != nil || entry.InstanceId == nil {
 			return nil, fmt.Errorf("%w: evidence has an entry without its instance id", errComputeChutesProvider)
 		}
-		if *entry.InstanceId != instanceId {
-			continue
-		}
-		if found != nil {
-			return nil, fmt.Errorf("%w: evidence names the instance twice", errComputeChutesProvider)
-		}
-		found = raw
+		entries = append(entries, computeChutesEvidence{instanceId: *entry.InstanceId, document: raw})
 	}
-	if found == nil {
-		return nil, fmt.Errorf("%w: evidence names no such instance", errComputeChutesProvider)
-	}
-	return &ComputeEvidence{Scheme: sidecar.ComputePolicySchemeChutesE2e, Document: bytes.Clone(found)}, nil
+	return entries, nil
 }
 
 // Query the deployment's authenticated lookup. A missing binding or a mismatched reply

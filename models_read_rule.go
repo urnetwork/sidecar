@@ -33,7 +33,34 @@ func (self *Sidecar) McpModelFloor(ctx context.Context, networkId Id) (ComputeMo
 	if err != nil {
 		return "", err
 	}
-	return self.currentMcpReadRule(identity, read)
+	return self.settledMcpReadRule(ctx, identity, read, self.settings.ModelsKey)
+}
+
+// currentMcpReadRule for a read that goes ahead or not by it. Every statement moves the head a moment before its policy
+// is installed, and that moment is no answer about the rule: this waits it out, within ReadRuleMovedTimeout. A device
+// that has no policy, or no head, is refused at once. Nil settings are the defaults.
+func (self *Sidecar) settledMcpReadRule(ctx context.Context, identity *SidecarIdentity, read *HarnessModelsKeyRead, settings *ModelsKeySettings) (ComputeModelRule, error) {
+	if settings == nil {
+		settings = DefaultModelsKeySettings()
+	}
+	clock := clockOrReal(self.clock)
+	end := clock.Now().Add(settings.ReadRuleMovedTimeout)
+	for settled := false; ; {
+		rule, err := self.currentMcpReadRule(identity, read)
+		if err == nil || settled || !clock.Now().Before(end) {
+			return rule, err
+		}
+		if !self.computePolicyInstalling() {
+			// installed since the read, or refused for another reason: one more read tells
+			settled = true
+			continue
+		}
+		select {
+		case <-clock.After(settings.ReadRuleMovedInterval):
+		case <-ctx.Done():
+			return rule, err
+		}
+	}
 }
 
 // Project the same member setting already read for a model picker or server request.

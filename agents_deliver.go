@@ -461,17 +461,17 @@ func (self *AgentInboxWatch) lease(repoId Id, repo AgentsRepoAccess) {
 }
 
 // The watched recipients at place: each agent's card and inbox repo, a child's its ancestor's, and the person's me.
-func (self *AgentInboxWatch) targets(ctx context.Context, place *agentsPlace) ([]*agentWatchTarget, error) {
+func (self *AgentInboxWatch) targets(place *agentsPlace, readCard func(name AgentName) (*AgentCardRead, error)) ([]*agentWatchTarget, error) {
 	targets := []*agentWatchTarget{}
 	add := func(name AgentName, person bool) error {
-		read, err := self.client.readCard(ctx, place, name)
+		read, err := readCard(name)
 		if err != nil {
 			return err
 		}
 		if read.Card == nil || read.Card.IsRetired() || read.Card.Person() != person {
 			return nil
 		}
-		inboxId, err := self.client.AgentRepo(ctx, name)
+		inboxId, err := self.client.agentRepoRead(place, name, readCard)
 		if errors.Is(err, ErrAgentCardAbsent) {
 			inboxId = Id{}
 		} else if err != nil {
@@ -530,7 +530,8 @@ func (self *AgentInboxWatch) addressed(place *agentsPlace, target *agentWatchTar
 }
 
 // The repos that may hold a thread of targets, each once.
-func (self *AgentInboxWatch) repoIds(ctx context.Context, place *agentsPlace, targets []*agentWatchTarget) ([]Id, error) {
+func (self *AgentInboxWatch) repoIds(ctx context.Context, place *agentsPlace, targets []*agentWatchTarget,
+	readCard func(name AgentName) (*AgentCardRead, error)) ([]Id, error) {
 	repoIds := []Id{place.agentsRepoId}
 	if place.teamInboxId != (Id{}) {
 		// a Team's inbox every agent of the network reads (§20.4)
@@ -545,7 +546,7 @@ func (self *AgentInboxWatch) repoIds(ctx context.Context, place *agentsPlace, ta
 		return repoIds, nil
 	}
 	// the member's other agent repos, where the agents opened threads of their own
-	memberRepoIds, err := agentsMemberRepos(ctx, self.client, place)
+	memberRepoIds, err := agentsMemberReposRead(ctx, self.client, place, readCard)
 	if err != nil {
 		return nil, err
 	}
@@ -564,14 +565,17 @@ func (self *AgentInboxWatch) pass() error {
 	if err != nil {
 		return err
 	}
-	targets, err := self.targets(ctx, place)
+	// each card once a pass: every open agent's names its parent, and the member's repos are named by all of them
+	readCard := self.client.cardReader(ctx, place)
+	targets, err := self.targets(place, readCard)
 	if err != nil {
 		return err
 	}
 	if len(targets) == 0 {
 		return nil
 	}
-	repoIds, err := self.repoIds(ctx, place, targets)
+	judge := self.client.threadJudge(ctx, place, readCard)
+	repoIds, err := self.repoIds(ctx, place, targets, readCard)
 	if err != nil {
 		return err
 	}
@@ -600,7 +604,7 @@ func (self *AgentInboxWatch) pass() error {
 			continue
 		}
 		for _, threadId := range threads {
-			thread, err := self.client.readThread(ctx, place, repoId, repo, threadId)
+			thread, err := self.client.readThreadJudged(ctx, place, repoId, repo, threadId, judge)
 			if err != nil {
 				if firstErr == nil {
 					firstErr = err
@@ -734,7 +738,8 @@ func (self *AgentsClient) Untaken(ctx context.Context, args *AgentUntakenArgs) (
 		taken = &agentsStoreTaken{client: self}
 	}
 	watch := &AgentInboxWatch{client: self, args: &AgentWatchArgs{Agents: []AgentName{args.Agent}}, settings: self.settings}
-	targets, err := watch.targets(ctx, place)
+	readCard := self.cardReader(ctx, place)
+	targets, err := watch.targets(place, readCard)
 	if err != nil {
 		return nil, err
 	}
@@ -743,10 +748,11 @@ func (self *AgentsClient) Untaken(ctx context.Context, args *AgentUntakenArgs) (
 	}
 	target := targets[0]
 	// the same repos the watch reads, so nothing the watch would deliver is missing from what waits
-	repoIds, err := watch.repoIds(ctx, place, targets)
+	repoIds, err := watch.repoIds(ctx, place, targets, readCard)
 	if err != nil {
 		return nil, err
 	}
+	judge := self.threadJudge(ctx, place, readCard)
 	untaken := []*AgentMessageRead{}
 	for _, repoId := range repoIds {
 		repo := self.args.Repo(repoId)
@@ -758,7 +764,7 @@ func (self *AgentsClient) Untaken(ctx context.Context, args *AgentUntakenArgs) (
 			return nil, err
 		}
 		for _, threadId := range threads {
-			thread, err := self.readThread(ctx, place, repoId, repo, threadId)
+			thread, err := self.readThreadJudged(ctx, place, repoId, repo, threadId, judge)
 			if err != nil {
 				return nil, err
 			}
