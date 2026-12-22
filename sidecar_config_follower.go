@@ -107,6 +107,9 @@ type SidecarConfigFollowerStatus struct {
 	Reason string
 	// The client's verified pin, nil before its first state.
 	Pin *bridge.AuthPin
+	// The authorization features the network turned on that this release lacks, 0 for none (DESIGN-COMPUTE §16.6's
+	// hold): the log stays at Pin, whatever State says, until this release is updated.
+	UpgradeRequired AuthFeature
 }
 
 // Tunables of a network's config follower, each with its default in DefaultSidecarConfigFollowerSettings.
@@ -399,6 +402,9 @@ func (self *SidecarConfigFollower) Status() SidecarConfigFollowerStatus {
 	status := SidecarConfigFollowerStatus{State: self.state.Value(), Reason: self.reason}
 	if self.client != nil {
 		status.Pin = self.client.Pin()
+		if hold := self.client.Fork(); hold.Held() && !hold.Rederiving {
+			status.UpgradeRequired = hold.UpgradeRequired
+		}
 		if unconfirmed := self.client.UnconfirmedPin(); unconfirmed != nil && status.State == SidecarConfigFollowerCatchingUp {
 			status.Reason = fmt.Sprintf("%s; joining: the log applied rows-only to %d waits for the config repo's key and a full re-read",
 				status.Reason, unconfirmed.GetVersion())

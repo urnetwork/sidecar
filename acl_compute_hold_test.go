@@ -118,6 +118,11 @@ func TestAuthFeatureHoldStopsWrites(t *testing.T) {
 	if len(upgrades) != 1 || upgrades[0].AuthFeatures != AuthFeatureAgentRepos || headAlarms != 0 || len(world.forks) != 0 {
 		t.Fatalf("%d upgrade_required, %d head alarms, %d forks reported", len(upgrades), headAlarms, len(world.forks))
 	}
+	// the follower stands where it was, and its status says what it waits for
+	follower := &SidecarConfigFollower{client: client, state: NewMonitorValue(SidecarConfigFollowerStanding)}
+	if status := follower.Status(); status.UpgradeRequired != AuthFeatureAgentRepos || status.Pin.GetVersion() != baseAt-1 {
+		t.Fatalf("a held follower's status: %+v", status)
+	}
 	// a later follow changes nothing and raises nothing more
 	if err := client.CatchUp(ctx); !errors.Is(err, ErrConfigUpgradeRequired) {
 		t.Fatalf("a later follow: %v", err)
@@ -245,6 +250,9 @@ func TestAuthFeatureResumeAgrees(t *testing.T) {
 	}
 	if fork := updated.Fork(); fork != nil {
 		t.Fatalf("the updated release stops at %v", fork)
+	}
+	if status := (&SidecarConfigFollower{client: updated, state: NewMonitorValue(SidecarConfigFollowerStanding)}).Status(); status.UpgradeRequired != 0 {
+		t.Fatalf("the updated release's status still asks for %s", status.UpgradeRequired)
 	}
 	if upgrades, headAlarms := world.upgradeEvents(); len(upgrades) != 1 || headAlarms != 0 {
 		t.Fatalf("%d upgrade_required and %d head alarms in all", len(upgrades), headAlarms)
