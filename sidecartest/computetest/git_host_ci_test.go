@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -336,5 +337,30 @@ jobs:
 	}
 	if runs, err := host.AwaitCi(t.Context(), testGitApp, unscripted); err != nil || runs[0].Conclusion != FakeGitCiFailure || !errors.Is(host.Err(), ErrFakeGitUnscripted) || !strings.Contains(host.Err().Error(), "acme/action@v1") {
 		t.Fatal(runs, err, host.Err())
+	}
+}
+
+// A matrix and a reusable workflow are more than one job, which the fake doesn't read: a script for the job is never
+// asked, and the test's end names it, rather than one job's outcome standing for several.
+func TestFakeGitHostCiUnreadJobs(t *testing.T) {
+	for _, body := range []string{
+		"    strategy:\n      matrix:\n        go: [a, b]\n    steps:\n      - run: \"true\"\n",
+		"    uses: acme/app/.github/workflows/shared.yml@main\n",
+	} {
+		host := newTestGitHost(t, nil)
+		addTestGitApp(t, host, &FakeGitRepositoryArgs{})
+		asked := atomic.Int64{}
+		host.ScriptCi("", "", func(ctx context.Context, job *FakeGitCiJob) (*FakeGitCiResult, error) {
+			asked.Add(1)
+			return &FakeGitCiResult{Conclusion: FakeGitCiSuccess}, nil
+		})
+		addTestGitBranch(t, host, testGitDana, "work", map[string]string{".github/workflows/many.yml": "on: push\njobs:\n  many:\n" + body})
+		runs, err := host.AwaitCi(t.Context(), testGitApp, "work")
+		if err != nil || len(runs) != 1 || runs[0].Conclusion != FakeGitCiFailure {
+			t.Fatalf("%q %+v %v", body, runs, err)
+		}
+		if asked.Load() != 0 || !errors.Is(host.Err(), ErrFakeGitUnscripted) || !strings.Contains(host.Err().Error(), "many") {
+			t.Fatal(body, asked.Load(), host.Err())
+		}
 	}
 }
