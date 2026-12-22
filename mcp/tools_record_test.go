@@ -446,7 +446,8 @@ func TestRecordToolsSchemasAtEveryVersion(t *testing.T) {
 	runId := sidecar.NewId()
 	env.record.coverage = []*sidecar.RecordCoverageRow{
 		{RunId: runId, LogId: env.record.vault, Log: "vault", Harness: "claude", Version: "2.1", Sources: []string{"hooks"}, Gaps: []string{"downtime:2"}, Ended: true, Trust: sidecar.RecordTrustOwn,
-			Files: &sidecar.RunFileCounts{Finds: []sidecar.RunFindCount{{Tier: 5, Count: 2}, {Tier: 5, Linked: true, Count: 1}}, Saves: 1}},
+			Files:   &sidecar.RunFileCounts{Finds: []sidecar.RunFindCount{{Tier: 5, Count: 2}, {Tier: 5, Linked: true, Count: 1}}, Saves: 1},
+			Private: &sidecar.RunPrivateCounts{Values: []sidecar.RunValueCount{{Kind: "github-pat", Found: 1, Asked: 1}}, InputsAsked: 1}},
 		{RunId: sidecar.NewId(), LogId: env.record.vault, Log: "vault", Open: true, Trust: sidecar.RecordTrustOwn},
 	}
 	env.record.approvals = []*sidecar.RecordApprovalRow{{
@@ -470,6 +471,9 @@ func TestRecordToolsSchemasAtEveryVersion(t *testing.T) {
 				t.Fatalf("%s %s: %s", version, call.tool, response.Error.Message)
 			}
 			testValidateWire(t, version, response.Result)
+			if bytes.Contains(response.Result, []byte("github-pat")) || bytes.Contains(response.Result, []byte("inputs_asked")) {
+				t.Errorf("%s %s: an agent is told the run's private counts", version, call.tool)
+			}
 			result := testWireResult{}
 			json.Unmarshal(response.Result, &result)
 			var structured any

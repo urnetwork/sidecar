@@ -106,6 +106,10 @@ func (self *harnessAgent) tellParent(cut bool) error {
 	if self.spec.attemptDir != "" {
 		return nil
 	}
+	// The step goes on at another host, whose answer is the one it gets.
+	if !self.place.settle() {
+		return nil
+	}
 	if parent == nil || (!self.harness.settings.PushChildAnswers || !parent.controls.PushChildAnswers.enabled(true)) && self.step == nil {
 		return nil
 	}

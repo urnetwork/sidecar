@@ -37,6 +37,10 @@ func storageOwnStoreHandle(sidecar *Sidecar, ref StorageStoreRef) *StorageStoreH
 	component.stateLock.Lock()
 	service, openFor := component.service, component.networkId
 	component.stateLock.Unlock()
+	if source := component.sourceService(ref); source != nil {
+		// the island this device left, which only its own moves name (storage_component_source.go)
+		service = source
+	}
 	networkId := sidecar.enrolledNetworkId()
 	identity := sidecar.currentIdentity()
 	if service == nil || networkId == nil || identity == nil || openFor == nil || *openFor != *networkId {
