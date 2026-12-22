@@ -393,6 +393,70 @@ func TestEnclaveBrokerRefusedStepSix(t *testing.T) {
 	}
 }
 
+// A room that never boots ends as failed when its sponsor's wait runs out or
+// the relay's own time does, and the sponsor's stop after that keeps it so. A
+// room stopped while its sponsor waits stays stopped.
+func TestEnclaveBrokerUnansweredRoomFails(t *testing.T) {
+	for label, test := range map[string]struct {
+		wait    time.Duration
+		stopped bool
+		state   protocol.EnclaveState
+	}{
+		"the sponsor's wait": {wait: enclaveRelayLifetime / 2, state: enclaveFailed},
+		"the relay's time":   {wait: 2 * enclaveRelayLifetime, state: enclaveFailed},
+		"a stop meanwhile":   {wait: enclaveRelayLifetime / 2, stopped: true, state: enclaveStopped},
+	} {
+		rooms, store, provider, holds, clock, launch := newTestEnclaveLifecycle(t)
+		rooms.settings.Enclave.AttestingTimeout = test.wait
+		authority := &testEnclaveBrokerAuthority{permitted: true}
+		broker, err := NewEnclaveBroker(rooms, authority)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := testEnclaveBrokerFixture(t, broker)
+		authority.caller, authority.network = f.sidecarId, f.networkId
+		ref := EnclaveIncarnation{NetworkId: f.networkId, EnclaveId: launch.Spec.EnclaveId, Incarnation: 1}
+		launch.Spec = testEnclaveLaunchSpec(t, ref, f.sidecarId, launch.Role, rooms.settings.Enclave.Formats)
+		launch.NetworkId, launch.SidecarId = f.networkId, f.sidecarId
+		testPrepareEnclaveApproval(t, launch)
+		if _, err = rooms.Create(t.Context(), launch); err != nil {
+			t.Fatal(err)
+		}
+		if !broker.relay.begin(clock, ref, []byte("synthetic VM token"), launch.Spec.Bootstrap) {
+			t.Fatalf("%s: no relay for the room", label)
+		}
+		path := "/v1/enclaves/" + sidecar.EvsKeyId(ref.EnclaveId)
+		nonce := hex.EncodeToString(bytes.Repeat([]byte{0x79}, rooms.settings.Enclave.Formats.NonceByteCount))
+		waited := make(chan *httptest.ResponseRecorder, 1)
+		timers := len(clock.PendingTimers())
+		go func() { waited <- f.serve(http.MethodGet, path+"/evidence?nonce="+nonce, f.token(), "", nil) }()
+		if err := clock.AwaitTimers(t.Context(), timers+1); err != nil {
+			t.Fatal(err)
+		}
+		stop := func() {
+			t.Helper()
+			if response := f.serve(http.MethodPost, path+"/stop?incarnation=1", f.token(), "", nil); response.Code != http.StatusOK {
+				t.Fatalf("%s: the sponsor's stop answered %d", label, response.Code)
+			}
+		}
+		if test.stopped {
+			stop()
+		} else {
+			clock.Advance(min(test.wait, enclaveRelayLifetime))
+		}
+		select {
+		case response := <-waited:
+			requireComputeRefusal(t, response, http.StatusServiceUnavailable, ComputeRefusalUnavailable)
+		case <-t.Context().Done():
+			t.Fatalf("%s: the sponsor still waits", label)
+		}
+		stop()
+		if store.record.State != test.state || !store.record.VmGone || provider.deleteCount != 1 || holds.releases == 0 {
+			t.Errorf("%s: the room is %v, gone %t after %d deletes, its hold released %d times", label, store.record.State, store.record.VmGone, provider.deleteCount, holds.releases)
+		}
+	}
+}
+
 // Kind 19's full canonical bytes and approved decision are verified again
 // from the current spend facts. An old stranger's signature, alternate
 // action, wrong key or changed profile must never allocate a room.
