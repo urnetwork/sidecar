@@ -155,7 +155,7 @@ func (self *programTemplateHost) source() (ProgramTemplateProvider, *EnclaveProv
 	launch, err := self.device.EnclaveLauncher()
 	if err == nil && launch != nil && launch.device == self.device {
 		if p, ok := launch.host.(*EnclaveProvisioner); ok && p != nil && p.device == self.device && p.store != nil && p.store == launch.store {
-			if provider, ok := p.EnclaveProvisionSource.(ProgramTemplateProvider); ok {
+			if provider, ok := enclaveProvisionSourceAs[ProgramTemplateProvider](p.EnclaveProvisionSource); ok {
 				return provider, p, nil
 			}
 		}

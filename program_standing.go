@@ -957,6 +957,7 @@ func (self *ProgramStanding) writeSchedule(ctx context.Context, approvalId Id, c
 			body.Replaces = previous.entryId.Bytes()
 			body.LastRunId = bytes.Clone(previous.body.GetLastRunId())
 			body.LastOutcome = previous.body.GetLastOutcome()
+			body.LastResultJson = bytes.Clone(previous.body.GetLastResultJson())
 			body.LastTimeMillis = previous.body.GetLastTimeMillis()
 		}
 		refs, err := record.writer.appendDraft(&RecordDraft{

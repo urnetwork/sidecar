@@ -208,6 +208,8 @@ type Ingest struct {
 	runs      map[restorePointKey]*ingestRun
 	// events seen while a network was Locked, by session, each a missed_event once its run binds
 	lockedEvents map[restoreLockedKey]int
+	// each network's answers to its redactor's questions (ingest_private.go)
+	answers ingestAnswers
 }
 
 // Ingest over the server, installed on it: its hook capture and MCP-M3-20's holds.

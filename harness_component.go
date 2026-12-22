@@ -266,6 +266,33 @@ func (self *harnessSidecarRuns) AddGap(ctx context.Context, runId Id, code strin
 	return runs.AddGap(ctx, runId, code)
 }
 
+// CountFind, on the network's store.
+func (self *harnessSidecarRuns) CountFind(ctx context.Context, runId Id, found *FileFindResult) error {
+	runs, err := self.store()
+	if err != nil {
+		return err
+	}
+	return runs.CountFind(ctx, runId, found)
+}
+
+// CountFile, on the network's store.
+func (self *harnessSidecarRuns) CountFile(ctx context.Context, runId Id, action string) error {
+	runs, err := self.store()
+	if err != nil {
+		return err
+	}
+	return runs.CountFile(ctx, runId, action)
+}
+
+// CountPrivate, on the network's store.
+func (self *harnessSidecarRuns) CountPrivate(ctx context.Context, runId Id, count func(tally *RunPrivateTally)) error {
+	runs, err := self.store()
+	if err != nil {
+		return err
+	}
+	return runs.CountPrivate(ctx, runId, count)
+}
+
 // Marks, unread where there is no store.
 func (self *harnessSidecarRuns) Marks(runId Id) ([]string, error) {
 	runs, err := self.store()
@@ -579,6 +606,10 @@ type harnessSidecarThreads struct {
 	// the repositories read through the person's connections (thread_host.go)
 	hosts     *threadHosts
 	listeners []func(*ThreadVersion)
+	// The vault and its revision whose schedules the templates' threads were last brought up to.
+	templatesRead     bool
+	templatesVault    Id
+	templatesRevision uint64
 }
 
 // The Sidecar's threads under settings, nil taking the defaults, by the Harness's clock.
@@ -626,6 +657,14 @@ func (self *harnessSidecarThreads) List(ctx context.Context) ([]*ThreadVersion, 
 	// The monitor may have run while the member vault was unavailable.
 	// Retry here, keeping the ordinary review usable on a failed refresh.
 	_ = self.reconcileRedactions(ctx)
+	versions, err := store.List(ctx)
+	if err != nil {
+		return versions, err
+	}
+	// what a template's runs recorded since, read from the log this listing just synced; a failure waits for the next
+	if wrote, err := self.reconcileTemplates(ctx); err != nil || !wrote {
+		return versions, nil
+	}
 	return store.List(ctx)
 }
 

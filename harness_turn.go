@@ -516,6 +516,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	reviews := newHarnessStepReviews(ctx, self.harness.settings.MentorConsultCount)
 	defer func() { reviews.close() }()
 	defer self.closePlanCard()
+	defer self.endIdleHelp(ctx)
 	first := paused == nil
 	if first {
 		self.progress = harnessProgress{}
@@ -583,6 +584,9 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				err := self.settleLaterItems(ctx)
 				if err == nil {
 					err = self.startReadySteps(ctx)
+				}
+				if err == nil {
+					err = self.helpWhileIdle(ctx, newMessages)
 				}
 				if err != nil {
 					if ctx.Err() != nil {
@@ -1085,11 +1089,13 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 		return nil, refused, nil
 	}
 	// the run's affinity, so a retry goes where the call before it went, and the tools it may call where the head
-	// lists more (harness_cache_affinity.go)
-	if self.controls.Effort != "" {
-		request.Reasoning = string(resolution.Effort)
-	}
+	// lists more (harness_cache_affinity.go). The effort stays in the model's name, measured or not: a field the render
+	// did not hash would part the request from its receipt, and the record would lose the call (§24.6)
 	self.bindRequest(request)
+	deferred := self.deferLoadedTools(request, resolution)
+	self.stateLock.Lock()
+	self.toolsLoad.deferred = deferred
+	self.stateLock.Unlock()
 	return &harnessTurnCall{request: request, selection: resolution, receipt: receipt}, nil, nil
 }
 
@@ -1138,6 +1144,10 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		return nil, nil, err
 	}
 	defer engine.completed(false)
+	if engine == nil {
+		// the device has nothing of its own to do for this call
+		defer self.helpWhileWaiting(ctx)()
+	}
 	var lastToken time.Time
 	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(resolution)

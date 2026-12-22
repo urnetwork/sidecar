@@ -447,6 +447,10 @@ func (self *MailClient) publishMailBlocksOnce(ctx context.Context, book *mailBlo
 			return err
 		}
 	}
+	if slices.ContainsFunc(devices, func(device Id) bool { return device != self.sidecarId }) {
+		// each of the others refuses by the set it has until it loads this one
+		self.sidecar.noteHeldWait(&HarnessWait{Row: "K-135", Cause: HarnessWaitDevice, Holds: HarnessWaitHoldsCall, On: "a receiver to load the newest blocks"})
+	}
 	publication.KeyDigest = keyDigest[:]
 	publication.Digest = digest
 	publication.Receivers = devices

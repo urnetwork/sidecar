@@ -167,6 +167,10 @@ func (self *templateObjects) takeUp(ctx context.Context, files map[string]string
 			// a directory's own change, its files listed beside it
 			continue
 		}
+		if change.Path == templateScorePath {
+			// the Harness's own count (§41.16): the default branch's stands, and this run writes its own
+			continue
+		}
 		if !templatePath(change.Path) || controlled(change.Path) {
 			return nil, fmt.Errorf("%w: %s", errTemplateBranchConflict, change.Path)
 		}
@@ -235,6 +239,8 @@ type templateBuilt struct {
 	files []string
 	// Every commit the host lacks, oldest first, the new one last.
 	commits []string
+	// The branch's pack, which a push writes again.
+	pack *EvsGitPackWriter
 }
 
 // A commit's changes to one directory: files by name, and the changes below each child directory.
@@ -447,12 +453,15 @@ func (self *templateObjects) build(ctx context.Context, args *templateCommit) (*
 		return nil, err
 	}
 	commit := &EvsGitCommit{TreeOid: *tree, Author: who, Committer: who, Message: []byte(strings.TrimRight(args.message, "\n") + "\n")}
+	// a branch nobody answered, with nothing to add, stays at the head it has
+	same := false
 	if args.old != "" {
-		old, _, err := self.tree(ctx, args.old)
+		old, oldTree, err := self.tree(ctx, args.old)
 		if err != nil {
 			return nil, err
 		}
 		commit.ParentOids = append(commit.ParentOids, old)
+		same = args.contained && oldTree == *tree && len(args.unpushed) != 0
 	}
 	if args.old == "" || !args.contained {
 		commit.ParentOids = append(commit.ParentOids, baseOid)
@@ -463,20 +472,25 @@ func (self *templateObjects) build(ctx context.Context, args *templateCommit) (*
 		}
 		built.commits = append(built.commits, earlier)
 	}
-	content, err := commit.Encode()
-	if err != nil {
-		return nil, err
-	}
-	head, err := pack.add(evsGitCommitKind, content)
-	if err != nil {
-		return nil, err
+	head := args.old
+	if !same {
+		content, err := commit.Encode()
+		if err != nil {
+			return nil, err
+		}
+		oid, err := pack.add(evsGitCommitKind, content)
+		if err != nil {
+			return nil, err
+		}
+		head = oid.String()
+		built.commits = append(built.commits, head)
 	}
 	raw, err := pack.bytes()
 	if err != nil {
 		return nil, err
 	}
-	built.branch = ProgramTemplateBranch{Name: args.branch, Old: args.old, Head: head.String(), Pack: raw}
-	built.commits = append(built.commits, built.branch.Head)
+	built.branch = ProgramTemplateBranch{Name: args.branch, Old: args.old, Head: head, Pack: raw}
+	built.pack = pack.writer
 	return built, nil
 }
 

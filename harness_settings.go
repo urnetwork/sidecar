@@ -410,7 +410,8 @@ func DefaultHarnessSettings() *HarnessSettings {
 			LocalityWait: 5 * time.Second, PeakInterval: 5 * time.Minute, PeakHistory: time.Hour,
 			MemoryMargin: .10, StorageMargin: .10, PeakMargin: .15, OomMargin: .20, OomExtraBytes: 100 << 20,
 			ThreadWeight: .25, CpuTarget: .95, LowerTarget: .50, BatteryThreshold: .30, WriterFraction: .75, WriterLimit: 24,
-			PersonIdle: 5 * time.Minute, EngineSlowdown: .10, FitPassCount: 3,
+			QuickCount: 4, QuickInterval: 30 * time.Second,
+			PersonIdle: 5 * time.Minute, MoveWait: 10 * time.Second, MoveCount: 1, EngineSlowdown: .10, FitPassCount: 3,
 			PrefetchBytes: 4 << 20, PrefetchEntries: 32,
 		},
 		RefineByteCount: 16 * 1024,
@@ -420,7 +421,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 			MinimumWrap: time.Minute, MaximumWrap: 10 * time.Minute,
 			WrapPercent: 10, GracePercent: 25, HighPercent: 70, FinalizePercent: 30,
 			ReminderPercent: 20, DriftTurns: 3, SkeletonPercent: 20, ReviewPercent: 25, ReviewTimePercent: 10,
-			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, HistoryByteCount: 1024 * 1024, NotifyFirstPass: true, NoticeTimeout: 30 * time.Second, CheckReservePercent: 10, LaterItemCount: 4,
+			BufferPercent: 40, MinimumBufferPercent: 25, HistoryCount: 20, HistoryByteCount: 1024 * 1024, NotifyFirstPass: true, NoticeTimeout: 30 * time.Second, CheckReservePercent: 10, LaterItemCount: 4, IdleWait: 15 * time.Second, IdleTestCount: 4,
 		},
 		RotationCompactionCount:     2,
 		RubricEvidenceByteCount:     16384,
@@ -586,6 +587,9 @@ type HarnessSituationSettings struct {
 	// The most bytes of the note's text: 400, which bounds the formatter before any count. A worktree line past what
 	// is left is left out.
 	ByteCount int
+	// The most bytes of a template's program, its goal, its reasons and its done, beside ByteCount: 1200. Longer ones
+	// are left out whole. Zero leaves them out.
+	ProgramByteCount int `settings:"zero"`
 	// The longest device label the note names: 63 bytes, a DNS label's. Zero leaves the device out.
 	DeviceLabelByteCount int `settings:"zero"`
 	// The commits on the worktree head's first-parent history the note names: 3. Zero leaves history out.
@@ -597,6 +601,7 @@ func DefaultHarnessSituationSettings() *HarnessSituationSettings {
 	return &HarnessSituationSettings{
 		TokenCount:           400,
 		ByteCount:            400,
+		ProgramByteCount:     1200,
 		DeviceLabelByteCount: 63,
 		CommitCount:          3,
 	}

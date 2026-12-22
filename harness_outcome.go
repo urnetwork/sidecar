@@ -83,6 +83,11 @@ func (self *harnessAgent) testOutcome(ctx context.Context, command string) harne
 	if err != nil {
 		return harnessOutcome{status: "failed", detail: err.Error()}
 	}
+	return harnessTestOutcome(command, output)
+}
+
+// What a configured test's output says of the files it ran on.
+func harnessTestOutcome(command string, output *harnessBashResult) harnessOutcome {
 	test := harnessReviewTest(command, output)
 	if output.TimedOut || output.ExitCode == nil || *output.ExitCode != 0 {
 		failed := harnessOutcome{status: "failed", detail: "tests failed\n" + output.Stderr + "\n" + output.Stdout, test: test}
@@ -335,6 +340,11 @@ func (self *harnessAgent) withoutReview(checks harnessOutcome, err error) harnes
 // the prompt's journal point, retaining evidence but no failed conversation.
 func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStepReviews, message *HarnessPiMessage, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
 	guard := &self.amplifier
+	if self.template != nil && self.reviewer == nil {
+		// the runner reads the template's checks on the finished work, and sends a failure back itself (§41.8)
+		guard.checks = harnessOutcome{status: "none", detail: "the template's checks decide"}
+		return false, nil
+	}
 	guard.checks = self.outcome(ctx, message.Text())
 	refused := ""
 	if self.delivery.checkout != nil && guard.checks.status != "failed" && !self.checkoutUntouched(ctx) {

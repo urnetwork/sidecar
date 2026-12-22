@@ -238,7 +238,7 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 		return err
 	}
 	var baseline templateBaseline
-	for _, check := range preview.Checks {
+	for _, check := range templateReadChecks(preview.Checks) {
 		environment := map[string]string{"DO_NOT_TRACK": "1", "CI": "true", "GOTOOLCHAIN": "local", "GOTELEMETRY": "off", "CARGO_NET_OFFLINE": "true", "UV_OFFLINE": "1", "NEXT_TELEMETRY_DISABLED": "1"}
 		checkCtx, cancel := context.WithTimeout(ctx, time.Duration(check.Seconds)*time.Second)
 		output, exit, err := workspace.Check(checkCtx, check, verified[check.Tool+"@"+check.Version], environment)

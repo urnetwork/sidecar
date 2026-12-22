@@ -310,6 +310,9 @@ func templateReadArchive(reader io.Reader, settings *ProgramSettings) (map[strin
 // The files a check's tool writes its report to instead of its output: one path, or a pattern of find's for a tool that
 // writes one for each suite. Both empty for a tool that prints it.
 func templateCheckReport(check *ProgramTemplateCheck) (file string, pattern string) {
+	if check.Report != "" {
+		return check.Report, ""
+	}
 	switch check.Tool {
 	case "StrykerJS":
 		return "reports/mutation/mutation.json", ""
@@ -366,12 +369,19 @@ func (self *programTemplateSandbox) check(ctx context.Context, tree map[string]s
 			err = removeErr
 		}
 	}()
-	found, err := self.exec(ctx, &programTemplateCommand{dir: dir, argv: []string{"sh", "-c", `command -v -- "$1" >/dev/null`, "sh", check.Command[0]}})
-	if err != nil {
-		return nil, 0, err
-	}
-	if found.exitCode != 0 {
-		return nil, 0, &exec.Error{Name: check.Command[0], Err: exec.ErrNotFound}
+	asked := map[string]bool{}
+	for _, command := range slices.Concat(check.Setup, [][]string{check.Command}) {
+		if asked[command[0]] {
+			continue
+		}
+		asked[command[0]] = true
+		found, err := self.exec(ctx, &programTemplateCommand{dir: dir, argv: []string{"sh", "-c", `command -v -- "$1" >/dev/null`, "sh", command[0]}})
+		if err != nil {
+			return nil, 0, err
+		}
+		if found.exitCode != 0 {
+			return nil, 0, &exec.Error{Name: command[0], Err: exec.ErrNotFound}
+		}
 	}
 	if file != "" && path.Dir(file) != "." {
 		if _, err := self.must(ctx, &programTemplateCommand{dir: dir, argv: []string{"mkdir", "-p", "--", path.Dir(file)}}); err != nil {
@@ -379,6 +389,16 @@ func (self *programTemplateSandbox) check(ctx context.Context, tree map[string]s
 		}
 	}
 	limit := self.settings.TemplateOutputMaxByteCount
+	for _, command := range check.Setup {
+		// the row's own commands before the one whose output is read (§41.16); one that fails left nothing to read
+		outcome, err := self.exec(ctx, &programTemplateCommand{dir: dir, argv: slices.Clone(command), env: env, limit: limit})
+		if err != nil {
+			return nil, 0, err
+		}
+		if outcome.exitCode != 0 {
+			return nil, 0, errTemplateReport
+		}
+	}
 	outcome, err := self.exec(ctx, &programTemplateCommand{dir: dir, argv: slices.Clone(check.Command), env: env, limit: limit})
 	if err != nil {
 		return nil, 0, err
