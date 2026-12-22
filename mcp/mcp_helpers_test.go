@@ -42,6 +42,9 @@ type fakeMcpNetwork struct {
 	// the request ids the network's gateway answered (DESIGN-COMPUTE §8.9), as Sidecar.SessionGatewayHookModelCall
 	// reads them; nil while the gateway records nothing
 	gatewayRequestIds map[string]bool
+	// what each run met of the person's secrets, and who follows their answers (ingest_private_test.go)
+	privateCounts   map[sidecar.Id]*sidecar.RunPrivateCounts
+	answeredWatches map[int]func(runIds []sidecar.Id)
 	// the served set of web_search hashes (DESIGN-COMPUTE §24.9), over the store, built at its first use
 	served *sidecar.SessionServedHashes
 }
