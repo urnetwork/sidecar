@@ -174,6 +174,41 @@ func TestStorageComponentOpensTheIslandAtUnlock(t *testing.T) {
 	}
 }
 
+// The limits that name an app's island come before the island opens, so its store listeners hear first of a store they
+// cannot reach. Once it opens they hear of it again, served: a client built before the limits leaves hosted's endpoints,
+// and the app's first use makes its group in its own store.
+func TestStorageComponentTellsTheListenersItsStoreOpened(t *testing.T) {
+	instance, _, _ := enrolledInstance(t)
+	thisId := NewId()
+	sidecar := newTestStorageSidecar(t, instance, thisId)
+	component := newTestStorageComponent(t, sidecar, true)
+	leg := &sidecarConnectLeg{sidecar: sidecar}
+	if err := leg.addComponent(component); err != nil {
+		t.Fatal(err)
+	}
+	sidecar.leg = leg
+	served := []bool{}
+	remove := sidecar.AddStoreListener(func(handle *StorageStoreHandle) {
+		served = append(served, handle.Err() == nil && handle.Ref().Mode == StorageModeIsland && handle.Gkm().PeerAuthenticated)
+	})
+	defer remove()
+	if ref := sidecar.RefreshCurrentStore(); ref.Mode != StorageModeHosted {
+		t.Fatalf("with no answer from api: %+v", ref)
+	}
+	sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	sidecar.RefreshCurrentStore()
+	if !slices.Equal(served, []bool{false}) {
+		t.Fatalf("the listeners heard %v before the island opened", served)
+	}
+	component.Opened(&SidecarStoreEnv{NetworkId: testNetworkId, Log: sidecar.log})
+	if component.Service() == nil {
+		t.Fatal("the island did not open")
+	}
+	if !slices.Equal(served, []bool{false, true}) {
+		t.Fatalf("the listeners heard %v once the island opened", served)
+	}
+}
+
 // The network store: a daemon host holding it holds the instance; an app host refuses it; another holder's network
 // and Pro open nothing.
 func TestStorageComponentHoldsTheNetworkStoreOnlyOnADaemon(t *testing.T) {

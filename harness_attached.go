@@ -103,6 +103,9 @@ func AttachedHarnessClient(binary string, clientName string) bool {
 
 var errAttachedSession = errors.New("no_such_offer")
 
+// The asker is not one of the person's own devices.
+var errAttachedOwner = errors.New("not_own_device")
+
 // The registered session's agent, including any suffix assigned by the card
 // registry. A caller cannot substitute a different card with the same prefix.
 type attachedRelay struct {
