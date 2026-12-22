@@ -584,3 +584,51 @@ func checkThreadDropStashAndWorkingChanges(t *testing.T, kind ThreadWhat) {
 		t.Fatal("restoration did not return the original index, files and stash order")
 	}
 }
+
+// A worktree a person committed in holds the message git kept of that commit. Drop takes it into the archive, and
+// Restore puts it back beside the rest.
+func TestThreadDropOfAWorktreeSomeoneCommittedIn(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo, linked := filepath.Join(root, "repo"), filepath.Join(root, "feature")
+	threadTestGit(t, root, "init", "-q", "-b", "main", repo)
+	threadTestGit(t, repo, "commit", "-q", "--allow-empty", "-m", "Initial")
+	threadTestGit(t, repo, "worktree", "add", "-qb", "feature", linked)
+	threadTestWrite(t, linked, "notes", "committed\n")
+	threadTestGit(t, linked, "add", ".")
+	threadTestGit(t, linked, "commit", "-q", "-m", "Write the notes")
+	threadTestWrite(t, linked, "notes", "committed, and changed\n")
+	h, store, _ := threadDropFixture(t, root)
+	scan, err := ThreadScanRepository(t.Context(), &ThreadScanArgs{Path: repo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	finding := threadTestFindings(scan)["worktree:feature"]
+	if finding == nil {
+		t.Fatalf("the scan found %+v", scan.Findings)
+	}
+	finding.Source = ThreadSource{Kind: ThreadSourceFolder, Folder: root}
+	filed := threadActionFixture(t, store, finding)
+	choice := &ThreadChoice{Id: threadReviewId(filed.Thread.Id)}
+	for _, verb := range []string{ThreadDrop, ThreadRestore} {
+		choice.Verb = verb
+		sheet, err := h.PreviewThread(t.Context(), choice)
+		if err != nil {
+			t.Fatalf("%s: %v", verb, err)
+		}
+		if err := h.ApplyThread(t.Context(), choice, sheet.Digest, SidecarActConfirmed); err != nil {
+			t.Fatalf("%s: %v", verb, err)
+		}
+		if _, err := os.Stat(linked); errors.Is(err, fs.ErrNotExist) != (verb == ThreadDrop) {
+			t.Fatalf("after %s the worktree reads %v", verb, err)
+		}
+	}
+	if status := threadTestGit(t, linked, "status", "--porcelain"); status != " M notes\n" {
+		t.Errorf("the restored worktree's status is %q", status)
+	}
+	if message, err := os.ReadFile(filepath.Join(repo, ".git", "worktrees", "feature", "COMMIT_EDITMSG")); err != nil || string(message) != "Write the notes\n" {
+		t.Errorf("the restored worktree's last message is %q, %v", message, err)
+	}
+}

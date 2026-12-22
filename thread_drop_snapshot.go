@@ -412,6 +412,9 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 				self.Metadata["logs/HEAD"], err = threadReadSmall(view.gitDir, "logs/HEAD", settings.Scan.Git.ReflogByteCount)
 			case "HEAD", "ORIG_HEAD", "gitdir", "commondir":
 				self.Metadata[entry.Name()], err = threadReadSmall(view.gitDir, entry.Name(), settings.Scan.GitDirFileByteCount)
+			case "COMMIT_EDITMSG", "FETCH_HEAD":
+				// what git leaves beside the worktree once a person commits or fetches in it
+				self.Metadata[entry.Name()], err = threadReadSmall(view.gitDir, entry.Name(), settings.Scan.Git.ReflogByteCount)
 			default:
 				return fmt.Errorf("%w: unexpected registration data", ErrThreadNeedsOwner)
 			}
