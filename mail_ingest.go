@@ -669,6 +669,8 @@ func (self *MailIngestor) Ingest(ctx context.Context) (*MailIngestPass, error) {
 	if err := self.reconcileErased(ctx); err != nil {
 		return pass, err
 	}
+	// a person's verdict since the last pass, on this device or another, is taught by a scorer of its own
+	self.scorer.Refresh()
 	depositorIds, err := self.repo.Depositors(ctx)
 	if err != nil {
 		return pass, err
