@@ -478,6 +478,34 @@ func (self *AgentInboxWatch) addressed(place *agentsPlace, target *agentWatchTar
 	return repoId == target.inboxId || repoId == place.agentsRepoId || (repoId == place.teamInboxId && repoId != (Id{}))
 }
 
+// The repos that may hold a thread of targets, each once.
+func (self *AgentInboxWatch) repoIds(ctx context.Context, place *agentsPlace, targets []*agentWatchTarget) ([]Id, error) {
+	repoIds := []Id{place.agentsRepoId}
+	if place.teamInboxId != (Id{}) {
+		// a Team's inbox every agent of the network reads (§20.4)
+		repoIds = append(repoIds, place.teamInboxId)
+	}
+	for _, target := range targets {
+		if target.inboxId != (Id{}) && !slices.Contains(repoIds, target.inboxId) {
+			repoIds = append(repoIds, target.inboxId)
+		}
+	}
+	if !slices.ContainsFunc(targets, func(target *agentWatchTarget) bool { return !target.person }) {
+		return repoIds, nil
+	}
+	// the member's other agent repos, where the agents opened threads of their own
+	memberRepoIds, err := agentsMemberRepos(ctx, self.client, place)
+	if err != nil {
+		return nil, err
+	}
+	for _, repoId := range memberRepoIds {
+		if !slices.Contains(repoIds, repoId) {
+			repoIds = append(repoIds, repoId)
+		}
+	}
+	return repoIds, nil
+}
+
 // One pass: every watched repo's threads read, each message for a watched recipient that it has not taken delivered.
 func (self *AgentInboxWatch) pass() error {
 	ctx := self.ctx
@@ -492,27 +520,9 @@ func (self *AgentInboxWatch) pass() error {
 	if len(targets) == 0 {
 		return nil
 	}
-	repoIds := []Id{place.agentsRepoId}
-	if place.teamInboxId != (Id{}) {
-		// a Team's inbox every agent of the network reads (§20.4)
-		repoIds = append(repoIds, place.teamInboxId)
-	}
-	for _, target := range targets {
-		if target.inboxId != (Id{}) && !slices.Contains(repoIds, target.inboxId) {
-			repoIds = append(repoIds, target.inboxId)
-		}
-	}
-	if slices.ContainsFunc(targets, func(target *agentWatchTarget) bool { return !target.person }) {
-		// the member's other agent repos, where the agents opened threads of their own
-		memberRepoIds, err := agentsMemberRepos(ctx, self.client, place)
-		if err != nil {
-			return err
-		}
-		for _, repoId := range memberRepoIds {
-			if !slices.Contains(repoIds, repoId) {
-				repoIds = append(repoIds, repoId)
-			}
-		}
+	repoIds, err := self.repoIds(ctx, place, targets)
+	if err != nil {
+		return err
 	}
 	defer func() {
 		// the person's turns this pass handed their waiting messages to are closed
@@ -629,9 +639,9 @@ type AgentUntakenArgs struct {
 	Taken AgentTakenRecord
 }
 
-// Every message for agent that its runs have not taken (§20.7's where agents wait row): each thread of its inbox repo
-// and the agents repo's threads to every agent or naming it, by thread and then (seq, id), a late one whose seq falls
-// below the last taken included; at most SkillSettings.UntakenMaxCount, the rest at the next ask. A thread past its
+// Every message for agent that its runs have not taken (§20.7's where agents wait row): each thread of its inbox repo,
+// the agents repo's threads to every agent or naming it, and the threads it opened in the member's other agents' repos,
+// by thread and then (seq, id), a late one whose seq falls below the last taken included; at most SkillSettings.UntakenMaxCount, the rest at the next ask. A thread past its
 // close stops there. Nothing is marked taken here: the run records what it takes.
 func (self *AgentsClient) Untaken(ctx context.Context, args *AgentUntakenArgs) ([]*AgentMessageRead, error) {
 	if args == nil || args.Agent == "" {
@@ -654,12 +664,10 @@ func (self *AgentsClient) Untaken(ctx context.Context, args *AgentUntakenArgs) (
 		return nil, fmt.Errorf("%w: %s", ErrAgentCardAbsent, args.Agent)
 	}
 	target := targets[0]
-	repoIds := []Id{place.agentsRepoId}
-	if place.teamInboxId != (Id{}) {
-		repoIds = append(repoIds, place.teamInboxId)
-	}
-	if target.inboxId != (Id{}) && target.inboxId != place.agentsRepoId {
-		repoIds = append(repoIds, target.inboxId)
+	// the same repos the watch reads, so nothing the watch would deliver is missing from what waits
+	repoIds, err := watch.repoIds(ctx, place, targets)
+	if err != nil {
+		return nil, err
 	}
 	untaken := []*AgentMessageRead{}
 	for _, repoId := range repoIds {
