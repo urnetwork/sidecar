@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"strings"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -62,10 +63,14 @@ func (tree importTree) featuredGitTree() (EvsGitOid, error) {
 	return entries.Oid()
 }
 
-// The relative path starts immediately below the named folder. Its git tree
-// and SHA-256 include every file below that boundary, even a disabled file.
+// The relative path starts immediately below the named folder, "." the whole
+// tree. Its git tree and SHA-256 include every file below that boundary, even a
+// disabled file.
 func (tree importTree) featuredFolder(path string) (EvsGitOid, ProgramSha256, error) {
 	folder := importTree{}
+	if path == "." {
+		folder = tree
+	}
 	for name, file := range tree {
 		if relative, ok := strings.CutPrefix(name, path+"/"); ok {
 			folder[relative] = file
@@ -105,6 +110,12 @@ func (self *featuredReview) verifyCheckout(checkout *importCheckout, fields *pro
 			return errFeaturedInvalid
 		}
 		expected[folder.Path] = folder
+	}
+	for _, item := range pin.On {
+		file, ok := checkout.tree[item.file()]
+		if !ok || fmt.Sprintf("%x", sha256.Sum256(file.data)) != item.Sha256 {
+			return errFeaturedInvalid
+		}
 	}
 	for _, licence := range fields.Licences {
 		if licence == nil {
