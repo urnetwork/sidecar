@@ -116,6 +116,36 @@ func TestComputeCommunityRightsByCredential(t *testing.T) {
 	}
 }
 
+// A Pro network whose own devices hold its log has no projection either. Its untagged device reads the balance, the
+// plans, which mark Pro, and the pay as you go state, and nothing else; a tagged one reads no plan.
+func TestComputeLocalLogRightsByCredential(t *testing.T) {
+	sidecarId := operator.Id(sidecar.NewId())
+	device := &ComputeApiCaller{Credential: ComputeApiCredentialSidecar, NetworkId: operator.Id(sidecar.NewId()), SidecarId: &sidecarId, LocalLog: true}
+	if _, own := device.SeesMember(); device.MayBuy() || device.SeesNetwork() || own || device.ConsentedDevice() {
+		t.Fatal("a local Pro network's device holds a person's right")
+	}
+	if plan := computeNetworkPlanOf(device); plan != "network_pro" {
+		t.Fatalf("the plan sheet marks %s for a local Pro network", plan)
+	}
+	allowedRoutes := map[string]bool{"GET /compute/balance": true, "GET /compute/tiers": true, "GET /compute/paygo": true}
+	for _, route := range ComputeApiRoutes(nil) {
+		key := route.Method + " " + route.Path
+		if allowed := route.authorize(device) == nil; allowed != allowedRoutes[key] {
+			t.Errorf("a local Pro network's device at %s: allowed %v", key, allowed)
+		}
+		delete(allowedRoutes, key)
+	}
+	if len(allowedRoutes) != 0 {
+		t.Fatalf("missing routes %v", allowedRoutes)
+	}
+	device.Tagged = true
+	for _, path := range []string{"/compute/tiers", "/compute/paygo"} {
+		if testComputeApiRoute(t, http.MethodGet, path).authorize(device) == nil {
+			t.Errorf("a tagged device of a local Pro network could read %s", path)
+		}
+	}
+}
+
 // Community plan reads require an untagged personal sidecar. A device cannot set up billing.
 func TestComputeCommunityPlanCredentials(t *testing.T) {
 	sidecarId := operator.Id(sidecar.NewId())

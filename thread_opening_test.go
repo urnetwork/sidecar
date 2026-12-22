@@ -253,3 +253,31 @@ func TestAgentStartLeavesASlowThreadRead(t *testing.T) {
 		t.Fatalf("a start after the late read listed the threads %d times, want once", count)
 	}
 }
+
+// A person's first message to an agent reaches the model while the vault is still being read: a run that has not replied
+// asked nothing in prose. The search for such questions held that first reply for up to two minutes (TEE-2).
+func TestFirstMessageWaitsForNoThreadRead(t *testing.T) {
+	memory, _ := newThreadTestStore(nil)
+	store := &threadSlowStore{ThreadStore: memory, listing: make(chan struct{}, 64), released: make(chan struct{})}
+	router := newHarnessScriptedRouter(t)
+	router.script(harnessTextCall("Done."))
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Threads: store})
+	started := make(chan HarnessAgent, 1)
+	go func() { started <- world.agent(t, nil) }()
+	<-store.listing
+	world.clock.Advance(store.Settings().OpeningWait)
+	agent := <-started
+
+	if err := agent.Prompt(t.Context(), "Fix the cache.", nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-router.called:
+	case <-time.After(60 * time.Second):
+		t.Fatal("the first message waited for the vault's threads")
+	}
+	close(store.released)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}

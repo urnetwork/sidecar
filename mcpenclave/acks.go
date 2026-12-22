@@ -77,9 +77,11 @@ type pendingApproval struct {
 	sessionKey   string
 	tool         string
 	actionDigest string
-	answered     bool
-	allowed      bool
-	used         bool
+	// an answer is on its way into the audit, and takes no second one beside it
+	answering bool
+	answered  bool
+	allowed   bool
+	used      bool
 }
 
 func (self *AgentAcks) now() time.Time {
@@ -160,34 +162,41 @@ func (self *AgentAcks) Request(ctx context.Context, session *Session, tool strin
 	return id, nil
 }
 
-// approval_answer, from the session that started the run only.
+// approval_answer, from the session that started the run only. The answer
+// holds once it is in the audit: nothing runs under one that is not, and
+// the agent may answer again.
 func (self *AgentAcks) ApprovalAnswer(ctx context.Context, session *Session, approvalId string, allow bool) (string, error) {
 	if !self.Authority.AgentOnly() {
 		return "", ErrNotAgentOnly
 	}
 	self.lock.Lock()
 	approval, ok := self.approvals[approvalId]
-	if !ok || approval.sessionKey != sessionKeyOf(session) || approval.answered {
+	if !ok || approval.sessionKey != sessionKeyOf(session) || approval.answering || approval.answered {
 		self.lock.Unlock()
 		return "", ErrNoApproval
 	}
-	approval.answered = true
-	approval.allowed = allow
+	approval.answering = true
 	tool := approval.tool
 	self.lock.Unlock()
 	answer := AckAnswerDenied
 	if allow {
 		answer = AckAnswerAllowed
 	}
-	if err := self.Audit.Append(ctx, &AuditEntry{
+	err := self.Audit.Append(ctx, &AuditEntry{
 		Kind:     AuditApprovalAnswer,
 		Subject:  approvalId,
 		ClientId: session.ClientId,
 		Detail:   tool + " " + answer,
 		Time:     self.now(),
-	}); err != nil {
+	})
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	approval.answering = false
+	if err != nil {
 		return "", err
 	}
+	approval.answered = true
+	approval.allowed = allow
 	return answer, nil
 }
 

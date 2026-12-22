@@ -140,7 +140,8 @@ func SessionMemberShareOf(share *SessionMemberShare, memberCount int, settings *
 type SessionCapSources struct {
 	// The network's storage limit in bytes, -1 for none: QuotaLimits' storage through quotaLocalLimit.
 	StorageLimit func(ctx context.Context) (int64, error)
-	// The network's stored bytes as api reports them; false while no route reports them.
+	// The network's stored bytes as api last counted them; false while it has no count. An error leaves the last count
+	// standing.
 	NetworkStored func(ctx context.Context) (int64, bool, error)
 	// The network's members, for auto's 2/n.
 	MemberCount func() (int, error)
@@ -198,6 +199,8 @@ type SessionCapState struct {
 	QueuedByteCount int64 `json:"queued_byte_count,omitempty"`
 	selection       uint64
 	committedAt     int64
+	// The vault's own bytes on this device, on a hosted store.
+	vaultUsed int64
 }
 
 // Whether history stops leaving the device.
@@ -252,6 +255,9 @@ type SessionCaps struct {
 	// the storage limit as last read, and when, kept LimitReadInterval
 	limit       int64
 	limitMillis int64
+	// the network's stored bytes as api last reported them, and whether it has
+	stored      int64
+	storedKnown bool
 }
 
 // Caps over args, installed on the record's writer and the journal: their hold and cut read the caps' last check.
@@ -518,6 +524,23 @@ func (self *SessionCaps) storageLimit(ctx context.Context) (int64, error) {
 	return limit, nil
 }
 
+// The network's stored bytes as api last reported them, and false while it has not.
+func (self *SessionCaps) networkStored(ctx context.Context) (int64, bool, error) {
+	if self.sources.NetworkStored == nil {
+		return 0, false, nil
+	}
+	stored, ok, err := self.sources.NetworkStored(ctx)
+	if err != nil && ctx.Err() != nil {
+		return 0, false, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err == nil {
+		self.stored, self.storedKnown = stored, ok
+	}
+	return self.stored, self.storedKnown, nil
+}
+
 // Check, the vault synced first where sync is set, else read as the reader holds it: the tick's, which leaves the
 // record's syncs to their own schedule.
 func (self *SessionCaps) check(ctx context.Context, sync bool) (*SessionCapState, error) {
@@ -596,15 +619,15 @@ func (self *SessionCaps) check(ctx context.Context, sync bool) (*SessionCapState
 			}
 			return nil, err
 		}
-		state = &SessionCapState{NetworkUsed: vault, NetworkUsedEstimated: true, MemberUsed: history, CheckedMillis: self.clock.Now().UnixMilli()}
-		if self.sources.NetworkStored != nil {
-			stored, ok, err := self.sources.NetworkStored(ctx)
-			if err != nil {
-				return nil, err
-			}
-			if ok {
-				state.NetworkUsed, state.NetworkUsedEstimated = stored, false
-			}
+		state = &SessionCapState{NetworkUsed: vault, NetworkUsedEstimated: true, MemberUsed: history, vaultUsed: vault,
+			CheckedMillis: self.clock.Now().UnixMilli()}
+		stored, ok, err := self.networkStored(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			// api counts in windows, so its count can lack what a device just pushed, and the network holds the vault
+			state.NetworkUsed, state.NetworkUsedEstimated = max(stored, vault), false
 		}
 		memberCount := 1
 		if self.sources.MemberCount != nil {
@@ -716,8 +739,22 @@ func (self *SessionCaps) setCaps(state *SessionCapState, limit int64) {
 			continue
 		}
 		state.Warning = warn.name
-		state.ExpiryNeed = max(warn.used-int64(self.settings.ExpiryTargetFraction*float64(warn.base)), 0)
+		state.ExpiryNeed = max(state.expiryUsed(warn.name)-int64(self.settings.ExpiryTargetFraction*float64(warn.base)), 0)
 		break
+	}
+}
+
+// The bytes an expiry brings under ExpiryTargetFraction of capName. A hosted network's own count keeps erased bytes
+// until its store compacts (owner decision 247), so there an expiry counts what the vault still holds. Counted by the
+// network's, the person's switch would take every blob, one check after another.
+func (self *SessionCapState) expiryUsed(capName string) int64 {
+	switch {
+	case capName == SessionCapMember:
+		return self.MemberUsed
+	case self.StoreSize == "":
+		return self.vaultUsed
+	default:
+		return self.NetworkUsed
 	}
 }
 

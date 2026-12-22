@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -40,6 +41,68 @@ func TestProgramTemplateRunnerReports(t *testing.T) {
 	added := junit(`<testcase name="original"/><testcase name="regression"/>`)
 	if added.against(base, nil) == nil || added.against(base, map[string]bool{"/regression": true}) != nil {
 		t.Fatal("regression witness ignored")
+	}
+}
+
+// A test skipped on the base and still skipped is no worse than the base
+// (§41.15), whichever runner says so. One that ran there and is skipped now is,
+// and so is one that now fails, runs twice or is new.
+func TestProgramTemplateStillSkipped(t *testing.T) {
+	run := `{"Action":"run","Package":"api","Test":"%[1]s"}` + "\n"
+	for _, runner := range []struct {
+		reader, before, between, after string
+		outcomes                       map[string]string
+	}{
+		{reader: "test2json", outcomes: map[string]string{
+			"pass": run + `{"Action":"pass","Package":"api","Test":"%[1]s"}` + "\n",
+			"skip": run + `{"Action":"skip","Package":"api","Test":"%[1]s"}` + "\n",
+			"fail": run + `{"Action":"fail","Package":"api","Test":"%[1]s"}` + "\n",
+		}},
+		{reader: "junit", before: "<testsuite>", after: "</testsuite>", outcomes: map[string]string{
+			"pass": `<testcase name="%s"/>`, "skip": `<testcase name="%s"><skipped/></testcase>`, "fail": `<testcase name="%s"><failure/></testcase>`,
+		}},
+		{reader: "vitest", before: `{"testResults":[{"name":"api","assertionResults":[`, between: ",", after: `]}]}`, outcomes: map[string]string{
+			"pass": `{"fullName":"%s","status":"passed"}`, "skip": `{"fullName":"%s","status":"skipped"}`, "fail": `{"fullName":"%s","status":"failed"}`,
+		}},
+	} {
+		// pairs of a test's name and its outcome
+		report := func(tests ...string) *templateMachineReport {
+			t.Helper()
+			var cases []string
+			for i := 0; i < len(tests); i += 2 {
+				cases = append(cases, fmt.Sprintf(runner.outcomes[tests[i+1]], tests[i]))
+			}
+			result, err := templateRunnerReport(runner.reader, []byte(runner.before+strings.Join(cases, runner.between)+runner.after), 0)
+			if err != nil {
+				t.Fatalf("%s %v: %v", runner.reader, tests, err)
+			}
+			return result
+		}
+		base := report("Parse", "pass", "Darwin", "skip")
+		for _, tests := range [][]string{{"Parse", "pass", "Darwin", "skip"}, {"Parse", "pass", "Darwin", "pass"}} {
+			if err := report(tests...).against(base, nil); err != nil {
+				t.Errorf("%s: %v against a base that skips Darwin: %v", runner.reader, tests, err)
+			}
+		}
+		for _, tests := range [][]string{
+			{"Parse", "skip", "Darwin", "skip"},
+			{"Parse", "fail", "Darwin", "skip"},
+			{"Parse", "pass", "Darwin", "fail"},
+			{"Parse", "pass", "Darwin", "skip", "Darwin", "skip"},
+			{"Parse", "pass"},
+			{"Parse", "pass", "Darwin", "skip", "New", "skip"},
+		} {
+			if report(tests...).against(base, nil) == nil {
+				t.Errorf("%s: %v passes against a base that skips Darwin", runner.reader, tests)
+			}
+		}
+		if report("Parse", "skip").against(report("Parse", "fail"), nil) == nil {
+			t.Errorf("%s: a skip passes for a test that failed on the base", runner.reader)
+		}
+		// a test the work deletes is refused beside one that is still skipped
+		if err := templateLostTest([]*templateMachineReport{base}, []*templateMachineReport{report("Darwin", "skip")}); err == nil || !strings.Contains(err.Error(), "removes the test ") {
+			t.Errorf("%s: a deleted test is refused with %v", runner.reader, err)
+		}
 	}
 }
 

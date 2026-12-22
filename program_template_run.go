@@ -317,6 +317,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			}
 		}
 		var failures []string
+		counted := slices.Clone(candidate)
 		left := 0
 		for i, report := range candidate {
 			before, heldBefore := base[i].withoutPaused(self.checks[i], paused)
@@ -330,6 +331,8 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			}
 			if !self.suites[templateCheckName(self.checks[i])] {
 				left += len(after.findings)
+			} else {
+				counted[i] = report.withoutStillSkipped(base[i])
 			}
 		}
 		if fixed := len(findings) - left; fixed <= 0 || fixed > 20 {
@@ -354,7 +357,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		if len(failures) != 0 {
 			request.Failure = strings.Join(failures, "\n")
 			result.failures = append(result.failures, request.Failure)
-			failed = templateFailedChecks(self.checks, candidate, paused)
+			failed = templateFailedChecks(self.checks, counted, paused)
 			continue
 		}
 		if _, _, err := self.meter(ctx); err != nil {

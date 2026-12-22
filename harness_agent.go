@@ -172,7 +172,9 @@ type harnessAgent struct {
 	cacheBurst *harnessCacheBurst
 	lease      *harnessSessionLease
 	// A verified short-lived head, retired by another call or the end of this run.
-	warmHead   *harnessCacheHead
+	warmHead *harnessCacheHead
+	// Open while an answer still comes, closed once the head its call leaves is kept or given up.
+	answering  chan struct{}
 	cacheWaits map[HarnessWaitCause][]time.Duration
 	// Accessed only by the serialized turn loop.
 	pickWarningShown bool
@@ -317,6 +319,8 @@ type harnessAgent struct {
 	workCloseReport *harnessWorkCloseReport
 	// Pending published tips, removed once a merge contains them.
 	childTips map[harnessChildBranch]string
+	// The tip of each child's branch that a merge last took.
+	mergedTips map[harnessChildBranch]string
 	// the children this agent launched, by id
 	childIds map[Id]bool
 	// whether the agent's prompt holds one of the Harness's work slots (harness_launch.go)
@@ -1223,6 +1227,7 @@ func (self *harnessAgent) endRun() {
 	}
 	close(self.idle)
 	stopped, failed := self.lastStopReason, self.failedDelivery
+	paused := self.paused != nil && stopped == HarnessStopBackgrounded
 	self.providerChoice = nil
 	next, input := self.claimRunMessageWithLock()
 	self.stateLock.Unlock()
@@ -1246,6 +1251,12 @@ func (self *harnessAgent) endRun() {
 	self.refreshEntryWorkProgress()
 	self.workActivityChanged()
 	self.workEnded()
+	if paused && self.foreground() {
+		// the app came back while the run was still settling, when Resume finds it running and nobody asks again
+		if err := self.Resume(self.lifeCtx); err != nil && !errors.Is(err, ErrHarnessAgentRunning) && self.lifeCtx.Err() == nil {
+			self.harness.log.Warningf("[harness]an agent did not resume in the foreground: %v", err)
+		}
+	}
 }
 
 // Queues text for after the current turn, as the person's.
