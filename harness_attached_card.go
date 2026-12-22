@@ -55,6 +55,9 @@ type attachedCard struct {
 	latest       uint64
 }
 
+// Why a run ended whose session closed under it.
+const attachedSessionClosed = "session_closed"
+
 // Any terminal response removes every interactive control.
 func (self *attachedCard) finished() bool {
 	return self.State == "failed" || self.State == "finished" || self.State == "stopped"
@@ -219,7 +222,7 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 				return nil, errAttachedStale
 			}
 			card.State, card.Result, card.Stopped, card.Reason = "finished", *run.Text, run.StopReason, run.Limit
-			if run.StopReason == "stopped" || run.StopReason == "withdrawn" {
+			if run.StopReason == "stopped" || run.StopReason == "withdrawn" || run.StopReason == attachedSessionClosed {
 				card.State = "stopped"
 			}
 		case "refused":

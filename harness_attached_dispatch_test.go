@@ -201,6 +201,47 @@ func TestAttachedRelayPromptOnce(t *testing.T) {
 	}
 }
 
+// A session that ends leaves no run waiting on it: the one it worked on ends
+// with no result, and the one behind it is refused, each saying the session
+// closed. A relay that closes says the same (BOT-6).
+func TestAttachedSessionCloseEndsRuns(t *testing.T) {
+	for _, closed := range []bool{false, true} {
+		d := newTestAttachedDispatch(t)
+		started := d.sent
+		if d.next(t, true) == nil {
+			t.Fatal("missing delivery")
+		}
+		request := *started.Message.Run
+		waiting, err := d.sender.postPerson(t.Context(), "fix", nil, &request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d.next(t, false) != nil {
+			t.Fatal("a busy session started a second task")
+		}
+		if closed {
+			err = d.host.CloseRelay(t.Context(), d.relay)
+		} else {
+			d.host.stateLock.Lock()
+			d.host.endTasks(t.Context(), d.session)
+			d.host.stateLock.Unlock()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if card := d.card(t); card.State != "stopped" || card.Stopped != "session_closed" || card.Result != "" {
+			t.Fatalf("the run its session closed under reads %+v", card)
+		}
+		d.sent = waiting
+		if card := d.card(t); card.State != "failed" || !card.finished() || card.Reason != "The session closed before it reached this task." {
+			t.Fatalf("the run that waited behind it reads %+v", card)
+		}
+		if len(d.session.tasks) != 0 {
+			t.Fatalf("the closed session still holds %d runs", len(d.session.tasks))
+		}
+	}
+}
+
 // An answered prompt lets the run go on, whoever answered it: the asking
 // person's answer returns the card to started, and a prompt answered at the
 // session itself does once the tool it asked for has run.
