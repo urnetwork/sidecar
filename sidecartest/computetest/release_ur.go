@@ -18,7 +18,6 @@
 //	GrokTui    cmd_install_find.go's switch for the entries of Grok Build's TUI
 //	ChromeIds  the extension ids native_host_ids.json gets at a release, which the native host's manifests name and it
 //	           serves (commands.go)
-//	PrefixRules  acl_prefix_settings.go's switch for the prefix write rules, as a release that turned them on (QD-1032)
 //
 // Everything else is the build's own code. The region is in the binary, so a release's signed sums cover it, as they
 // cover a real release's pins.
@@ -74,8 +73,6 @@ type fakeReleaseRegion struct {
 	Harnesses  []string          `json:"harnesses,omitempty"`
 	GrokTui    bool              `json:"grokTui,omitempty"`
 	ChromeIds  []string          `json:"chromeIds,omitempty"`
-	// Whether a repo's prefix write rules run.
-	PrefixRules bool `json:"prefixRules,omitempty"`
 }
 
 // The file the overlay adds to the root package.
@@ -103,7 +100,6 @@ type ComputetestReleaseRegion struct {
 	Harnesses   []string
 	GrokTui     bool
 	ChromeIds   []string
-	PrefixRules bool
 }
 
 func ComputetestNativeHostIds(shipped []byte) []byte {
@@ -185,7 +181,6 @@ var fakeReleaseReplacements = []*fakeReleaseReplacement{
 	{"cli/cmd_install_find.go", regexp.MustCompile(`(?m)^(\tsettings := &urInstallSettings\{)`), `${1}grokTui: sidecar.ComputetestRelease().GrokTui, `},
 	{"cli/commands.go", regexp.MustCompile(`(?m)^(\t+nativeHostIds:\s+)embeddedNativeHostIds,$`),
 		`${1}func() (*nativeHostIds, error) { return parseNativeHostIds(sidecar.ComputetestNativeHostIds(nativeHostIdsJson)) },`},
-	{"acl_prefix_settings.go", regexp.MustCompile(`(?m)^(\t\tEnabled: )false,$`), `${1}ComputetestRelease().PrefixRules,`},
 }
 
 // What BuildFakeReleaseUr builds.
@@ -354,14 +349,12 @@ type FakeReleaseUrArgs struct {
 	// The Chromium extension ids the release was given, whose native host manifests ur install-daemon writes; nil keeps
 	// the tree's list, which is empty until the extension is published.
 	ChromeIds []string
-	// The client-checked prefix write rules run, as in a release that turned them on.
-	PrefixRules bool
 }
 
 // The release's two programs: this `ur` as args has it, and a stand-in for ur-engine, which needs an engine's build.
 func (self *FakeReleaseUr) Program(args *FakeReleaseUrArgs) (*FakeReleaseProgram, error) {
 	region := &fakeReleaseRegion{Version: FakeReleaseBinaryVersion(args.Version), Number: 1, Goos: args.Goos, Harnesses: args.Harnesses, GrokTui: args.GrokTui,
-		ChromeIds: args.ChromeIds, PrefixRules: args.PrefixRules}
+		ChromeIds: args.ChromeIds}
 	if args.Pair != nil {
 		region.Rsa, region.Mldsa, region.Number = args.Pair.RsaLine(), args.Pair.MldsaLine(), args.Pair.Number
 	}
