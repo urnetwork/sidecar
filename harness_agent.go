@@ -312,6 +312,8 @@ type harnessAgent struct {
 	lastMessage    *HarnessPiMessage
 	lastLeftOpen   []*HarnessThreadView
 	lastStopReason string
+	// The disclosure the last stop named, empty for any other stop.
+	lastDisclosureStop string
 	// A scheduled failed delivery remains failed while the person decides.
 	failedDelivery *HarnessReview
 	// The instant the isolated prompt became idle, under stateLock.
@@ -981,9 +983,11 @@ type harnessQueued struct {
 	calendar *calendarParkedDelivery
 	job      string
 	step     *harnessStepReceipt
-	wake     bool
-	text     string
-	origin   *HarnessOrigin
+	// what the Harness decided for the person in text, which the prompt that hears it lists at its end
+	decisions []HarnessQuestionDecision
+	wake      bool
+	text      string
+	origin    *HarnessOrigin
 }
 
 // The texts of queued, in order.
@@ -1123,9 +1127,12 @@ func (self *harnessAgent) endRun() {
 	}
 	if self.run != nil && self.run.schedule != nil {
 		var outcome error
-		if stopped == HarnessStopCheckFailed && failed != nil {
+		switch {
+		case stopped == HarnessStopCheckFailed && failed != nil:
 			outcome = self.run.schedule.failedDelivery(self, failed)
-		} else if stopped != HarnessStopEnded {
+		case stopped == HarnessStopDisclosureRequired && self.parent != nil:
+			// a child stopped by its own model's disclosure is its parent's to report, and the run goes on (§2.8, §34.13)
+		case stopped != HarnessStopEnded:
 			outcome = ErrProgramScheduledStopped
 		}
 		self.run.schedule.leave(outcome)
@@ -1413,6 +1420,7 @@ type harnessInput struct {
 	wake      bool
 	job       string
 	step      *harnessStepReceipt
+	decisions []HarnessQuestionDecision
 	text      string
 	images    [][]byte
 	origin    *HarnessOrigin
