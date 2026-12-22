@@ -3,8 +3,8 @@ package evsservice
 // Erasing a file of an ordinary general repo against this engine (§11.12's file row; STORE-4; the client's
 // evs_file_erase.go), whose keys ride its segments: on check_drop_index_client_test.go's world a repo admin previews
 // a.txt of three versions, types its path and the word, and the client removes the path and drops its kept versions in
-// one DROP with now over the removed boundary. From the DROP on evs serves no version of it, the path is gone, the
-// erasure is listed by the note the DROP sealed, naming the file, and erasing the path again says it is erased. An
+// one DROP with now over the removed boundary. Once evs reads its drop table again it serves no version of it, the path is
+// gone, the erasure is listed by the note the DROP sealed, naming the file, and erasing the path again says it is erased. An
 // ordinary drop of another path is no erasure.
 
 import (
@@ -58,10 +58,12 @@ func TestFileEraseDropsAnOrdinaryFilesHistory(t *testing.T) {
 	if !erased.Finish.After(world.clock.Now()) {
 		t.Fatalf("the store's deletions start by %s", erased.Finish)
 	}
+	// evs reads the repo's drops from a table it keeps for TableCacheTtl
+	world.clock.Advance(DefaultDropSettings().TableCacheTtl)
 	for version := uint64(1); version <= 3; version += 1 {
 		out := &bytes.Buffer{}
-		if _, err := world.repo.ReadHead(world.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Version: version}, out); err == nil {
-			t.Fatalf("version %d still reads after the erasure", version)
+		if _, err := world.repo.ReadHead(world.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Version: version}, out); !errors.Is(err, sidecar.ErrEvsDropped) || out.Len() != 0 {
+			t.Fatalf("version %d of the erased file: %d bytes, %v", version, out.Len(), err)
 		}
 	}
 	if _, err := world.repo.ReadHead(world.ctx, &sidecar.EvsReadArgs{Path: "a.txt", Fresh: true}, &bytes.Buffer{}); !errors.Is(err, sidecar.ErrEvsPathAbsent) {

@@ -2303,8 +2303,9 @@ file      a person erases one file, standing or removed, of a general repo's sha
           erasure with nothing changed. Then its content: in a group or admin inbox, whose keys are in slots, by a CUT
           of its search documents, one ERASE of every key any version names, and its index files' CLOSURE and ERASE
           pairs (closure, above); in any other general repo, whose keys ride its segments, by a DROP with now over the
-          removed path (11.7's boundary 2), which leaves no version served at once and has its segments deleted 25 h
-          12 min to 26 h 12 min later (11.13), inline records staying sealed and unserved until a compaction. The
+          removed path (11.7's boundary 2), after which evs serves none of them, within the 5 s it keeps a repo's drop
+          table (DESIGN-DETAILS.md section 10), and deletes their segments 25 h 12 min to 26 h 12 min later (11.13),
+          inline records staying sealed and unserved until a compaction. The
           latter needs format 2, and a file with versioning off has it turned on first, since a DROP lists no
           versionless history; the preview's dry run refuses either before the removal. The erasure's id is the first
           16 B of SHA-256 over a label, the repo, the ref, the newest version erased and the path, so a run again of

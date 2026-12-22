@@ -16,8 +16,8 @@
 //	         files rewritten after it, as mail's are (mail_erase_index.go), the last ERASE saying complete
 //	history  any other general repo keeps a file's keys beside its content, which no ERASE reaches (§11.12's versionless
 //	         row), so its kept versions go by a DROP with now over the removed path (§11.7's removed boundary): evs
-//	         serves none of them from the DROP on, deletes their segments a day later, and content written inline stays
-//	         sealed and unserved until a compaction. It needs format 2. A file with versioning off keeps no history a
+//	         serves none of them once it reads the repo's drops again (within 5 s), deletes their segments a day later,
+//	         and content written inline stays sealed and unserved until a compaction. It needs format 2. A file with versioning off keeps no history a
 //	         DROP lists, so its versioning is turned on first
 //	id       the erasure's id is drawn from the repo, the ref, the path and the newest version erased, so a run again of
 //	         one erasure is that erasure. It is written only inside sealed metadata and the sealed erasure set
