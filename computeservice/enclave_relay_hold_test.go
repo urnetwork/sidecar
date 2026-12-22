@@ -3,8 +3,6 @@ package computeservice
 import (
 	"bytes"
 	"encoding/hex"
-	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -14,12 +12,24 @@ import (
 
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
-// A room's evidence, which its sponsor waits for while the room boots, and the poll a room waits on for its bundle both
-// arrive after the broker's server would have cut any other answer off, at 30 s from its request (ATTACH-16).
-func TestEnclaveRelayOutlivesTheServerWriteTimeout(t *testing.T) {
-	rooms, store, _, _, clock, _ := newTestEnclaveLifecycle(t)
+// A room the broker made and waits to hear from, with its sponsor's and its own way of asking.
+type testEnclaveSlowRoom struct {
+	fixture   *computeFixture
+	broker    *EnclaveBroker
+	store     *testEnclaveLifecycleStore
+	clock     *sidecartest.FakeClock
+	ref       EnclaveIncarnation
+	bootstrap []byte
+	path      string
+}
+
+// Has a room created whose token the relay holds.
+func newTestEnclaveSlowRoom(t *testing.T) *testEnclaveSlowRoom {
+	t.Helper()
+	rooms, store, _, _, clock, launch := newTestEnclaveLifecycle(t)
 	authority := &testEnclaveBrokerAuthority{permitted: true}
 	broker, err := NewEnclaveBroker(rooms, authority)
 	if err != nil {
@@ -27,90 +37,120 @@ func TestEnclaveRelayOutlivesTheServerWriteTimeout(t *testing.T) {
 	}
 	f := testEnclaveBrokerFixture(t, broker)
 	authority.caller, authority.network = f.sidecarId, f.networkId
-	ref := EnclaveIncarnation{NetworkId: f.networkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
-	role := protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS
-	spec := testEnclaveLaunchSpec(t, ref, f.sidecarId, role, rooms.settings.Enclave.Formats)
-	store.record = &EnclaveRecord{Ref: ref, SponsorSidecarId: f.sidecarId, ShapeId: "cpu-2", Role: role, Provider: ComputeProviderIdCathedral,
-		PricePerHourNanoUsd: 24_000_000, Egress: sidecar.EnclaveEgressAuto, State: enclaveAttesting, VmId: "synthetic-room",
-		BootstrapSha256: sidecar.EnclaveBootstrapSha256(spec.Bootstrap)}
-	store.records = map[EnclaveIncarnation]*EnclaveRecord{ref: store.record}
-	store.events = map[EnclaveIncarnation][]enclaveRunWindowState{}
-	const vmToken = "synthetic-vm-token"
-	if !broker.relay.begin(clock, ref, []byte(vmToken), spec.Bootstrap) {
-		t.Fatal("the relay took no room")
-	}
-
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
+	ref := EnclaveIncarnation{NetworkId: f.networkId, EnclaveId: launch.Spec.EnclaveId, Incarnation: 1}
+	launch.Spec = testEnclaveLaunchSpec(t, ref, f.sidecarId, launch.Role, rooms.settings.Enclave.Formats)
+	launch.NetworkId, launch.SidecarId = f.networkId, f.sidecarId
+	testPrepareEnclaveApproval(t, launch)
+	if _, err := rooms.Create(t.Context(), launch); err != nil {
 		t.Fatal(err)
 	}
-	deadlineListener := &computeDeadlineListener{Listener: listener, conns: make(chan *computeDeadlineConn, 2)}
-	server := httptest.NewUnstartedServer(f.engine.Handler())
-	server.Listener = deadlineListener
-	server.Config.ReadTimeout = 15 * time.Second
-	server.Config.WriteTimeout = 30 * time.Second
-	server.Start()
-	t.Cleanup(server.Close)
-	path := "/v1/enclaves/" + sidecar.EvsKeyId(ref.EnclaveId) + "/evidence"
-	type held struct {
-		status int
-		body   []byte
-		err    error
+	if !broker.relay.begin(clock, ref, []byte(testEnclaveSlowRoomToken), launch.Spec.Bootstrap) {
+		t.Fatal("the relay took no room")
 	}
-	// one request on a connection of its own, whose answer is held
-	ask := func(method string, query string, bearer string, body string) <-chan *held {
-		answered := make(chan *held, 1)
-		go func() {
-			request, err := http.NewRequestWithContext(f.ctx, method, server.URL+path+query, bytes.NewReader([]byte(body)))
-			if err != nil {
-				answered <- &held{err: err}
-				return
-			}
-			request.Header.Set("Authorization", "Bearer "+bearer)
-			request.Close = true
-			response, err := server.Client().Do(request)
-			if err != nil {
-				answered <- &held{err: err}
-				return
-			}
-			defer response.Body.Close()
-			read, err := io.ReadAll(response.Body)
-			answered <- &held{status: response.StatusCode, body: read, err: err}
-		}()
-		return answered
+	return &testEnclaveSlowRoom{fixture: f, broker: broker, store: store, clock: clock, ref: ref, bootstrap: launch.Spec.Bootstrap,
+		path: "/v1/enclaves/" + sidecar.EvsKeyId(ref.EnclaveId)}
+}
+
+// The token the room polls with.
+const testEnclaveSlowRoomToken = "synthetic-vm-token"
+
+// Makes a request the broker holds, back once it holds it.
+func (self *testEnclaveSlowRoom) held(t *testing.T, serve func() *httptest.ResponseRecorder) <-chan *httptest.ResponseRecorder {
+	t.Helper()
+	timers, answered := len(self.clock.PendingTimers()), make(chan *httptest.ResponseRecorder, 1)
+	go func() { answered <- serve() }()
+	if err := self.clock.AwaitTimers(t.Context(), timers+1); err != nil {
+		t.Fatal(err)
 	}
-	// moves every bound the server still holds for the answer into the past
-	expire := func(what string) {
-		if expired := (<-deadlineListener.conns).expire(); 0 < len(expired) {
-			t.Errorf("%s was left under the server's %v bounds", what, expired)
+	return answered
+}
+
+// The sponsor's ask for the room's evidence of nonce.
+func (self *testEnclaveSlowRoom) ask(nonce []byte) *httptest.ResponseRecorder {
+	return self.fixture.serve(http.MethodGet, self.path+"/evidence?nonce="+hex.EncodeToString(nonce), self.fixture.token(), "", nil)
+}
+
+// The room's own post, and what the broker had for it.
+func (self *testEnclaveSlowRoom) post(t *testing.T, post *protocol.EnclaveVmEvidencePost) *httptest.ResponseRecorder {
+	t.Helper()
+	return self.fixture.serve(http.MethodPost, self.path+"/evidence", testEnclaveSlowRoomToken, testEnclaveRouteBytes(t, post), nil)
+}
+
+// What a poll of the room's carried.
+func (self *testEnclaveSlowRoom) polled(t *testing.T, response *httptest.ResponseRecorder) *protocol.EnclaveVmEvidencePoll {
+	t.Helper()
+	poll := &protocol.EnclaveVmEvidencePoll{}
+	if response.Code != http.StatusOK || proto.Unmarshal(response.Body.Bytes(), poll) != nil {
+		t.Fatalf("the room's poll answered %d (%s)", response.Code, computeRefusalCodeOf(response))
+	}
+	return poll
+}
+
+// A room that boots for longer than one answer may take is asked for the same nonce again: each ask ends empty before the
+// broker's server or a load balancer cuts it, the answer goes to the ask that waits for it, once, and the room's own poll
+// for its bundle ends empty the same way and is made again (ATTACH-16).
+func TestEnclaveRelayAsksAgainWhileTheRoomBoots(t *testing.T) {
+	room := newTestEnclaveSlowRoom(t)
+	hold := room.broker.rooms.settings.Enclave.EvidencePollTimeout
+	nonce := bytes.Repeat([]byte{0x5c}, room.broker.rooms.settings.Enclave.Formats.NonceByteCount)
+	for range 3 {
+		asked := room.held(t, func() *httptest.ResponseRecorder { return room.ask(nonce) })
+		room.clock.Advance(hold)
+		if response := <-asked; response.Code != http.StatusOK || response.Header().Get("Content-Type") != computeContentTypeProtobuf || response.Body.Len() != 0 {
+			t.Fatalf("an ask before the room booted answered %d, %d bytes", response.Code, response.Body.Len())
 		}
 	}
+	requireComputeRefusal(t, room.ask(bytes.Repeat([]byte{0x5d}, len(nonce))), http.StatusForbidden, ComputeRefusalScope)
 
-	poll := &protocol.EnclaveVmEvidencePoll{}
-	if first := f.serve(http.MethodPost, path, vmToken, "", nil); proto.Unmarshal(first.Body.Bytes(), poll) != nil || !bytes.Equal(poll.GetBootstrap(), spec.Bootstrap) {
-		t.Fatalf("the room's first poll answered %d", first.Code)
+	if poll := room.polled(t, room.post(t, &protocol.EnclaveVmEvidencePost{})); !bytes.Equal(poll.GetBootstrap(), room.bootstrap) {
+		t.Fatal("the room's first poll carried no bootstrap")
 	}
-	nonce := bytes.Repeat([]byte{0x5c}, rooms.settings.Enclave.Formats.NonceByteCount)
-	evidence := ask(http.MethodGet, "?nonce="+hex.EncodeToString(nonce), f.token(), "")
-	// the nonce reaches the room once the sponsor's request waits
-	if next := f.serve(http.MethodPost, path, vmToken, "", nil); proto.Unmarshal(next.Body.Bytes(), poll) != nil || !bytes.Equal(poll.GetNonce(), nonce) {
-		t.Fatalf("the room's second poll answered %d", next.Code)
+	if poll := room.polled(t, room.post(t, &protocol.EnclaveVmEvidencePost{})); !bytes.Equal(poll.GetNonce(), nonce) {
+		t.Fatal("the room's second poll carried another nonce")
 	}
-	expire("the sponsor's evidence")
+	asked := room.held(t, func() *httptest.ResponseRecorder { return room.ask(nonce) })
 	answer := []byte("synthetic opaque evidence")
-	bundle := ask(http.MethodPost, "", vmToken, testEnclaveRouteBytes(t, &protocol.EnclaveVmEvidencePost{Nonce: nonce, Answer: answer}))
-	if read := <-evidence; read.err != nil || read.status != http.StatusOK || !bytes.Equal(read.body, answer) {
-		t.Fatalf("the evidence after the bound: %d, %q, %v", read.status, read.body, read.err)
+	bundle := room.held(t, func() *httptest.ResponseRecorder {
+		return room.post(t, &protocol.EnclaveVmEvidencePost{Nonce: nonce, Answer: answer})
+	})
+	if response := <-asked; response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), answer) {
+		t.Fatalf("the ask that waited answered %d, %q", response.Code, response.Body.Bytes())
 	}
-	// the evidence reached its sponsor by the room's next poll, which now waits
-	expire("the room's poll")
+	requireComputeRefusal(t, room.ask(nonce), http.StatusForbidden, ComputeRefusalScope)
+
+	room.clock.Advance(hold)
+	if response := <-bundle; response.Code != http.StatusNoContent {
+		t.Fatalf("the room's poll for its bundle answered %d", response.Code)
+	}
+	bundle = room.held(t, func() *httptest.ResponseRecorder { return room.post(t, &protocol.EnclaveVmEvidencePost{}) })
 	sealed := []byte("synthetic opaque bundle")
-	if put := f.serve(http.MethodPost, "/v1/enclaves/"+sidecar.EvsKeyId(ref.EnclaveId)+"/provision", f.token(), testEnclaveRouteBytes(t, &protocol.EnclaveProvisionRequest{
-		Incarnation: ref.Incarnation, BootstrapSha256: spec.BootstrapSha256, SealedBundle: sealed,
+	if put := room.fixture.serve(http.MethodPost, room.path+"/provision", room.fixture.token(), testEnclaveRouteBytes(t, &protocol.EnclaveProvisionRequest{
+		Incarnation: room.ref.Incarnation, BootstrapSha256: room.store.record.BootstrapSha256[:], SealedBundle: sealed,
 	}), nil); put.Code != http.StatusOK {
 		t.Fatalf("the bundle was answered %d (%s)", put.Code, computeRefusalCodeOf(put))
 	}
-	if read := <-bundle; read.err != nil || read.status != http.StatusOK || proto.Unmarshal(read.body, poll) != nil || !bytes.Equal(poll.GetSealedBundle(), sealed) {
-		t.Fatalf("the poll after the bound: %d, %v", read.status, read.err)
+	if poll := room.polled(t, <-bundle); !bytes.Equal(poll.GetSealedBundle(), sealed) {
+		t.Fatal("the room's next poll carried no bundle")
+	}
+}
+
+// However often its sponsor asks, a room has AttestingTimeout from the first ask to answer, and then it failed.
+func TestEnclaveRelayEndsARoomThatNeverAnswers(t *testing.T) {
+	room := newTestEnclaveSlowRoom(t)
+	settings := room.broker.rooms.settings.Enclave
+	settings.AttestingTimeout = 2*settings.EvidencePollTimeout + 10*time.Second
+	nonce := bytes.Repeat([]byte{0x5c}, settings.Formats.NonceByteCount)
+	for range 2 {
+		asked := room.held(t, func() *httptest.ResponseRecorder { return room.ask(nonce) })
+		room.clock.Advance(settings.EvidencePollTimeout)
+		if response := <-asked; response.Code != http.StatusOK || response.Body.Len() != 0 {
+			t.Fatalf("an ask within the room's time answered %d, %d bytes", response.Code, response.Body.Len())
+		}
+	}
+	asked := room.held(t, func() *httptest.ResponseRecorder { return room.ask(nonce) })
+	room.clock.Advance(10 * time.Second)
+	requireComputeRefusal(t, <-asked, http.StatusServiceUnavailable, ComputeRefusalUnavailable)
+	if room.store.record.State != enclaveFailed {
+		t.Errorf("the room that never answered is %v", room.store.record.State)
 	}
 }

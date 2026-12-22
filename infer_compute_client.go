@@ -333,11 +333,6 @@ var errComputeServiceCredentials = errors.New("compute service credentials")
 // One request with header beside the client's own: its status, its body within maxByteCount, and its headers, or why
 // none came back.
 func (self *ComputeServiceClient) send(ctx context.Context, method string, target string, header http.Header, body []byte, maxByteCount int) (int, []byte, http.Header, error) {
-	return self.sendHeld(ctx, 0, method, target, header, body, maxByteCount)
-}
-
-// As send, for an answer the broker may hold back for hold: that much is added to the bound on the request.
-func (self *ComputeServiceClient) sendHeld(ctx context.Context, hold time.Duration, method string, target string, header http.Header, body []byte, maxByteCount int) (int, []byte, http.Header, error) {
 	accessToken, err := self.credentials.token(ctx)
 	if err != nil {
 		return 0, nil, nil, fmt.Errorf("%w: %w", errComputeServiceCredentials, err)
@@ -348,7 +343,7 @@ func (self *ComputeServiceClient) sendHeld(ctx context.Context, hold time.Durati
 	}
 	if 0 < self.settings.ComputeServiceRequestTimeout {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, self.settings.ComputeServiceRequestTimeout+max(0, hold))
+		ctx, cancel = context.WithTimeout(ctx, self.settings.ComputeServiceRequestTimeout)
 		defer cancel()
 	}
 	var reader io.Reader

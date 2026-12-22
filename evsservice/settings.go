@@ -317,6 +317,9 @@ type EvsSettings struct {
 	// GET /evs/v1/store/objects and /evs/v1/store/object/<key> are a local store's alone (11.12's store row): false
 	// on the hosted store, which answers them 404 as routes it does not take; a holder's storage service sets it.
 	LocalStoreRoutes bool
+	// How long a store's snapshot stands with no request of the device exporting it (store_snapshot.go): 10 min.
+	// Positive.
+	StoreSnapshotIdleTimeout time.Duration
 	// How long a shred a preservation hold stopped at its step 4 waits before it reads the holds again, when no
 	// hold covering the repo names an end: 24 h. Positive.
 	ShredHoldRecheckInterval time.Duration
@@ -515,6 +518,7 @@ func DefaultEvsSettings() *EvsSettings {
 		ObjectListPageCount:        1000,
 		ObjectListMaxCount:         1000,
 		StoreObjectKeyMaxByteCount: sidecar.DefaultStorageFormatSettings().KeyMaxByteCount,
+		StoreSnapshotIdleTimeout:   10 * time.Minute,
 		ObjectStreamChunkByteCount: 64 * 1024,
 		ShredHoldRecheckInterval:   24 * time.Hour,
 
@@ -700,8 +704,8 @@ func (self *EvsSettings) Validate() error {
 		return fmt.Errorf("%w: leases kept %s in a hash that lives %s", ErrEvsSettings, self.LeaseLife, self.LeaseKeyTtl)
 	}
 	if self.ObjectListMaxCount <= 0 || self.ObjectListPageCount <= 0 || self.ObjectListMaxCount < self.ObjectListPageCount ||
-		self.ObjectStreamChunkByteCount <= 0 || self.StoreObjectKeyMaxByteCount <= 0 {
-		return fmt.Errorf("%w: an object list's page outside (0, %d], or a stream chunk or a store key bound not positive", ErrEvsSettings, self.ObjectListMaxCount)
+		self.ObjectStreamChunkByteCount <= 0 || self.StoreObjectKeyMaxByteCount <= 0 || self.StoreSnapshotIdleTimeout <= 0 {
+		return fmt.Errorf("%w: an object list's page outside (0, %d], or a stream chunk, a store key bound or a snapshot's life not positive", ErrEvsSettings, self.ObjectListMaxCount)
 	}
 	if self.RepoTransitionRetryCount <= 0 || self.ShredListPageCount <= 0 || self.ShredHoldRecheckInterval <= 0 {
 		return fmt.Errorf("%w: a transition's retry count, a shred's list page and its hold recheck must be positive", ErrEvsSettings)

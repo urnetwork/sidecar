@@ -108,8 +108,13 @@ func (self *harnessAgent) freezeCheckout(ctx context.Context) error {
 	}
 	c := &harnessDeadlineCheckout{}
 	self.delivery.checkout = c
-	raw, err := self.checkoutCommand(ctx, harnessCheckoutSnapshot+`
+	raw, err := self.checkoutCommand(context.WithValue(ctx, harnessOpeningKey{}, true), harnessCheckoutSnapshot+`
 g commit-tree "$(g write-tree)" -p HEAD -m 'Original checks'`)
+	if errors.Is(err, errHarnessBashPrivate) {
+		// an earlier prompt read something private, so this one runs no command of the Harness's own
+		self.delivery.checkout = nil
+		return nil
+	}
 	if err != nil {
 		return err
 	}
