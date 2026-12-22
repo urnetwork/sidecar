@@ -170,6 +170,9 @@ type OrphanGcRepo struct {
 	// pidx/<repo>/ and pmap/<repo>/ on the metadata cluster.
 	PidxEntries  []*sidecar.BlobInfo
 	PathMapParts []*sidecar.BlobInfo
+	// Filled by a run with the key of each segment it deleted, which its pass then leaves out of the count. nil
+	// keeps none.
+	DeletedKeys map[string]bool
 }
 
 // What one repo's run did, or its count found, in counts with no id (I-13).
@@ -718,6 +721,9 @@ func (self *OrphanGc) deleteOrphans(ctx context.Context, repo *OrphanGcRepo, seg
 		switch {
 		case deleteErr == nil:
 			result.DeletedCount += 1
+			if repo.DeletedKeys != nil {
+				repo.DeletedKeys[segment.Key] = true
+			}
 			self.count(clusterId, OrphanOutcomeDeleted)
 		case errors.Is(deleteErr, sidecar.ErrBlobPrecondition):
 			// the id was uploaded again: a new object, judged on a later night
