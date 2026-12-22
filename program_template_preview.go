@@ -76,6 +76,22 @@ type ProgramTemplateChange struct {
 	After  string `json:"after"`
 }
 
+// The change as a person reads it: "- " before each line that goes, "+ " before each that comes, and "  " before the
+// lines around them, with "..." where lines between two parts are left out.
+func (self *ProgramTemplateChange) DiffLines() []string {
+	settings := DefaultGitSettings()
+	lines := []string{}
+	for i, hunk := range gitDiffHunks([]byte(self.Before), []byte(self.After), settings.Diff.ContextLineCount, settings) {
+		if 0 < i {
+			lines = append(lines, "...")
+		}
+		for _, line := range hunk.Lines {
+			lines = append(lines, line.Kind+" "+line.Text)
+		}
+	}
+	return lines
+}
+
 // One immutable view returned to all surfaces. The hash excludes only itself.
 type ProgramTemplatePreview struct {
 	DraftChange     bool                               `json:"draft_change,omitempty"`
@@ -280,8 +296,24 @@ func templateMergeConfig(before, after string) (string, bool) {
 	if !merge(oldConfig.Content[0], newConfig.Content[0]) {
 		return "", false
 	}
-	merged, err := yaml.Marshal(&oldConfig)
-	return string(merged), err == nil
+	var merged strings.Builder
+	encoder := yaml.NewEncoder(&merged)
+	encoder.SetIndent(templateYamlIndent(before))
+	if encoder.Encode(&oldConfig) != nil || encoder.Close() != nil {
+		return "", false
+	}
+	return merged.String(), true
+}
+
+// The spaces a person's file indents by, so a merge moves none of the lines it keeps. A file with none gets two.
+func templateYamlIndent(text string) int {
+	for line := range strings.Lines(text) {
+		rest := strings.TrimLeft(line, " ")
+		if count := len(line) - len(rest); 1 < count && strings.TrimSpace(rest) != "" && rest[0] != '#' {
+			return min(count, 8)
+		}
+	}
+	return 2
 }
 
 // File names and markers are evidence. No repository content is executed or sent to a model.

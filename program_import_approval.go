@@ -339,7 +339,10 @@ func (self *programImportOwner) CreateImport(ctx context.Context, action *Stored
 	if err = self.member.Authorize(ctx, approved, decision); err != nil {
 		return err
 	}
-	if approved.Outcome == nil || approved.Outcome.State != ApprovalOutcomeDone || effect.lease == nil {
+	if err = enclaveLaunchOutcome(approved.Outcome); err != nil {
+		return err
+	}
+	if effect.lease == nil {
 		return ErrEnclaveLaunchPending
 	}
 	if err = self.checkImportApproval(ctx, attempt); err != nil {

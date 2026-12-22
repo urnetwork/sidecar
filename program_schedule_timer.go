@@ -38,12 +38,14 @@ func (self *ProgramScheduler) WatchSchedule(ctx context.Context, scheduleId Id, 
 			report(result)
 		}
 		return err == nil
-	})
+	}, func(error) {})
 }
 
 // Settles each due occurrence with settled, whose false ends the watch with
-// that occurrence's error, and arms the next one after a true.
-func (self *ProgramScheduler) watchSchedule(ctx context.Context, scheduleId Id, changes <-chan struct{}, settled func(ProgramScheduleResult, error) bool) error {
+// that occurrence's error, and arms the next one after a true. waits hears
+// once of a series of failed reads, since the schedule can't run meanwhile.
+func (self *ProgramScheduler) watchSchedule(ctx context.Context, scheduleId Id, changes <-chan struct{}, settled func(ProgramScheduleResult, error) bool, waits func(error)) error {
+	unread := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -56,12 +58,17 @@ func (self *ProgramScheduler) watchSchedule(ctx context.Context, scheduleId Id, 
 		}
 		result, err := self.RunDue(ctx, scheduleId)
 		read := result != nil
+		waited := unread
+		unread = !read && self.readsAgain(ctx, err)
 		if !read {
 			result = &ProgramScheduleResult{}
 		}
 		var wake time.Time
 		switch {
-		case !read && self.readsAgain(ctx, err):
+		case unread:
+			if !waited {
+				waits(err)
+			}
 			wake = self.readAgainAt()
 		case !settled(*result, err):
 			return err
