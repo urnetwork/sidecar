@@ -136,6 +136,10 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 		return nil
 	}
 	choice, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiSelect, Title: "Review the plan\n" + card, Options: []string{"Go", "Steer", "Stop"}})
+	if ctx.Err() != nil {
+		// Stop withdrew the review: the run ends as one the person stopped, not as a plan left waiting
+		return self.aborted()
+	}
 	if err != nil || choice == nil || choice.Cancelled || choice.Value == nil {
 		return stop
 	}
@@ -158,6 +162,9 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 		}
 	case "Steer":
 		answer, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiInput, Title: "How should the plan change?"})
+		if ctx.Err() != nil {
+			return self.aborted()
+		}
 		if err != nil || answer == nil || answer.Cancelled || answer.Value == nil || strings.TrimSpace(*answer.Value) == "" {
 			return stop
 		}
