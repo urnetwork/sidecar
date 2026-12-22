@@ -20,6 +20,48 @@ func (self *testEngineCallRouter) inferObserved(ctx context.Context, request *In
 	return self.Infer(ctx, request)
 }
 
+// DUE-27. A mentor is asked beside the agent's next turn. Its model has never
+// run here, and calls to the device's own models are like work, so the first
+// advice takes the measure of the agent's own and is not kept from a turn
+// which may last for minutes.
+func TestHarnessHostsConsultRunsBesideItsTurn(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world, value := newHarnessWorkEventWorld(t, &HarnessArgs{Router: router})
+	agent := value.(*harnessAgent)
+	answer := func() *harnessScriptedCall {
+		return &harnessScriptedCall{events: []*InferEvent{{Kind: InferEventStart}, {Kind: InferEventText, Text: "Try another file."},
+			{Kind: InferEventUsage, Usage: &InferUsage{InputTokens: 10, OutputTokens: 11}}}}
+	}
+	router.script(answer())
+	if err := agent.Prompt(t.Context(), "Write the page.", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	model := func(name string) *InferCatalogResolution {
+		return &InferCatalogResolution{Name: name, Entry: &InferCatalogEntry{Kind: InferCatalogKindLocal, Provider: "local",
+			Model: "small", Label: ComputeLabelLocal, ContextWindow: 32 * 1024, MaxOutput: 1024}}
+	}
+	sample := testHarnessHostSample(world.clock, Id{1})
+	pool := testHarnessHostPool(t, world.clock, &sample).hosts
+	if err := pool.measure(sample.SidecarId, "model/local-steady-off", 1<<20, 0.1, false); err != nil {
+		t.Fatal(err)
+	}
+	world.harness.hosts = pool
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	_, turn, err := agent.engineLease(ctx, model("local-steady-off"))
+	if err != nil || turn == nil {
+		t.Fatalf("the agent's own turn was not admitted: %v", err)
+	}
+	defer turn.completed(false)
+	router.script(answer())
+	if advice, err := agent.advisoryCall(ctx, "What next?", model("local-small-off"), harnessAdvisoryMentor); err != nil || advice != "Try another file." {
+		t.Fatalf("the mentor answered %q beside the turn: %v", advice, err)
+	}
+}
+
 // DUE-30. An agent's turns are not its only calls to the device's own model:
 // the review of its result and a judge are calls too. Each takes the device's
 // admission in its agent's place, so a later agent's stands behind every first
