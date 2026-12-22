@@ -143,6 +143,8 @@ func TestProgramFeaturedBuildNamesTheGate(t *testing.T) {
 		candidate.Reads = slices.DeleteFunc(candidate.Reads, func(read sidecar.ProgramFeaturedRead) bool { return read.Path == path })
 		return candidate
 	}
+	missing := world.candidate(computetest.FakePackInfra, "", 0)
+	missing.Skill.Folders[0].Path = "skills/none"
 	cases := []struct {
 		gate      string
 		candidate *sidecar.ProgramFeaturedCandidate
@@ -176,9 +178,7 @@ func TestProgramFeaturedBuildNamesTheGate(t *testing.T) {
 		{sidecar.ProgramFeaturedGateValues, docs(func(candidate *sidecar.ProgramFeaturedCandidate) {
 			candidate.Skill.Env = map[string]string{"FIXTURE_API_KEY": "x"}
 		})},
-		{sidecar.ProgramFeaturedGateValues, docs(func(candidate *sidecar.ProgramFeaturedCandidate) {
-			candidate.Skill.Folders[0].Path = "skills/none"
-		})},
+		{sidecar.ProgramFeaturedGateValues, missing},
 	}
 	reserved := []*sidecar.ProgramFeaturedCandidate{}
 	for _, test := range cases {
@@ -283,7 +283,7 @@ func TestProgramFeaturedBuildAdvancesAPin(t *testing.T) {
 	}
 	internal := world.candidate(computetest.FakePackDocs, "", 2)
 	internal.Diff = next.Diff
-	internal.Licences = map[string]string{"skills/doc-tables": "Fixture Internal Use License"}
+	internal.Licences = map[string]string{"skills/doc-tables": "other: Fixture Internal Use License"}
 	if gates := featuredGates(world.build(last.Json, internal)); !slices.Equal(gates, []string{"docskills: licence"}) {
 		t.Fatalf("an accepted licence no release features: %v", gates)
 	}

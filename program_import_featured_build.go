@@ -353,12 +353,12 @@ func (self *programFeaturedBuilder) reviewTree(candidate *ProgramFeaturedCandida
 	}
 	for i := range pin.Folders {
 		folder := &pin.Folders[i]
-		oid, folderDigest, err := tree.featuredFolder(folder.Path)
-		if err != nil {
+		folder.Tree, folder.Sha256, folder.Licence, folder.Notice = "", "", tree.licence(folder.Path), ""
+		if oid, digest, err := tree.featuredFolder(folder.Path); err != nil {
 			refuse(ProgramFeaturedGateValues, "no folder %s at the pinned commit", folder.Path)
-			continue
+		} else {
+			folder.Tree, folder.Sha256 = oid.String(), digest.String()
 		}
-		folder.Tree, folder.Sha256, folder.Licence, folder.Notice = oid.String(), folderDigest.String(), tree.licence(folder.Path), ""
 		switch folder.Licence {
 		case "CC-BY-SA-4.0":
 			folder.Notice = "share-alike"
