@@ -10,12 +10,27 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 )
 
 // A report which cannot establish a baseline never establishes success.
 var errTemplateReport = errors.New("check broken or output unreadable")
+
+// A check whose output its reader can't parse, which says nothing about the
+// work: the run ends as broken instead of failing it (§41.10).
+type templateBrokenCheck struct {
+	tool string
+}
+
+func (self *templateBrokenCheck) Error() string {
+	return fmt.Sprintf("Check broken: %s's output can't be read", self.tool)
+}
+
+func (self *templateBrokenCheck) Unwrap() error {
+	return errTemplateReport
+}
 
 // One finding for each unreachable function deadcode lists under its package.
 // A module with none prints null, which is a completed report. Without -json

@@ -161,7 +161,7 @@ func (self *templateRun) read(ctx context.Context, tree map[string]string) ([]*t
 		}
 		report, err := templateRunnerReport(check.Reader, output, exit)
 		if err != nil || check.Whole && len(report.tests) == 0 {
-			return nil, fmt.Errorf("check broken: %s output cannot be read: %w", check.Tool, errTemplateReport)
+			return nil, &templateBrokenCheck{tool: check.Tool}
 		}
 		reports = append(reports, report)
 	}
@@ -249,6 +249,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		evidence.Cell.Model == self.template.Selection.Model && evidence.InstructionsAllowed() {
 		request.Instructions = self.instructions
 	}
+	failed := ""
 	for attempt := 1; attempt <= 3; attempt++ {
 		result.attempts = attempt
 		request.Attempt = attempt
@@ -272,11 +273,15 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		if refusal == nil {
 			refusal = templateEditLimit(self.guard.base, tree)
 		}
+		if refusal == nil {
+			refusal = templateLostTest(base, candidate)
+		}
 		if refusal != nil {
 			request.Failure = refusal.Error()
 			result.refusals = append(result.refusals, request.Failure)
 			if len(result.refusals) >= 2 {
-				return result, refusal
+				// The run's end names both refused attempts (§41.11).
+				return result, fmt.Errorf("%s\n%w", result.refusals[0], refusal)
 			}
 			continue
 		}
@@ -320,6 +325,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		if len(failures) != 0 {
 			request.Failure = strings.Join(failures, "\n")
 			result.failures = append(result.failures, request.Failure)
+			failed = templateFailedChecks(self.checks, candidate, paused)
 			continue
 		}
 		if _, _, err := self.meter(ctx); err != nil {
@@ -333,5 +339,10 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		result.left = left
 		return result, nil
 	}
-	return result, fmt.Errorf("checks failed: %s", strings.Join(slices.Concat(result.refusals, result.failures), "\n"))
+	// What the checks counted on the last work, never what the agent said of it.
+	lines := slices.Concat(result.refusals, result.failures)
+	if failed != "" {
+		lines = slices.Insert(lines, 0, failed)
+	}
+	return result, fmt.Errorf("Check failed: %s", strings.Join(lines, "\n"))
 }

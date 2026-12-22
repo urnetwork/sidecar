@@ -244,7 +244,7 @@ func (self *ProgramSettings) firstTemplateRun(ctx context.Context, workspace Pro
 		}
 		findings, err := templateReadCheck(check.Reader, output, exit)
 		if err != nil {
-			return fmt.Errorf("%s: %w", check.Tool, err)
+			return &templateBrokenCheck{tool: check.Tool}
 		}
 		if preview.Template == "ci-gate" && len(findings) != 0 {
 			return fmt.Errorf("%w: %s gate failed", ErrProgramInvalid, check.Tool)

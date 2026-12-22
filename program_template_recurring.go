@@ -29,16 +29,17 @@ func (self *templateRunResult) markFixed(checks []ProgramTemplateCheck, base, ca
 		}
 		remaining := map[string]int{}
 		for _, finding := range candidate[i].findings {
-			remaining[finding]++
+			remaining[templateFindingKey(finding)]++
 		}
 		for _, finding := range base[i].findings {
 			if index >= len(self.observations) || self.observations[index].Rule != rule {
 				return errTemplateReport
 			}
-			if remaining[finding] == 0 {
+			key := templateFindingKey(finding)
+			if remaining[key] == 0 {
 				self.observations[index].Fixed = true
 			} else {
-				remaining[finding]--
+				remaining[key]--
 			}
 			index++
 		}
