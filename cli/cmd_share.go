@@ -277,17 +277,32 @@ func runUrShareGet(ctx context.Context, cli *urCli, link *sidecar.ShareLink, out
 	stream, closeSession, err := cli.openSocketSession(ctx, hello)
 	if err != nil {
 		part.Close()
-		return err
+		return urShareGetError(err)
 	}
 	defer closeSession()
 	if err := part.Get(stream, link); err != nil {
-		if errors.Is(err, sidecar.ErrShareMismatch) || errors.Is(err, sidecar.ErrShareRefused) {
-			return fmt.Errorf("%w: ur share get again resumes it", err)
-		}
-		return err
+		return urShareGetError(err)
 	}
 	cli.printf("got %s\n", out)
 	return nil
+}
+
+// A get's failure with what the person does next.
+func urShareGetError(err error) error {
+	next := ""
+	switch {
+	case errors.Is(err, sidecar.ErrShareStopped) || errors.Is(err, sidecar.ErrShareMismatch) || errors.Is(err, sidecar.ErrShareRefused):
+		next = "ur share get again resumes it"
+	case errors.Is(err, sidecar.ErrSocketNoListener):
+		next = "the link was used up, was removed or has expired, or the sharer's device is off or out of this one's reach: ask the sharer"
+	case errors.Is(err, sidecar.ErrShareSpent) || errors.Is(err, sidecar.ErrShareChanged):
+		next = "ask the sharer for a new link"
+	case errors.Is(err, sidecar.ErrDaemonSocketNoNetwork):
+		next = "a link works only on devices of the sharer's network"
+	default:
+		return err
+	}
+	return fmt.Errorf("%w: %s", err, next)
 }
 
 func runUrShareRemove(ctx context.Context, cli *urCli, token string, network string) error {

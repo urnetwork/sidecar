@@ -4,7 +4,8 @@
 // descended from a harness cannot detect, get or read an import.
 //
 // A Get and an update wait for the person's approval, on another device for most, and then for the setup, each within a
-// bound of its own (ApprovalRequestTimeout, SetupTimeout), so the daemon's request bound stands still for both.
+// bound of its own (ApprovalRequestTimeout, SetupTimeout), so the daemon's request bound stands still for both. So it
+// does for a control that waits on (ProgramPackControl.Waits): a Retry starts a machine, which takes minutes (§43.7).
 
 package sidecar
 
@@ -75,6 +76,9 @@ func programPackDaemonMethods(underHarness func(context.Context, *DaemonCall) bo
 		settings, err := open(call, request.Network)
 		if err != nil {
 			return nil, err
+		}
+		if request.Waits() {
+			defer daemonPersonWait(ctx)()
 		}
 		return settings.ControlPack(ctx, request, call.Confirmed)
 	}})
