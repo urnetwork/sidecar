@@ -241,13 +241,16 @@ type harnessAgent struct {
 	providerChoice   *harnessProviderChoice
 	pendingModel     string
 	pendingChangedBy string
-	running          bool
-	closed           bool
-	closeWorkDone    chan struct{}
-	idle             chan struct{}
-	cancelRun        context.CancelFunc
-	steering         []*harnessQueued
-	followUps        []*harnessQueued
+	// The model a scheduled run's calls are held to, as its approval names it, once the run moved to its fallback;
+	// empty while it runs on its own.
+	scheduledModel string
+	running        bool
+	closed         bool
+	closeWorkDone  chan struct{}
+	idle           chan struct{}
+	cancelRun      context.CancelFunc
+	steering       []*harnessQueued
+	followUps      []*harnessQueued
 	// the session tree: the system node in force, and the leaf the next node hangs from
 	systemNodeId string
 	leafNodeId   string
@@ -332,6 +335,8 @@ type harnessAgent struct {
 	attemptIdleAt time.Time
 	// The completed prompt's independent check. Never read another agent's live amplifier.
 	lastCheckPassed bool
+	// What the last prompt's check found, for the agent's card, under stateLock; its status is empty while a prompt runs.
+	lastCheck       harnessOutcome
 	lastTypedPassed bool
 	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
 	remoteChildren map[Id]harnessRemoteReference
@@ -1025,7 +1030,10 @@ type harnessQueued struct {
 	answers *harnessAgentWaitTarget
 	// what the Harness decided for the person in text, which the prompt that hears it lists at its end
 	decisions []HarnessQuestionDecision
-	wake      bool
+	// The decided call whose result text tells, for the check of the prompt that hears it (§31.7); nil for a call that
+	// never ran.
+	decided *harnessCallResult
+	wake    bool
 	// a wake that opens a prompt of its own once no work remains, rather than joining the turn that runs
 	followUp bool
 	text     string
@@ -1331,13 +1339,21 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 	if ProgramPlanModel(model) && (self.programPlans != nil || self.parent != nil) && self.programPlans[self.spec.Name] != model {
 		return ErrProgramPlanChoice
 	}
-	if self.run != nil && self.run.schedule != nil && self.run.schedule.models[self.spec.Name] != model {
+	var schedule *programScheduledRun
+	if self.run != nil {
+		schedule = self.run.schedule
+	}
+	if schedule != nil && !schedule.covers(self.spec.Name, model) {
 		return ErrProgramScheduleRefused
 	}
-	ctx := self.lifeCtx
+	ctx := schedule.modelContext(self.lifeCtx, model)
 	resolution, err := self.harness.modelEntry(ctx, model)
 	if err != nil {
 		return err
+	}
+	if schedule != nil && schedule.models[self.spec.Name] != model && schedule.fallbacks[self.spec.Name].Label != string(resolution.Entry.Label) {
+		// the person approved the fallback under another label than it has now
+		return ErrProgramScheduleRefused
 	}
 	request := &InferRequest{Model: resolution.Name}
 	self.run.bindInferRequest(request)
@@ -1350,7 +1366,21 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 	defer self.stateLock.Unlock()
 	self.pendingModel = resolution.Name
 	self.pendingChangedBy = changedBy
+	if schedule != nil {
+		self.scheduledModel = model
+	}
 	return nil
+}
+
+// ctx for a call on the run's model. A scheduled run that moved to its fallback calls under that model's own terms, not
+// those of the model it began on.
+func (self *harnessAgent) scheduledContext(ctx context.Context) context.Context {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.scheduledModel == "" {
+		return ctx
+	}
+	return self.run.schedule.modelContext(ctx, self.scheduledModel)
 }
 
 // The refusal of a call on model, which the catalog did not resolve for err. A model the catalog lists but this device
@@ -1501,6 +1531,7 @@ type harnessInput struct {
 	job       string
 	step      *harnessStepReceipt
 	decisions []HarnessQuestionDecision
+	decided   *harnessCallResult
 	text      string
 	images    [][]byte
 	origin    *HarnessOrigin

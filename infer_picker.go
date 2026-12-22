@@ -244,19 +244,35 @@ func (self *InferPicker) suggestMentors(ranked []*InferPickerRow) {
 			continue
 		}
 		suggestion.Combination = paired.Id
-		suggestion.Reason = "A mentor can advise the worker when it needs help."
+		suggestion.Reason = "Pairing a more powerful model with a lesser one is a great way to get more from the lesser model at a small cost."
 		with, alone := paired.Tag, worker.Tag
 		if with.Measured == "" || alone.Measured == "" || with.Stale || alone.Stale || with.Source != alone.Source || alone.Worker.NanoUsdPerPass <= 0 {
 			continue
 		}
-		delta := math.Round(100 * (with.Worker.NanoUsdPerPass/alone.Worker.NanoUsdPerPass - 1))
-		change := "at similar cost per finished task"
-		if delta > 0 {
-			change = fmt.Sprintf("at about %.0f%% more per finished task", delta)
-		} else if delta < 0 {
-			change = fmt.Sprintf("at about %.0f%% less per finished task", -delta)
-		}
-		suggestion.Tests = fmt.Sprintf("In our tests, %.0f%% of tasks finished with this mentor and %.0f%% alone, %s.", with.Worker.Success*100, alone.Worker.Success*100, change)
+		suggestion.Tests = inferMentorTests(with.Worker, alone.Worker)
+	}
+}
+
+// What the bench measured of a pair beside its worker alone, rounded as every "In our tests" figure is (DESIGN-UI.md,
+// Amplifiers): the share of tasks done to 5 points and the cost of a finished one to 10%.
+func inferMentorTests(with PickerMetrics, alone PickerMetrics) string {
+	settings := DefaultPickerSettings()
+	rounded := func(share float64, step int) int {
+		return step * int(math.Round(100*share/float64(step)))
+	}
+	done, before := rounded(with.Success, settings.TestsSuccessPoints), rounded(alone.Success, settings.TestsSuccessPoints)
+	text := fmt.Sprintf("In our tests: %d%% of tasks done instead of %d%%, ", done, before)
+	if done == before {
+		text = fmt.Sprintf("In our tests: %d%% of tasks done, as without a mentor, ", done)
+	}
+	cost := rounded(with.NanoUsdPerPass/alone.NanoUsdPerPass-1, settings.TestsCostPercent)
+	switch {
+	case 0 < cost:
+		return text + fmt.Sprintf("for about %d%% more cost.", cost)
+	case cost < 0:
+		return text + fmt.Sprintf("for about %d%% less cost.", -cost)
+	default:
+		return text + "for about the same cost."
 	}
 }
 
@@ -422,7 +438,7 @@ func (self *Sidecar) pickerTable() (*PickerTable, error) {
 	if err != nil || manifest.ProjectionsSha256 == "" {
 		return nil, err
 	}
-	return manifest.pickerTable(inferProjectionsJson, nil)
+	return manifest.pickerTable(inferReleaseProjections(), nil)
 }
 
 // Check the entire batch before reading a catalog. A blank task would
