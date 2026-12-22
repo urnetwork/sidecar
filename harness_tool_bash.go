@@ -246,6 +246,11 @@ func (self *harnessBashTool) executeCommand(ctx context.Context, argv []string, 
 	if err != nil {
 		return nil, err
 	}
+	if system, ok := process.(EnclaveContainerMemoryKill); ok && !outcome.timedOut && outcome.exitCode != 0 {
+		if peak, killed := system.MemoryKill(); killed {
+			call.memoryKill.set(peak)
+		}
+	}
 	if err := call.rescanContainerFiles(self.container); err != nil {
 		return nil, err
 	}

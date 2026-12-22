@@ -13,9 +13,8 @@
 //	search   the version's search section's lowest price
 //	h        the bench's measured cache use of a model from the signed policy, through CacheUse, which the policy's
 //	         field (cache-bench-alarms) answers once it carries one; until then every model shows 90% projected
-//	marks    whether a model is a community build, through CommunityBuild; the signed policy's community_build mark
-//	         answers it once the policy carries one (QD-1882, released with cache-bench-alarms' h); until then none
-//	         is marked
+//	marks    whether a model is a community build: the verified policy's own community_build mark (QD-1882), or
+//	         CommunityBuild where the caller gives one; none without a verified policy, and never read from a name
 //	plans    the compute tiers' prices and grants, credits' and pay as you go's figures and storage's price, from the
 //	         broker settings' ledger, the one the charges and grants use
 //	card     the "Compared with frontier models" card (D-TIER-36), which model.ComputePriceListOf draws from the same
@@ -76,8 +75,10 @@ type ComputePriceListSourceArgs struct {
 	TeeEligibility ComputeCatalogTeeEligibility
 	// The bench's measured cache use of a model, in basis points (model.ComputePriceListArgs.CacheUse). nil: none.
 	CacheUse func(provider string, model string) (int64, bool)
-	// Whether a model is a community build (model.ComputePriceListArgs.CommunityBuild). nil: none.
+	// Whether a model is a community build (model.ComputePriceListArgs.CommunityBuild). nil: the verified policy's mark.
 	CommunityBuild func(provider string, providerModelId string) bool
+	// The local model's release data (model.ComputePriceListArgs.Local). nil: this release's.
+	Local []byte
 	// The markup and steps. nil: DefaultComputeBrokerSettings.
 	Settings *ComputeBrokerSettings
 	// nil: DefaultComputePriceListSourceSettings.
@@ -174,6 +175,10 @@ func (self *ComputePriceListSource) PriceList(ctx context.Context) (*model.Compu
 	if cacheUse == nil && view.verified != nil {
 		cacheUse = view.verified.BenchCacheUse
 	}
+	communityBuild := self.args.CommunityBuild
+	if communityBuild == nil && view.verified != nil {
+		communityBuild = view.verified.CommunityBuild
+	}
 	offers, err := self.shapes(ctx, self.clock.Now(), false)
 	if err != nil {
 		return nil, fmt.Errorf("compute price list: the shapes did not read: %w", err)
@@ -187,7 +192,8 @@ func (self *ComputePriceListSource) PriceList(ctx context.Context) (*model.Compu
 		SearchNanoUsd:  search,
 		Shapes:         offers,
 		CacheUse:       cacheUse,
-		CommunityBuild: self.args.CommunityBuild,
+		CommunityBuild: communityBuild,
+		Local:          self.args.Local,
 		Ledger:         self.settings.ledger(),
 		Settings:       self.sourceSettings.List,
 	})

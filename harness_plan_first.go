@@ -102,7 +102,7 @@ func (self *harnessAgent) currentPlan() (uint64, string) {
 	}
 	for _, row := range current.steps {
 		if row.cut != nil {
-			fmt.Fprintf(&card, "Cut %s → later · %s\n", row.cut.Step, row.cut.Why)
+			card.WriteString(row.cut.Line() + "\n")
 		}
 	}
 	return work.revision, HarnessSanitize(card.String())
@@ -221,6 +221,10 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 		answer = <-self.planCard.answered
 	}
 	self.closePlanCard()
+	if ctx.Err() != nil {
+		// Stop withdrew the review: the run ends as one the person stopped, not as a plan left waiting
+		return self.aborted()
+	}
 	choice := answer.choice
 	if answer.err != nil || choice == nil || choice.Cancelled || choice.Value == nil {
 		return stop
@@ -245,6 +249,9 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 		}
 	case "Steer":
 		answer, err := self.harness.ui.Ask(ctx, self.run.Id(), self.id, &HarnessUiRequest{Method: HarnessUiInput, Title: "How should the plan change?"})
+		if ctx.Err() != nil {
+			return self.aborted()
+		}
 		if err != nil || answer == nil || answer.Cancelled || answer.Value == nil || strings.TrimSpace(*answer.Value) == "" {
 			return stop
 		}

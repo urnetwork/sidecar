@@ -223,8 +223,18 @@ func (self *harnessAgent) checkoutSlice(ctx context.Context) bool {
 		return false
 	}
 	name, err := harnessWorkspacePath(parts[1])
-	if err != nil || name != parts[1] || harnessProtectedTest(name) {
+	if err != nil || name != parts[1] {
 		return false
+	}
+	// a test the item adds counts beside the originals, so one that could answer for them is offered instead
+	if harnessProtectedTest(name) {
+		if !harnessCheckoutPath.MatchString(name) {
+			return false
+		}
+		content, err := self.checkoutCommand(ctx, "g cat-file blob '"+c.verified+":"+name+"'")
+		if err != nil || strings.Contains(content, "TestMain") {
+			return false
+		}
 	}
 	output, err = self.checkoutCommand(ctx, "g diff --no-ext-diff --no-renames --raw "+c.parent+" "+c.verified+" --")
 	return err == nil && strings.HasPrefix(output, ":000000 100644 ")

@@ -7,20 +7,26 @@ import (
 	"time"
 )
 
-// A yearly plan moved to a monthly one five months in: the unused seven months are more than the month's price, so
-// nothing is charged, the rest is the customer's balance, and it pays the renewals until it is spent. A change whose
-// card fails puts the balance back.
+// A yearly plan bought five months ago and moved to a monthly one now: the unused seven months are more than the month's
+// price, so nothing is charged, the rest is the customer's balance, and it pays the renewals until it is spent. A change
+// whose card fails puts the balance back.
 func TestFakeStripeYearlyCreditPaysTheMonthsThatFollow(t *testing.T) {
 	stores, clock := newTestStores(t, "stripe yearly")
 	stripe := stores.Stripe
 	_, customer := testStripeCall(t, stripe, http.MethodPost, "/v1/customers", url.Values{}, "")
 	customerId := customer["id"].(string)
 	card := &FakeStripeCard{Label: "dana", Behavior: FakeStripeCardSucceeds}
-	subscriptionId, firstInvoiceId, err := stripe.AddYearlySubscription(customerId, "prod_pro", 4000, map[string]string{"network_id": "net"}, card)
+	start := clock.Now()
+	clock.AdvanceTo(start.AddDate(0, 5, 0))
+	for _, outside := range []time.Time{clock.Now().Add(time.Second), clock.Now().AddDate(-1, 0, 0)} {
+		if _, _, err := stripe.AddYearlySubscription(customerId, "prod_pro", 4000, nil, card, outside); err == nil {
+			t.Fatalf("a year from %s covers %s", outside, clock.Now())
+		}
+	}
+	subscriptionId, firstInvoiceId, err := stripe.AddYearlySubscription(customerId, "prod_pro", 4000, map[string]string{"network_id": "net"}, card, start)
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := clock.Now()
 	first := stripe.Invoice(firstInvoiceId)
 	if subtotal, reason, metadata, period := testStripeInvoiceOf(t, testStripeEventObject(t, stripe, "invoice.paid")); subtotal != 4000 || reason != "subscription_create" ||
 		metadata["network_id"] != "net" || period[1] != start.AddDate(1, 0, 0).Unix() || first["amount_paid"] != int64(4000) {
@@ -31,7 +37,6 @@ func TestFakeStripeYearlyCreditPaysTheMonthsThatFollow(t *testing.T) {
 		t.Fatalf("the year's price renews every %v", interval)
 	}
 
-	clock.AdvanceTo(start.AddDate(0, 5, 0))
 	status, answer := testStripeCall(t, stripe, http.MethodPost, "/v1/subscriptions/"+subscriptionId, url.Values{
 		"items[0][id]":                              {item["id"].(string)},
 		"items[0][price_data][currency]":            {"usd"},

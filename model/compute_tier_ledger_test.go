@@ -436,12 +436,16 @@ func TestComputeTierLedgerRowsCheck(t *testing.T) {
 	if err := raised.Check(settings); err != nil {
 		t.Errorf("a raised billing threshold after the first paid invoice: %v", err)
 	}
+	lowered := paygo()
+	lowered.CapNanoUsd = lowered.PeriodBlocksNanoUsd - settings.PaygoBlockNanoUsd
+	if err := lowered.Check(settings); err != nil {
+		t.Errorf("a cap lowered below the period's blocks: %v", err)
+	}
 	for label, row := range map[string]*ComputePaygo{
 		"a raised threshold before the first invoice": func() *ComputePaygo { r := paygo(); r.BillAtNanoUsd = 100_000_000_000; return r }(),
-		"blocks past the cap":                         func() *ComputePaygo { r := paygo(); r.PeriodBlocksNanoUsd = r.CapNanoUsd + 1; return r }(),
-		"no subscription":                             func() *ComputePaygo { r := paygo(); r.StripeSub = ""; return r }(),
-		"no threshold":                                func() *ComputePaygo { r := paygo(); r.ThresholdNanoUsd = 0; return r }(),
-		"no state":                                    func() *ComputePaygo { r := paygo(); r.State = 0; return r }(),
+		"no subscription": func() *ComputePaygo { r := paygo(); r.StripeSub = ""; return r }(),
+		"no threshold":    func() *ComputePaygo { r := paygo(); r.ThresholdNanoUsd = 0; return r }(),
+		"no state":        func() *ComputePaygo { r := paygo(); r.State = 0; return r }(),
 	} {
 		if err := row.Check(settings); err == nil {
 			t.Errorf("%s passed", label)

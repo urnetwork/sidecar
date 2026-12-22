@@ -26,7 +26,8 @@
 // CheckSignable, naming the provider, until a sitting sets ComputePolicyBuildSettings.TeeTransportSignable once the
 // oldest release in use reads it (QD-1794): a release from before its reader refuses a whole policy carrying it. A
 // profile taking its firmware measurement from a launch endorsement (QD-1538) is held the same way, until
-// CloudEndorsementSignable.
+// CloudEndorsementSignable. A model row's community_build mark (QD-1882) is held the same way, until
+// CommunityBuildSignable.
 //
 // The canonical form, the bytes the holders sign: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
@@ -90,6 +91,9 @@ var (
 	// A profile takes its firmware measurement from a launch endorsement while CloudEndorsementSignable is off: a
 	// release from before the endorsement's reader refuses the whole policy (QD-1538, with QD-1794's rule).
 	errComputePolicyBuildCloudEndorsement = errors.New("cloud endorsement signing is disabled")
+	// A model row carries community_build while CommunityBuildSignable is off: a release from before the mark's reader
+	// refuses the whole policy (QD-1882, with QD-1794's rule).
+	errComputePolicyBuildCommunity = errors.New("community build signing is disabled")
 	// Releases predating §43.14's policy line reject the entire document.
 	errComputePolicyBuildFeaturedDelistings = errors.New("featured withdrawals signing is disabled")
 	// The signing certificate or what came back from signing is not what the pipeline signs with.
@@ -136,6 +140,10 @@ type ComputePolicyBuildSettings struct {
 	// the release that reads it is the oldest one in use, as QD-1794 rules for the transport. It holds staging and
 	// production alike.
 	CloudEndorsementSignable bool
+	// Whether Build and CheckSignable take a model row marked community_build (§5.4, QD-1882): false, so both refuse
+	// one, naming the model, for the same reason as TeeTransportSignable. A sitting turns it on once the release that
+	// reads the mark is the oldest one in use. It holds staging and production alike.
+	CommunityBuildSignable bool
 	// Off for staging and production until every supported release reads
 	// featured_delistings. An empty line still requires the new reader.
 	FeaturedDelistingsSignable bool
@@ -153,6 +161,7 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		SellerPolicySignable:       false,
 		CacheSignable:              false,
 		CloudEndorsementSignable:   false,
+		CommunityBuildSignable:     false,
 		FeaturedDelistingsSignable: false,
 	}
 }
@@ -235,6 +244,8 @@ type ComputePolicyModelChange struct {
 	Model           string          `json:"model"`
 	ProviderModelId string          `json:"provider_model_id"`
 	HarnessStrength HarnessStrength `json:"harness,omitempty"`
+	// Whether the model is a community build (§5.4). Omission keeps the mark on the same pin, and marks no new one.
+	CommunityBuild *bool `json:"community_build,omitempty"`
 	// The bench measurements for this exact model pin (§42.9).
 	HarnessSettings *HarnessModelSettings `json:"harness_settings,omitempty"`
 	// Omission keeps the signed settings on the same pin. An empty object explicitly clears them.
@@ -500,6 +511,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err := self.checkCloudEndorsement(parsed); err != nil {
 		return nil, err
 	}
+	if err := self.checkCommunityBuild(parsed); err != nil {
+		return nil, err
+	}
 	if err := self.checkFeaturedReaders(parsed); err != nil {
 		return nil, err
 	}
@@ -548,6 +562,23 @@ func (self *ComputePolicyBuilder) checkCloudEndorsement(policy *ComputePolicy) e
 			if profile.Endorsement != "" {
 				return computePolicyBuildError(errComputePolicyBuildCloudEndorsement,
 					"profile %s of %s takes an endorsement before every release in use reads it (CloudEndorsementSignable)", profile.Id, provider.Id)
+			}
+		}
+	}
+	return nil
+}
+
+// Refuses policy while CommunityBuildSignable is off if any model row carries the community_build mark, naming the
+// first such model and its provider alone, as checkTeeTransport does.
+func (self *ComputePolicyBuilder) checkCommunityBuild(policy *ComputePolicy) error {
+	if self.settings.CommunityBuildSignable {
+		return nil
+	}
+	for _, provider := range policy.Providers {
+		for _, model := range provider.Models {
+			if model.CommunityBuild {
+				return computePolicyBuildError(errComputePolicyBuildCommunity,
+					"model %s of %s is marked community_build before every release in use reads the mark (CommunityBuildSignable)", model.Model, provider.Id)
 			}
 		}
 	}
@@ -786,6 +817,9 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		if change.Amplifiers != nil {
 			entry.Amplifiers = *change.Amplifiers
 		}
+		if change.CommunityBuild != nil {
+			entry.CommunityBuild = *change.CommunityBuild
+		}
 		if entry.HarnessSettings != nil {
 			note("model %s of %s: harness settings measured %s", entry.Model, provider.Id, entry.HarnessSettings.MeasuredOn)
 		}
@@ -822,11 +856,20 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 				if change.BenchCache == nil {
 					entry.BenchCache = slices.Clone(provider.Models[index].BenchCache)
 				}
+				if change.CommunityBuild == nil {
+					entry.CommunityBuild = provider.Models[index].CommunityBuild
+				}
+			}
+			if entry.CommunityBuild != provider.Models[index].CommunityBuild {
+				note("model %s of %s: community build %t", entry.Model, provider.Id, entry.CommunityBuild)
 			}
 			provider.Models[index] = entry
 		} else {
 			provider.Models = append(provider.Models, entry)
 			note("model %s added to %s: its provider id %s", change.Model, provider.Id, change.ProviderModelId)
+			if entry.CommunityBuild {
+				note("model %s of %s: community build %t", entry.Model, provider.Id, entry.CommunityBuild)
+			}
 		}
 	}
 	for _, change := range changes.Disclosures {
@@ -1201,6 +1244,9 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 		return nil, err
 	}
 	if err := self.checkCloudEndorsement(policy); err != nil {
+		return nil, err
+	}
+	if err := self.checkCommunityBuild(policy); err != nil {
 		return nil, err
 	}
 	if err := self.checkFeaturedReaders(policy); err != nil {

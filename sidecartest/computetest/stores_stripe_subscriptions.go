@@ -19,8 +19,8 @@
 //
 // Each invoice carries its subscription's metadata in parent.subscription_details, its lines' periods, its subtotal and
 // its billing_reason (subscription_create, subscription_cycle or subscription_update), as Stripe's basil API writes
-// them. Not built: metered prices and usage records, billing thresholds, Stripe Tax's amounts, trials and pauses; a
-// session in setup mode answers 501 as stores_stripe.go's header says.
+// them. Metered prices, billing thresholds and Team seats are stores_stripe_paygo.go's. Not built: Stripe Tax's amounts,
+// trials and pauses; a session in setup mode answers 501 until a test opens or enables pay as you go.
 
 package computetest
 
@@ -68,6 +68,7 @@ type fakeStripeSubscription struct {
 	cancelProrate    bool
 	cancelInvoiceNow bool
 	cancelCredit     int64
+	cancelComment    string
 }
 
 // An invoice of a subscription.
@@ -173,6 +174,7 @@ func (self *FakeStripe) renderSubscriptionWithLock(subscription *fakeStripeSubsc
 	}
 	if !subscription.canceledAt.IsZero() {
 		rendered["canceled_at"] = subscription.canceledAt.Unix()
+		rendered["cancellation_details"] = map[string]any{"comment": subscription.cancelComment, "feedback": nil, "reason": "cancellation_requested"}
 	}
 	return rendered
 }
@@ -343,6 +345,15 @@ func (self *FakeStripe) serveSubscriptionSearch(writer http.ResponseWriter, requ
 			found = append(found, self.renderSubscriptionWithLock(subscription))
 		}
 	}
+	for _, account := range self.paygos {
+		matches := account.sub != ""
+		for key, value := range clauses {
+			matches = matches && account.metadata[key] == value
+		}
+		if matches && len(found) < self.limit(form) {
+			found = append(found, account.renderSubscriptionWithLock())
+		}
+	}
 	return http.StatusOK, map[string]any{"object": "search_result", "data": found, "has_more": false, "next_page": nil, "url": "/v1/subscriptions/search"}
 }
 
@@ -452,6 +463,7 @@ func (self *FakeStripe) serveSubscriptionCancel(writer http.ResponseWriter, requ
 	subscription.canceledAt = now
 	subscription.cancelProrate = form.Get("prorate") == "true"
 	subscription.cancelInvoiceNow = form.Get("invoice_now") == "true"
+	subscription.cancelComment = form.Get("cancellation_details[comment]")
 	if subscription.cancelProrate {
 		// the unused part, credited to the customer's balance as a negative proration
 		subscription.cancelCredit = fakeStripeProration(0, subscription.unitAmount, subscription.periodStart, subscription.periodEnd, now)
@@ -465,6 +477,9 @@ func (self *FakeStripe) serveSubscriptionCancel(writer http.ResponseWriter, requ
 func (self *FakeStripe) serveInvoiceGet(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	if _, invoice := self.paygoInvoiceWithLock(request.PathValue("id")); invoice != nil {
+		return http.StatusOK, invoice.renderWithLock(form)
+	}
 	invoice := self.invoiceWithLock(request.PathValue("id"))
 	if invoice == nil {
 		return fakeStripeMissing("invoice", request.PathValue("id"))
@@ -476,22 +491,25 @@ func (self *FakeStripe) serveInvoiceGet(writer http.ResponseWriter, request *htt
 func (self *FakeStripe) serveInvoicePayments(writer http.ResponseWriter, request *http.Request, form url.Values) (int, any) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
-	invoice := self.invoiceWithLock(form.Get("invoice"))
-	if invoice == nil {
+	id, status, intentId := "", "", ""
+	if invoice := self.invoiceWithLock(form.Get("invoice")); invoice != nil {
+		id, status, intentId = invoice.id, invoice.status, invoice.paymentIntent
+	} else if _, metered := self.paygoInvoiceWithLock(form.Get("invoice")); metered != nil {
+		id, status, intentId = metered.id, metered.status, metered.paymentIntent
+	} else {
 		return fakeStripeMissing("invoice", form.Get("invoice"))
 	}
 	payments := []any{}
-	if invoice.paymentIntent != "" {
-		status := "open"
-		if invoice.status == "paid" {
-			status = "paid"
+	if intentId != "" {
+		if status != "paid" {
+			status = "open"
 		}
 		payments = append(payments, map[string]any{
-			"id":      "inpay_" + strings.TrimPrefix(invoice.id, "in_"),
+			"id":      "inpay_" + strings.TrimPrefix(id, "in_"),
 			"object":  "invoice_payment",
-			"invoice": invoice.id,
+			"invoice": id,
 			"status":  status,
-			"payment": map[string]any{"type": "payment_intent", "payment_intent": map[string]any{"id": invoice.paymentIntent, "object": "payment_intent"}},
+			"payment": map[string]any{"type": "payment_intent", "payment_intent": map[string]any{"id": intentId, "object": "payment_intent"}},
 		})
 	}
 	return http.StatusOK, fakeStripeList(payments, "/v1/invoice_payments")

@@ -203,6 +203,7 @@ type harnessTimedPark struct {
 	Run       Id            `json:"run"`
 	Agent     Id            `json:"agent"`
 	Call      string        `json:"call"`
+	Tool      string        `json:"tool,omitempty"`
 	Parked    Id            `json:"parked"`
 	Approval  Id            `json:"approval"`
 	Pass      AgentWorkPass `json:"pass"`
@@ -220,6 +221,9 @@ func (self *harnessAgent) retireParkWithLock(record harnessTimedPark) {
 		state.retired[record.Approval] = true
 	}
 	state.retiredCalls[record.Parked] = true
+	if record.Withdrawn && record.Tool != "" {
+		state.withdrawn = append(state.withdrawn, record.Tool)
+	}
 }
 
 // Fail closed on malformed, copied or reattributed retirement entries.
@@ -236,7 +240,7 @@ func (self *harnessAgent) restoreTimedPark(node *HarnessJournalNode) error {
 
 // Keep only identity and disposition in the journal. No action bytes or secrets.
 func (self *harnessAgent) recordTimedPark(view HarnessParkedCall) error {
-	record := harnessTimedPark{Run: view.RunId, Agent: view.AgentId, Call: view.CallId, Parked: view.Id, Approval: view.ApprovalId,
+	record := harnessTimedPark{Run: view.RunId, Agent: view.AgentId, Call: view.CallId, Tool: view.ToolName, Parked: view.Id, Approval: view.ApprovalId,
 		Pass: AgentWorkLater, Withdrawn: view.LocalWithdrawal}
 	if record.Withdrawn {
 		self.deadline.lock.Lock()

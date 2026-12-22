@@ -85,8 +85,9 @@ func (self *harnessAgent) claimRunMessageWithLock() (context.Context, *harnessIn
 }
 
 // Use exactly the answer and access checks of agent_wait, including the
-// child's marks. A refused answer never falls back to its raw text.
-func (self *harnessAgent) tellParent() error {
+// child's marks. A refused answer never falls back to its raw text. A child
+// cut by its deadline has no answer, whatever it said last.
+func (self *harnessAgent) tellParent(cut bool) error {
 	parent := self.parent
 	// Internal attempts have a single consumer. The parent checks their
 	// results and compares passing diffs before exposing any of their work.
@@ -101,6 +102,9 @@ func (self *harnessAgent) tellParent() error {
 		return nil
 	}
 	out, trust, err := harnessWaitAnswer(ctx, parent, self)
+	if err == nil && cut {
+		out.StopReason = harnessChildCut
+	}
 	if err != nil || self.step != nil && out.StopReason != HarnessStopEnded {
 		if self.step == nil {
 			return err

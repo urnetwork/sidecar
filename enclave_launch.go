@@ -133,6 +133,9 @@ func (self *Sidecar) InstallEnclaveLaunchHost(host EnclaveLaunchHost) (func(), e
 		if lifecycle == nil || lifecycle.Sidecar != self || lifecycle.Store != store || lifecycle.Keeper == nil || lifecycle.Keeper.Store != store {
 			return nil, ErrEnclaveSettingsUnavailable
 		}
+		if lifecycle.Keeper.releaseMonth == nil {
+			lifecycle.Keeper.releaseMonth = self.lostEnclaveMonths()
+		}
 		launch.lifecycle = lifecycle
 	}
 	controls, hasEgress := host.(EnclaveEgressHost)

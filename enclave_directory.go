@@ -31,6 +31,19 @@ func (self *Sidecar) EnclaveSettingsStore() (*EnclaveSettingsStore, error) {
 	return models.enclaves, nil
 }
 
+// The name in the member's own settings, "" where this member did not start the enclave.
+func (self *Sidecar) computeEnclaveName(ctx context.Context, enclaveId Id) (string, error) {
+	store, err := self.EnclaveSettingsStore()
+	if err != nil {
+		return "", err
+	}
+	read, err := store.Read(ctx, enclaveId)
+	if err != nil || read.File == nil {
+		return "", err
+	}
+	return read.File.Name, nil
+}
+
 // The directory read available on an EvsRepo. A store with only file access cannot resolve names.
 type enclaveDirectoryVault interface {
 	List(ctx context.Context, args *EvsReadArgs) (*EvsListing, error)

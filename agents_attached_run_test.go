@@ -98,6 +98,14 @@ func TestAttachedRunMessageGrammar(t *testing.T) {
 			t.Fatal("ambiguous envelope")
 		}
 	}
+	// why a run queued may come with its receipt, and an empty reason may not
+	if run, err := parse(`{"op":"queued","device":"laptop","label":"project","place":1,"reason":"queued: it continues the current work"}`); err != nil ||
+		run.Run.Reason != "queued: it continues the current work" {
+		t.Fatalf("a queued receipt lost its reason: %v", err)
+	}
+	if _, err := parse(`{"op":"queued","device":"laptop","label":"project","place":1,"reason":" "}`); !errors.Is(err, ErrAgentMessageInvalid) {
+		t.Fatal("a queued receipt took a blank reason")
+	}
 	watch := &AgentInboxWatch{}
 	if watch.addressed(nil, nil, Id{}, &AgentMessageRead{Message: baseMessage}) {
 		t.Fatal("a run woke a Harness agent")

@@ -46,10 +46,12 @@ type harnessHostWork struct {
 	waiting     bool
 	model       bool
 	localEngine bool
-	bytes       int64
-	bandwidth   int64
-	threads     int
-	readAhead   int64
+	// Known to load its host's CPU before it was ever measured there.
+	heavy     bool
+	bytes     int64
+	bandwidth int64
+	threads   int
+	readAhead int64
 	// The daemon's own call, whose memory its caps bound, so it needs no
 	// measured peak to run beside other work.
 	bounded bool
@@ -68,13 +70,15 @@ type harnessHostRequest struct {
 // A reservation stays live through a writer's cleanup, or the final
 // response and observer measurements for a normal call.
 type harnessHostLease struct {
-	started      time.Time
-	initialHeap  int64
-	initialFree  int64
-	peak         int64
-	cpuSum       float64
-	cpuSamples   int
-	retained     bool
+	started     time.Time
+	initialHeap int64
+	initialFree int64
+	peak        int64
+	cpuSum      float64
+	cpuSamples  int
+	retained    bool
+	// When a retained copy was complete. A later sample already counts it.
+	copiedAt     time.Time
 	firstPending bool
 	firstAt      time.Time
 	slowFirst    bool
@@ -256,7 +260,9 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 			available -= lease.memory
 		}
 		if lease.volume == volume.Name {
-			free -= held.bytes
+			if !lease.retained || !sample.At.After(lease.copiedAt) {
+				free -= held.bytes
+			}
 			if !lease.retained {
 				// Until the first measured transfer, let one writer copy
 				// establish throughput without competing with another.
@@ -306,7 +312,7 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 	// permits one companion, never an unmeasured burst of other work.
 	case firstModel && work.rank != harnessHostFirst && (protectModel || otherWork || sample.SoloFirstToken <= 0 || sample.FirstToken <= 0 || float64(sample.FirstToken) > float64(sample.SoloFirstToken)*(1+settings.EngineSlowdown)):
 		fit.resource = "first pass model speed"
-	case work.writer && writers >= min(settings.WriterLimit, max(1, int(math.Floor(cores*settings.WriterFraction)))):
+	case work.writer && writers > 0 && float64(writers+1) >= min(float64(settings.WriterLimit), cores*settings.WriterFraction):
 		fit.resource = "CPU for writer"
 	case threads < work.threads || max(sample.Load, load/cores) >= sample.target(settings):
 		fit.resource = "CPU"
@@ -320,7 +326,7 @@ func harnessPreferHost(a, b *harnessHostFit, work harnessHostWork) bool {
 	if b == nil {
 		return true
 	}
-	if a.lowered != b.lowered && (work.shell || work.writer || work.localEngine || a.cpu >= 1) {
+	if a.lowered != b.lowered && (work.shell || work.writer || work.localEngine || work.heavy || a.cpu >= 1) {
 		return !a.lowered
 	}
 	if work.critical && a.host.sample.Speed != b.host.sample.Speed {
