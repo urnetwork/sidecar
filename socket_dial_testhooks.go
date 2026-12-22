@@ -29,16 +29,8 @@ func (self *Sidecar) DialTokenPathForTest(ctx context.Context, t testing.TB, nam
 	if err != nil {
 		return nil, err
 	}
-	if dialer.labels == nil {
-		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
-	}
 	dialer.listenerSidecarId = &sidecarId
 	dialer.skipListenGrant = true
-	return dialer.dialTarget(ctx, &socketDialTarget{
-		networkId:    dialer.networkId,
-		namespace:    SocketNamespaceApplication,
-		name:         name,
-		nameToken:    slices.Clone(tokenPath),
-		streamTarget: dialer.labels.Label + ":" + name,
-	}, nil)
+	dialer.pairedToken = slices.Clone(tokenPath)
+	return dialer.dial(ctx, &SocketAddress{Name: name}, nil, false)
 }

@@ -176,8 +176,10 @@ type socketDialer struct {
 	policy           SocketPolicy
 	// ur share get's: the sidecar whose listener alone this Dial opens to, nil for any (§9.9)
 	listenerSidecarId *Id
-	// DialPinned's: no listen grant is asked of the pinned listener
+	// DialPinned's, and a paired sharer's: no listen grant is asked of the pinned listener
 	skipListenGrant bool
+	// the name's token path as a paired device's reach answer gave it, nil to blind the name under ring
+	pairedToken []byte
 	// DialStoreHolder's: the holder whose evs/store alone this Dial opens to, nil for any other dial
 	storeHolder *StorageHolder
 	// DialStoreHolder's: the StoreOpen header its OPEN carries as early data (storeOpenEarlyData)
@@ -254,12 +256,14 @@ func (self *socketDialer) resolve(address *SocketAddress, allowShare bool) (*soc
 			return nil, &SocketCodeError{Err: ErrSocketDenied}
 		}
 	}
-	if self.ring == nil {
-		return nil, &SocketCodeError{Err: ErrSocketUnavailable}
-	}
-	nameToken, err := self.ring.Current().TokenPath(name)
-	if err != nil {
-		return nil, err
+	nameToken := self.pairedToken
+	if nameToken == nil {
+		if self.ring == nil {
+			return nil, &SocketCodeError{Err: ErrSocketUnavailable}
+		}
+		if nameToken, err = self.ring.Current().TokenPath(name); err != nil {
+			return nil, err
+		}
 	}
 	return &socketDialTarget{
 		networkId:    self.networkId,
@@ -586,6 +590,13 @@ func (self *socketDialer) busyBackoff(busyCount int, retryAfter time.Duration) t
 
 // One Dial: Finds and tickets, as the file header orders them.
 func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, settings *SocketDialSettings, allowShare bool) (*SocketConn, error) {
+	if settings == nil {
+		settings = &SocketDialSettings{}
+	}
+	acceptTimeout := settings.AcceptTimeout
+	if acceptTimeout <= 0 {
+		acceptTimeout = self.settings.DialAcceptTimeout
+	}
 	var target *socketDialTarget
 	var err error
 	if self.storeHolder != nil {
@@ -595,18 +606,6 @@ func (self *socketDialer) dial(ctx context.Context, address *SocketAddress, sett
 	}
 	if err != nil {
 		return nil, err
-	}
-	return self.dialTarget(ctx, target, settings)
-}
-
-// dial's Finds and tickets, once its address is resolved to target.
-func (self *socketDialer) dialTarget(ctx context.Context, target *socketDialTarget, settings *SocketDialSettings) (*SocketConn, error) {
-	if settings == nil {
-		settings = &SocketDialSettings{}
-	}
-	acceptTimeout := settings.AcceptTimeout
-	if acceptTimeout <= 0 {
-		acceptTimeout = self.settings.DialAcceptTimeout
 	}
 	args := &SocketFindArgs{
 		NameToken:   target.nameToken,
