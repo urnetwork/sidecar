@@ -51,6 +51,10 @@ func (self *ProgramStore) healthWrite(ctx context.Context, id, entry Id) (*templ
 		return nil, err
 	}
 	if !complete || view.log == nil || !history.journalProved || history.unavailable[id] {
+		if self.record.writer.wrotePast(scope.vaultId, pending.head) {
+			// an entry of another kind, which takes no program lock, reads as a gap past the journal read above
+			return nil, errProgramScheduleMoved
+		}
 		return nil, ErrProgramStandingHistoryUnproved
 	}
 	previous := programVersionLineage(history)[entry]

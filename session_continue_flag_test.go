@@ -5,6 +5,7 @@
 package sidecar_test
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"testing"
 
@@ -85,6 +86,76 @@ func TestSessionForkKeepsAutoFlagOnSecondDevice(t *testing.T) {
 	}
 	if flagged, err := desktop.runs.AutoFlagged(again.NewRunId); err != nil || !flagged {
 		t.Fatalf("a fork's clone is flagged %v, %v", flagged, err)
+	}
+}
+
+// A run continued on the host answered, with the source's nodes then erased from the vault, its verdict left standing.
+func testSessionContinueSourceErased(t *testing.T, recordWorld *testRecordWorld, reason sidecar.SafetyReason) (*testSessionHarnessHost, sidecar.Id) {
+	t.Helper()
+	eraser, _ := recordWorld.eraserDevice()
+	world := &testSessionJournalWorld{t: t, world: recordWorld, device: eraser, store: testSessionStore(t), ingest: sidecar.DefaultSidecarSettings().Ingest}
+	world.open(nil)
+	source, _ := testSessionContinueSource(t, world, "List the caterers.", "Three answered.")
+	testSessionContinueVerdict(t, world, source.run.RunId, reason)
+	laptop := newTestSessionHarnessHost(t, recordWorld, false)
+	continued, err := laptop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: source.run.RunId})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, _ := laptop.harness.Agent(continued.AgentId)
+	laptop.prompt(agent, "And their prices?")
+	if err := laptop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.record.Reader().Sync(t.Context(), recordWorld.vaultId); err != nil {
+		t.Fatal(err)
+	}
+	entryIds := []sidecar.Id{}
+	for _, entry := range world.record.Reader().Entries(recordWorld.vaultId) {
+		if entry.Kind() == sidecar.RecordKindSessionEntry && bytes.Equal(entry.Header.Header.GetRunId(), source.run.RunId.Bytes()) {
+			entryIds = append(entryIds, entry.EntryId)
+		}
+	}
+	if _, err := world.record.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{LogId: recordWorld.vaultId, EntryIds: entryIds,
+		Reason: sidecar.RecordErasureReasonPerson, Confirmed: true}); err != nil {
+		t.Fatal(err)
+	}
+	return laptop, continued.NewRunId
+}
+
+// Clones runId, whose path must be cut, and answers whether the clone starts with automatic approvals ended.
+func testSessionContinueCutCloneFlagged(t *testing.T, host *testSessionHarnessHost, runId sidecar.Id) bool {
+	t.Helper()
+	cloned, err := host.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: runId, Model: testSessionContinueModel, Act: sidecar.SessionContinueActClone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cloned.Plan.Cut {
+		t.Fatalf("the path is not cut, so this shows nothing: %+v", cloned.Plan)
+	}
+	flagged, err := host.runs.AutoFlagged(cloned.NewRunId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return flagged
+}
+
+// A continuation inherits its flag in its own device's run file alone, so once its source's nodes are gone from the
+// vault, that device still knows whether the source was asked about, and another cannot tell: it asks the person.
+func TestSessionContinueKeepsAutoFlagPastAMissingSource(t *testing.T) {
+	for _, reason := range []sidecar.SafetyReason{sidecar.SafetyReasonInjection, sidecar.SafetyReasonClean} {
+		recordWorld := newTestRecordWorld(t)
+		laptop, runId := testSessionContinueSourceErased(t, recordWorld, reason)
+		asked := reason != sidecar.SafetyReasonClean
+		if flagged, err := laptop.runs.AutoFlagged(runId); err != nil || flagged != asked {
+			t.Fatalf("%v: the continuation is flagged %v, %v", reason, flagged, err)
+		}
+		if flagged := testSessionContinueCutCloneFlagged(t, laptop, runId); flagged != asked {
+			t.Errorf("%v: on the continuation's own device its clone is flagged %v", reason, flagged)
+		}
+		if !testSessionContinueCutCloneFlagged(t, newTestSessionHarnessHost(t, recordWorld, false), runId) {
+			t.Errorf("%v: on another device the clone is not flagged, though its source is gone", reason)
+		}
 	}
 }
 

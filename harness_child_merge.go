@@ -69,6 +69,10 @@ func (self *harnessAgent) checkChildMerge(ctx context.Context, callId string, di
 		self.stateLock.Lock()
 		if self.childTips[branch] == tip {
 			delete(self.childTips, branch)
+			if self.mergedTips == nil {
+				self.mergedTips = map[harnessChildBranch]string{}
+			}
+			self.mergedTips[branch] = tip
 			merged = append(merged, branch)
 		}
 		self.stateLock.Unlock()
@@ -164,17 +168,13 @@ func (self *harnessAgent) checkMergedFiles(ctx context.Context, dir string, head
 func (self *harnessAgent) closeMergedChildren(merged []harnessChildBranch) {
 	self.stateLock.Lock()
 	ids := slices.Collect(maps.Keys(self.childIds))
-	outstanding := maps.Clone(self.childTips)
 	self.stateLock.Unlock()
 	for _, id := range ids {
 		child, open := self.harness.agentOf(id)
 		if !open || !slices.ContainsFunc(child.branches, func(branch harnessChildBranch) bool { return slices.Contains(merged, branch) }) {
 			continue
 		}
-		if slices.ContainsFunc(child.branches, func(branch harnessChildBranch) bool { _, waits := outstanding[branch]; return waits }) {
-			continue
-		}
-		if child.pushedWriter() {
+		if child.copyDone() {
 			child.Close()
 		}
 	}

@@ -409,6 +409,12 @@ func (self *McpServer) DaemonMethods() []*sidecar.DaemonMethod {
 				if params.Attached.Wait {
 					return self.waitTask(ctx, call, params.Attached)
 				}
+				if params.Attached.Ask {
+					if reply := self.taskWaiting(call, params.Attached.Session); reply != nil {
+						return reply, nil
+					}
+					return nil, nil
+				}
 			}
 			reply := &HookFileReply{}
 			if err := self.handleHook(ctx, call.Hello, call.NetworkId, call.Sidecar, params, reply); err != nil {
@@ -461,7 +467,13 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 		return err
 	}
 	self.noteHookStatus(network, hello, adapter, event)
-	self.noteAttached(ctx, networkId, hello, caller, event, params.Payload)
+	// a hook that takes the session's task stays for it; any other has HookExitTimeout, and the daemon goes on without it
+	attachedWait := self.settings.Ingest.HookExitTimeout
+	if params.Attached != nil && HookTakesTask(event) {
+		// the task goes to the session as this event left it
+		attachedWait = self.settings.Ingest.HookTaskTimeout
+	}
+	self.noteAttached(ctx, networkId, hello, caller, event, params.Payload, attachedWait)
 	self.resumedAtHook(ctx, hello, networkId, event)
 	if params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar {
 		params.reply = self.taskAtHook(ctx, hello, networkId, event, params.Payload)

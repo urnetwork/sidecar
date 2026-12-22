@@ -179,13 +179,30 @@ func sshSameOwner(first *SidecarIdentity, second *SidecarIdentity) bool {
 		bytes.Equal(first.ClientPublicKey, second.ClientPublicKey)
 }
 
+// Takes the enrollment for a moment. The check of a member's scope holds it that long too (member_team_scope.go), and
+// every link to another device makes one, so a check is waited out. What holds it longer, as an enrollment or a logout
+// does, refuses.
+func (self *SshKeys) lockEnrollment() bool {
+	sidecar, settings := self.sidecar, DefaultSshSettings()
+	if held := sidecar.settings; held != nil && held.Ssh != nil {
+		settings = held.Ssh
+	}
+	ctx := sidecar.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, settings.ScopeBusyTimeout)
+	defer cancel()
+	return sidecar.enrollLock.TryLock() || recordLockContext(ctx, &sidecar.enrollLock) == nil
+}
+
 // Takes enrollment exclusion for local key use. A concurrent registration already provides that exclusion.
 func (self *SshKeys) lockSigningEnrollment() (func(), error) {
 	self.signingLock.Lock()
 	if self.posting {
 		return self.signingLock.Unlock, nil
 	}
-	if !self.sidecar.enrollLock.TryLock() {
+	if !self.lockEnrollment() {
 		self.signingLock.Unlock()
 		return nil, ErrSshDeviceKeyRefused
 	}
@@ -427,7 +444,7 @@ func (self *SshKeys) postRegistration(ctx context.Context, authority *ConfigAuth
 ) (*bridge.AuthPin, error) {
 	sidecar := self.sidecar
 	self.signingLock.Lock()
-	if !sidecar.enrollLock.TryLock() {
+	if !self.lockEnrollment() {
 		self.signingLock.Unlock()
 		return nil, ErrSshDeviceKeyRefused
 	}

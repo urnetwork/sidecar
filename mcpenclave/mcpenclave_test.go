@@ -48,11 +48,24 @@ func (self *fakeEvidence) Check(ctx context.Context, incarnation string) error {
 type memAudit struct {
 	lock    sync.Mutex
 	entries []*AuditEntry
+	// what the next append of a kind, and the next read of one, fail with
+	appendErrs map[string]error
+	readErrs   map[string]error
+	// runs once, as the next append starts
+	beforeAppend func()
 }
 
 func (self *memAudit) Append(ctx context.Context, entry *AuditEntry) error {
+	if before := self.beforeAppend; before != nil {
+		self.beforeAppend = nil
+		before()
+	}
 	self.lock.Lock()
 	defer self.lock.Unlock()
+	if err := self.appendErrs[entry.Kind]; err != nil {
+		delete(self.appendErrs, entry.Kind)
+		return err
+	}
 	self.entries = append(self.entries, entry)
 	return nil
 }
@@ -60,6 +73,10 @@ func (self *memAudit) Append(ctx context.Context, entry *AuditEntry) error {
 func (self *memAudit) Entries(ctx context.Context, kind string) ([]*AuditEntry, error) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
+	if err := self.readErrs[kind]; err != nil {
+		delete(self.readErrs, kind)
+		return nil, err
+	}
 	out := []*AuditEntry{}
 	for _, entry := range self.entries {
 		if entry.Kind == kind {
@@ -248,6 +265,127 @@ func TestAPersonAttaches(t *testing.T) {
 	}
 	if err := authority.PersonRemovesAgentOwner(); err != nil || authority.AgentIsOwner() {
 		t.Fatal("the person could not remove the agent's Owner role")
+	}
+}
+
+var errTestAudit = errors.New("the vault is offline")
+
+// An answer the audit did not take allows nothing, and the agent answers again.
+func TestAnAnswerHoldsOnceItIsAudited(t *testing.T) {
+	authority, _, _, audit := newTestAuthority()
+	if _, err := authority.Birth(context.Background(), testAgentSession, "inc-1"); err != nil {
+		t.Fatal(err)
+	}
+	acks := &AgentAcks{Authority: authority, Disclosures: fakeTexts{}, Audit: audit, Now: authority.Now}
+	args := []string{"--to", "a@example.com", "hello"}
+	id, err := acks.Request(context.Background(), testAgentSession, "mail_send", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	audit.appendErrs = map[string]error{AuditApprovalAnswer: errTestAudit}
+	if _, err := acks.ApprovalAnswer(context.Background(), testAgentSession, id, true); !errors.Is(err, errTestAudit) {
+		t.Fatalf("an answer the audit did not take: %v", err)
+	}
+	if err := acks.Consume(id, "mail_send", args); !errors.Is(err, ErrNoApproval) {
+		t.Fatalf("the action ran under an answer the audit lacks: %v", err)
+	}
+	if answer, err := acks.ApprovalAnswer(context.Background(), testAgentSession, id, true); err != nil || answer != AckAnswerAllowed {
+		t.Fatalf("answering again: %q, %v", answer, err)
+	}
+	if entries, _ := audit.Entries(context.Background(), AuditApprovalAnswer); len(entries) != 1 {
+		t.Fatalf("%d answers in the audit", len(entries))
+	}
+	if err := acks.Consume(id, "mail_send", args); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A person who attaches while an acknowledgment or an answer is on its way
+// into the audit is handed a list without it, so it doesn't hold.
+func TestNothingHoldsPastAPersonAttaching(t *testing.T) {
+	for _, allows := range []bool{false, true} {
+		authority, _, _, audit := newTestAuthority()
+		if _, err := authority.Birth(context.Background(), testAgentSession, "inc-1"); err != nil {
+			t.Fatal(err)
+		}
+		acks := &AgentAcks{Authority: authority, Disclosures: fakeTexts{}, Audit: audit, Now: authority.Now}
+		args := []string{"--to", "a@example.com", "hello"}
+		id, err := acks.Request(context.Background(), testAgentSession, "mail_send", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read, err := acks.DisclosureAck(context.Background(), testAgentSession, "enclave:cathedral", 0, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		audit.beforeAppend = func() {
+			attachment, err := authority.PersonAttaches(context.Background(), "phone", "inc-1")
+			if err != nil || len(attachment.Acknowledged) != 0 || len(attachment.Answered) != 0 {
+				t.Errorf("attaching: %+v, %v", attachment, err)
+			}
+		}
+		if allows {
+			_, err = acks.ApprovalAnswer(context.Background(), testAgentSession, id, true)
+		} else {
+			_, err = acks.DisclosureAck(context.Background(), testAgentSession, "enclave:cathedral", read.Version, read.TextSha256)
+		}
+		if !errors.Is(err, ErrNotAgentOnly) {
+			t.Errorf("it held though the person was not handed it: %v", err)
+		}
+		if err := acks.Consume(id, "mail_send", args); !errors.Is(err, ErrNoApproval) {
+			t.Errorf("the action ran under an answer the person was not handed: %v", err)
+		}
+	}
+}
+
+// A person attaches only with the agent's acknowledgments and answers read
+// and the attachment audited: until then the network stays the agent's, and
+// the device tries again.
+func TestAttachingNeedsTheAudit(t *testing.T) {
+	authority, _, _, audit := newTestAuthority()
+	if _, err := authority.Birth(context.Background(), testAgentSession, "inc-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, kind := range []string{AuditDisclosureAck, AuditApprovalAnswer} {
+		if err := audit.Append(context.Background(), &AuditEntry{Kind: kind, Subject: kind}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, failure := range []struct {
+		appendErrs map[string]error
+		readErrs   map[string]error
+	}{
+		{readErrs: map[string]error{AuditDisclosureAck: errTestAudit}},
+		{readErrs: map[string]error{AuditApprovalAnswer: errTestAudit}},
+		{appendErrs: map[string]error{AuditPersonAttached: errTestAudit}},
+	} {
+		audit.appendErrs, audit.readErrs = failure.appendErrs, failure.readErrs
+		if _, err := authority.PersonAttaches(context.Background(), "phone", "inc-1"); !errors.Is(err, errTestAudit) || !authority.AgentOnly() {
+			t.Fatalf("attaching with the audit away: %v, agent-only %v", err, authority.AgentOnly())
+		}
+	}
+	attachment, err := authority.PersonAttaches(context.Background(), "phone", "inc-1")
+	if err != nil || authority.AgentOnly() || len(attachment.Acknowledged) != 1 || len(attachment.Answered) != 1 {
+		t.Fatalf("attaching again: %+v, %v", attachment, err)
+	}
+}
+
+// An audit entry that fails is reported: beside a birth, whose code is shown
+// once, and a recovery, which both stand, and in place of a replacement.
+func TestAuthorityReportsAFailedAudit(t *testing.T) {
+	authority, _, _, audit := newTestAuthority()
+	audit.appendErrs = map[string]error{AuditBirth: errTestAudit, AuditReplacement: errTestAudit, AuditRecovery: errTestAudit}
+	birth, err := authority.Birth(context.Background(), testAgentSession, "inc-1")
+	if !errors.Is(err, errTestAudit) || birth == nil || birth.RecoveryCode == "" || !authority.HoldsAuthority("inc-1") {
+		t.Fatalf("a birth the audit lacks: %+v, %v", birth, err)
+	}
+	if err := authority.Replace(context.Background(), "inc-1", "inc-2"); !errors.Is(err, errTestAudit) || !authority.HoldsAuthority("inc-1") {
+		t.Fatalf("a replacement the audit lacks: %v", err)
+	}
+	authority.Lost()
+	recovery, err := authority.Recover(context.Background(), testAgentSession, "inc-3", birth.RecoveryCode)
+	if !errors.Is(err, errTestAudit) || recovery == nil || !recovery.Admitted || !authority.HoldsAuthority("inc-3") {
+		t.Fatalf("a recovery the audit lacks: %+v, %v", recovery, err)
 	}
 }
 

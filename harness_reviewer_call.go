@@ -212,6 +212,8 @@ type harnessDeliveryReviewer struct {
 	// The enclave checkout before the worker's first turn, and the tree the last verdict judged.
 	checkout *harnessReviewCheckout
 	tree     string
+	// What the person asked, while a later item's own words stand in the task.
+	request string
 	// The files the last judged delivery changed, by name, for the attempt after a fail.
 	changed []string
 }

@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -53,7 +54,10 @@ g add --all -- .
 g write-tree`
 
 // The files a repository's tests live in, by the names their runners look for.
-const harnessCheckoutTests = ` -- ':(glob,icase)**/*_test.go' ':(glob,icase)**/test_*' ':(glob,icase)**/*.test.*' ':(glob,icase)**/*.spec.*' ':(glob,icase)**/tests/**'`
+const harnessCheckoutTests = ` -- ':(glob,icase)**/*_test.go' ':(glob,icase)**/test_*' ':(glob,icase)**/*.test.*' ':(glob,icase)**/*.spec.*' ':(glob,icase)**/tests/**' ':(glob,icase)**/conftest.py'`
+
+// Files that tell a test runner what to run and how. An added one can leave the original tests out.
+var harnessRunnerFile = regexp.MustCompile(`(?i)^(?:\.?pytest\.(?:ini|toml)|tox\.ini|setup\.cfg|pyproject\.toml|go\.(?:mod|work)|(?:gnu)?makefile|\.mocharc\..+|(?:cypress|jest|karma|playwright|vitest)\.config\..+)$`)
 
 // Accept one complete object identifier, never a revision expression.
 func harnessCheckoutOid(raw string) (string, error) {
@@ -221,6 +225,7 @@ func (self *harnessAgent) closeCheckout(ctx context.Context) {
 	}
 	self.enterFolder(harnessAttemptSource)
 	c.directory = ""
+	self.leaveLaterReview()
 	ctx = context.WithValue(context.WithoutCancel(ctx), harnessCheckoutSaveKey{}, true)
 	if _, err := self.checkoutCommand(ctx, "rm -rf -- "+dir); err != nil {
 		self.harness.log.Warningf("[harness]could not remove later checkout")
@@ -251,17 +256,32 @@ func (self *harnessAgent) checkoutSlice(ctx context.Context) bool {
 		return false
 	}
 	// a test the item adds counts beside the originals, so one that could answer for them is offered instead
+	if harnessRunnerFile.MatchString(path.Base(name)) {
+		return false
+	}
 	if harnessProtectedTest(name) {
 		if !harnessCheckoutPath.MatchString(name) {
 			return false
 		}
-		content, err := self.checkoutCommand(ctx, "g cat-file blob '"+c.verified+":"+name+"'")
-		if err != nil || strings.Contains(content, "TestMain") {
+		if steered, err := self.addedTestsSteer(ctx, c.parent, c.verified); err != nil || steered {
 			return false
 		}
 	}
 	output, err = self.checkoutCommand(ctx, "g diff --no-ext-diff --no-renames --raw "+c.parent+" "+c.verified+" --")
 	return err == nil && strings.HasPrefix(output, ":000000 100644 ")
+}
+
+// Whether the checked candidate changes a file the first pass changed, before the parent moves to it. The answer only
+// asks for a review, so where git can't say, it is yes.
+func (self *harnessAgent) checkoutReplaces(ctx context.Context) bool {
+	c := self.delivery.checkout
+	const names = "g diff --name-only --no-ext-diff --no-renames "
+	shared, err := self.checkoutCommand(ctx, `tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+`+names+c.original+" "+c.first+` > "$tmp/first"
+`+names+c.parent+" "+c.verified+` > "$tmp/item"
+grep -Fxc -f "$tmp/first" "$tmp/item" || test $? = 1`)
+	return err != nil || strings.TrimSpace(shared) != "0"
 }
 
 // Only a generated run branch receives an object, by compare-and-create.

@@ -141,6 +141,27 @@ func (self *urUpdater) packageCommand(owner *urUpdatePackageOwner, path string) 
 	return []string{"pacman", "-U", "--noconfirm", path}
 }
 
+// The manager's command that removes owner's package, as uninstall.sh runs it after sudo.
+func (self *urUpdater) packageRemoval(owner *urUpdatePackageOwner) []string {
+	have := func(name string) bool {
+		_, err := self.host.lookPath(name)
+		return err == nil
+	}
+	switch owner.manager {
+	case urUpdateManagerDeb:
+		if have("apt-get") {
+			return []string{"apt-get", "remove", owner.name}
+		}
+		return []string{"dpkg", "-r", owner.name}
+	case urUpdateManagerRpm:
+		if have("dnf") {
+			return []string{"dnf", "remove", owner.name}
+		}
+		return []string{"rpm", "-e", owner.name}
+	}
+	return []string{"pacman", "-R", owner.name}
+}
+
 // What --rollback says for a package: its manager's way back.
 func (self *urUpdater) packageWayBack(owner *urUpdatePackageOwner) string {
 	if owner == nil {

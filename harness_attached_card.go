@@ -90,7 +90,7 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 	}
 	recipient := AgentAddress{MemberId: msg.From.MemberId, Name: msg.From.Name, RepoId: msg.From.RepoId}
 	if msg.From.Person {
-		recipient.Name, recipient.RepoId = self.agents.personRepo(ctx, self.place)
+		recipient.Name, recipient.RepoId = self.person(ctx)
 	}
 	if recipient.Name == "" || recipient.RepoId == (Id{}) {
 		return nil, errAttachedStale
@@ -222,7 +222,8 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 				return nil, errAttachedStale
 			}
 			card.State, card.Result, card.Stopped, card.Reason = "finished", *run.Text, run.StopReason, run.Limit
-			if run.StopReason == "stopped" || run.StopReason == "withdrawn" || run.StopReason == attachedSessionClosed {
+			if run.StopReason == "stopped" || run.StopReason == "withdrawn" || run.StopReason == attachedSessionClosed ||
+				attachedPolicyStop(run.StopReason) {
 				card.State = "stopped"
 			}
 		case "refused":

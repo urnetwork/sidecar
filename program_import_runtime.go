@@ -142,6 +142,13 @@ func (self *programImportRuntime) CurrentImportRun(ctx context.Context) (*Progra
 		EnclaveId: b.EnclaveId, AgentId: b.AgentId, Incarnation: b.Incarnation, RunId: state.runId, Tainted: true}, nil
 }
 
+// See ProgramImportWriteHost. The settings, the guest's egress in force and the rules are read again at each call, so an
+// egress or a rule changed since the install counts at the next one.
+func (self *programImportRuntime) ImportReachesOut(ctx context.Context) bool {
+	state, err := self.verified(ctx)
+	return err != nil || !state.contained
+}
+
 // Require an affirmative fresh policy read. A protection response for a
 // different ref, repository or network confers nothing.
 func (self *programImportProtection) blocked(networkId, repoId Id, ref string) bool {

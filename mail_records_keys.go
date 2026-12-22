@@ -65,6 +65,9 @@ func (self *SmtpDkimKeys) postWithPublishLock(ctx context.Context, args *SmtpDki
 	if _, err := self.publisher.SmtpDkimKeys(ctx, args); err != nil {
 		return err
 	}
+	for _, row := range args.Publish {
+		self.unservedPostTimes[row.Selector] = self.clock.Now()
+	}
 	answers := self.domainAnswers()
 	if answers == nil || answers.watch == nil || answers.zone == "" {
 		return nil
@@ -118,6 +121,7 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 		return "", nil, ErrSmtpDkimSelectorUnanswered
 	}
 	if len(values) == 1 && SmtpDkimKeyRecordHolds(values[0], record.PublicKey) {
+		delete(self.unservedPostTimes, record.Selector)
 		return selector, nil, nil
 	}
 	slices.Sort(values)
@@ -142,6 +146,10 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 		if !repair.authorized() {
 			return "", row, ErrMailRecordsApproval
 		}
+		if postTime, posted := self.unservedPostTimes[record.Selector]; posted && repair.signing && self.clock.Now().Sub(postTime) < self.settings.DkimServeHoldTimeout {
+			row.State, row.Reason = "propagating", "waiting_for_dns"
+			return "", row, ErrSmtpDkimSelectorUnserved
+		}
 		err = self.postWithPublishLock(ctx, &SmtpDkimKeysArgs{Publish: []*SmtpDkimKeyPublish{{
 			Selector: record.Selector, Domain: record.Domain, PublicKey: slices.Clone(record.PublicKey),
 		}}})
@@ -158,7 +166,7 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 // key, rechecks service. The keychain and the published row keep the raw selector; the preamble and both signatures
 // carry the name the domain answers (Z5).
 func (self *SmtpDkimKeys) checkedPinWithPublishLock(ctx context.Context, record *smtpDkimRecord) (*SmtpDkimSelector, error) {
-	selector, _, err := self.checkWithPublishLock(ctx, record, &mailRecordRepair{})
+	selector, _, err := self.checkWithPublishLock(ctx, record, &mailRecordRepair{signing: true})
 	if err != nil {
 		return nil, err
 	}

@@ -105,6 +105,16 @@ func recordVaultWriter(auth RecordAuthView, vaultId Id, sidecarId Id) bool {
 	return ok && sponsorVaultId == vaultId
 }
 
+// The author's vault on one of the author's own devices, which alone discloses from it (RECORD.md section 9, §8.5): a
+// consented one that reads it. The owner's agents' enclave writes its stream there and is no such device.
+func recordDisclosureVault(auth RecordAuthView, sidecarId Id) (*recordRoute, bool) {
+	vault, err := recordVaultRoute(auth, sidecarId)
+	if err != nil || vault.deposit || !auth.Consented(vault.logId, sidecarId) || !auth.Reads(vault.logId, sidecarId) {
+		return nil, false
+	}
+	return vault, true
+}
+
 // Section 5.2's path of a stream's nth entry, n from 1 (plan-RECORD-stream-names#4): e/<n div 4,194,304>/<(n div
 // 2,048) mod 2,048>/<n>, each part decimal. In a stream that holds no ingested entry n is the header's seq.
 func RecordStreamPath(n uint64) (string, error) {

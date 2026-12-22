@@ -626,6 +626,59 @@ func TestStorageJoinComparesThenJoinsOnceAdmitted(t *testing.T) {
 	}
 }
 
+// A device that had an island of its own before it joined its network's store shows the store's numbers, the ones a
+// machine asking that store shows for itself, and signs a recovery key over the store's Genesis. Numbers over the old
+// island's would never match, and a code signed over it opens nothing.
+func TestStorageJoinedDeviceSpeaksOfTheStoresGenesis(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	joiner := world.net.device("joining phone", world.net.ownerMemberId)
+	device := newStorageJoinTestDevice(t, world.net.networkId, joiner)
+	island := sha256.Sum256([]byte("the island the phone had"))
+	if err := device.sidecar.TrustFirstUse(island[:]); err != nil {
+		t.Fatal(err)
+	}
+	third := world.net.device("third machine", world.net.ownerMemberId)
+	asking := &sidecarApprovalRecord{Kind: SidecarApprovalAdmission, IdentityPublicKey: third.publicKey()}
+	onIsland, err := SafetyNumber(island[:], bridge.SigningKeyHash(third.publicKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shown := device.sidecar.itemSafetyNumber(nil, asking); shown != onIsland {
+		t.Fatalf("before the join the phone shows %q, not its own island's number", shown)
+	}
+
+	device.holders.serve(world.holder.sidecarId, world.store)
+	device.listing.set(storageJoinTestEntry(world.holder, SocketStoreAppModeNetwork, storageJoinTestGenesis(world.net)))
+	device.pass()
+	if err := device.sidecar.ConfirmStoreJoin(world.holder.sidecarId, world.number(t, joiner), SidecarActConfirmed); err != nil {
+		t.Fatal(err)
+	}
+	world.net.admitDevice(world.net.owner, joiner, 0)
+	world.store.publish(world.net)
+	if status := device.pass(); status.Joined == nil {
+		t.Fatalf("the phone did not join: %+v", status)
+	}
+	requireStores := func(when string) {
+		t.Helper()
+		if shown := device.sidecar.itemSafetyNumber(nil, asking); shown != world.number(t, third) {
+			t.Fatalf("%s the phone shows %q for a machine that shows %q", when, shown, world.number(t, third))
+		}
+		if own, err := device.sidecar.SafetyNumber(); err != nil || own != world.number(t, joiner) {
+			t.Fatalf("%s the phone's own number is %q, %v", when, own, err)
+		}
+		if _, genesis, err := device.sidecar.RecoveryAnchor(); err != nil || !bytes.Equal(genesis, storageJoinTestGenesis(world.net)) {
+			t.Fatalf("%s a recovery key would sign another Genesis than the store's: %v", when, err)
+		}
+	}
+	requireStores("once joined")
+	if kept, err := device.sidecar.Anchor(); err != nil || !bytes.Equal(kept.GenesisSha256, island[:]) {
+		t.Fatalf("the join changed the enrollment's anchor: %v", err)
+	}
+	device.restart()
+	device.pass()
+	requireStores("after a restart")
+}
+
 func TestStorageJoinWaitsForOpenMove(t *testing.T) {
 	world := newStorageJoinTestWorld(t)
 	joiner := world.net.device("joining during a move", world.net.ownerMemberId)
