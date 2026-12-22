@@ -59,7 +59,7 @@ func (self *harnessAgent) portableStep(step AgentWorkStep) bool {
 // Read a stale link only for a real candidate. Authorization is checked
 // before the request, at the reader, at reservation and again on use.
 func (self *harnessAgent) stepTargets(ctx context.Context, step AgentWorkStep) []harnessHostTarget {
-	pool := self.harness.hosts
+	pool := self.harness.hostPool()
 	var targets []harnessHostTarget
 	for _, source := range pool.sourceSnapshot() {
 		if source.Local {
@@ -90,7 +90,7 @@ func (self *harnessAgent) stepTargets(ctx context.Context, step AgentWorkStep) [
 // A new private launch borrows turn cancellation only until the remote
 // acknowledges it. Its parent lifetime and the original wrap-up still bind it.
 func (self *harnessAgent) placeStep(ctx context.Context, receipt *harnessStepReceipt, step AgentWorkStep, spec *HarnessLaunchSpec) (bool, error) {
-	if self.harness.hosts == nil || self.lifeCtx == nil || !self.portableStep(step) {
+	if self.harness.hostPool() == nil || self.lifeCtx == nil || !self.portableStep(step) {
 		return false, nil
 	}
 	reader, err := harnessCompileReader(spec.AnswerSchema, self.harness.settings.ReaderValueCount)

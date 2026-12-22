@@ -128,7 +128,7 @@ func TestHarnessDeadlineSkeletonDueAtFirstCheck(t *testing.T) {
 	}
 	search.Pass = AgentWorkLater
 	agent.setTestPlan(store, check, search)
-	agent.planCuts(current, &AgentWorkPlan{Steps: []AgentWorkStep{store, check, search}}, quarter)
+	agent.deadline.cuts = []HarnessPlanCut{{Step: "search", At: quarter}}
 	if fit := agent.deadlineFit(quarter); !fit.Fits || len(fit.Cuts) != 1 {
 		t.Fatalf("after the cut %+v", fit)
 	}

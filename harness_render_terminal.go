@@ -304,7 +304,7 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventPlanCut:
 		var cut HarnessPlanCut
 		if event.Decode("cut", &cut) {
-			self.noteWithLock(prefix, "Cut "+HarnessSanitizeLine(cut.Step)+" → later · "+HarnessSanitizeLine(cut.Why))
+			self.noteWithLock(prefix, cut.Line())
 		}
 	case HarnessEventFirstPass:
 		var first HarnessPassResult

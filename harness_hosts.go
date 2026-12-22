@@ -153,8 +153,10 @@ func (self HarnessHostSample) target(settings HarnessHostSettings) float64 {
 // Only the native transport supplies eligibility, profile and the current
 // sponsor check. Neither a command's arguments nor a status file can set them.
 type HarnessHostSource struct {
-	launch       harnessStepLauncher
-	attachment   *harnessHostAttachment
+	launch     harnessStepLauncher
+	attachment *harnessHostAttachment
+	// The run whose own child keeps this link, zero for a person's session.
+	run          Id
 	openPressure func(func()) *harnessPressureWatch
 	SidecarId    Id
 	Local        bool
@@ -165,8 +167,35 @@ type HarnessHostSource struct {
 	Save         func(context.Context, HarnessHostSample) error
 }
 
+// One machine's own measurements. The platform's counters supply them
+// unless a test installed its script before the Harness was built.
+type harnessHostMeter interface {
+	// Fill in a sample that already names the device, the time and whether
+	// the app is in the foreground.
+	Measure(ctx context.Context, sample *HarnessHostSample) error
+	// Call notify for each memory warning until the returned function ends
+	// the watch.
+	WatchPressure(notify func()) func()
+}
+
+// The scheduler for the device's current identity, nil before it has one. A
+// daemon reads its identity after its components are built, and a new
+// enrollment replaces it, so the pool can't be fixed at construction.
+func (self *Harness) hostPool() *HarnessHostPool {
+	self.hostsLock.Lock()
+	defer self.hostsLock.Unlock()
+	if self.openHosts != nil {
+		self.hosts = self.openHosts(self.hosts)
+	}
+	return self.hosts
+}
+
 // One scheduler per host shared by its own Harness instances.
 type HarnessHostPool struct {
+	// The enrolled device whose identity opened the pool, zero for a pool a
+	// caller built.
+	owner           Id
+	network         Id
 	pressureLock    sync.Mutex
 	pressureUsers   int
 	pressureWatch   *harnessPressureWatch
@@ -289,6 +318,7 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 		for lease := range host.active {
 			lease.observeWithLock(host.sample)
 		}
+		self.observeKindWithLock(host, now)
 		// A racing notification already interrupted its youngest job.
 		// Act again only if a new observation still reports pressure.
 		fresh := !source.Local || version == self.pressureVersion
@@ -344,6 +374,16 @@ func harnessHostIncrease(n int64, fraction float64) int64 {
 
 // Return the largest still-live window with margin, and average CPU use.
 func (self *harnessHostHistory) demand(now time.Time, settings HarnessHostSettings) (int64, float64) {
+	peak, cpu := self.measured(now, settings)
+	peak = harnessHostIncrease(peak, settings.PeakMargin)
+	if self != nil && now.Sub(self.raisedAt) < settings.PeakHistory {
+		peak = max(peak, self.raised)
+	}
+	return peak, cpu
+}
+
+// The largest still-live window as it was measured, and average CPU use.
+func (self *harnessHostHistory) measured(now time.Time, settings HarnessHostSettings) (int64, float64) {
 	if self == nil {
 		return 0, 0
 	}
@@ -356,10 +396,6 @@ func (self *harnessHostHistory) demand(now time.Time, settings HarnessHostSettin
 			cpu += window.cpu
 			n += window.count
 		}
-	}
-	peak = harnessHostIncrease(peak, settings.PeakMargin)
-	if now.Sub(self.raisedAt) < settings.PeakHistory {
-		peak = max(peak, self.raised)
 	}
 	return peak, cpu / float64(max(n, 1))
 }
