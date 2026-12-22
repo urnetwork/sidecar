@@ -319,6 +319,8 @@ type harnessAgent struct {
 	workCloseReport *harnessWorkCloseReport
 	// Pending published tips, removed once a merge contains them.
 	childTips map[harnessChildBranch]string
+	// The tip of each child's branch that a merge last took.
+	mergedTips map[harnessChildBranch]string
 	// the children this agent launched, by id
 	childIds map[Id]bool
 	// whether the agent's prompt holds one of the Harness's work slots (harness_launch.go)
