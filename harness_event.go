@@ -196,6 +196,9 @@ type HarnessEvent struct {
 	turnReceiptHandled bool
 	// An immutable local offer. Kept off the wire and bound to the sink's original envelope.
 	calendarOffer *calendarProposalOffer
+	// The agent's leaf node as a turn_start or an agent_settled was emitted, for the view log's start of a thread
+	// (harness_view_log.go). Never part of the event's JSON.
+	leafNodeId string
 }
 
 // An event of type with no members yet.
@@ -394,9 +397,17 @@ func NewHarnessMessageStartEvent(message *HarnessPiMessage) *HarnessEvent {
 	return newHarnessEventOf(HarnessEventMessageStart, "message", message)
 }
 
-// message_end: the whole message, authoritative, so a view that dropped an update loses nothing.
+// message_end: the whole message, authoritative, so a view that dropped an update loses nothing. For a message the run's
+// session holds, entry is its node's id, by which a view knows the two for one, and untrusted says that the node is.
 func NewHarnessMessageEndEvent(message *HarnessPiMessage) *HarnessEvent {
-	return newHarnessEventOf(HarnessEventMessageEnd, "message", message)
+	event := newHarnessEventOf(HarnessEventMessageEnd, "message", message)
+	if message != nil && message.entryId != "" {
+		event.fields.set("entry", message.entryId)
+		if message.entryUntrusted {
+			event.fields.set("untrusted", true)
+		}
+	}
+	return event
 }
 
 // One of message_update's nested events (json.md): its type, the content block's index, and the members its type
@@ -566,9 +577,12 @@ type HarnessCompactionResult struct {
 	TokensBefore         int64
 	EstimatedTokensAfter int64
 	Usage                *HarnessPiUsage
+	// the session's entry that holds it, by its id; empty for one that is in none
+	EntryId string
 }
 
-// compaction_end: its result where it succeeded, whether it aborted, whether a retry follows, and why it failed.
+// compaction_end: its result where it succeeded, whether it aborted, whether a retry follows, and why it failed. entry is
+// the id of the session's node that holds it, by which a view knows the two for one, as message_end's is.
 func NewHarnessCompactionEndEvent(reason string, result *HarnessCompactionResult, aborted bool, willRetry bool, errorMessage string) *HarnessEvent {
 	event := newHarnessEventOf(HarnessEventCompactionEnd, "reason", reason)
 	if result != nil {
@@ -582,6 +596,9 @@ func NewHarnessCompactionEndEvent(reason string, result *HarnessCompactionResult
 		}
 		encoded, _ := object.MarshalJSON()
 		event.fields.setRaw("result", encoded)
+		if result.EntryId != "" {
+			event.fields.set("entry", result.EntryId)
+		}
 	}
 	event.fields.set("aborted", aborted)
 	event.fields.set("willRetry", willRetry)

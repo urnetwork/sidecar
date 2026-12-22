@@ -46,7 +46,10 @@ func (self *harnessDeliveryReviewer) record(ctx context.Context, result *Harness
 	}); err != nil {
 		return ErrHarnessReviewUnavailable
 	}
-	_, err = agent.harness.publishEvent(agent.id, harnessReviewCard(result), nil)
+	card := harnessReviewCard(result)
+	// the session's node that holds it, by which a view knows the two for one
+	card.fields.set("entry", entry.Id())
+	_, err = agent.harness.publishEvent(agent.id, card, nil)
 	return err
 }
 
