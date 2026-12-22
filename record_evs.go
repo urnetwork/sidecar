@@ -1962,27 +1962,7 @@ func (self *RecordEvsStreams) Subscribe(repoId Id, callback func(repoId Id)) fun
 	}
 }
 
-// A Record subscriber can see a verified vault before GKM has the same state or
-// the first reader key, before EVS can maintain the subscription.
+// Leases every ref of the repo, once its reader holds a key.
 func (self *RecordEvsStreams) leaseRepo(ctx context.Context, repoId Id) (*EvsSubscription, error) {
-	repo := self.client.Repo(repoId)
-	settings := self.client.settings
-	maxWait := settings.SubscribeRetryMaxWait
-	wait := min(settings.SubscribeRetryMinWait, maxWait)
-	for ctx.Err() == nil {
-		lease, err := repo.Subscribe(ctx, &EvsSubscribeArgs{})
-		if !errors.Is(err, ErrGkmNoRepo) && !errors.Is(err, ErrGkmUnavailable) {
-			return lease, err
-		}
-		if ctx.Err() != nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-self.client.clock.After(wait):
-		}
-		wait += min(wait, maxWait-wait)
-	}
-	return nil, ctx.Err()
+	return self.client.subscribeOnceKeyed(ctx, repoId, &EvsSubscribeArgs{})
 }

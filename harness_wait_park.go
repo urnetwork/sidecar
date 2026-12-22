@@ -416,7 +416,7 @@ func harnessParkedWaitingOn(harness *Harness, approvalId Id, toolName string) st
 // Watches entry's approval until it is decided or expires, remaking the call once it is approved, and tells the agent.
 func (self *harnessParkedCalls) watch(entry *harnessParkedCall) {
 	ctx := context.WithValue(entry.agent.workContext(entry.pending), harnessParkedDeadlineKey{}, true)
-	defer entry.agent.run.schedule.leave(nil)
+	defer func() { entry.agent.run.schedule.leave(self.unsettledEnd(entry)) }()
 	defer entry.cancel()
 	defer entry.timer.close()
 	defer self.forget(entry)

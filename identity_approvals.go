@@ -324,15 +324,20 @@ func sidecarIsPageWorker(capabilities uint32) bool {
 
 // Signs one statement as an act of origin's, the presence check where the log covers it.
 func (self *Sidecar) runOneStatement(ctx context.Context, origin SidecarActOrigin, check SidecarPresenceCheck, signedType bridge.SignedType, statement proto.Message) error {
+	_, err := self.runOneStatementPins(ctx, origin, check, signedType, statement)
+	return err
+}
+
+// runOneStatement, answering where the log holds the statement, for a caller that reads its effect next (followAct).
+func (self *Sidecar) runOneStatementPins(ctx context.Context, origin SidecarActOrigin, check SidecarPresenceCheck, signedType bridge.SignedType, statement proto.Message) ([]*bridge.AuthPin, error) {
 	act, err := self.newAct(origin)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := act.Add(signedType, statement); err != nil {
-		return err
+		return nil, err
 	}
-	_, err = act.Run(ctx, check)
-	return err
+	return act.Run(ctx, check)
 }
 
 // approve signs OwnerConfirm{sidecar_id}; revoke is RevokeDevice's, from the alarm's entry; deny dismisses, signing

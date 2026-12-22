@@ -37,15 +37,18 @@ type ThreadOpening struct {
 }
 
 // The containing session, an exact source run or a matching repository. A permissive source.Folder
-// cannot widen the read to the rest of the person's vault.
+// cannot widen the read to the rest of the person's vault. A linked worktree is its repository's wherever it stands,
+// so one under a temporary folder, which a restart may take, is listed with the repository (§7.5, §36.14).
 func threadScoped(t *Thread, root string) bool {
 	if t.What == ThreadWhatRedacted || t.What == ThreadWhatEditorDraft || root == "" {
 		return false
 	}
-	for _, where := range []string{t.Where.Repository, t.Where.Worktree} {
-		if where != "" && !harnessThreadUnder(&Thread{Where: ThreadWhere{Repository: where}}, []string{root}) {
-			return false
-		}
+	place := t.Where.Repository
+	if place == "" {
+		place = t.Where.Worktree
+	}
+	if place != "" && !harnessThreadUnder(&Thread{Where: ThreadWhere{Repository: place}}, []string{root}) {
+		return false
 	}
 	return harnessThreadUnder(t, []string{root})
 }
