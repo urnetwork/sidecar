@@ -90,6 +90,9 @@ const (
 	WebSearchCodeInvalid            = "invalid_arguments"
 )
 
+// Why the broker answered search_off, where the fix is the terms' (§21.9): their web search clause is not accepted.
+const WebSearchOffReasonClause = "clause"
+
 // A search that did not run, by its code, with what it can say: never a query, an objective, a payee or a result.
 type WebSearchError struct {
 	Code    string
