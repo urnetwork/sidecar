@@ -270,9 +270,7 @@ func ComputeJobDesign(settings *ComputeJobSettings) []*ComputeJob {
 
 // The design jobs whose areas have not registered their logic. An area removes its job in the change that registers
 // it.
-var computeJobUnbuilt = []string{
-	ComputeJobReconcile,
-}
+var computeJobUnbuilt = []string{}
 
 // The design jobs listed unbuilt, a copy.
 func ComputeJobUnbuilt() []string {
@@ -339,6 +337,10 @@ type ComputeJobDeps struct {
 	ChainStopWatchRun func(ctx context.Context) error
 	// The directly paid provider's balance and operator page. No transfer capability.
 	DirectTopUpRun func(ctx context.Context) error
+	// compute_reconcile's report of one UTC day over the provider ledger, and the steps that run beside it whatever it
+	// finds. The host owns the providers' billing readers and the monitoring sink.
+	ReconcileRun   ComputeReconcileStep
+	ReconcileSteps []ComputeReconcileStep
 	// The hosted store's hourly sample compute_storage charges from (§48.11): server's quota model over
 	// network_quota_state. nil where the process holds none: compute_storage is then bound and queued-only, and a run
 	// fails and waits.

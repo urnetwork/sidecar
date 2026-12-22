@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -197,5 +198,76 @@ func testAttachedQueuedFloorChange(t *testing.T, first string, rule ComputeModel
 	if card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: ") ||
 		!strings.Contains(card.Reason, explanation) || strings.Contains(card.Reason, "read the project") {
 		t.Fatalf("incorrect terminal refusal %q (%s)", card.Reason, card.State)
+	}
+}
+
+// A session opened while a policy refuses its model still says what it can
+// run, so the picker can show why it is closed (FL-1), an older device's task
+// gets its refusal in the thread (FL-2), and the session takes a task once the
+// policy allows it, with no restart (FL-3).
+func TestAttachedOfferUnderFloor(t *testing.T) {
+	ctx := t.Context()
+	_, a, b := testAttachedClaimPair(t)
+	var blocked atomic.Bool
+	blocked.Store(true)
+	a.host.eligible = func(_ context.Context, _ *attachedVault, relay *AttachedHarnessRelay) error {
+		key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{TeeOnly: blocked.Load()}}
+		return NewComputeModelGate(nil, key, nil).allowsAttached(relay.Binary)
+	}
+	if err := a.host.BindQueue(NewHarnessSessionQueue(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.host.Observe(ctx, a.relay, a.hook); err != nil {
+		t.Fatalf("a session opened under the floor was not attached: %v", err)
+	}
+	send := func() *AgentSendResult {
+		t.Helper()
+		choice := a.host.sessions["session"].session.Models[0]
+		sent, err := b.vault.postPerson(ctx, "fix", nil, &AgentAttachedRun{Op: "request", Offer: agentCardIdText(a.vault.place.sidecarId) + "/session",
+			Model: "harness/claude/" + choice.Id, Effort: choice.Efforts[0], Task: "read the project", WhenBusy: "auto"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sent
+	}
+	refused := send()
+	if task, err := a.host.Next(ctx, a.relay, "session", "hook", true); task != nil || err != nil {
+		t.Fatalf("the floor let a task through: %+v, %v", task, err)
+	}
+	thread, err := b.vault.agents.Thread(ctx, refused.RepoId, refused.Message.Thread)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, err := b.vault.card(ctx, thread, nil)
+	if err != nil || len(thread.Messages) != 2 || card.State != "failed" || !strings.HasPrefix(card.Reason, "model_refused: TEE only is on") {
+		t.Fatalf("the refusal was not the thread's one answer: %+v, %v", card, err)
+	}
+	offers, err := a.vault.offers(ctx)
+	if err != nil || len(offers) != 1 || offers[0].session.Session != "session" {
+		t.Fatalf("the refused session left the person's list: %+v, %v", offers, err)
+	}
+	blocked.Store(false)
+	send()
+	if task, err := a.host.Next(ctx, a.relay, "session", "hook", true); err != nil || task == nil {
+		t.Fatalf("the session took no task after the floor was lifted: %v", err)
+	}
+}
+
+// Losing the binding itself, here to a gateway grant, still ends the offer.
+func TestAttachedOfferEndsWithBinding(t *testing.T) {
+	ctx := t.Context()
+	_, a, _ := testAttachedClaimPair(t)
+	if err := a.host.Observe(ctx, a.relay, a.hook); err != nil {
+		t.Fatal(err)
+	}
+	lease := a.host.sessions["session"].claim.lease
+	a.host.eligible = func(context.Context, *attachedVault, *AttachedHarnessRelay) error { return errAttachedStale }
+	a.hook.Start = false
+	if err := a.host.Observe(ctx, a.relay, a.hook); !errors.Is(err, errAttachedStale) {
+		t.Fatalf("a withdrawn binding was observed: %v", err)
+	}
+	offers, err := a.vault.offers(ctx)
+	if err != nil || len(offers) != 0 || len(a.host.sessions) != 0 || lease.live() {
+		t.Fatalf("a withdrawn binding kept %d offers and its claim (%t): %v", len(offers), lease.live(), err)
 	}
 }

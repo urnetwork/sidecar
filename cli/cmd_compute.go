@@ -560,6 +560,10 @@ func runUrComputeStatement(ctx context.Context, cli *urCli, options docopt.Opts)
 		cli.printf("%s\n", line)
 		cli.printf("  model %s, member %s, agent %s, enclave %s\n", urComputeName(row.Names.Model), urComputeName(row.Names.Member),
 			urComputeName(row.Names.Agent), urComputeName(row.Names.Enclave))
+		if row.Row.Kind == sidecar.ComputeChargeKindInference {
+			// as ur compute spend shows them (DESIGN-COMPUTE §50.11, D-CACHE-16)
+			cli.printf("    Cache writes  %d tokens\n", row.Row.Units.CacheWriteTokens)
+		}
 	}
 	for _, lot := range view.Lots {
 		line := fmt.Sprintf("lot %s  %s through %s, %s, %s left", lot.LotId, urComputeLotKindText(lot.Kind), lot.Market, sidecar.ComputeMoneyText(lot.AmountNanoUsd), sidecar.ComputeMoneyText(lot.RemainingNanoUsd))
