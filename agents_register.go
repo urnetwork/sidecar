@@ -173,8 +173,9 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 	registration.AgentsRepoId = place.agentsRepoId
 	registration.InboxRepoId = registration.Card.AgentRepo
 	if registration.InboxRepoId == (Id{}) {
-		// a child with no repo yet: its nearest ancestor's, where one stands; none leaves it zero
-		if repoId, err := self.AgentRepo(ctx, registration.Name); err == nil {
+		// a child with no repo yet: its nearest ancestor's, where one stands; none leaves it zero. Its own card, which
+		// this registration wrote or read, names none
+		if repoId, err := self.AgentRepo(ctx, registration.Card.Parent); err == nil {
 			registration.InboxRepoId = repoId
 		}
 	}
