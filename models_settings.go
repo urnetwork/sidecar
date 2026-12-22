@@ -29,6 +29,9 @@ type ModelsKeySettings struct {
 	// How many times one write tries, reading the file again and applying its change again each time another write
 	// landed first: 4, past which ErrHarnessConfigConflict and nothing written. Must be positive.
 	ConfigWriteAttemptCount int
+	// How many times one read of the standing instructions tries, starting over each time the network's config moved on
+	// while it read: 4, past which ErrHarnessConfigUnavailable. A nonpositive count tries once.
+	ConfigReadAttemptCount int
 	// How long a run's read of the file waits for the store before the file as last read answers in its place
 	// (MemberHarnessConfig.ReadKept; D-PAR-10): 2 s. Must be positive.
 	ConfigReadWaitTimeout time.Duration
@@ -67,6 +70,7 @@ func DefaultModelsKeySettings() *ModelsKeySettings {
 		ConfigMaxByteCount:        64 * 1024,
 		ConfigReadVersionMaxCount: 32,
 		ConfigWriteAttemptCount:   4,
+		ConfigReadAttemptCount:    4,
 		ConfigReadWaitTimeout:     2 * time.Second,
 		Vault:                     DefaultRecordVaultSettings(),
 		InstructionsMaxByteCount:  8 * 1024,
