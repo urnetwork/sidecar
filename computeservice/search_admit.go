@@ -560,10 +560,10 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 	}
 
 	// step 7: the hold, its row committed first
-	var memberId *sidecar.Id
-	if caller.MemberId != (sidecar.Id{}) {
-		member := caller.MemberId
-		memberId = &member
+	incarnationIds, ok := computeEnclaveIncarnationIds(caller, clock.now)
+	if !ok {
+		dropClaim()
+		return nil, NewComputeRefusal(ComputeRefusalUnavailable)
 	}
 	// the day's count rebuilt first where it was lost, so no search held beside this one is in it
 	if err := self.limits.rebuild(ctx, caller.NetworkId, clock); err != nil {
@@ -586,8 +586,9 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 		Minute:             minute,
 		SidecarId:          caller.SidecarId,
 		AgentId:            parsed.agentId,
-		MemberId:           memberId,
+		MemberId:           caller.ChargedMemberId(),
 		Tagged:             caller.Tagged(),
+		IncarnationIds:     incarnationIds,
 		PolicyNamesBudgets: policyBudgets,
 		CatalogVersion:     int64(parsed.catalogVersion),
 		HoldNanoUsd:        retail,

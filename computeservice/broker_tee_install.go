@@ -133,8 +133,14 @@ func (self *ComputeEngine) teeRouteBroker(ctx context.Context, caller *ComputeCa
 	if err != nil {
 		return nil
 	}
+	incarnationIds, ok := computeEnclaveIncarnationIds(caller, self.clock.Now())
+	if !ok {
+		return nil
+	}
+	operations := newComputeTeeOperations(self, db, install)
+	operations.incarnationIds = incarnationIds
 	admission := &computeTeeAdmission{engine: self, caller: caller, installation: install, policy: policy, route: route}
-	broker, err := self.teeBroker(admission, adapter, newComputeTeeOperations(self, db, install))
+	broker, err := self.teeBroker(admission, adapter, operations)
 	if err != nil || !broker.account.account().valid() {
 		return nil
 	}
@@ -192,6 +198,9 @@ func (self *computeTeeAdmission) authorize(ctx context.Context, request computeT
 		sidecar.NewComputeModelGate(computeDirectNetworkModels(rows), nil, sidecar.DefaultInferSettings()).Allows(request.model, label) != nil {
 		return refused, errComputeTeeRefused
 	}
+	if !computeEnclaveInfers(caller, request.model, engine.clock.Now()) {
+		return refused, errComputeTeeRefused
+	}
 	quote, err := self.installation.Authority.Quote(ctx, self.route.modelId, version.Version)
 	if self.account.account().unitId == ComputeChutesGammaUnit && quote.NanoUsdPerUnit != 1 {
 		return refused, errComputeTeeRefused
@@ -199,6 +208,10 @@ func (self *computeTeeAdmission) authorize(ctx context.Context, request computeT
 	if err != nil || quote.Until.IsZero() || quote.NanoUsdPerUnit <= 0 || quote.ReserveUnits <= 0 ||
 		quote.ReserveUnits > math.MaxInt64/quote.NanoUsdPerUnit {
 		return refused, errComputeTeeRefused
+	}
+	memberId := sidecar.Id{}
+	if charged := caller.ChargedMemberId(); charged != nil {
+		memberId = *charged
 	}
 	until := view.eligibleUntils[name.Provider]
 	if quote.Until.Before(until) {
@@ -210,7 +223,7 @@ func (self *computeTeeAdmission) authorize(ctx context.Context, request computeT
 		contextWindow: entry.ContextWindow, maxOutput: entry.MaxOutput, inputPrice: entry.InputNanoUsdPerMillion,
 		cachedPrice: entry.CachedInputNanoUsdPerMillion, outputPrice: entry.OutputNanoUsdPerMillion,
 		reserveUnits: computeUsdcUnits(quote.ReserveUnits), nanoUsdPerUnit: quote.NanoUsdPerUnit,
-		priceRead: version.PublishedTime.UnixMilli(), memberId: caller.MemberId, tagged: caller.Tagged(),
+		priceRead: version.PublishedTime.UnixMilli(), memberId: memberId, tagged: caller.Tagged(),
 		policyNamesBudgets: len(rows.GetBudgets()) > 0,
 	}, nil
 }
