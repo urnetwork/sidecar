@@ -16,6 +16,11 @@ import (
 type DeliveryReviewSettings struct {
 	// The largest closed verdict read from a delivery reviewer, in bytes.
 	ReviewVerdictByteCount int
+	// The most bytes of the files a run changed that a review reads, and the largest file one side of its diff
+	// holds. A run that changed more is not reviewed in part.
+	ReviewFileByteCount int64
+	// The changed files one read of an enclave's checkout names on its command line.
+	ReviewReadFileCount int
 	// The number of yes-or-no criteria the reviewer can return (§49.7).
 	ReviewCriteriaCount int
 	// The number of evidenced reasons a verdict can return (§49.7).
@@ -32,6 +37,8 @@ type DeliveryReviewSettings struct {
 func DefaultDeliveryReviewSettings() *DeliveryReviewSettings {
 	return &DeliveryReviewSettings{
 		ReviewVerdictByteCount:   128 * 1024,
+		ReviewFileByteCount:      8 * 1024 * 1024,
+		ReviewReadFileCount:      1000,
 		ReviewCriteriaCount:      12,
 		ReviewReasonCount:        10,
 		ReviewCriterionRuneCount: 200,

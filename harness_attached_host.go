@@ -273,12 +273,13 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		}
 		return errAttachedSession
 	}
-	if err := self.eligible(ctx, vault, relay); err != nil {
+	// A policy refusal keeps the session, and publish refuses what waits on it.
+	if err := self.eligible(ctx, vault, relay); err != nil && !attachedPolicyRefusal(relay.Binary, err) {
 		if previous == nil {
 			return err
 		}
-		retired := self.retireIneligible(ctx, vault, previous, err)
-		return errors.Join(err, retired, self.publish(ctx))
+		self.forget(event.Session)
+		return errors.Join(err, self.publish(ctx))
 	}
 	var registration Id
 	installed := false
@@ -371,15 +372,17 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 		return err
 	}
 	sessions := []*attachedSession{}
-	var retired error
+	var refused error
 	for key, row := range self.sessions {
 		if !self.holdsRegistration(ctx, vault, row) || !vault.paths.enabled(row.session.Harness, row.session.Version, row.session.Path) {
 			self.forget(key)
 			continue
 		}
 		if err := self.eligible(ctx, vault, row.relay); err != nil {
-			retired = errors.Join(retired, self.retireIneligible(ctx, vault, row, err))
-			continue
+			refused = errors.Join(refused, self.closeIneligible(ctx, vault, row, err))
+			if self.sessions[key] != row {
+				continue
+			}
 		}
 		sessions = append(sessions, row.session)
 	}
@@ -404,7 +407,7 @@ func (self *AttachedHarnessHost) publish(ctx context.Context) error {
 			})
 		}
 	}
-	return errors.Join(retired, err)
+	return errors.Join(refused, err)
 }
 
 // Exactly the facts §7.12 keeps in a session's vault-only context entry.

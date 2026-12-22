@@ -286,6 +286,7 @@ func harnessReviewReservationError(err error) error {
 func (self *harnessAgent) beginDeliveryReview(ctx context.Context, request string) error {
 	self.closeDeliveryReview()
 	self.reviewer = nil
+	self.reviewBase.Store(nil)
 	choice, err := self.reviewChoice(ctx)
 	if err != nil || choice == nil {
 		return err
@@ -310,6 +311,7 @@ func (self *harnessAgent) beginDeliveryReview(ctx context.Context, request strin
 	state.task.Task.Goal = self.reviewStart.goal
 	state.task.Task.Schedule = self.reviewStart.schedule
 	self.reviewer = state
+	self.reviewBase.Store(newHarnessReviewBase(self.harness.settings.DeliveryReview.ReviewFileByteCount))
 	return nil
 }
 
@@ -353,7 +355,7 @@ func (self *harnessAgent) resumeDeliveryReview(ctx context.Context) error {
 
 // Read from the owning turn only. A parked call may independently check
 // the immutable snapshot it kept without reading the active turn's map.
-func (self *harnessDeliveryReviewer) sameFiles() bool {
+func (self *harnessDeliveryReviewer) sameFiles(ctx context.Context) bool {
 	names := self.agent.amplifier.files
 	if len(names) != len(self.files) {
 		return false
@@ -363,15 +365,29 @@ func (self *harnessDeliveryReviewer) sameFiles() bool {
 			return false
 		}
 	}
-	return self.files.matches(self.agent.workspace)
+	return self.files.matches(self.agent.workspace) && self.agent.holdsReviewTree(ctx, self.tree)
 }
 
-// Deterministic checks record which paths the Harness actually changed.
-// Read them again through the same workspace ceiling in a fixed order.
-func (self *harnessDeliveryReviewer) input(answer string, previews []string) (harnessReviewInput, error) {
+// The result and its evidence (§49.5). Deterministic checks record which
+// paths the Harness actually changed. Read them again through the same
+// workspace ceiling in a fixed order, and an enclave's changes from its
+// checkout, where a command names no path it wrote.
+func (self *harnessDeliveryReviewer) input(ctx context.Context, answer string, previews []string) (harnessReviewInput, error) {
 	input := self.task
 	input.Result.Answer = answer
 	guard := &self.agent.amplifier
+	changes, err := self.checkoutChanges(ctx)
+	if err != nil {
+		return harnessReviewInput{}, ErrHarnessReviewUnavailable
+	}
+	var omitted []string
+	if changes == nil && self.agent.profile == HarnessProfileEnclave && len(guard.commands) != 0 {
+		omitted = append(omitted, "what the run's commands changed, which no Git checkout it can still read holds")
+	}
+	if changes != nil {
+		input.tree, input.Evidence.Diff, omitted = changes.tree, changes.diff, changes.omitted
+		input.Result.Files = changes.files
+	}
 	names := make([]string, 0, len(guard.files))
 	for name := range guard.files {
 		names = append(names, name)
@@ -385,11 +401,27 @@ func (self *harnessDeliveryReviewer) input(answer string, previews []string) (ha
 		if err != nil || !utf8.Valid(data) {
 			return harnessReviewInput{}, ErrHarnessReviewUnavailable
 		}
-		input.Result.Files = append(input.Result.Files, harnessReviewFile{Name: name, Content: string(data)})
+		input.hold(name, data)
+		if !slices.ContainsFunc(input.Result.Files, func(file harnessReviewFile) bool { return file.Name == name }) {
+			input.Result.Files = append(input.Result.Files, harnessReviewFile{Name: name, Content: string(data)})
+		}
+	}
+	if base := self.agent.reviewBase.Load(); changes == nil && base != nil {
+		var unknown []string
+		input.Evidence.Diff, unknown = base.diff(input.Result.Files)
+		for _, name := range unknown {
+			omitted = append(omitted, "the diff of "+name)
+		}
+	}
+	if len(omitted) != 0 {
+		input.Evidence.Cut = "Not shown: " + strings.Join(omitted, "; ")
 	}
 	input.Evidence.Previews = slices.Clone(previews)
-	if detail := strings.TrimSpace(guard.checks.detail); detail != "" {
-		input.Evidence.Checks = append(input.Evidence.Checks, harnessReviewEvidence{Command: self.agent.spec.Test, Output: detail})
+	if test := guard.checks.test; test.Command != "" {
+		input.Evidence.Checks = append(input.Evidence.Checks, test)
+	}
+	if other := strings.TrimSpace(guard.checks.other); other != "" {
+		input.Evidence.Checks = append(input.Evidence.Checks, harnessReviewEvidence{Output: other})
 	}
 	return input, nil
 }
@@ -400,9 +432,13 @@ func (self *harnessDeliveryReviewer) input(answer string, previews []string) (ha
 func (self *harnessDeliveryReviewer) delivery(ctx context.Context, answer string, previews []string, messages *[]*HarnessPiMessage) (bool, *harnessRunEnd) {
 	agent := self.agent
 	guard := &agent.amplifier
-	input, err := self.input(answer, previews)
+	input, err := self.input(ctx, answer, previews)
 	if err != nil {
 		return false, &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
+	}
+	self.changed = self.changed[:0]
+	for _, file := range input.Result.Files {
+		self.changed = append(self.changed, file.Name)
 	}
 	previous := self.last
 	review, err := self.check(ctx, input, guard.attempts)
@@ -440,10 +476,15 @@ func (self *harnessDeliveryReviewer) retry(ctx context.Context, review *HarnessR
 	guard.calls = nil
 	guard.detections = 0
 	guard.firstLoop = nil
-	text := "The independent reviewer found issues. Recheck the task and evidence before delivering.\n" + review.retryText()
-	if evidence := guard.checks.detail; evidence != "" {
-		text += "\n" + HarnessUntrustedText("check evidence", evidence)
+	text := fmt.Sprintf("Attempt %d. The independent reviewer found issues. Recheck the task and evidence before delivering.\n", guard.attempts) + review.retryText()
+	evidence := guard.checks.detail
+	if test := guard.checks.test; test.Command != "" {
+		evidence = strings.TrimSpace(guard.checks.other + "\n" + test.Command + "\n" + test.Output)
 	}
+	if evidence != "" {
+		text += "\n" + HarnessUntrustedText("check evidence", harnessEvidence(agent.harness.settings, evidence))
+	}
+	text += agent.touchedText(self.changed)
 	if err := agent.steerAmplifier(ctx, guard.start, text, messages); err != nil {
 		return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 	}
