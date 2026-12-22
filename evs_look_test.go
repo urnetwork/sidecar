@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"testing"
 	"time"
 )
@@ -122,5 +123,36 @@ func TestEvsLookAsksOnlyForWhatMoved(t *testing.T) {
 	before = world.readCount()
 	if defaultModel(look); world.readCount() == before {
 		t.Error("a look after this device's own push did not ask evs")
+	}
+}
+
+// A change repeats the last look of each surface: a look for support's settings, which reads the same file as the
+// picker does, leaves the picker's to be repeated, whose next look would else ask evs.
+func TestEvsLookRepeatsEachSurface(t *testing.T) {
+	looks := newEvsLooks(nil)
+	defer looks.end()
+	repeated := make(chan string, 8)
+	take := func(ctx context.Context) {
+		look, _ := ctx.Value(evsLookKey{}).(*evsLook)
+		looks.stateLock.Lock()
+		defer looks.stateLock.Unlock()
+		looks.surfaceLooks[look.surface] = look
+	}
+	take(withEvsLook(t.Context(), func(context.Context) { repeated <- "an older pick" }))
+	take(withEvsLook(t.Context(), func(context.Context) { repeated <- "picker" }))
+	take(withEvsSurfaceLook(t.Context(), "support", func(context.Context) { repeated <- "support" }))
+	looks.moved()
+	got := []string{}
+	for range 2 {
+		select {
+		case surface := <-repeated:
+			got = append(got, surface)
+		case <-time.After(20 * time.Second):
+			t.Fatalf("the change repeated %q alone", got)
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"picker", "support"}) {
+		t.Fatalf("the change repeated %q", got)
 	}
 }

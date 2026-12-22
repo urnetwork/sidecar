@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -633,6 +634,90 @@ func TestSupportPersonSwitchHoldsOnEveryDevice(t *testing.T) {
 	if key, err := phone.client.PersonKey(); err != nil || key.Agents {
 		t.Fatalf("after it the phone reads %+v, %v", key, err)
 	}
+}
+
+// A vault that does not answer holds up neither the settings nor an agent's message, which go by what this device last
+// read, and it is asked once. What it answers in the end is kept, and the state watch reads again.
+func TestSupportPersonKeyGoesOnWithoutAVaultThatDoesNotAnswer(t *testing.T) {
+	world := newTestSupportWorld(t)
+	world.client.settings.PersonKeyWait, world.client.settings.PersonKeyTimeout = 10*time.Millisecond, time.Minute
+	person := &testSupportSlowPerson{asked: make(chan struct{}, 8), answers: make(chan *SupportPersonKey)}
+	sources := *world.client.currentSources().SupportSources
+	sources.Person = person
+	world.client.SetSources(&sources)
+	select {
+	case <-world.client.stateMarks:
+	default:
+		t.Fatal("the new sources left no mark")
+	}
+	for range 3 {
+		if settings, err := world.client.PersonSettings(); err != nil || !settings.Agents || !settings.AgentLogs {
+			t.Fatalf("the settings while the vault does not answer: %+v, %v", settings, err)
+		}
+	}
+	select {
+	case <-person.asked:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the vault was not asked")
+	}
+	if askedCount := len(person.asked); askedCount != 0 {
+		t.Fatalf("the vault was asked %d times more", askedCount)
+	}
+	person.answers <- &SupportPersonKey{Agents: false, AgentLogs: true}
+	select {
+	case <-world.client.stateMarks:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the late answer left no mark")
+	}
+	// kept here: the vault does not answer this read either
+	if settings, err := world.client.PersonSettings(); err != nil || settings.Agents {
+		t.Fatalf("the settings after the late answer: %+v, %v", settings, err)
+	}
+	if _, err := world.send(world.harnessArgs("the build failed", testSupportCleanRun("call-1"))); SupportRefusalOf(err) != SupportRefusalSupportOff {
+		t.Fatalf("an agent's message after the late answer: %v", err)
+	}
+
+	// what was read before the person's own change here does not undo it: the settings' read and the message's
+	readings := func() []*supportPersonReading {
+		world.client.personReadings.stateLock.Lock()
+		defer world.client.personReadings.stateLock.Unlock()
+		return slices.Collect(maps.Values(world.client.personReadings.lookReading))
+	}()
+	if len(readings) != 2 {
+		t.Fatalf("%d reads are under way", len(readings))
+	}
+	if err := world.client.SetPersonKey(&SupportPersonKey{Agents: true, AgentLogs: false}); err != nil {
+		t.Fatal(err)
+	}
+	for range readings {
+		person.answers <- &SupportPersonKey{Agents: false, AgentLogs: true}
+	}
+	for _, reading := range readings {
+		<-reading.done
+	}
+	if state, err := world.client.loadState(); err != nil || !state.PersonKey.Agents || state.PersonKey.AgentLogs {
+		t.Fatalf("the person's change became %+v, %v", state, err)
+	}
+}
+
+// The person's vault, which answers a read when the test does, or once the read is over.
+type testSupportSlowPerson struct {
+	asked   chan struct{}
+	answers chan *SupportPersonKey
+}
+
+func (self *testSupportSlowPerson) SupportPerson(ctx context.Context) (*SupportPersonKey, error) {
+	self.asked <- struct{}{}
+	select {
+	case key := <-self.answers:
+		return key, nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (self *testSupportSlowPerson) SetSupportPerson(context.Context, *SupportPersonKey) error {
+	return nil
 }
 
 // The key as a harness config holds it: a member left out is on, and one of another type refuses the whole key.
