@@ -364,6 +364,13 @@ func (self *pageWitnessSources) CatchUpRef(ctx context.Context, through *protoco
 	return HeadCheckCatchUpUnserved, errPageWitnessNoReplica
 }
 
+// See headCheckPeerRefNoter.
+func (self *pageWitnessSources) NotePeerRefs(peerSidecarId Id, refs []*protocol.RefHead) {
+	if noter, ok := self.refs().(headCheckPeerRefNoter); ok {
+		noter.NotePeerRefs(peerSidecarId, refs)
+	}
+}
+
 // See HeadCheckPeerState: the newest verified state's row, and no admission while there is none.
 func (self *pageWitnessSources) HeadCheckPeer(sidecarId Id) HeadCheckPeer {
 	return self.peer(sidecarId)

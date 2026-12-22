@@ -248,6 +248,9 @@ type EvsClient struct {
 	// the drop engine's state on the legs that drop, an *evsDropClient made on first use (evs_drop_push.go): the
 	// completed dry runs DropHistory may name, the DROP index hook, and the checked DROP bodies this device keeps
 	drops any
+	// what peers named in HeadCheck, an *evsPeerRefs made on first use on the legs that list an erasure's holders
+	// (evs_peer_refs.go)
+	peerRefs any
 }
 
 // A creating push's 412 GATE_CLOSED as the sender keeps it for its ref: the refused statement's auth pin and
