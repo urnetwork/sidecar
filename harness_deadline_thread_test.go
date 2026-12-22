@@ -61,7 +61,9 @@ func TestHarnessLaterListBecomesOneThread(t *testing.T) {
 	agent.stateLock.Lock()
 	left := slices.Clone(agent.lastLeftOpen)
 	agent.stateLock.Unlock()
-	if !slices.ContainsFunc(left, func(view *HarnessThreadView) bool { return view.What == "later list" && view.Id == strings.ReplaceAll(open[0].Id.String(), "-", "") }) {
+	if !slices.ContainsFunc(left, func(view *HarnessThreadView) bool {
+		return view.What == "later list" && view.Id == strings.ReplaceAll(open[0].Id.String(), "-", "")
+	}) {
 		t.Fatalf("the run's end lists %d open threads and not its later list", len(left))
 	}
 }
