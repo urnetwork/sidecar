@@ -4,15 +4,27 @@
 package sidecar
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
 
-// The last pending action outlives its agent's turn. Expiry consumes
-// neither another model turn nor the person's late approval.
-func TestScheduledPauseSettlesAfterPark(t *testing.T) {
+// One scheduled agent that ended its turn with an action still parked for the person.
+type testScheduledPark struct {
+	approval *harnessApprovalWorld
+	world    *harnessTestWorld
+	origin   *programScheduledRun
+	ctx      context.Context
+	agent    *harnessAgent
+	log      *harnessEventLog
+	view     *HarnessParkedCall
+}
+
+func newTestScheduledPark(t *testing.T) *testScheduledPark {
+	t.Helper()
 	approval := newHarnessApprovalWorld(t, nil)
 	request := approval.request(t)
 	tool := &harnessTestOutwardTool{harnessTestTool: &harnessTestTool{name: "post", tier: HarnessToolTierOutward,
@@ -33,7 +45,7 @@ func TestScheduledPauseSettlesAfterPark(t *testing.T) {
 	if err := origin.begin(start, DefaultProgramSettings()); err != nil {
 		t.Fatal(err)
 	}
-	defer origin.close()
+	t.Cleanup(origin.close)
 	ctx := origin.bind(t.Context())
 	agent, err := world.harness.NewAgent(ctx, &HarnessAgentSpec{Name: "entry", Program: &origin.program,
 		Model: harnessTestModel, Tools: []string{spec.Name}})
@@ -63,17 +75,57 @@ func TestScheduledPauseSettlesAfterPark(t *testing.T) {
 	if err := agent.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)
 	}
-	world.clock.Advance(origin.pauseLimit)
-	events = log.until(t, HarnessEventCallResumed)
+	return &testScheduledPark{approval: approval, world: world, origin: origin, ctx: ctx, agent: agent.(*harnessAgent), log: log, view: view}
+}
+
+// The last pending action outlives its agent's turn. Expiry consumes
+// neither another model turn nor the person's late approval.
+func TestScheduledPauseSettlesAfterPark(t *testing.T) {
+	parked := newTestScheduledPark(t)
+	approval, origin, view := parked.approval, parked.origin, parked.view
+	parked.world.clock.Advance(origin.pauseLimit)
+	events := parked.log.until(t, HarnessEventCallResumed)
 	resolved := events[len(events)-1].ParkedCall()
 	if resolved == nil || resolved.Outcome != HarnessParkedExpired || resolved.Id != view.Id {
 		t.Fatalf("resolution %+v", resolved)
 	}
-	if err := origin.wait(ctx); !errors.Is(err, ErrProgramSchedulePausedTimeout) {
+	if err := origin.wait(parked.ctx); !errors.Is(err, ErrProgramSchedulePausedTimeout) {
 		t.Fatal(err)
 	}
 	approval.approvals.decide(view.ApprovalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
 	if presentations, reserves := approval.gate.counts(); presentations != 1 || reserves != 0 || approval.effect.count() != 0 {
 		t.Fatalf("effect after expiry, %d presentations and %d uses", presentations, reserves)
+	}
+}
+
+// A device that slept lost its session, which closes the agent before its parked action is settled. The action did not
+// run, so the occurrence never reads as completed: past the limit it ended there (K-86), and before the limit it stopped.
+func TestScheduledPauseOutlivesItsSession(t *testing.T) {
+	for name, run := range map[string]struct {
+		short time.Duration
+		want  error
+	}{
+		"past the limit":   {short: 0, want: ErrProgramSchedulePausedTimeout},
+		"before the limit": {short: time.Minute, want: ErrProgramScheduledStopped},
+	} {
+		t.Run(name, func(t *testing.T) {
+			parked := newTestScheduledPark(t)
+			_, claims, _ := testSessionClaimPair(t, parked.agent.run.Id())
+			lease, err := claims.acquire(t.Context(), parked.agent.run.Id())
+			if err != nil {
+				t.Fatal(err)
+			}
+			parked.agent.lease = lease
+			parked.agent.closeOnLeaseLoss()
+
+			parked.world.clock.Sleep(parked.origin.pauseLimit - run.short)
+			lease.cancel()
+			if err := parked.origin.wait(parked.ctx); !errors.Is(err, run.want) {
+				t.Fatalf("the occurrence ended as %v, want %v", err, run.want)
+			}
+			if _, reserves := parked.approval.gate.counts(); reserves != 0 || parked.approval.effect.count() != 0 {
+				t.Fatalf("the parked action ran, %d uses", reserves)
+			}
+		})
 	}
 }
