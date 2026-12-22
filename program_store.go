@@ -426,8 +426,11 @@ func (self *ProgramStore) neverRecorded(ctx context.Context, id Id) bool {
 	if err := self.record.Reader().Sync(ctx, scope.vaultId); err != nil {
 		return false
 	}
-	history, complete, err := self.readProgramHistory(ctx, scope.vaultId, pending, nil)
-	if err != nil || !complete || !history.journalProved || len(history.unavailable) != 0 || len(history.missing) != 0 {
+	// the definition view is taken only where no writer's chain has a gap, a retained one and one before a pin included
+	view := &programDefinitionView{}
+	history, complete, err := self.readProgramHistory(ctx, scope.vaultId, pending, view)
+	if err != nil || view.log == nil || !complete || !history.journalProved || history.journalPinned ||
+		len(history.unavailable) != 0 || len(history.missing) != 0 {
 		return false
 	}
 	for _, entry := range history.entries {
