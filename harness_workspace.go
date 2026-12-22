@@ -53,6 +53,9 @@ type harnessWorkspace struct {
 	pathLocks map[string]*sync.Mutex
 }
 
+// Whether these are the files of the agents' container, which every agent there shares.
+func (self *harnessWorkspace) inContainer() bool { return self.container != nil }
+
 // A fresh workspace in args.Parent.
 func newHarnessWorkspace(args *harnessWorkspaceArgs) (*harnessWorkspace, error) {
 	parent := args.Parent
