@@ -388,8 +388,8 @@ func (self *MemberReplica) open() error {
 		HeadCheckClients: func() (*GkmGroupClient, *EvsClient) {
 			return self.group, self.evs
 		},
-		// an app's device on Community signs its own island's Genesis at its first use (§7.9's local row); a store
-		// join anchors the replica it opens to the joined store, whose Genesis is its holder's
+		// an app's device may be its network's first, which signs the Genesis at its first use, or its own island's
+		// (§7.9); a store join anchors the replica it opens to the joined store, whose Genesis is its holder's
 		BootstrapFirstOwner: self.running.Paired(),
 	})
 	if err != nil {
@@ -398,6 +398,7 @@ func (self *MemberReplica) open() error {
 	if err := self.follower.followIdentity(&self.identity); err != nil {
 		return err
 	}
+	self.hostDirectory()
 	return self.bindSearchRequester()
 }
 

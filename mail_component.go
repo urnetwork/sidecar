@@ -41,6 +41,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"time"
 
@@ -129,12 +130,16 @@ type mailComponentRun struct {
 	receiver       *MailReceiver
 	receiverCancel context.CancelFunc
 	receiverClose  func()
-	// the receiver's MTA-STS system publish while it serves one, and when a refused one is tried again
+	// the receiver's MTA-STS system publish while it serves one, the zones it was started for, and when a refused one is
+	// tried again
 	mtaSts          io.Closer
+	mtaStsZones     []string
 	mtaStsRetryTime time.Time
 	// when the member's or/ is next swept for records past their days
 	outcomeSweepTime time.Time
-	smtp             *mailComponentSmtp
+	// what the receiver follows to hear that a block set changed (mail_block_watch.go)
+	blockWatches mailBlockWatches
+	smtp         *mailComponentSmtp
 }
 
 // What the component keeps on the client beside its run: a test's seams.
@@ -377,11 +382,12 @@ func (self *MailClient) enabledForPlace(ctx context.Context) bool {
 	if api == nil {
 		return false
 	}
+	sequence := self.currentEnableSequence()
 	status, err := api.MailStatus(ctx)
 	if err != nil || status == nil {
 		return false
 	}
-	self.setNetworkEnabled(status.Enabled)
+	self.takeNetworkStatus(sequence, status)
 	return self.Enabled()
 }
 
@@ -522,20 +528,6 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 	}
 }
 
-// Closed when the network's config follower moves to another state, which is what an unbound client waits for: a person
-// turns mail on as soon as she is signed in, not a check interval later. Nil while no follower runs.
-func (self *MailClient) configMoved() <-chan struct{} {
-	if self.sidecar == nil {
-		return nil
-	}
-	follower := self.sidecar.ConfigFollower()
-	if follower == nil {
-		return nil
-	}
-	_, moved := follower.state.Get()
-	return moved
-}
-
 // Closed when the Sidecar's store clients are replaced or a storage join ends: mail bound to the store the device left
 // would work on nothing until its next check. Nil without a Sidecar.
 func (self *MailClient) storeMoved() <-chan struct{} {
@@ -590,8 +582,9 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 		return true
 	}
 	if binding.Api != nil {
+		sequence := self.currentEnableSequence()
 		if network, err := binding.Api.MailStatus(ctx); err == nil {
-			self.setNetworkEnabled(network.Enabled)
+			self.takeNetworkStatus(sequence, network)
 		}
 	}
 	self.passSmtp(run, binding)
@@ -713,7 +706,7 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		prior = self.binding
 		self.stateLock.Unlock()
 	}
-	binding := &MailBinding{Gate: sidecar}
+	binding := &MailBinding{Gate: sidecar, KeptLimits: sidecar.StorageLimits}
 	if evs := sidecar.EvsClient(); evs != nil {
 		binding.Evs = evs
 		binding.Gkm = evs.args.Gkm
@@ -732,6 +725,9 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		return sidecar.Sign(purpose, signedType, body, nil)
 	}
 	binding.RunTainted = sidecar.RunTainted
+	// an approved recipient's record counts only under the state the approval gate itself spends under
+	binding.SpendState = sidecar.approvalSpendState
+	binding.SendReserved = sidecar.approvalReserved
 	// a downgrade's grace keeps the hosted mail repos read-only until they move (mail_grace.go)
 	binding.Grace = func() *MailGrace {
 		limits, _ := sidecar.StorageLimits()
@@ -894,10 +890,54 @@ func (self *MailClient) ingestArgs(run *mailComponentRun, binding *MailBinding) 
 		},
 		// read-only in a downgrade's grace until the mail repos move (mail_grace.go)
 		Waits:    self.mailWaits,
+		Purge:    &mailClientPurge{client: self},
+		Journal:  self.erasureJournal(),
 		Clock:    self.clock,
 		Log:      self.log,
 		Settings: self.settings.Ingest,
 	}
+}
+
+// The directory of the client's sealed store that the erasures begun on this device are journaled in.
+const mailErasureJournalDirectoryName = "erasures"
+
+// That directory, or nil where the store gives none: an erasure is then not journaled.
+func (self *MailClient) erasureJournal() SidecarStore {
+	if self.store == nil {
+		return nil
+	}
+	directory, err := self.store.Directory(mailErasureJournalDirectoryName, "")
+	if err != nil {
+		self.log.Warningf("[mail]no journal of erasures: %v", err)
+		return nil
+	}
+	return directory
+}
+
+// What the client holds decrypted of its mail: the lists' kept months and the IMAP stores it has open. A
+// MailLocalPurge.
+type mailClientPurge struct {
+	client *MailClient
+}
+
+// Takes the messages from each of them, and raises IDLE's hint so an open session sees them go.
+func (self *mailClientPurge) PurgeMail(ctx context.Context, repoId Id, messageIds []Id) error {
+	stores := func() []*MailImapStore {
+		self.client.stateLock.Lock()
+		defer self.client.stateLock.Unlock()
+		for _, view := range self.client.views {
+			view.Invalidate()
+		}
+		return slices.Collect(maps.Values(self.client.imapStores))
+	}()
+	for _, store := range stores {
+		if err := store.PurgeMail(ctx, repoId, messageIds); err != nil {
+			return err
+		}
+	}
+	self.client.invalidateSearchJoin()
+	self.client.imapHints.Update(func(revision uint64) uint64 { return revision + 1 })
+	return nil
 }
 
 // Drops the view's kept month where the mailbox's ingest wrote, so the next list reads it afresh, and raises IDLE's

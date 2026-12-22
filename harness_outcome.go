@@ -27,6 +27,8 @@ type harnessOutcome struct {
 	// (§49.5). The detail above is one line for the person and the worker.
 	test  harnessReviewEvidence
 	other string
+	// Why the test never ran, "go is not installed", empty where it did.
+	missing string
 }
 
 // Match an explicit command claim only when the report quotes its command.
@@ -82,9 +84,28 @@ func (self *harnessAgent) testOutcome(ctx context.Context, command string) harne
 	}
 	test := harnessReviewTest(command, output)
 	if output.TimedOut || output.ExitCode == nil || *output.ExitCode != 0 {
-		return harnessOutcome{status: "failed", detail: "tests failed\n" + output.Stderr + "\n" + output.Stdout, test: test}
+		failed := harnessOutcome{status: "failed", detail: "tests failed\n" + output.Stderr + "\n" + output.Stdout, test: test}
+		if program := harnessTestProgram(command); !output.TimedOut && output.ExitCode != nil && *output.ExitCode == harnessExitNotFound &&
+			strings.Contains(output.Stderr, program+": command not found") {
+			failed.missing = program + " is not installed"
+		}
+		return failed
 	}
 	return harnessOutcome{status: "passed", detail: "tests pass", test: test}
+}
+
+// What a shell answers for a program it doesn't find.
+const harnessExitNotFound = 127
+
+// The program a test command starts with, "go" of "cd app && CGO_ENABLED=0 go test ./...".
+func harnessTestProgram(command string) string {
+	_, rest, _ := harnessCommandDirectory(command)
+	for _, word := range strings.Fields(rest) {
+		if !strings.Contains(word, "=") {
+			return word
+		}
+	}
+	return rest
 }
 
 // What one check of a run's work found, in the words the run's check carries.
@@ -95,6 +116,8 @@ type harnessCheckFinding struct {
 	failures []string
 	// The test's command and output, for the delivery reviewer.
 	test harnessReviewEvidence
+	// See harnessOutcome.
+	missing string
 }
 
 // Compare the last answer to the actual materialized files, not the write's
@@ -186,6 +209,12 @@ func (self *harnessAgent) outcome(ctx context.Context, report string) harnessOut
 	if len(failures) > 0 {
 		return harnessOutcome{status: "failed", detail: harnessEvidence(self.harness.settings, strings.Join(failures, "\n"))}
 	}
+	if tested.missing != "" {
+		// the work may be right, but nothing has shown it, whatever else was checked
+		checked = append(checked, "the tests could not run: "+tested.missing)
+		return harnessOutcome{status: "none", detail: harnessEvidence(self.harness.settings, strings.Join(checked, ", ")),
+			test: tested.test, other: harnessEvidence(self.harness.settings, strings.Join(checked, ", ")), missing: tested.missing}
+	}
 	if len(checked) > 0 {
 		return harnessOutcome{status: "passed", detail: harnessEvidence(self.harness.settings, strings.Join(checked, ", ")),
 			test: tested.test, other: harnessEvidence(self.harness.settings, strings.Join(other, ", "))}
@@ -250,13 +279,18 @@ func (self *harnessAgent) reportFinding(ctx context.Context, workspace *harnessW
 	return finding
 }
 
-// Runs the task's test, whose failure also refutes a report that claims it passed.
+// Runs the task's test, whose failure also refutes a report that claims it passed. A test whose program the enclave lacks
+// says nothing of the work, and no repair of the work can change it (§42.15).
 func (self *harnessAgent) testFinding(ctx context.Context, test, report string) harnessCheckFinding {
 	result := self.testOutcome(ctx, test)
 	if result.status == "passed" {
 		return harnessCheckFinding{checked: []string{result.detail}, test: result.test}
 	}
 	finding := harnessCheckFinding{test: result.test}
+	if result.missing != "" && !harnessTestClaim.MatchString(report) {
+		finding.missing = result.missing
+		return finding
+	}
 	if harnessTestClaim.MatchString(report) {
 		finding.failures = append(finding.failures, "the report claims the failing tests passed")
 	}
@@ -335,7 +369,12 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 			return self.reviewer.delivery(ctx, message.Text(), nil, messages)
 		}
 		if evidence := self.rubricEvidence(message.Text()); evidence != "" {
-			guard.checks = self.judge(ctx, message.Text(), evidence)
+			if grade := self.gradedPass(); grade != nil {
+				// one grader call for the first pass and the run's result (§42.13)
+				guard.checks = self.withGrade(guard.checks, grade)
+			} else {
+				guard.checks = self.judge(ctx, message.Text(), evidence)
+			}
 			if ctx.Err() != nil {
 				return false, self.aborted()
 			}
@@ -348,6 +387,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 				question += harnessMemoryApproachAsk
 			}
 			question += "\n" + HarnessUntrustedText("check", guard.checks.detail) + self.changesSection() + self.intentSections() + "\nDoes this deliver the goal? Which expectations of the person are missing? Identify any ask marked answered in error." + self.asksCheckedAsk() + "\n" + HarnessUntrustedText("answer", message.Text())
+			self.reviewNewMarks()
 			advice, err := self.mentorAdvice(ctx, question, true)
 			if ctx.Err() != nil {
 				return false, self.aborted()
@@ -356,6 +396,7 @@ func (self *harnessAgent) verifyAnswer(ctx context.Context, reviews *harnessStep
 				guard.checks = self.withoutReview(guard.checks, err)
 			} else {
 				self.threadCheck.refuteAsks(harnessMentorUnanswered(advice), strings.Contains(advice, "\nPASS\n"))
+				self.threadCheck.marksChecked()
 				if err := self.steerAmplifier(ctx, nil, advice, messages); err != nil {
 					return false, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}

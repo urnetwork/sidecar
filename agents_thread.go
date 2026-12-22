@@ -5,7 +5,8 @@
 // <id>.json in it, written create-only and never changed:
 //
 //	open      Send to a name: the recipient's agent repo, which the member's cards give (§20.5), or for a child with
-//	          none yet its nearest ancestor's, addressed to it; a new thread, seq 1, kind message
+//	          none yet its nearest ancestor's, addressed to it; the person's, where there is neither, the agents
+//	          repo's shared inbox, addressed to it alone; a new thread, seq 1, kind message
 //	again     Send with a thread continues it in the repo it lives in, seq one past the highest the writer has seen, kind
 //	          reply, for as long as neither side closes it
 //	all       Broadcast opens a thread to "*" in the member's agents repo, every agent's lease firing (SKILL-M11-05)
@@ -147,8 +148,10 @@ func (self *AgentsClient) sendFrom(ctx context.Context, place *agentsPlace, args
 	return from, &agentId, args.Tainted, nil
 }
 
-// The repo a thread to name lands in and the address it names: its own agent repo, or a child's nearest ancestor's.
-func (self *AgentsClient) recipient(ctx context.Context, place *agentsPlace, name AgentName) (Id, *AgentAddress, error) {
+// The repo a thread to name lands in and the address it names: its own agent repo, or a child's nearest ancestor's; the
+// person's where there is neither, the agents repo (personMessageRepo). A message that continues a thread lands where the
+// thread lives, so its recipient needs no repo and the answer names none.
+func (self *AgentsClient) recipient(ctx context.Context, place *agentsPlace, name AgentName, person bool, continues bool) (Id, *AgentAddress, error) {
 	read, err := self.readCard(ctx, place, name)
 	if err != nil {
 		return Id{}, nil, err
@@ -156,7 +159,14 @@ func (self *AgentsClient) recipient(ctx context.Context, place *agentsPlace, nam
 	if read.Card == nil || read.Card.IsRetired() {
 		return Id{}, nil, fmt.Errorf("%w: %s", ErrAgentCardAbsent, name)
 	}
-	repoId, err := self.AgentRepo(ctx, name)
+	var repoId Id
+	switch {
+	case continues:
+	case person:
+		repoId, err = self.personMessageRepo(ctx, place, name, read.Card.AgentRepo)
+	default:
+		repoId, err = self.AgentRepo(ctx, name)
+	}
 	if err != nil {
 		return Id{}, nil, err
 	}
@@ -272,9 +282,13 @@ func (self *agentPreparedSend) crossMember() bool {
 	return self.depositRepoId != (Id{})
 }
 
-// The repo the person's me holds threads in, zero where the member's me card names none.
-func (self *AgentsClient) personRepo(ctx context.Context, place *agentsPlace) (AgentName, Id) {
-	views, err := self.Cards(ctx, false)
+// The repo the person's me holds threads in, zero where the member's me card names none, each card as the pass's
+// cardReader answers it.
+func (self *AgentsClient) personRepo(ctx context.Context, place *agentsPlace, readCard func(name AgentName) (*AgentCardRead, error)) (AgentName, Id) {
+	if place.agentsRepo == nil {
+		return "", Id{}
+	}
+	views, err := self.cardsRead(ctx, place, false, readCard)
 	if err != nil {
 		return "", Id{}
 	}
@@ -309,7 +323,7 @@ func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, 
 		prepared.repoId, prepared.teamOpening = args.teamInboxId, true
 		if args.Person {
 			// An outside agent can answer a person by the person's verified me address in the same thread.
-			if name, repoId := self.personRepo(ctx, place); repoId != (Id{}) {
+			if name, repoId := self.personRepo(ctx, place, self.cardReader(ctx, place)); repoId != (Id{}) {
 				message.ReplyTo = &AgentAddress{MemberId: place.memberId, Name: name, RepoId: repoId}
 			}
 		}
@@ -330,7 +344,7 @@ func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, 
 		if !inTeamInbox {
 			ownRepo := from.RepoId
 			if from.Person {
-				meName, meRepo := self.personRepo(ctx, place)
+				meName, meRepo := self.personRepo(ctx, place, self.cardReader(ctx, place))
 				ownRepo = meRepo
 				if message.ReplyTo == nil && meRepo != (Id{}) {
 					// the answer comes back to the person's me, whose repo the label binds to its name
@@ -347,7 +361,7 @@ func (self *AgentsClient) prepareSend(ctx context.Context, args *AgentSendArgs, 
 		if args.ToAddress != nil {
 			name = args.ToAddress.Name
 		}
-		landing, address, err := self.recipient(ctx, place, name)
+		landing, address, err := self.recipient(ctx, place, name, args.Person, args.Thread != (AgentThreadId{}))
 		if err != nil {
 			return nil, err
 		}
@@ -604,24 +618,6 @@ type AgentThreadRead struct {
 	Withheld int
 }
 
-// The cards of this member a judge confirms from's name and repo by, read once a name.
-func (self *AgentsClient) cardLookup(ctx context.Context, place *agentsPlace) func(name AgentName) *AgentCard {
-	cards := map[AgentName]*AgentCard{}
-	return func(name AgentName) *AgentCard {
-		if card, found := cards[name]; found {
-			return card
-		}
-		var card *AgentCard
-		if place.agentsRepo != nil {
-			if read, err := self.readCard(ctx, place, name); err == nil {
-				card = read.Card
-			}
-		}
-		cards[name] = card
-		return card
-	}
-}
-
 // One message file as a reader takes it, nil where it is none a reader takes.
 func (self *AgentsClient) readMessage(ctx context.Context, place *agentsPlace, repoId Id, repo AgentsRepoAccess, judge *agentMessageJudge,
 	path string) (*AgentMessageRead, error) {
@@ -681,8 +677,27 @@ func (self *AgentsClient) readMessage(ctx context.Context, place *agentsPlace, r
 	return read, nil
 }
 
+// What the messages of a pass at place are judged by: the label key, read once for the pass, and this member's cards as
+// the pass's cardReader answers them, which confirm from's name and repo.
+func (self *AgentsClient) threadJudge(ctx context.Context, place *agentsPlace, readCard func(name AgentName) (*AgentCardRead, error)) *agentMessageJudge {
+	return &agentMessageJudge{authority: place.authority, memberId: place.memberId, labeled: self.labeler(ctx, place),
+		card: func(name AgentName) *AgentCard {
+			read, err := readCard(name)
+			if err != nil {
+				return nil
+			}
+			return read.Card
+		}}
+}
+
 // Reads one thread of repo at place (see the file header).
 func (self *AgentsClient) readThread(ctx context.Context, place *agentsPlace, repoId Id, repo AgentsRepoAccess, thread AgentThreadId) (*AgentThreadRead, error) {
+	return self.readThreadJudged(ctx, place, repoId, repo, thread, self.threadJudge(ctx, place, self.cardReader(ctx, place)))
+}
+
+// readThread, its messages held to judge.
+func (self *AgentsClient) readThreadJudged(ctx context.Context, place *agentsPlace, repoId Id, repo AgentsRepoAccess, thread AgentThreadId,
+	judge *agentMessageJudge) (*AgentThreadRead, error) {
 	read := &AgentThreadRead{RepoId: repoId, Thread: thread, Messages: []*AgentMessageRead{}}
 	listing, err := repo.List(ctx, &EvsReadArgs{Path: AgentThreadPath(thread)})
 	if errors.Is(err, ErrEvsPathAbsent) {
@@ -691,8 +706,6 @@ func (self *AgentsClient) readThread(ctx context.Context, place *agentsPlace, re
 	if err != nil {
 		return nil, err
 	}
-	judge := &agentMessageJudge{authority: place.authority, memberId: place.memberId, card: self.cardLookup(ctx, place),
-		labeled: self.labeler(ctx, place)}
 	for i, entry := range listing.Entries {
 		if self.settings.ThreadListMaxCount <= i {
 			break
@@ -758,6 +771,34 @@ func (self *AgentsClient) Threads(ctx context.Context, repoId Id) ([]AgentThread
 		return nil, ErrAgentThreadAbsent
 	}
 	return self.threadIds(ctx, place, repoId, repo)
+}
+
+// Gives take each thread that the inbox/ of repoIds holds, one at a time, but those that over says it needs no more (nil
+// for none). judge serves the whole pass: a list of a person's runs and an open session's look at its inbox read every
+// thread every second or two, and read the same cards again for each one.
+func (self *AgentsClient) eachThread(ctx context.Context, place *agentsPlace, judge *agentMessageJudge, repoIds []Id,
+	over func(id AgentThreadId) bool, take func(thread *AgentThreadRead)) error {
+	for _, repoId := range repoIds {
+		repo, ok := self.threadRepo(place, repoId)
+		if !ok {
+			return ErrAgentThreadAbsent
+		}
+		ids, err := self.threadIds(ctx, place, repoId, repo)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			if over != nil && over(id) {
+				continue
+			}
+			thread, err := self.readThreadJudged(ctx, place, repoId, repo, id, judge)
+			if err != nil {
+				return err
+			}
+			take(thread)
+		}
+	}
+	return nil
 }
 
 // The thread directories of repo's inbox/, checking a Team inbox against its complete path layout.

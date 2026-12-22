@@ -530,6 +530,11 @@ func NewDirectoryErasureRunner(args *DirectoryErasureRunnerArgs) (*DirectoryEras
 // The Sidecar's erasure runner, made once over its directory client, its record's eraser and retention and the
 // config's indexers: what the daemon's composition calls beside the directory's component.
 func (self *Sidecar) DirectoryErasureRunner() (*DirectoryErasureRunner, error) {
+	return self.directoryErasureRunner(nil)
+}
+
+// DirectoryErasureRunner under settings, nil for the defaults; a runner made before keeps its own.
+func (self *Sidecar) directoryErasureRunner(settings *DirectoryErasureSettings) (*DirectoryErasureRunner, error) {
 	client, err := self.DirectoryClient()
 	if err != nil {
 		return nil, err
@@ -563,7 +568,8 @@ func (self *Sidecar) DirectoryErasureRunner() (*DirectoryErasureRunner, error) {
 				}
 				return ids
 			},
-			Raise: self.RaiseDirectoryErasure,
+			Raise:    self.RaiseDirectoryErasure,
+			Settings: settings,
 		})
 		if err != nil {
 			made = err

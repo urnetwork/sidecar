@@ -68,6 +68,23 @@ func TestHarnessLaterListBecomesOneThread(t *testing.T) {
 	}
 }
 
+// DUE-9. A later list too long for its thread's next step keeps whole items in
+// ranked order and says how many more the run's card lists.
+func TestHarnessLaterListKeepsWholeItems(t *testing.T) {
+	maxCharCount := DefaultThreadSettings().NextMaxCharCount
+	left := []string{"Draw the map of the square", "Place the signs at both gates", "Print the labels for the stalls", "Collect the photos"}
+	if next := harnessLaterListNext(left, maxCharCount); next != "Plan these next, in order: Draw the map of the square; Place the signs at both gates; and 2 more on the run's card" {
+		t.Fatalf("the long list reads %q", next)
+	}
+	if next := harnessLaterListNext(left[:2], maxCharCount); next != "Plan these next, in order: Draw the map of the square; Place the signs at both gates" {
+		t.Fatalf("the short list reads %q", next)
+	}
+	// one item longer than the step alone is still cut
+	if next := harnessLaterListNext([]string{strings.Repeat("a", 200)}, maxCharCount); len([]rune(next)) != maxCharCount || !strings.HasSuffix(next, "…") {
+		t.Fatalf("the long item reads %q", next)
+	}
+}
+
 // DUE-9. A stopped run's card lists what it leaves in ranked order, and the
 // calls its deadline withdrew.
 func TestHarnessRunCardListsWhatIsLeft(t *testing.T) {

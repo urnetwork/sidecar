@@ -254,7 +254,7 @@ func (self *mailCompletion) current(ctx context.Context, action *SidecarAction) 
 // The exact action waits in its original gate call. Subscribe before reading the ledger so a decision during
 // filing or pending's callback cannot be lost. Each wake is only a hint to check a verified local row.
 func (self *mailCompletion) authorize(ctx context.Context, gate *ApprovalGate, action *SidecarAction, stored *StoredCanonicalAction) error {
-	request, err := gate.router.fileVersion(ctx, action, stored, false, approvalRequestVersion3)
+	request, err := gate.router.fileVersion(ctx, action, stored, false, approvalRequestVersion3, nil)
 	if err != nil {
 		return err
 	}

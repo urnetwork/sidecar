@@ -41,6 +41,8 @@ type urFileEditor struct {
 	call      func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error)
 	opened    *sidecar.FileEditorResult
 	selection sidecar.FileOpenArgs
+	// Drops the text the console keeps for its prompt, nil outside the console and once it is gone.
+	clear func(context.Context) error
 	// The last line said. The console paints over the terminal as it comes back, so it shows the line itself.
 	said string
 }
@@ -53,6 +55,18 @@ func (self *urFileEditor) say(line string) {
 	}
 }
 
+// The person's own calls on the daemon's editor in one network.
+func (self *urCli) fileEditorCall(network string) func(context.Context, string, *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+	return func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+		args.Network = network
+		var answer sidecar.FileEditorAnswer
+		if err := self.callDaemon(ctx, method, args, true, &answer); err != nil {
+			return nil, err
+		}
+		return &answer, nil
+	}
+}
+
 // Only the controlling terminal, never redirected input, makes a selection.
 func runUrOpen(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	tty, err := cli.openTty()
@@ -60,15 +74,7 @@ func runUrOpen(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return errUrNoTty
 	}
 	defer tty.Close()
-	network := urOptionString(options, "--network")
-	editor := &urFileEditor{tty: tty, host: urOptionString(options, "--host"), call: func(ctx context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
-		args.Network = network
-		var answer sidecar.FileEditorAnswer
-		if err := cli.callDaemon(ctx, method, args, true, &answer); err != nil {
-			return nil, err
-		}
-		return &answer, nil
-	}}
+	editor := &urFileEditor{tty: tty, host: urOptionString(options, "--host"), call: cli.fileEditorCall(urOptionString(options, "--network"))}
 	words := strings.TrimSpace(strings.Join(urOptionStrings(options, "<words>"), " "))
 	if words == "" {
 		return errors.New("name a file to open")
@@ -109,16 +115,14 @@ func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) stri
 		if len(card.DraftIds) > 0 {
 			fmt.Fprintln(tty, "You have unsaved changes")
 		}
-		fmt.Fprintf(tty, "Open %s? [Enter to open, q to quit] ", urSearchSafe(card.Path))
-		line, err := tty.readLine()
+		line, err := self.ask(ctx, fmt.Sprintf("Open %s? [Enter to open, Esc to the prompt] ", urSearchSafe(card.Path)))
 		if err != nil || line != "" {
 			return err
 		}
 	}
 	args := &sidecar.FileEditorCall{FileOpenArgs: selection}
 	if len(card.DraftIds) > 1 {
-		fmt.Fprintf(tty, "%d drafts. Open draft number ", len(card.DraftIds))
-		index, err := urFileNumber(tty, len(card.DraftIds))
+		index, err := self.askNumber(ctx, fmt.Sprintf("%d drafts. Open draft number ", len(card.DraftIds)), len(card.DraftIds))
 		if err != nil {
 			return err
 		}
@@ -144,8 +148,8 @@ func (self *urFileEditor) openCard(ctx context.Context, getenv func(string) stri
 }
 
 // Select a displayed one-based item, rejecting empty or hidden choices.
-func urFileNumber(tty urTty, count int) (int, error) {
-	line, err := tty.readLine()
+func (self *urFileEditor) askNumber(ctx context.Context, question string, count int) (int, error) {
+	line, err := self.ask(ctx, question)
 	if err != nil {
 		return 0, err
 	}
@@ -174,11 +178,11 @@ func (self *urFileEditor) selectFile(ctx context.Context, cwd, words string) (*s
 	if err != nil {
 		return nil, err
 	}
-	return self.chooseCard(reply.Card)
+	return self.chooseCard(ctx, reply.Card)
 }
 
 // A candidate is never opened just because a tool or an agent named it.
-func (self *urFileEditor) chooseCard(result *sidecar.FileCardResult) (*sidecar.FileCard, error) {
+func (self *urFileEditor) chooseCard(ctx context.Context, result *sidecar.FileCardResult) (*sidecar.FileCard, error) {
 	if result == nil {
 		return nil, errors.New("file cards unavailable")
 	}
@@ -198,8 +202,7 @@ func (self *urFileEditor) chooseCard(result *sidecar.FileCardResult) (*sidecar.F
 	if result.More > 0 {
 		fmt.Fprintf(self.tty, "%d more. Narrow the search to see them.\n", result.More)
 	}
-	fmt.Fprint(self.tty, "Open number ")
-	n, err := urFileNumber(self.tty, len(cards))
+	n, err := self.askNumber(ctx, "Open number ", len(cards))
 	if err != nil {
 		return nil, err
 	}
@@ -290,8 +293,7 @@ func (self *urFileEditor) displaced(ctx context.Context, result *sidecar.FileEdi
 		fmt.Fprintln(self.tty, "Check file history. This version cannot be recovered here.")
 		return nil
 	}
-	fmt.Fprint(self.tty, "Review their version (r), keep it as a draft (d), or keep the current file (Enter) ")
-	line, err := self.tty.readLine()
+	line, err := self.ask(ctx, "Review their version (r), keep it as a draft (d), or keep the current file (Enter) ")
 	if err != nil {
 		return err
 	}

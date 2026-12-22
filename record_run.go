@@ -96,6 +96,20 @@ const (
 	RunTaintMcpSubagent RunTaintReason = "mcp_subagent"
 )
 
+// What a launched agent runs on, which its run file keeps so that a prompt program's export can name the agents its
+// runs launched (DESIGN-COMPUTE §29.4, QD-1647). Its instructions are its run's first prompt, which the record alone
+// holds.
+type RunLaunch struct {
+	// The launching agent's run.
+	ParentRunId Id `json:"parent_run_id"`
+	// The name it registered, by which the program's page and its other agents know it.
+	Name    string `json:"name"`
+	Model   string `json:"model"`
+	Profile string `json:"profile"`
+	// Empty for the profile's whole set.
+	Tools []string `json:"tools,omitempty"`
+}
+
 // The session that asked a subagent's run (§51.11's record): what its run file names.
 type RunAsker struct {
 	// The asking session's agent, by label, and its durable id in this network where the session has one.
@@ -134,6 +148,8 @@ type RunFile struct {
 	// They select the runs a program's history export reads, and prove nothing: the run's signed root does (QD-2057).
 	Program   *Id    `json:"program,omitempty"`
 	AgentName string `json:"agent_name,omitempty"`
+	// How another of the program's agents launched the run's, nil for an agent the person or a schedule started.
+	Launch *RunLaunch `json:"launch,omitempty"`
 	// A scheduled run always waits for a person on its parked approvals,
 	// including after the daemon restarts. This marker grants no access.
 	Scheduled bool `json:"scheduled,omitempty"`
@@ -146,9 +162,11 @@ type RunFile struct {
 	// The run's marks (DESIGN-COMPUTE §7.8, §25.10), each once, in the order first given: never cleared.
 	Marks []string `json:"marks,omitempty"`
 	// RECORD.md section 6.4's codes, each "code" or "code:count".
-	Gaps     []string `json:"gaps"`
-	FirstSeq uint64   `json:"first_seq"`
-	LastSeq  uint64   `json:"last_seq"`
+	Gaps []string `json:"gaps"`
+	// Its finds and what became of the files opened from it, for its Coverage. Nil for none.
+	Files    *RunFileCounts `json:"files,omitempty"`
+	FirstSeq uint64         `json:"first_seq"`
+	LastSeq  uint64         `json:"last_seq"`
 	// The harness process, for the ancestry rules: its pid and start time. Zero when unknown.
 	ProcessId          int   `json:"process_id"`
 	ProcessStartMillis int64 `json:"process_start_millis"`
@@ -165,6 +183,38 @@ type RunFile struct {
 	Asker *RunAsker `json:"asker,omitempty"`
 }
 
+// A run's counts, zero for nothing yet.
+type RunFileCounts struct {
+	// Each tier and linked once, ascending.
+	Finds     []RunFindCount `json:"finds,omitempty"`
+	Opens     uint64         `json:"opens,omitempty"`
+	Saves     uint64         `json:"saves,omitempty"`
+	Merges    uint64         `json:"merges,omitempty"`
+	Conflicts uint64         `json:"conflicts,omitempty"`
+	Drafts    uint64         `json:"drafts,omitempty"`
+	Exports   uint64         `json:"exports,omitempty"`
+}
+
+// The finds of one tier.
+type RunFindCount struct {
+	// How the first result's name matched: 6 the whole path, 5 the name, 4 its start, 3 words in it, 2 a part of it, 1
+	// the characters in order; 0 a pattern's match, one by history alone, or no result.
+	Tier uint32 `json:"tier"`
+	// Whether a link from history served one of the results.
+	Linked bool   `json:"linked,omitempty"`
+	Count  uint64 `json:"count"`
+}
+
+// A copy that shares no find with the original; nil for nil.
+func (self *RunFileCounts) clone() *RunFileCounts {
+	if self == nil {
+		return nil
+	}
+	cloned := *self
+	cloned.Finds = slices.Clone(self.Finds)
+	return &cloned
+}
+
 // A deep copy.
 func (self *RunFile) clone() *RunFile {
 	cloned := *self
@@ -172,12 +222,18 @@ func (self *RunFile) clone() *RunFile {
 	cloned.TaintReasons = slices.Clone(self.TaintReasons)
 	cloned.Marks = slices.Clone(self.Marks)
 	cloned.Gaps = slices.Clone(self.Gaps)
+	cloned.Files = self.Files.clone()
 	if self.Program != nil {
 		program := *self.Program
 		cloned.Program = &program
 	}
 	if self.Asker != nil {
 		cloned.Asker = self.Asker.clone()
+	}
+	if self.Launch != nil {
+		launch := *self.Launch
+		launch.Tools = slices.Clone(self.Launch.Tools)
+		cloned.Launch = &launch
 	}
 	return &cloned
 }

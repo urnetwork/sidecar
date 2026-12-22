@@ -36,6 +36,31 @@ func TestFetchUnlistedUrlActionCard(t *testing.T) {
 	}
 }
 
+// The card of a request that carries a value the person redacted: the value by its kind and where it goes, its marker in
+// the URL. A URL whose host is not the kind's service, and an action with no such value, name none.
+func TestFetchFilledUrlActionCard(t *testing.T) {
+	const marker = "[REDACTED:github-pat:1234abcd]"
+	card := func(url string, fills bool) *ApprovalRender {
+		t.Helper()
+		stored, err := FetchUnlistedUrlAction(&FetchUnlistedUrlActionArgs{Url: url, TaintReasons: []RunTaintReason{RunTaintUntrustedData},
+			Secrets: &testFetchSecrets{}, Fills: fills})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return testComputeRender(t, stored, nil)
+	}
+	const words = "It sends the github-pat value you redacted to api.github.com, its own service"
+	if render := card("https://api.github.com/user?token="+marker, true); !render.Whole() || !strings.Contains(render.Meaning, words) ||
+		!strings.Contains(render.Meaning, marker) || strings.Contains(render.Meaning, "appeared in nothing") {
+		t.Errorf("the card of a filled request:\n%s", render.Meaning)
+	}
+	for _, render := range []*ApprovalRender{card("https://example.com/a?token="+marker, true), card("https://api.github.com/user?token="+marker, false)} {
+		if strings.Contains(render.Meaning, "value you redacted") || !strings.Contains(render.Meaning, "appeared in nothing the run may fetch from") {
+			t.Errorf("the card of a request that carries no value:\n%s", render.Meaning)
+		}
+	}
+}
+
 // The card of the action web_fetch files from a tainted run's before-hook: the host in punycode, the override escaped,
 // the reason it waits.
 func TestWebFetchKind23Card(t *testing.T) {
