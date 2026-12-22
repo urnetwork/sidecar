@@ -172,7 +172,7 @@ type sshOperation struct {
 }
 
 // An executable's bytes stay within the settings and hold no zero.
-func sshCommandText(settings *SshSettings, command string) bool {
+func sshCommandTextValid(settings *SshSettings, command string) bool {
 	return command != "" && strings.IndexByte(command, 0) < 0 && utf8.ValidString(command) &&
 		0 < settings.ExecCommandMaxByteCount && len(command) <= settings.ExecCommandMaxByteCount
 }
@@ -205,7 +205,7 @@ func (self *sshOperation) scope(settings *SshSettings, origin *HarnessOrigin) ([
 	var body []byte
 	switch self.operation {
 	case "exec":
-		if self.shell != (sshShellSize{}) || !sshCommandText(settings, fields.Command) ||
+		if self.shell != (sshShellSize{}) || !sshCommandTextValid(settings, fields.Command) ||
 			fields.Cwd != "" && (!path.IsAbs(fields.Cwd) || path.Clean(fields.Cwd) != fields.Cwd || strings.IndexByte(fields.Cwd, 0) >= 0 || !utf8.ValidString(fields.Cwd)) ||
 			len(fields.Cwd) > settings.ExecPathMaxByteCount ||
 			len(fields.Stdin) > settings.ExecInputMaxByteCount {
@@ -213,7 +213,7 @@ func (self *sshOperation) scope(settings *SshSettings, origin *HarnessOrigin) ([
 		}
 		body = self.execBody()
 	case "private":
-		if self.user != "agent" || self.shell != (sshShellSize{}) || !sshCommandText(settings, fields.Command) || fields.Cwd != "" || len(fields.Stdin) != 0 ||
+		if self.user != "agent" || self.shell != (sshShellSize{}) || !sshCommandTextValid(settings, fields.Command) || fields.Cwd != "" || len(fields.Stdin) != 0 ||
 			!self.private.valid(settings) {
 			return nil, ErrSshCommandRefused
 		}

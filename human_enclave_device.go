@@ -128,7 +128,7 @@ func (self *humanEnclaveDevice) Begin(ctx context.Context, request HumanInputReq
 		return nil, ErrHumanInputField
 	}
 	limit, err := harnessBashTimeout(core.settings.Harness, nil)
-	if err != nil || !sshCommandText(core.settings.Ssh, request.Call) || !sshCommandLimit(core.settings.Harness, uint32(limit/time.Second)) {
+	if err != nil || !sshCommandTextValid(core.settings.Ssh, request.Call) || !sshCommandLimit(core.settings.Harness, uint32(limit/time.Second)) {
 		return nil, errHumanEnclaveCommand
 	}
 	name, err := self.name(ctx, enclave)
@@ -291,7 +291,7 @@ func (self *humanEnclaveCommand) values(descriptors []io.Reader) ([][]byte, erro
 
 // See HumanEnclaveSession. The command text names descriptors where the call had stand-ins.
 func (self *humanEnclaveCommand) Run(ctx context.Context, command string, descriptors []io.Reader) ([]byte, []byte, int, error) {
-	if len(descriptors) != self.asks || !sshCommandText(self.core.settings.Ssh, command) || !self.current(ctx) {
+	if len(descriptors) != self.asks || !sshCommandTextValid(self.core.settings.Ssh, command) || !self.current(ctx) {
 		return nil, nil, 0, ErrHumanInputEnclave
 	}
 	values, err := self.values(descriptors)
