@@ -1053,7 +1053,14 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, route *recordRoute, 
 	}
 	auth := self.auth()
 	if draft.requiredVault != nil {
-		routes, err := recordRoutesFor(auth, self.sidecarId, kind, false)
+		var routes *recordRoutes
+		var err error
+		if draft.programRunner {
+			// an enclave has no public route to its sponsor's vault, so its own grant is what must still stand
+			routes, err = self.routesOf(draft)
+		} else {
+			routes, err = recordRoutesFor(auth, self.sidecarId, kind, false)
+		}
 		if err != nil {
 			return nil, err
 		}
