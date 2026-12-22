@@ -50,6 +50,12 @@ type SidecarMcpSettings struct {
 	// How long a phone's lease of an approval log lasts at evs past its last renewal: 7 days (§11.10's renew row). One
 	// held this long had lapsed, so its log is read again once it is held.
 	ApprovalPhoneLeaseExpiry time.Duration
+	// How often an open app resyncs its approval part with no hint: 1 h (record_approval_app.go's phone row).
+	ApprovalPhoneResyncInterval time.Duration
+	// How long an open app waits before it asks again for a lease evs did not give, or for a log it could not read,
+	// doubled at each failure up to ApprovalPhoneResyncInterval: 5 s, a reading. A vault's first request can come
+	// seconds after the vault, before the app has its key.
+	ApprovalPhoneRetryWait time.Duration
 	// How long a presence key ur keys add-presence or ur login registers lasts, its KeyRegister's not_after from now:
 	// 365 days, a reading, since §7.9 requires a not_after and states no value. A key past it countersigns nothing and
 	// is registered again.
@@ -156,6 +162,13 @@ type SidecarIngestSettings struct {
 	// session, before it passes the event on: 150 ms, half of HookExitTimeout, so the event keeps the rest where the
 	// daemon does not say. The daemon answers from memory. Past it there is no task.
 	HookTaskAskTimeout time.Duration
+	// How long `ur hook` waits at a session's start for the open threads of its folder, which its harness adds to the
+	// session as context (§36.14): 8 s, a reading, past ThreadSettings.OpeningWait, within which the daemon answers,
+	// and under the 30 s a harness gives a hook by default. Past it the session starts without them.
+	HookContextTimeout time.Duration
+	// The most of those threads and open pull requests a session's start gets: 10,000 bytes, the most text Claude Code
+	// adds to a session from one hook.
+	HookContextByteCount int
 	// A hook coverage lapse: a tool call of a bound session with no hook event of its run within this either side
 	// of it taints the run and counts a missed_event gap (§16.6's taint row): 60 s.
 	HookLapseTimeout time.Duration
@@ -281,6 +294,9 @@ type SidecarIngestSettings struct {
 	// The most unused harness evidence events kept in memory per network, the oldest dropped first: 1,024, far past
 	// the prompts a person answers in ten minutes. A dropped event is lost evidence, the closed direction.
 	HarnessEvidenceEventCount int
+	// The most of ur's own calls a run keeps in memory until the harness's hook reports each, the oldest dropped first:
+	// 64, past what one turn asks at once. The hook of a dropped call is recorded beside the daemon's entry of it.
+	ObservedCallCount int
 	// The permission modes a hook event's session may report for its event to count as harness evidence, as each
 	// harness names them: Claude Code's default, acceptEdits and plan. Any other mode, an unknown or missing one
 	// included, voids it (§16.6's harness_ok; D-MCP-9), so a harness whose modes this list does not name gives no
@@ -389,25 +405,27 @@ type SidecarRecordSettings struct {
 // A fresh value each call, as DefaultSidecarSettings's is.
 func defaultSidecarMcpSettings() *SidecarMcpSettings {
 	return &SidecarMcpSettings{
-		InstructionsHeadCharCount:  512,
-		InstructionsCharCount:      2048,
-		SessionCallCount:           8,
-		SessionWriteRate:           SidecarRate{Count: 20, Burst: 20, Interval: 1 * time.Second},
-		ResultByteCount:            256 * 1024,
-		CallTimeout:                30 * time.Second,
-		ResourceByteCount:          16 * 1024 * 1024,
-		ApprovalFileRetention:      30 * 24 * time.Hour,
-		ApprovalRequestTimeout:     24 * time.Hour,
-		ApprovalCompleteTimeout:    10 * time.Minute,
-		ApprovalPollInterval:       30 * time.Second,
-		ApprovalPhoneLeaseRenewAge: 24 * time.Hour,
-		ApprovalPhoneLeaseExpiry:   7 * 24 * time.Hour,
-		PresenceKeyLifetime:        365 * 24 * time.Hour,
-		SshSigningKeyLifetime:      365 * 24 * time.Hour,
-		RunFileRetention:           30 * 24 * time.Hour,
-		RunFileByteCount:           1024 * 1024,
-		SecretMatch:                DefaultSecretMatchSettings(),
-		HarnessRun:                 DefaultSidecarMcpHarnessRunSettings(),
+		InstructionsHeadCharCount:   512,
+		InstructionsCharCount:       2048,
+		SessionCallCount:            8,
+		SessionWriteRate:            SidecarRate{Count: 20, Burst: 20, Interval: 1 * time.Second},
+		ResultByteCount:             256 * 1024,
+		CallTimeout:                 30 * time.Second,
+		ResourceByteCount:           16 * 1024 * 1024,
+		ApprovalFileRetention:       30 * 24 * time.Hour,
+		ApprovalRequestTimeout:      24 * time.Hour,
+		ApprovalCompleteTimeout:     10 * time.Minute,
+		ApprovalPollInterval:        30 * time.Second,
+		ApprovalPhoneLeaseRenewAge:  24 * time.Hour,
+		ApprovalPhoneLeaseExpiry:    7 * 24 * time.Hour,
+		ApprovalPhoneResyncInterval: time.Hour,
+		ApprovalPhoneRetryWait:      5 * time.Second,
+		PresenceKeyLifetime:         365 * 24 * time.Hour,
+		SshSigningKeyLifetime:       365 * 24 * time.Hour,
+		RunFileRetention:            30 * 24 * time.Hour,
+		RunFileByteCount:            1024 * 1024,
+		SecretMatch:                 DefaultSecretMatchSettings(),
+		HarnessRun:                  DefaultSidecarMcpHarnessRunSettings(),
 	}
 }
 
@@ -429,6 +447,8 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		HookPathTimeout:        10 * time.Second,
 		HookTaskTimeout:        20 * time.Second,
 		HookTaskAskTimeout:     150 * time.Millisecond,
+		HookContextTimeout:     8 * time.Second,
+		HookContextByteCount:   10000,
 		HookLapseTimeout:       60 * time.Second,
 		ConfigCheckInterval:    5 * time.Minute,
 		WebToolNames:           []string{"WebFetch", "WebSearch", "web_search", "web_fetch", "curl", "wget"},
@@ -492,6 +512,7 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		HarnessInstallRetryCount:    3,
 		HarnessEvidenceTimeout:      10 * time.Minute,
 		HarnessEvidenceEventCount:   1024,
+		ObservedCallCount:           64,
 		HarnessPromptingModes:       []string{"default", "acceptEdits", "plan"},
 		InstallHarnesses:            []string{"claude", "codex", "grok"},
 		// §16.18's v1 capture (MCP-M6-03), off until M6's rollout turns it on

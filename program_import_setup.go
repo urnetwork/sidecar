@@ -195,6 +195,10 @@ func (self *ProgramSettings) getProgramImport(ctx context.Context, gate ProgramI
 	if err == nil && state.Phase != "ready" {
 		err = ErrProgramImportChanged
 	}
+	// the person who said no reads what that did, not the gate's record of it
+	if state.Phase == "approval" && errors.Is(err, ErrApprovalDenied) {
+		err = ErrProgramImportDeclined
+	}
 	return state, err
 }
 

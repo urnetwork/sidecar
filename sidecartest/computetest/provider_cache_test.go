@@ -267,6 +267,16 @@ func TestFakePrefixCacheExplicitMarkersAndLookback(t *testing.T) {
 	if err != nil || late.ReadTokenCount == 0 {
 		t.Fatalf("the hour's entry after 30 minutes: %+v %v", late, err)
 	}
+	// what the provider's template adds is plain input, past what the markers read and wrote
+	settings.OpeningTokenCount = 3
+	opening, err := NewFakePrefixCache(settings, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usage, err := opening.Observe(key, testCacheMessagesBody(5, map[int]string{5: ""})); err != nil || usage.FreshTokenCount() != 3 ||
+		usage.WriteTokenCount != first.WriteTokenCount || usage.InputTokenCount != first.InputTokenCount+3 {
+		t.Fatalf("a call with 3 tokens past its marker: %+v %v, and %+v without", usage, err, first)
+	}
 	// more markers than the provider takes are refused
 	if _, err := cache.Observe(key, testCacheMessagesBody(6, map[int]string{1: "", 2: "", 3: "", 4: "", 5: ""})); err == nil {
 		t.Fatal("five markers were taken")

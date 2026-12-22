@@ -21,10 +21,12 @@ func DaemonFileFindMethod() *DaemonMethod {
 		var params struct {
 			FileFindArgs
 			Network string `json:"network,omitempty"`
+			From    string `json:"from,omitempty"`
 		}
 		if err := json.Unmarshal(call.Params, &params); err != nil {
 			return nil, ErrSearchToolArguments
 		}
+		params.FileFindArgs.from = params.From
 		return call.Sidecar.FindFiles(ctx, params.FileFindArgs, func(ctx context.Context) error {
 			if call.Hello == nil || call.Hello.PeerPid <= 0 {
 				return errHarnessDesignNotAllowed

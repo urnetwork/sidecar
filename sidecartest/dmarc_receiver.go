@@ -451,18 +451,27 @@ func (self *DmarcReceiver) Discover(ctx context.Context, authorDomain string) (*
 		return discovery, nil
 	}
 	valid := func(policy string) bool { return policy == "none" || policy == "quarantine" || policy == "reject" }
-	policyText, hasPolicy := tags["p"]
-	discovery.PolicyTag, discovery.Policy = "p", strings.ToLower(policyText)
-	if !valid(discovery.Policy) {
+	given := func(tag string) bool {
+		_, ok := tags[tag]
+		return ok
+	}
+	discovery.PolicyTag, discovery.Policy = "p", strings.ToLower(tags["p"])
+	if !given("p") && self.settings.Standard == DmarcRfc9989 {
 		// a record with no p at all reads as p=none in RFC 9989 (section 4.7); RFC 7489 requires one
-		none := !hasPolicy && self.settings.Standard == DmarcRfc9989
-		if tags["rua"] == "" && !none {
+		discovery.Policy = "none"
+	}
+	// A broken p or sp, and in RFC 9989 np, spoils the whole policy: with a report address the record reads as
+	// p=none for every name, and without one there is no DMARC (RFC 7489 section 6.6.3, RFC 9989 section 4.10.1).
+	broken := !valid(discovery.Policy) || given("sp") && !valid(strings.ToLower(tags["sp"])) ||
+		self.settings.Standard == DmarcRfc9989 && given("np") && !valid(strings.ToLower(tags["np"]))
+	if broken {
+		if !slices.ContainsFunc(strings.Split(tags["rua"], ","), func(uri string) bool { return strings.HasPrefix(strings.TrimSpace(uri), "mailto:") }) {
 			discovery.Discards = append(discovery.Discards, DmarcDiscard{Name: "_dmarc." + policyDomain, Text: text, Reason: "no valid policy"})
 			return discovery, nil
 		}
 		discovery.Policy = "none"
 	}
-	if policyDomain != authorDomain {
+	if policyDomain != authorDomain && !broken {
 		if subdomainPolicy := strings.ToLower(tags["sp"]); valid(subdomainPolicy) {
 			discovery.PolicyTag, discovery.Policy = "sp", subdomainPolicy
 		}

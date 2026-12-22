@@ -94,9 +94,10 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 	return opened, nil
 }
 
-// Read the list to open one of its targets. A configuration that arrives
-// meanwhile refuses the whole list, which is then read under the new one. So
-// does a lock other work holds for a moment, which is waited for.
+// Read the list for a person or an agent that asks for it, or for one of its
+// targets. A configuration that arrives meanwhile refuses the whole list, which
+// is then read under the new one. So does a lock other work holds for a moment,
+// which is waited for.
 func (self *Sidecar) remoteHarnessTargets(ctx context.Context, name string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
 	for {
 		var client *ConfigClient
@@ -276,7 +277,7 @@ func (self *Sidecar) RemoteHarnessSnapshot(ctx context.Context, enclave string, 
 
 // Apply a verified filter before any observation or live read.
 func (self *Sidecar) remoteHarnessSnapshot(ctx context.Context, selected string, live bool) (*RemoteHarnessList, error) {
-	list, targets, host, err := self.remoteHarnessList(ctx, selected)
+	list, targets, host, err := self.remoteHarnessTargets(ctx, selected)
 	if err != nil {
 		return nil, err
 	}

@@ -273,6 +273,77 @@ func TestMailRecordsSelectorRecovery(t *testing.T) {
 	checkSmtpDkimSigns(t, held)
 }
 
+// A restored server publishes again what this device retired after the dump. The post that puts the lost selector back
+// retires those again, whatever their domain, for as long as the device keeps them.
+func TestMailRecordsRepostRetiresAgain(t *testing.T) {
+	_, secrets := newSmtpDkimTestSecrets(t)
+	publisher := &smtpDkimTestPublisher{}
+	clock := newSmtpDkimTestClock()
+	keys := newSmtpDkimTestKeys(secrets, publisher, clock)
+	served := map[string]string{}
+	keys.SetDomainAnswers(&SmtpDkimDomainAnswers{Root: "root.example", authority: func(_ context.Context, name string, _ uint16) ([]string, error) {
+		if value := served[name]; value != "" {
+			return []string{value}, nil
+		}
+		return nil, nil
+	}})
+	// the name servers load what the last call published
+	serve := func() string {
+		published := publisher.lastCall().Publish[0]
+		served[SmtpDkimKeyName(published.Selector, published.Domain)] = "v=DKIM1; k=rsa; p=" + base64.StdEncoding.EncodeToString(published.PublicKey)
+		return published.Selector
+	}
+	unserved := func(domain string) {
+		t.Helper()
+		if _, err := keys.Current(t.Context(), domain); !errors.Is(err, ErrSmtpDkimSelectorUnanswered) && !errors.Is(err, ErrSmtpDkimSelectorUnserved) {
+			t.Fatalf("signed under a selector no name server has: %v", err)
+		}
+	}
+	signs := func() {
+		t.Helper()
+		held, err := keys.Current(t.Context(), testDkimBurnerDomain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held.Release()
+	}
+	const burnt = "burnt-1234.n1.root.example"
+	unserved(burnt)
+	gone := serve()
+	if err := keys.Retire(t.Context(), burnt); err != nil {
+		t.Fatal(err)
+	}
+	unserved(testDkimBurnerDomain)
+	old := serve()
+	signs()
+	clock.advance(time.Second)
+	if err := keys.Rotate(t.Context(), testDkimBurnerDomain); err != nil {
+		t.Fatal(err)
+	}
+	current := serve()
+	signs()
+
+	// the restore: the rotated selector is gone, and the two retired after the dump are back
+	delete(served, SmtpDkimKeyName(current, testDkimBurnerDomain))
+	unserved(testDkimBurnerDomain)
+	call := publisher.lastCall()
+	if len(call.Publish) != 1 || call.Publish[0].Selector != current || len(call.Retire) != 2 ||
+		call.Retire[0].Selector != old || call.Retire[0].Domain != testDkimBurnerDomain ||
+		call.Retire[1].Selector != gone || call.Retire[1].Domain != burnt {
+		t.Fatalf("the post after the restore: %+v", call)
+	}
+	serve()
+	signs()
+
+	// once the device has dropped them, a post names its own selector alone
+	clock.advance(DefaultSmtpSenderSettings().DkimRetiredKeepTimeout)
+	delete(served, SmtpDkimKeyName(current, testDkimBurnerDomain))
+	unserved(testDkimBurnerDomain)
+	if call := publisher.lastCall(); len(call.Publish) != 1 || call.Publish[0].Selector != current || len(call.Retire) != 0 {
+		t.Fatalf("a post past the retired selectors' week: %+v", call)
+	}
+}
+
 // A records hint and a lost sequence both trigger a new inspection.
 func TestMailRecordsWake(t *testing.T) {
 	hint, err := proto.Marshal(&protocol.MailHint{Kind: protocol.MailHintKind_MAIL_HINT_RECORDS})

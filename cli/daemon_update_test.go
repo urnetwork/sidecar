@@ -165,6 +165,30 @@ func TestUpdateDaemonRestartsWithin24Hours(t *testing.T) {
 	}
 }
 
+// A unit stops the daemon as soon as it is asked, often while the command that asked is still ending, and the stop ends
+// that command: the daemon ends as any stopped one does, not with an error that its unit would count as a failure.
+func TestUpdateDaemonStoppedByItsUnitWhileItAsks(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	restarts := &testUpdateRestarts{quiet: true}
+	args := restarts.args(true, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	asked := 0
+	args.Run = func(runCtx context.Context, argv []string) ([]byte, error) {
+		asked += 1
+		cancel()
+		<-runCtx.Done()
+		return nil, errors.New("signal: killed")
+	}
+	job := newTestUpdateJob(t, world, sidecartest.NewFakeClock(world.clock), args)
+	world.installScript(testUpdateNew)
+	job.step(ctx)
+	if _, stops := restarts.counts(); asked != 1 || stops != 0 {
+		t.Fatalf("the unit was asked %d times, and the daemon ended itself %d times", asked, stops)
+	}
+}
+
 // `ur update --restart now` restarts each of the person's daemons that started before it at once, whatever is open:
 // an auto-spawned one ends, and one run by hand keeps its release, saying so; a daemon started after it does nothing.
 func TestUpdateRestartNowRestartsAtOnce(t *testing.T) {
@@ -294,9 +318,30 @@ func TestUpdateDaemonJobEndsAnAutoSpawnedDaemon(t *testing.T) {
 	cli, _, _ := newTestUrCli("")
 	cli.settings.Update = world.settings
 	cli.updateHost = world.host
-	update := startUrDaemonUpdate(context.Background(), cli, daemon, nil, false, true, false, sidecar.NewNoopLogger())
+	// a gateway call in flight, which the restart lets end before it closes the daemon
+	draining, drained := make(chan struct{}), make(chan struct{})
+	update := startUrDaemonUpdate(context.Background(), cli, daemon, nil, func(ctx context.Context) {
+		close(draining)
+		select {
+		case <-drained:
+		case <-ctx.Done():
+		}
+	}, false, true, false, sidecar.NewNoopLogger())
 	defer update.stop()
 	world.installScript(testUpdateNew)
+	select {
+	case <-draining:
+	case <-time.After(10 * time.Second):
+		daemon.Close()
+		<-ran
+		t.Fatal("the restart did not wait for the gateway's calls")
+	}
+	select {
+	case err := <-ran:
+		t.Fatalf("the daemon ended with a call in flight: %v", err)
+	default:
+	}
+	close(drained)
 	select {
 	case err := <-ran:
 		if err != nil || update.exitErr() != nil {

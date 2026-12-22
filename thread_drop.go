@@ -24,6 +24,9 @@ type ThreadDropFile struct {
 	State string `json:"state"`
 }
 
+// The state of a file the removal deletes and no archive keeps.
+const threadDropIgnoredState = "Ignored, will be deleted without an archive"
+
 // The inventory the person is approving. Restore also shows its original deadline.
 type ThreadDropPreview struct {
 	Holder             string           `json:"holder"`
@@ -56,7 +59,11 @@ type threadDropDecision struct {
 }
 
 // An actor is constructed only inside the holder. Folder registration is checked on inspection and again on use.
+// name is the device's in the member's signed config, empty where it has none, and asker says whether a device's own
+// record of the person's drop counts as their act.
 type threadDrops struct {
+	name          func(device Id) string
+	asker         func(device Id) bool
 	operationLock sync.Mutex
 	store         func() (*ThreadStore, error)
 	stateLock     sync.Mutex
@@ -66,6 +73,11 @@ type threadDrops struct {
 	clock         Clock
 	settings      *ThreadSettings
 	files         threadDropFiles
+	// carries out the drops made on another device (thread_drop_waiting.go); nil where none can come
+	waiting func(ctx context.Context) error
+	// the waiting versions a read of the review already woke the monitor for
+	noticeLock sync.Mutex
+	noticed    map[Id]bool
 }
 
 // Operations confined to the named holder and its registered folders.
@@ -168,8 +180,21 @@ func (self *threadDrops) cleanup(ctx context.Context) error {
 	return pending
 }
 
-// A drop of another device's work is a request, never a remote removal command. The holder must compare
-// the reviewed inventory before acting. Without one it asks the person for a fresh review on return.
+// The device's name as the person knows it, else its id.
+func (self *threadDrops) deviceName(device Id) string {
+	if self.name != nil {
+		if name := self.name(device); name != "" {
+			return name
+		}
+	}
+	return threadReviewId(device)
+}
+
+// What a drop that waits on another device says in the thread's next step.
+const threadDropWaits = "Drop waits for "
+
+// A drop of another device's work is a request, never a remote removal command: the holder archives and removes it when
+// it is next online (thread_drop_waiting.go), and asks again where it holds more than this sheet could show.
 func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, choice *ThreadChoice) error {
 	drops := self.drops
 	if drops == nil {
@@ -202,7 +227,7 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 	if holder == (Id{}) {
 		return ErrThreadVaultUnavailable
 	}
-	holderName := threadReviewId(holder)
+	holderId, holderName := threadReviewId(holder), drops.deviceName(holder)
 	if holder != place.Holder {
 		if choice.ClosePull {
 			return ErrThreadNoSession
@@ -210,8 +235,17 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 		if choice.Verb != ThreadDrop {
 			return ErrThreadNoSession
 		}
-		d.preview.Lines = append(d.preview.Lines, "Drop waits for "+holderName, "Review the current inventory on that device before removal.")
-		d.preview.Loss = &ThreadDropPreview{Holder: holderName, Repository: t.Where.Repository}
+		d.preview.Lines = append(d.preview.Lines, threadDropWaits+holderName,
+			"It archives this work and then removes it when it is next online. Restore ends 30 days after removal.",
+			"It asks you again if the work changed, or if removing it would delete files no archive keeps.")
+		loss := &ThreadDropPreview{Holder: holderId, Repository: t.Where.Repository, Branch: t.Where.Branch, Worktree: t.Where.Worktree}
+		if t.Where.Oid != nil {
+			loss.Tip = t.Where.Oid.String()
+		}
+		for _, name := range t.Where.Paths {
+			d.preview.Lines = append(d.preview.Lines, name)
+		}
+		d.preview.Loss = loss
 		return nil
 	}
 	j, err := drops.journals()
@@ -267,7 +301,7 @@ func (self *threadWorkHost) previewDrop(ctx context.Context, d *threadDecision, 
 			"Losing this device or key can permanently lose this work. Restore ends 30 days after removal.")
 	}
 	loss := op.snapshot.Loss
-	loss.Holder = holderName
+	loss.Holder = holderId
 	loss.Inventory = hex.EncodeToString(op.journal.Receipt.Label.Inventory[:])
 	loss.ArchiveBytes = int64(len(op.raw))
 	loss.RestoreUntilMillis = op.journal.Receipt.UntilMillis
@@ -312,7 +346,8 @@ func (self *threadWorkHost) applyDrop(ctx context.Context, d *threadDecision, ch
 		}
 		_, err = d.store.changeReviewed(ctx, v.Thread.Id, &v.EntryId, RecordSourceApprover, func(t *Thread) error {
 			t.Source.SidecarId = &holder
-			t.Next = "Drop waits for " + d.preview.Loss.Holder
+			t.DropMillis = d.store.Now().UnixMilli()
+			t.Next = threadTextCut(threadDropWaits+self.drops.deviceName(holder), self.drops.settings.NextMaxCharCount)
 			return nil
 		})
 		return err
@@ -446,7 +481,11 @@ func (self *threadDrops) seal(ctx context.Context, op *threadDropDecision) error
 // normal monitor interval while Restore is already barred. No periodic traffic without a pending receipt.
 func (self *threadDrops) nextCleanup(ctx context.Context) time.Time {
 	var next time.Time
-	if err := errors.Join(self.reconcile(ctx), self.cleanup(ctx)); err != nil {
+	err := self.reconcile(ctx)
+	if err == nil && self.waiting != nil {
+		err = self.waiting(ctx)
+	}
+	if err := errors.Join(err, self.cleanup(ctx)); err != nil {
 		next = self.clock.Now().Add(self.settings.FolderInterval)
 	}
 	self.stateLock.Lock()
