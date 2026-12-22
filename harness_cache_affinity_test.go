@@ -291,6 +291,74 @@ func TestHarnessChildOnMessagesListsItsParentsWholeToolList(t *testing.T) {
 	}
 }
 
+// A provider's half that calls some of its models on another API than Chat Completions.
+type inferFormTestHalf struct {
+	InferProviderHalf
+	forms map[string]InferApiForm
+}
+
+// See inferProviderHalfForms.
+func (self *inferFormTestHalf) ApiForm(providerModelId string) InferApiForm {
+	if form, ok := self.forms[providerModelId]; ok {
+		return form
+	}
+	return InferApiChatCompletions
+}
+
+// CACHE-7 through a Sidecar's own router: the half its direct path calls says which API each model is called on, by the
+// provider's id for the model, so a child on a Messages model takes its parent's whole tool list and one on Chat
+// Completions keeps its own. A half that names none, a route with no path here and a Sidecar with no router read as the
+// kind's own API.
+func TestHarnessReadsAModelsApiFromItsRoute(t *testing.T) {
+	path := &InferDirectPath{settings: DefaultInferSettings(), halves: func(provider string, settings *InferSettings) (InferProviderHalf, error) {
+		if provider == "engy" {
+			return &inferFormTestHalf{forms: map[string]InferApiForm{"messages-id": InferApiMessages, "responses-id": InferApiResponses}}, nil
+		}
+		return nil, fmt.Errorf("no half for %s", provider)
+	}}
+	core := &Sidecar{}
+	harness := &Harness{router: &harnessSidecarRouter{sidecar: core}}
+	entry := func(provider string, id string, label ComputeLabel) *InferCatalogResolution {
+		listed := testInferRemoteEntry(provider, "model", label, InferEffortHigh)
+		listed.Remote.ProviderModelId = id
+		return &InferCatalogResolution{Name: provider + "-model-high", Entry: listed}
+	}
+	messages := entry("engy", "messages-id", ComputeLabelNone)
+	if form := harness.apiForm(messages); form != InferApiChatCompletions {
+		t.Fatalf("a Sidecar with no router: %s", form)
+	}
+	core.compute.Store(&sidecarComputeComponents{entries: []*sidecarComputeEntry{{
+		registration: &sidecarComputeRegistration{name: computeInferComponentName},
+		component: &sidecarInfer{router: &inferRouter{remotePaths: &inferRemotePaths{
+			paths: map[InferCatalogKind]InferRemotePath{InferCatalogKindDirect: path},
+		}}},
+	}}})
+	for _, test := range []struct {
+		selection *InferCatalogResolution
+		form      InferApiForm
+	}{
+		{selection: messages, form: InferApiMessages},
+		{selection: entry("engy", "responses-id", ComputeLabelNone), form: InferApiResponses},
+		{selection: entry("engy", "chat-id", ComputeLabelNone), form: InferApiChatCompletions},
+		{selection: entry("other", "messages-id", ComputeLabelNone), form: InferApiChatCompletions},
+		{selection: entry("engy", "messages-id", ComputeLabelA1), form: InferApiChatCompletions},
+	} {
+		if form := harness.apiForm(test.selection); form != test.form {
+			t.Errorf("%s as %s, %s: %s, want %s", test.selection.Name, test.selection.Entry.Remote.ProviderModelId, test.selection.Entry.Kind, form, test.form)
+		}
+	}
+
+	parent := &harnessParentHead{model: messages.Name, tools: &harnessToolSet{names: []string{"read", "write"}}}
+	own := &harnessToolSet{names: []string{"read"}}
+	if head := harness.childHead(parent, messages, HarnessStrengthStrong, own); head.tools != parent.tools {
+		t.Error("a child on Messages does not list its parent's tools")
+	}
+	chat := entry("engy", "chat-id", ComputeLabelNone)
+	if head := harness.childHead(parent, chat, HarnessStrengthStrong, own); head.tools != own || head.skills != parent.tools {
+		t.Error("a child on Chat Completions does not keep its own tools under its parent's head")
+	}
+}
+
 // CACHE-24 on the device (D-CACHE-29): with the run some way in on a model, a cheaper model is weighed at two estimates
 // of the input still to come; under the switch's break-even the run keeps its model, over it the change is taken at the
 // next call, its model_change naming price. The cost a person's switch shows first names the context written cold.
