@@ -877,14 +877,17 @@ type forwarderBindingStore struct {
 	ForwarderStore
 }
 
+// Reads the forwarding store's file for name.
 func (self forwarderBindingStore) Open(name string) (io.ReadCloser, error) {
 	return self.ForwarderStore.Open(forwarderBindingName(name))
 }
 
+// Writes the forwarding store's file for name.
 func (self forwarderBindingStore) Create(name string) (SidecarStoreWriter, error) {
 	return self.ForwarderStore.Create(forwarderBindingName(name))
 }
 
+// The forwarding store's own name for the binding cache; any other name as it is.
 func forwarderBindingName(name string) string {
 	if name == bridgeBindingCacheName {
 		return forwarderBindingsName
