@@ -104,6 +104,9 @@
 //     computeservice's cached-price check reads, each model's cached tokens billed for a month at the price a million a
 //     test chooses; a month not yet closed, a failing export and a seller that sends no such bill; every read recorded,
 //     so a test holds that the check read the closed month's bill and asked the seller nothing else.
+//   - program_world.go, HostileProgramArchives, ReadProgramArchive and ReadPiSession: the .agentx archives an importer
+//     must refuse (§29.8), each one real export with one rule broken, and a reader of the Pi sessions an export carries
+//     (§29.7), written apart from the product's (CTEST-M13-08).
 //   - enclave.go, FakeScriptedEnclaveProvider: the reference adapter's VM side with independent scripts for each
 //     incarnation, opaque evidence documents, a fixture clock, and a call trace.
 //   - git_host*.go, FakeGitHost: a git host over HTTPS a real git client clones from and pushes to (§36, §41, §42),
