@@ -99,6 +99,8 @@ type threadVersionLog interface {
 	read(ctx context.Context, settings *ThreadSettings) (map[Id]*ThreadVersion, error, error)
 	// Appends one version durably: its entry id and the writer's id.
 	append(ctx context.Context, thread *Thread, replaces *Id, source RecordSource) (Id, Id, error)
+	// Sends what was appended now, not with the log's next push.
+	flush(ctx context.Context) error
 }
 
 // The person's threads over their verified vault record.
@@ -274,6 +276,25 @@ func (self *ThreadStore) Get(ctx context.Context, id Id) (*ThreadVersion, error)
 		return nil, ErrThreadNotFound
 	}
 	return version, nil
+}
+
+// Sends one version to the vault and answers it as the vault then holds it. An effect outside the record waits for this
+// (RECORD.md section 9's write-ahead acts), since what this device wrote is pending until the record's next push.
+func (self *ThreadStore) land(ctx context.Context, id Id, revision Id) (*ThreadVersion, error) {
+	flushErr := self.log.flush(ctx)
+	newest, syncErr, err := self.newest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	held := newest[id]
+	if held == nil || held.EntryId != revision {
+		return nil, ErrThreadReviewChanged
+	}
+	if held.Pending || syncErr != nil {
+		// only this version is judged: the flush may have failed for another log alone
+		return nil, errors.Join(ErrThreadVaultUnavailable, flushErr, syncErr)
+	}
+	return held, nil
 }
 
 // Every thread's newest version, the reader's sync error apart from a failure to read at all.
@@ -884,4 +905,9 @@ func (self *threadRecordLog) append(ctx context.Context, thread *Thread, replace
 		return Id{}, Id{}, ErrThreadVaultUnavailable
 	}
 	return refs[0].EntryId, self.record.writer.sidecarId, nil
+}
+
+// See threadVersionLog. The record's own push goes on beside it.
+func (self *threadRecordLog) flush(ctx context.Context) error {
+	return self.record.Flush(ctx)
 }
