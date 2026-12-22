@@ -89,8 +89,9 @@ func TestSchedulerLongRunSkipsOverlappedWakes(t *testing.T) {
 }
 
 // A device watcher discovers the active schedule on its own and follows
-// the journal even before a publication reaches the holder. The gate is
-// called once for a terminal refusal. An unrelated update cannot retry it.
+// the journal even before a publication reaches the holder. A refused
+// occurrence runs once whatever else changes, the trigger's next one still
+// comes due (§29.10, §41.12), and none does once the schedule is off.
 func TestSchedulerWatchTerminalAndOff(t *testing.T) {
 	runner := newTestProgramRunner(t, time.Hour)
 	w := runner.world
@@ -132,16 +133,20 @@ func TestSchedulerWatchTerminalAndOff(t *testing.T) {
 			}
 		})
 	}()
-	select {
-	case event := <-notices:
-		if event.ScheduleId != runner.schedule || !errors.Is(event.Err, refused) || event.Result.Outcome != sidecar.ProgramScheduleStopped {
-			t.Fatalf("terminal notice = %+v", event)
+	refusal := func(due time.Time) {
+		t.Helper()
+		select {
+		case event := <-notices:
+			if event.ScheduleId != runner.schedule || !errors.Is(event.Err, refused) || event.Result.Outcome != sidecar.ProgramScheduleStopped || !event.Result.Due.Equal(due) {
+				t.Fatalf("terminal notice = %+v", event)
+			}
+		case err := <-done:
+			t.Fatal(err)
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
 		}
-	case err := <-done:
-		t.Fatal(err)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
 	}
+	refusal(first)
 	close(observe)
 	w.edit(func(p *sidecar.Program) { p.Name = "Renamed" })
 	select {
@@ -151,7 +156,11 @@ func TestSchedulerWatchTerminalAndOff(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
+	if len(notices) != 0 || runner.calls.Load() != 1 {
+		t.Fatal("terminal refusal was retried")
+	}
 	clock.Advance(time.Hour)
+	refusal(first.Add(time.Hour))
 	sheet := sidecar.NewProgramSchedules(w.standing, clock, nil, nil)
 	if _, err := sheet.Unschedule(ctx, w.program.Id); err != nil {
 		t.Fatal(err)
@@ -167,7 +176,15 @@ func TestSchedulerWatchTerminalAndOff(t *testing.T) {
 	if err := <-done; !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	if len(notices) != 0 || runner.calls.Load() != 1 {
-		t.Fatal("terminal refusal was retried")
+	clock.Advance(time.Hour)
+	// The worker may read the withdrawal before the watch closes it, a
+	// notice that names no occurrence.
+	for len(notices) != 0 {
+		if event := <-notices; event.Result.Outcome != "" {
+			t.Fatalf("notice after the schedule was off = %+v", event)
+		}
+	}
+	if runner.calls.Load() != 2 {
+		t.Fatal("a refusal was retried or a withdrawn schedule ran")
 	}
 }

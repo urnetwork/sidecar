@@ -156,6 +156,8 @@ type SidecarSettings struct {
 	Support *SupportSettings
 	// The cloud wizard for the person's own cloud (cloud_settings.go; owner decision 817).
 	Cloud *CloudSettings
+	// §30's plans and the exits a model call leaves by (plan_settings.go).
+	Plan *PlanSettings
 
 	// Envelopes one component's queue holds. Complete envelopes wait here without blocking the
 	// inline handler, and a full queue drops and counts (§5.4; connect/CODESTYLE.md:119). Default
@@ -1441,6 +1443,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		Safety:        DefaultSafetySettings(),
 		Support:       DefaultSupportSettings(),
 		Cloud:         DefaultCloudSettings(),
+		Plan:          DefaultPlanSettings(),
 
 		ComponentQueueMessageCount: 256,
 		ComponentQueueByteCount:    1024 * 1024,

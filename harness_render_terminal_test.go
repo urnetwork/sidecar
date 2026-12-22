@@ -289,7 +289,7 @@ func TestHarnessDisclosurePromptPrintsPolicyText(t *testing.T) {
 func TestHarnessRendererDialogsAnswerFromTheLine(t *testing.T) {
 	renderer, out := newTestHarnessRenderer(false, nil)
 	renderer.Render(context.Background(), NewHarnessUiRequestEvent(&HarnessUiRequest{Id: "s", Method: HarnessUiSelect,
-		Title: "The model failed", Options: []string{"retry", "another model", "local"}}))
+		Title: "The model failed\n› retry it", Options: []string{"retry", "another model", "local"}}))
 	if answer := renderer.Answer(context.Background(), "9", nil); answer == nil || answer.Done {
 		t.Fatalf("9 answered %+v", answer)
 	}
@@ -306,7 +306,7 @@ func TestHarnessRendererDialogsAnswerFromTheLine(t *testing.T) {
 	if renderer.Dialog() != nil {
 		t.Fatal("a dialog another view closed still waits")
 	}
-	if !strings.Contains(out.String(), "1. retry") || !strings.Contains(out.String(), "Go on? [y/N]") {
+	if !strings.Contains(out.String(), "? The model failed\n  › retry it\n  1. retry") || !strings.Contains(out.String(), "Go on? [y/N]") {
 		t.Fatalf("the dialogs:\n%s", out.String())
 	}
 }

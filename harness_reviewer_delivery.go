@@ -127,7 +127,7 @@ func (self *Harness) selectDeliveryReviewer(ctx context.Context, spec *HarnessAg
 	if task == "" {
 		task = string(PickerChat)
 	}
-	listing, err := member.sidecar.InferModels(ctx, &InferModelsFilter{Task: task, All: true}, nil)
+	listing, err := member.sidecar.inferModels(ctx, &InferModelsFilter{Task: task, All: true}, nil)
 	if err != nil || listing == nil || listing.Picker == nil {
 		return nil, ErrHarnessReviewUnavailable
 	}

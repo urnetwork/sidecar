@@ -252,7 +252,7 @@ func (self *HarnessRpcServer) serveHosts(ctx context.Context, codec *HarnessRpcC
 		command.Origin.Kind != HarnessOriginPerson && !sshDeviceRunHosts(codec.link, command.Origin) || !self.mayReadHosts(ctx, codec, peer) {
 		return refuse()
 	}
-	sample, err := self.harness.hosts.localSample(ctx)
+	sample, err := self.harness.hostPool().localSample(ctx)
 	if err != nil {
 		return refuse()
 	}

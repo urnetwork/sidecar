@@ -47,6 +47,7 @@ type attachedCard struct {
 	SwitchTo     string          `json:"switch_to,omitempty"`
 	opening      *AgentMessageRead
 	hostId       Id
+	relayed      bool
 	started      bool
 	withdrawing  bool
 	stopId       AgentMessageId

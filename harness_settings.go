@@ -57,6 +57,8 @@ type HarnessSettings struct {
 	PersonSummaryByteCount int
 	// Characters kept per middle message beyond the limit. Non-positive leaves only its source id.
 	PersonExcerptCharCount int
+	// The most of a compaction summary's list of the files touched and commands run, the newest kept.
+	SummaryWorkByteCount int
 	// Most recent results that stay whole when clearing. Non-positive keeps none by age.
 	ClearingKeepCount int
 	// Keep errors shorter than this many bytes. Non-positive keeps none by size.
@@ -72,6 +74,8 @@ type HarnessSettings struct {
 	CheckAttemptCount int
 	// Bytes of check output included in one prompt or event. Non-positive omits evidence.
 	CheckEvidenceByteCount int
+	// Files a check of finished work parses at once. Below one parses one at a time.
+	CheckParseCount int
 	// Consults per run including the reserved delivery consult. Non-positive disables.
 	MentorConsultCount int
 	// Closed values in a reader's schema. Non-positive refuses readers.
@@ -92,6 +96,8 @@ type HarnessSettings struct {
 	// Reserved before the enclave's Sidecar starts. The profile never
 	// changes, even while its agents' container is unavailable.
 	container HarnessContainer
+	// This machine's counters, replaced only by a test's hook. Nil reads the platform.
+	hostMeter harnessHostMeter
 	// A test's clock for the Harness alone (SetClockForTest); nil for the device's.
 	clock Clock
 
@@ -412,7 +418,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		MemoryPreferenceByteCount:   600,
 		MemoryPreferencesByteCount:  2048,
 		MemoryEvidenceByteCount:     1024,
-		LoopCycleCount:              5, PersonSummaryByteCount: 4 * 1024, PersonExcerptCharCount: 200,
+		LoopCycleCount:              5, PersonSummaryByteCount: 4 * 1024, PersonExcerptCharCount: 200, SummaryWorkByteCount: 2 * 1024,
 		ClearingKeepCount:            5,
 		ClearingErrorByteCount:       1024,
 		ClearingMinimumFraction:      0.25,
@@ -424,6 +430,7 @@ func DefaultHarnessSettings() *HarnessSettings {
 		AnswerContinuationCount:      2,
 		CheckAttemptCount:            3,
 		CheckEvidenceByteCount:       4096,
+		CheckParseCount:              8,
 		MentorConsultCount:           5,
 		ReaderValueCount:             32,
 		ReaderTargetCount:            1024,

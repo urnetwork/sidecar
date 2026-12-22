@@ -84,6 +84,10 @@ func TestProgramTemplateToolReports(t *testing.T) {
 // each template a recurring run can finish has the whole suite for each of its
 // languages: without one the run is refused as unproved (§41.8, §41.10).
 func TestProgramTemplateReleaseReaders(t *testing.T) {
+	gate := map[string]bool{}
+	for _, check := range releaseTemplate("ci-gate").Template.Checks {
+		gate[check.Language] = gate[check.Language] || check.Whole
+	}
 	for _, row := range ProgramTemplates() {
 		template := releaseTemplate(row.Id).Template
 		whole := map[string]bool{}
@@ -106,13 +110,9 @@ func TestProgramTemplateReleaseReaders(t *testing.T) {
 				t.Errorf("%s: %s's reader %q reads no clean run", row.Id, templateCheckName(check), check.Reader)
 			}
 		}
-		if row.Id == "guardrails" || row.Id == "evals" {
-			// lint findings alone, and arms graded apart
-			continue
-		}
 		for language, suite := range whole {
-			if !suite {
-				t.Errorf("%s runs no whole suite for %s", row.Id, language)
+			if !suite && !gate[language] && language != "Any" {
+				t.Errorf("%s runs no whole suite for %s, and the gate has none", row.Id, language)
 			}
 		}
 	}

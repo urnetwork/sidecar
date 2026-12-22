@@ -37,7 +37,7 @@ func (self *Ingest) reportSessionWithLock(run *ingestRun, kind HookEventKind, re
 			return
 		}
 	}
-	self.log.Warningf("[ingest]an attached session check could not be queued")
+	self.log.Warningf("[ingest]a connected harness session check could not be queued")
 }
 
 // Only a recorded session start supplies a folder. Stop is one run's end within the same attached session.

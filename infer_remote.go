@@ -76,6 +76,21 @@ type InferRemotePath interface {
 	Infer(ctx context.Context, call *InferCall, emit InferEmit) error
 }
 
+// A remote path whose sellers may speak another form than their kind's.
+type inferRemotePathForms interface {
+	apiForm(entry *InferCatalogEntry) InferApiForm
+}
+
+// The form entry's route speaks: its path's word where it has one, else its kind's.
+func (self *inferRemotePaths) apiForm(entry *InferCatalogEntry) InferApiForm {
+	if self != nil && entry != nil {
+		if path, ok := self.paths[entry.Kind].(inferRemotePathForms); ok {
+			return path.apiForm(entry)
+		}
+	}
+	return inferApiFormOf(entry)
+}
+
 // What builds a remote path for one Sidecar: the path's own constructor, which reads the Sidecar's settings, broker
 // client and gate at use, never while it constructs.
 type InferRemotePathConstructor func(sidecar *Sidecar, settings *InferSettings) (InferRemotePath, error)

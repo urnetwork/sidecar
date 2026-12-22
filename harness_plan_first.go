@@ -236,6 +236,7 @@ func (self *harnessAgent) reviewPlan(ctx context.Context, final bool, messages *
 			return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
 		self.setPlanning(harnessPlanning{})
+		self.approveProgramWork()
 		if err := self.startReadySteps(ctx); err != nil {
 			if ctx.Err() != nil {
 				return self.aborted()

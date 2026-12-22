@@ -29,16 +29,17 @@ func (self *templateRunResult) markFixed(checks []ProgramTemplateCheck, base, ca
 		}
 		remaining := map[string]int{}
 		for _, finding := range candidate[i].findings {
-			remaining[finding]++
+			remaining[templateFindingKey(finding)]++
 		}
 		for _, finding := range base[i].findings {
 			if index >= len(self.observations) || self.observations[index].Rule != rule {
 				return errTemplateReport
 			}
-			if remaining[finding] == 0 {
+			key := templateFindingKey(finding)
+			if remaining[key] == 0 {
 				self.observations[index].Fixed = true
 			} else {
-				remaining[finding]--
+				remaining[key]--
 			}
 			index++
 		}
@@ -113,6 +114,43 @@ func (self *ProgramScheduler) currentTemplate(ctx context.Context, start *Progra
 	return ctx.Err()
 }
 
+// Every run finishes on the repository's whole test suite (§41.8), and only
+// the CI gate lists one for each of its languages. A template's run takes the
+// gate's from the same release, by the same pins, for each language found that
+// the template has no suite of its own for.
+func (preview *ProgramTemplatePreview) addSuite(repo *ProgramTemplateRepository) {
+	gate := releaseTemplate("ci-gate")
+	if gate == nil {
+		return
+	}
+	own := func(language string) bool {
+		return slices.ContainsFunc(preview.Checks, func(check ProgramTemplateCheck) bool {
+			return check.Whole && check.Language == language
+		})
+	}
+	template := *gate.Template
+	template.Checks = slices.DeleteFunc(slices.Clone(template.Checks), func(check ProgramTemplateCheck) bool {
+		return !check.Whole || own(check.Language)
+	})
+	suite := &ProgramTemplatePreview{}
+	suite.detectChecks(&template, repo)
+	for _, language := range suite.Unsupported {
+		if !own(language) && !slices.Contains(preview.Unsupported, language) {
+			preview.Unsupported = append(preview.Unsupported, language)
+		}
+	}
+	preview.suites = map[string]bool{}
+	for _, check := range suite.Checks {
+		preview.suites[templateCheckName(check)] = true
+	}
+	preview.Checks = append(preview.Checks, suite.Checks...)
+	preview.MissingPins = append(preview.MissingPins, suite.MissingPins...)
+	if preview.ToolPins == nil {
+		preview.ToolPins = map[string]ProgramSha256{}
+	}
+	maps.Copy(preview.ToolPins, suite.ToolPins)
+}
+
 // An installed baseline or an earlier proposal is ordinary repository
 // data. Never repeat the installer or generate a new proposal on a timer.
 func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Program, repo *ProgramTemplateRepository, card *ProgramTemplateApproval) (*ProgramTemplatePreview, error) {
@@ -130,6 +168,7 @@ func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Progr
 	}
 	preview := &ProgramTemplatePreview{}
 	preview.detectChecks(template, repo)
+	preview.addSuite(repo)
 	if len(preview.Checks) == 0 || len(preview.Unsupported) != 0 || len(preview.MissingPins) != 0 {
 		return nil, ErrProgramTemplateUnavailable
 	}
@@ -236,7 +275,7 @@ func (self *ProgramSettings) runTemplateWorkspace(ctx context.Context, start *Pr
 		}
 	}()
 	run := &templateRun{settings: self, approval: start.Approval, template: program.Template, health: start.Version.health,
-		work: work, checks: slices.Clone(preview.Checks), pins: maps.Clone(preview.ToolPins),
+		work: work, checks: slices.Clone(preview.Checks), suites: maps.Clone(preview.suites), pins: maps.Clone(preview.ToolPins),
 		instructions: program.Agents[0].Spec.Instructions,
 		recheck: func(ctx context.Context) (uint64, int, error) {
 			if err := current(ctx); err != nil {

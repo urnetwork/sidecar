@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -103,6 +104,12 @@ func TestProgramTemplateRecurringChecks(t *testing.T) {
 	if len(preview.Checks) == 0 || len(preview.ToolPins) == 0 || len(preview.Files) != 0 || preview.CanInstall || preview.Baseline != "" {
 		t.Fatalf("checks or paths: %+v", preview)
 	}
+	// Guardrails lists no test suite, and its run ends on the gate's one for Go
+	suite := preview.Checks[len(preview.Checks)-1]
+	if len(preview.Checks) != 6 || !suite.Whole || suite.Command[0] != "go" || !preview.suites[templateCheckName(suite)] || len(preview.suites) != 1 ||
+		preview.ToolPins[suite.Tool+"@"+suite.Version] == (ProgramSha256{}) {
+		t.Fatalf("the run has no suite: %+v", preview.Checks)
+	}
 	for name, change := range map[string]func(*ProgramTemplateRepository){
 		"receipt": func(r *ProgramTemplateRepository) { r.Installed = nil },
 		"branch": func(r *ProgramTemplateRepository) {
@@ -126,5 +133,48 @@ func TestProgramTemplateRecurringChecks(t *testing.T) {
 	card.Drafts = &ProgramTemplateDraftQuote{}
 	if _, err := service.recurringChecks(ctx, program, repo, card); !errors.Is(err, ErrProgramStandingNotCovered) {
 		t.Fatal("draft scope changed", err)
+	}
+}
+
+// A repository of several languages runs each one's suite, once: the
+// template's own where it has one, and the gate's for the others. A language
+// with neither can't be run, whatever the template checks in it.
+func TestProgramTemplateRecurringSuites(t *testing.T) {
+	repo := func(files ...string) *ProgramTemplateRepository {
+		repo := &ProgramTemplateRepository{Files: map[string]string{}, ReleaseTool: func(tool, version string) (ProgramSha256, bool) {
+			return ProgramSha256{1}, true
+		}}
+		for _, name := range files {
+			repo.Files[name] = ""
+		}
+		return repo
+	}
+	for _, row := range []struct {
+		template    string
+		files       []string
+		suites      []string
+		added       int
+		unsupported []string
+	}{
+		{template: "mutation", files: []string{"go.mod", "build.gradle.kts"}, suites: []string{"Go", "Gradle"}, added: 1},
+		{template: "mutation", files: []string{"go.mod", "package.json", "pyproject.toml", "Cargo.toml"}, suites: []string{"Go", "Vitest", "cargo-nextest", "pytest"}, added: 4},
+		{template: "properties", files: []string{"go.mod", "build.gradle.kts"}, suites: []string{"Kotest", "rapid"}},
+		{template: "ci-gate", files: []string{"go.mod"}, suites: []string{"Go"}},
+		{template: "dead-code", files: []string{"go.mod", "build.gradle.kts"}, suites: []string{"Go"}, added: 1, unsupported: []string{"Kotlin"}},
+	} {
+		preview := &ProgramTemplatePreview{}
+		repository := repo(row.files...)
+		preview.detectChecks(releaseTemplate(row.template).Template, repository)
+		preview.addSuite(repository)
+		var suites []string
+		for _, check := range preview.Checks {
+			if check.Whole {
+				suites = append(suites, check.Tool)
+			}
+		}
+		slices.Sort(suites)
+		if !slices.Equal(suites, row.suites) || len(preview.suites) != row.added || !slices.Equal(preview.Unsupported, row.unsupported) || len(preview.MissingPins) != 0 {
+			t.Errorf("%s on %v runs %v, %d of them the gate's, without %v", row.template, row.files, suites, len(preview.suites), preview.Unsupported)
+		}
 	}
 }
