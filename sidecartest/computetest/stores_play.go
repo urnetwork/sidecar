@@ -62,6 +62,8 @@ type FakePlaySettings struct {
 	IdTokenLife time.Duration
 	// The region a purchase is billed in.
 	RegionCode string
+	// The subscriptions the Play Console lists (stores_catalog.go); empty sells whatever a purchase names.
+	Products []*FakeStoreProduct
 }
 
 // The defaults, the only place one is set.
@@ -125,6 +127,8 @@ type fakePlaySubscription struct {
 	obfuscatedAccountId string
 	linkedPurchaseToken string
 	autoRenew           bool
+	periodMonths        int
+	storefront          string
 	test                bool
 	// in Play's billing retry, the last renewal unbilled
 	retrying bool
@@ -378,6 +382,8 @@ type FakePlayPurchase struct {
 	Test bool
 	// A subscription's base plan.
 	BasePlanId string
+	// The storefront whose country the purchase is billed in, by its code; empty takes the settings' region.
+	Storefront string
 }
 
 // The person buys a consumable: its token and order id, unconsumed and unacknowledged, and ONE_TIME_PRODUCT_PURCHASED
@@ -493,6 +499,10 @@ func (self *FakePlay) Subscribe(purchase *FakePlayPurchase) (string, error) {
 
 // A subscription made, replacing linked where it names one. Called with the lock.
 func (self *FakePlay) subscribeWithLock(purchase *FakePlayPurchase, linked string) (string, error) {
+	periodMonths, err := self.listed(purchase.ProductId, purchase.Storefront)
+	if err != nil {
+		return "", err
+	}
 	now := self.clock.Now()
 	orderId := self.newOrderIdWithLock()
 	subscription := &fakePlaySubscription{
@@ -500,7 +510,9 @@ func (self *FakePlay) subscribeWithLock(purchase *FakePlayPurchase, linked strin
 		productId:           purchase.ProductId,
 		basePlanId:          purchase.BasePlanId,
 		startTime:           now,
-		expiryTime:          now.AddDate(0, self.play.SubscriptionPeriodMonths, 0),
+		expiryTime:          now.AddDate(0, periodMonths, 0),
+		periodMonths:        periodMonths,
+		storefront:          purchase.Storefront,
 		baseOrderId:         orderId,
 		latestOrderId:       orderId,
 		state:               "SUBSCRIPTION_STATE_ACTIVE",
@@ -529,10 +541,39 @@ func (self *FakePlay) Renew(token string) (string, error) {
 	}
 	subscription.latestOrderId = fmt.Sprintf("%s..%d", subscription.baseOrderId, subscription.renewalCount)
 	subscription.renewalCount += 1
-	subscription.expiryTime = subscription.expiryTime.AddDate(0, self.play.SubscriptionPeriodMonths, 0)
+	subscription.expiryTime = subscription.expiryTime.AddDate(0, subscription.periodMonths, 0)
 	return subscription.latestOrderId, self.pushWithLock("subscriptionNotification", FakePlaySubscriptionRenewed, map[string]any{
 		"subscriptionNotification": map[string]any{"version": "1.0", "notificationType": FakePlaySubscriptionRenewed, "purchaseToken": subscription.token, "subscriptionId": subscription.productId},
 	})
+}
+
+// The period, in months, of productId in storefront: its listing's, or where the store lists nothing, the settings'. A
+// product the store does not list, or does not sell in storefront's country, is unknown.
+func (self *FakePlay) listed(productId string, storefront string) (int, error) {
+	if storefront != "" && FakeStorefrontOf(storefront) == nil {
+		return 0, fmt.Errorf("%w: no storefront %q", ErrFakeStoreUnknown, storefront)
+	}
+	if len(self.play.Products) == 0 {
+		return self.play.SubscriptionPeriodMonths, nil
+	}
+	product := fakeStoreProductOf(self.play.Products, productId)
+	if product == nil {
+		return 0, fmt.Errorf("%w: Play lists no %q", ErrFakeStoreUnknown, productId)
+	}
+	if storefront != "" {
+		if _, sold := product.Prices[storefront]; !sold {
+			return 0, fmt.Errorf("%w: %q is not sold in %s", ErrFakeStoreUnknown, productId, storefront)
+		}
+	}
+	return product.PeriodMonths, nil
+}
+
+// The region a subscription was billed in.
+func (self *FakePlay) regionOf(subscription *fakePlaySubscription) string {
+	if storefront := FakeStorefrontOf(subscription.storefront); storefront != nil {
+		return storefront.RegionCode
+	}
+	return self.play.RegionCode
 }
 
 // The person replaces token's plan with purchase's, at once: a new token whose linkedPurchaseToken names the old, the
@@ -550,6 +591,9 @@ func (self *FakePlay) Replace(token string, purchase *FakePlayPurchase) (string,
 	if old.state != "SUBSCRIPTION_STATE_ACTIVE" {
 		return "", fmt.Errorf("%w: the subscription is %s", ErrFakeStoreState, old.state)
 	}
+	if _, err := self.listed(purchase.ProductId, purchase.Storefront); err != nil {
+		return "", err
+	}
 	old.state = "SUBSCRIPTION_STATE_EXPIRED"
 	old.autoRenew = false
 	if err := self.pushWithLock("subscriptionNotification", FakePlaySubscriptionExpired, map[string]any{
@@ -560,6 +604,9 @@ func (self *FakePlay) Replace(token string, purchase *FakePlayPurchase) (string,
 	replacement := *purchase
 	if replacement.ObfuscatedAccountId == "" {
 		replacement.ObfuscatedAccountId = old.obfuscatedAccountId
+	}
+	if replacement.Storefront == "" {
+		replacement.Storefront = old.storefront
 	}
 	return self.subscribeWithLock(&replacement, old.token)
 }
@@ -601,7 +648,7 @@ func (self *FakePlay) RecoverRenewal(token string) (string, error) {
 	subscription.state, subscription.retrying = "SUBSCRIPTION_STATE_ACTIVE", false
 	subscription.latestOrderId = fmt.Sprintf("%s..%d", subscription.baseOrderId, subscription.renewalCount)
 	subscription.renewalCount += 1
-	subscription.expiryTime = subscription.expiryTime.AddDate(0, self.play.SubscriptionPeriodMonths, 0)
+	subscription.expiryTime = subscription.expiryTime.AddDate(0, subscription.periodMonths, 0)
 	return subscription.latestOrderId, self.pushWithLock("subscriptionNotification", FakePlaySubscriptionRecovered, map[string]any{
 		"subscriptionNotification": map[string]any{"version": "1.0", "notificationType": FakePlaySubscriptionRecovered, "purchaseToken": subscription.token, "subscriptionId": subscription.productId},
 	})
@@ -631,7 +678,7 @@ func (self *FakePlay) serveSubscriptionGet(writer http.ResponseWriter, request *
 	}
 	answer := map[string]any{
 		"kind":                 "androidpublisher#subscriptionPurchaseV2",
-		"regionCode":           self.play.RegionCode,
+		"regionCode":           self.regionOf(subscription),
 		"startTime":            subscription.startTime.UTC().Format(time.RFC3339Nano),
 		"subscriptionState":    subscription.state,
 		"latestOrderId":        subscription.latestOrderId,
