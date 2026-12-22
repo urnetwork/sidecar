@@ -50,6 +50,8 @@ const (
 	rgArgsModeFilesWithMatches
 	rgArgsModeFilesWithoutMatch
 	rgArgsModeFiles
+	// Whole lines as one JSON object each, which only a search over refs prints.
+	rgArgsModeJson
 )
 
 // A file-type selection or exclusion, with the name still to be resolved.
@@ -189,6 +191,7 @@ var rgEvsOutputFlags = map[string]rgArgsFlag{
 	"-I":              {short: "-I", long: "--no-filename"},
 	"--no-filename":   {short: "-I", long: "--no-filename"},
 	"--count-matches": {long: "--count-matches"},
+	"--json":          {long: "--json"},
 
 	"-s":               {short: "-s", long: "--case-sensitive"},
 	"--case-sensitive": {short: "-s", long: "--case-sensitive"},
@@ -444,6 +447,8 @@ func (self *rgArgsParser) apply(flag rgArgsFlag, name string, value string) erro
 		self.args.Mode = rgArgsModeFilesWithMatches
 	case "--files-without-match":
 		self.args.Mode = rgArgsModeFilesWithoutMatch
+	case "--json":
+		self.args.Mode = rgArgsModeJson
 	case "--count", "--count-matches":
 		self.args.Mode = rgArgsModeCount
 		self.countMatches = flag.long == "--count-matches"
@@ -588,6 +593,11 @@ arguments:
 	}
 	if !parser.hasAfterContext {
 		parser.args.AfterContextLineCount = parser.contextLineCount
+	}
+	if parser.args.Mode == rgArgsModeJson {
+		// each object holds whole lines and names their matches, whatever -o asks, and their numbers unless -N does not
+		parser.args.LineNumber = !parser.noLineNumber
+		parser.args.OnlyMatching = false
 	}
 	if parser.args.Mode == rgArgsModeCount && parser.countMatches {
 		// The existing -co reducer counts occurrences for positive
