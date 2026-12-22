@@ -272,22 +272,30 @@ func (self *MailClient) passMailBlocks(run *mailComponentRun) time.Duration {
 	if self.sidecar == nil {
 		return 0
 	}
-	_, _, state, err := self.state()
+	if run.receiver != nil {
+		self.followMailBlockShares(run)
+	} else {
+		self.stopMailBlockWatches(run)
+	}
+	binding, parts, state, err := self.state()
 	if err != nil {
 		return 0
 	}
+	var wait time.Duration
 	if run.receiver != nil {
+		if !self.leaseMailBlocks(run, binding.Evs, parts, mailBlockSources(state, self.sidecarId, self.clock.Now())) {
+			wait = self.settings.Vault.blockSettings().RetryInterval
+		}
 		self.loadMailBlocks(run.ctx, state)
 	}
 	book, err := self.blockBook(run.ctx)
 	if err != nil || len(book.decisions) == 0 {
-		return 0
+		return wait
 	}
 	if err := self.publishMailBlocks(run.ctx, book); err != nil {
 		return self.settings.Vault.blockSettings().RetryInterval
 	}
 	now := self.clock.Now()
-	var wait time.Duration
 	for key, record := range book.decisions {
 		if run.ctx.Err() != nil {
 			return 0
