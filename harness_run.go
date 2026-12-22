@@ -21,6 +21,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -166,6 +167,10 @@ type HarnessRun struct {
 	humanInput atomic.Pointer[HumanInput]
 	// the row and deadline its parked calls wait under, nil for their kinds' (harness_wait_park.go)
 	parkPolicy atomic.Pointer[harnessParkPolicy]
+	// The person's own messages to the run as they entered its context, each kept as the URLs it holds, one a line:
+	// what §22.5's listed-URL rule reads of them (fetch_listed.go).
+	personLock   sync.Mutex
+	personInputs []string
 }
 
 // A run over args. It creates a native run file if needed and persists its starting taint and marks before returning.
@@ -260,6 +265,22 @@ func (self *HarnessRun) startPrompt() {
 // summary's cap is one prompt's (§23.4).
 func (self *HarnessRun) PromptCount() uint64 {
 	return self.promptCount.Load()
+}
+
+// Takes the person's own message text, a prompt, steer or follow-up of theirs, as it enters the run's context or is
+// read back from its journal. One naming no URL counts too: each is new input (§22.5).
+func (self *HarnessRun) addPersonInput(text string) {
+	urls := strings.Join(FetchTextUrls(text), "\n")
+	self.personLock.Lock()
+	defer self.personLock.Unlock()
+	self.personInputs = append(self.personInputs, urls)
+}
+
+// The person's own messages to the run so far, in order, each as the URLs it holds, one a line.
+func (self *HarnessRun) personInputUrls() []string {
+	self.personLock.Lock()
+	defer self.personLock.Unlock()
+	return slices.Clone(self.personInputs)
 }
 
 // Taints the run for good, write-ahead: fsynced before this returns, so the caller lets the data that tainted it
