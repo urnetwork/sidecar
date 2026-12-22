@@ -547,8 +547,9 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 		return false
 	}
 	if binding.Api != nil {
+		sequence := self.currentEnableSequence()
 		if network, err := binding.Api.MailStatus(ctx); err == nil {
-			self.setNetworkEnabled(network.Enabled)
+			self.takeNetworkStatus(sequence, network)
 		}
 	}
 	self.passSmtp(run, binding)

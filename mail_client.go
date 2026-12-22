@@ -17,6 +17,8 @@
 //	          holds no mail repos makes none while GET /mail/status reads mail enabled, the mailbox living on another
 //	          device's island (ErrMailOnReceiver; §15.4, D-MAIL-17), but at the person's choice in mail settings once
 //	          the old receiver is gone (ChooseReceiverHere, mail_receiver_community.go)
+//	disable   POST /mail/disable: the network's zone takes no mail, and this device's receiver and sender stop, as
+//	          every other device's do at the status read after it. Mailboxes, messages and addresses stay
 //	aliases   through MailConfig, whose creations and deletions are outward actions (I-8) that Authorize runs, each
 //	          created only if absent and carrying its use's effect_key (§15.8)
 //	read      List and Read on every leg (mail_read.go)
@@ -74,9 +76,10 @@ var (
 	ErrMailOnReceiver = errors.New("mail: MAIL_ON_RECEIVER: mail lives on another of this network's devices")
 )
 
-// POST /mail/enable, GET /mail/status and GET /sidecar/limits, which *SidecarApi answers.
+// POST /mail/enable, POST /mail/disable, GET /mail/status and GET /sidecar/limits, which *SidecarApi answers.
 type MailApi interface {
 	MailEnable(ctx context.Context) (*MailEnabled, error)
+	MailDisable(ctx context.Context) error
 	MailStatus(ctx context.Context) (*MailNetworkStatus, error)
 	Limits(ctx context.Context) (*QuotaLimits, error)
 }
@@ -324,6 +327,8 @@ type MailClient struct {
 	enabledLoaded  bool
 	enabledLocally bool
 	enabledNetwork bool
+	// counts this device's own enables and disables, so a status read that began before one says nothing over it
+	enableSequence uint64
 	receiverStatus MailClientReceiverStatus
 	senderStatus   MailClientSenderStatus
 	// an app host's app is in the background, where a foreground-only host registers no listener (mail_host.go)
@@ -751,6 +756,7 @@ func (self *MailClient) setEnabledLocally(enabledTime time.Time) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.enabledLoaded = true
+	self.enableSequence += 1
 	if !self.enabledLocally {
 		self.enabledLocally = true
 		self.notifyWithLock()
@@ -766,6 +772,69 @@ func (self *MailClient) setNetworkEnabled(enabled bool) {
 		self.enabledNetwork = enabled
 		self.notifyWithLock()
 	}
+}
+
+// This device's enables and disables so far, read before a status is asked for (takeNetworkStatus).
+func (self *MailClient) currentEnableSequence() uint64 {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.enableSequence
+}
+
+// Takes a status asked for at sequence, unless this device turned mail on or off since. One that reads off also ends
+// this device's own enable: another of the network's devices turned mail off, so this one stops receiving and sending.
+func (self *MailClient) takeNetworkStatus(sequence uint64, status *MailNetworkStatus) {
+	self.loadEnabled()
+	ended := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.enableSequence != sequence {
+			return false
+		}
+		ended := !status.Enabled && self.enabledLocally
+		if ended {
+			self.enabledLocally = false
+		}
+		if self.enabledNetwork != status.Enabled || ended {
+			self.enabledNetwork = status.Enabled
+			self.notifyWithLock()
+		}
+		return ended
+	}()
+	if ended {
+		if err := self.store.Remove(mailEnabledFileName); err != nil {
+			// the next start reads it again, and its first status read ends it again
+			self.log.Warningf("[mail]an ended enable was not forgotten: %v", err)
+		}
+	}
+}
+
+// Turns mail off for the network (POST /mail/disable), which its owner or a Team's Owner or Admin may do: the network's
+// addresses take no mail from then on, and this device's receiver and sender stop. The mailboxes, their messages and
+// the addresses stay, and Enable starts from them. The network's other devices stop at their next status read.
+func (self *MailClient) Disable(ctx context.Context) error {
+	binding, _, err := self.bound()
+	if err != nil {
+		return err
+	}
+	if binding.Api == nil {
+		return fmt.Errorf("%w: no api to turn mail off through", ErrMailUnbound)
+	}
+	if err := binding.Api.MailDisable(ctx); err != nil {
+		return err
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.enabledLoaded = true
+		self.enableSequence += 1
+		if self.enabledLocally || self.enabledNetwork {
+			self.enabledLocally = false
+			self.enabledNetwork = false
+			self.notifyWithLock()
+		}
+	}()
+	return self.store.Remove(mailEnabledFileName)
 }
 
 // Turns mail on for the network (see the file header's enable row): mailcfg, the member's mailbox and this device's
@@ -1156,9 +1225,10 @@ func (self *MailClient) Status(ctx context.Context) (*MailClientStatus, error) {
 		return self.binding
 	}()
 	if binding != nil && binding.Api != nil {
+		sequence := self.currentEnableSequence()
 		if network, err := binding.Api.MailStatus(ctx); err == nil {
 			status.Network = network
-			self.setNetworkEnabled(network.Enabled)
+			self.takeNetworkStatus(sequence, network)
 		}
 	}
 	if binding != nil && binding.MailIndexer != nil {

@@ -3,6 +3,8 @@
 //
 //	ur mail enable [--network=<net>]   turns mail on: mailcfg, this device's member's mailbox and its RepoAdmin, then
 //	                                   POST /mail/enable, which turns on the network's mail records (§12)
+//	ur mail disable [--network=<net>]  turns mail off: POST /mail/disable, after which the network's addresses take no
+//	                                   mail. Its messages and addresses stay
 //	ur mail status [--network=<net>]   the network's mail status, this device's receiver and sender, each with why it
 //	                                   does not run where it does not, and §15.6's prompt for a desktop, NAS or VPS
 //	                                   indexer while none stands
@@ -34,17 +36,18 @@ import (
 
 // The control methods ur mail and ur status call.
 const (
-	urMethodMailEnable = "mail.enable"
-	urMethodMailStatus = "mail.status"
+	urMethodMailEnable  = "mail.enable"
+	urMethodMailDisable = "mail.disable"
+	urMethodMailStatus  = "mail.status"
 )
 
 func init() {
 	registerUrCommand(&urCommand{
 		name: "mail",
-		usage: "  ur mail enable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
+		usage: "  ur mail enable [--network=<net>]\n  ur mail disable [--network=<net>]\n  ur mail status [--network=<net>]\n  ur mail credential [--network=<net>]\n" +
 			"  ur mail recipients rm <alias> <recipient> [--network=<net>]\n  ur mail place [--network=<net>]\n  ur mail records [--network=<net>] [--check]\n  ur mail records fix [--network=<net>] [--dry-run] [--yes]\n" +
 			"  ur mail indexer grant [--network=<net>]\n  ur mail indexer revoke [--network=<net>]",
-		summary: "turn mail on for the network, check its records, show its status, make its IMAP credential, remove an approved recipient, review placement or manage mailbox indexing",
+		summary: "turn mail on or off for the network, check its records, show its status, make its IMAP credential, remove an approved recipient, review placement or manage mailbox indexing",
 		run:     runUrMail,
 	})
 	urDaemonMethodExtensions = append(urDaemonMethodExtensions, urMailMethods)
@@ -54,6 +57,7 @@ func init() {
 // The daemon's MailClient as the mail and id methods use it: *sidecar.MailClient is one, and a test stands a fake in.
 type urMailClient interface {
 	Enable(ctx context.Context) (*sidecar.MailEnabled, error)
+	Disable(ctx context.Context) error
 	Status(ctx context.Context) (*sidecar.MailClientStatus, error)
 	Aliases(ctx context.Context) ([]*sidecar.MailAddressLookup, error)
 	CreateAlias(ctx context.Context, args *sidecar.MailAliasCreateArgs) (*sidecar.MailAddressLookup, error)
@@ -87,6 +91,11 @@ func (self *urDaemonNetwork) mailClient(network string) (urMailClient, error) {
 // mail.enable's reply.
 type urMailEnableReply struct {
 	EnabledTimeMillis int64 `json:"enabled_time_ms"`
+}
+
+// mail.disable's reply: mail's state after it, which is always off.
+type urMailDisableReply struct {
+	Enabled bool `json:"enabled"`
 }
 
 // mail.status's reply: the status, ids and flags only. Receiving to Problem are this device's receiver; Sender is its
@@ -182,6 +191,23 @@ func urMailMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 			},
 		},
 		{
+			Name: urMethodMailDisable,
+			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
+				params := &urNetworkParams{}
+				if err := decodeUrParams(call, params); err != nil {
+					return nil, err
+				}
+				client, err := mail.mailClient(params.Network)
+				if err != nil {
+					return nil, err
+				}
+				if err := client.Disable(ctx); err != nil {
+					return nil, err
+				}
+				return &urMailDisableReply{}, nil
+			},
+		},
+		{
 			Name: urMethodMailStatus,
 			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 				params := &urNetworkParams{}
@@ -214,6 +240,13 @@ func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		cli.printf("mail is on for the network; the daemon stays up while it is\n")
 		return nil
+	case options["disable"] == true:
+		reply := &urMailDisableReply{}
+		if err := cli.callDaemon(ctx, urMethodMailDisable, &urNetworkParams{Network: network}, false, reply); err != nil {
+			return err
+		}
+		cli.printf("mail is off for the network: its addresses take no mail, and its messages stay\n")
+		return nil
 	case options["status"] == true:
 		reply := &urMailStatusReply{}
 		if err := cli.callDaemon(ctx, urMethodMailStatus, &urNetworkParams{Network: network}, false, reply); err != nil {
@@ -232,7 +265,7 @@ func runUrMail(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	case options["place"] == true:
 		return runUrMailPlace(ctx, cli, network)
 	}
-	return errors.New("ur mail takes enable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
+	return errors.New("ur mail takes enable, disable, status, credential, recipients rm, records, place, indexer grant or indexer revoke")
 }
 
 // The status as a person reads it.

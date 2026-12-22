@@ -27,6 +27,7 @@ type testUrMailClient struct {
 	displayNames []string
 	members      []string
 	enables      int
+	disables     int
 	// an approval every create and remove waits on, while set
 	pending *sidecar.Id
 	status  *sidecar.MailClientStatus
@@ -37,6 +38,13 @@ func (self *testUrMailClient) Enable(ctx context.Context) (*sidecar.MailEnabled,
 	defer self.stateLock.Unlock()
 	self.enables += 1
 	return &sidecar.MailEnabled{EnabledTime: time.Date(2026, time.November, 14, 9, 0, 0, 0, time.UTC)}, nil
+}
+
+func (self *testUrMailClient) Disable(ctx context.Context) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.disables += 1
+	return nil
 }
 
 func (self *testUrMailClient) Status(ctx context.Context) (*sidecar.MailClientStatus, error) {
@@ -197,6 +205,11 @@ func TestUrMailEnableAndStatus(t *testing.T) {
 	ctx := context.Background()
 	if code := cli.main(ctx, []string{"ur", "mail", "enable"}); code != urExitOk || client.enables != 1 {
 		t.Fatalf("enable: exit %d", code)
+	}
+	stdout.Reset()
+	if code := cli.main(ctx, []string{"ur", "mail", "disable"}); code != urExitOk || client.disables != 1 || client.enables != 1 ||
+		!strings.Contains(stdout.String(), "mail is off") {
+		t.Fatalf("disable: exit %d, printed %q", code, stdout.String())
 	}
 	stdout.Reset()
 	if code := cli.main(ctx, []string{"ur", "mail", "status"}); code != urExitOk {
