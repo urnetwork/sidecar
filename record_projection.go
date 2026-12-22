@@ -19,8 +19,9 @@
 //	            §24.6, §24.7, D-CTXH-9; CTXH-M11-04)
 //	stubs       an untrusted row is a stub unless untrusted: include, which calls Taint once before any untrusted
 //	            text is put in a row and fails the query when Taint fails (D-MCP-16), so a stub leaves the run as it
-//	            was; a raw kind (48-53) carries its body only when entry names it; copy entries are always stubs; an
-//	            erased or invalid entry has no body to show
+//	            was; a raw kind (48-55) carries its body only when entry names it, or to the device's own check of its
+//	            charges, which shows no row (websearch_charges.go); copy entries are always stubs; an erased or invalid
+//	            entry has no body to show
 //	pages       PageRowCount rows a call, in the log's read order; the cursor names the log and the next index
 //	hits        a search hit names an entry by its copy, a stream's ref and the copy's stream path there (§16.10's
 //	            open row; MCP-M10-02): Copy keeps the one entry holding it, named as an entry is
@@ -398,6 +399,9 @@ type RecordQueryArgs struct {
 	// A native tool may verify the marks on the exact session node
 	// before projecting any of its fields. A stub has no body to mark.
 	sessionRead func(kind RecordKind, body []byte) error
+	// A device's own check, which puts no row before a model, reads the raw kinds' bodies of every row it asks for
+	// (websearch_charges.go, which takes ids, minutes and counts alone). The tools name one entry instead.
+	rawBodies bool
 	// vault (the default), team, directory, or an R log's id.
 	Log   string
 	RunId *Id
@@ -612,7 +616,7 @@ func (self *RecordProjection) Query(ctx context.Context, args *RecordQueryArgs) 
 			row.Stub, row.StubReason = true, RecordStubNoBody
 		case row.Kind == RecordKindCopy:
 			row.Stub, row.StubReason = true, RecordStubCopy
-		case recordKindRaw(row.Kind) && args.EntryId == nil && args.Copy == nil:
+		case recordKindRaw(row.Kind) && args.EntryId == nil && args.Copy == nil && !args.rawBodies:
 			row.Stub, row.StubReason = true, RecordStubRaw
 		case row.Trust == RecordTrustUntrusted && !args.Untrusted:
 			row.Stub, row.StubReason = true, RecordStubUntrusted

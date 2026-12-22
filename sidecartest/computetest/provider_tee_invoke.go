@@ -325,7 +325,7 @@ func (self *FakeTeeService) admit(modelId string, instanceId string, nonce strin
 	}
 	if instance.capacity < 0 || 0 < instance.capacity && instance.capacity <= instance.activeCount {
 		self.records.unserved(nonce)
-		return nil, http.StatusTooManyRequests, ErrFakeTeeCapacity
+		return nil, http.StatusTooManyRequests, fmt.Errorf("%w: instance %q", ErrFakeTeeCapacity, instanceId)
 	}
 	instance.activeCount += 1
 	return instance, 0, nil

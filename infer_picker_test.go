@@ -346,7 +346,7 @@ func TestInferPickerSaysWhyNoRemoteModel(t *testing.T) {
 		all    bool
 		reason string
 		want   string
-	}{{false, "refused", why}, {true, "refused", why}, {false, "", ""}} {
+	}{{all: false, reason: "refused", want: why}, {all: true, reason: "refused", want: why}, {all: false, reason: "", want: ""}} {
 		remote.Unavailable = row.reason
 		view, err := BuildInferPicker(listing, nil, PickerFiles, row.all, "")
 		if err != nil || view.RemoteUnavailable != row.want || view.Entry("local-worker-off") == nil {
@@ -399,10 +399,10 @@ func TestInferPickerMentorSuggestion(t *testing.T) {
 		with, alone, cost float64
 		tests             string
 	}{
-		{0.62, 0.48, 118, "In our tests: 60% of tasks done instead of 50%, for about 20% more cost."},
-		{0.85, 0.83, 110, "In our tests: 85% of tasks done, as without a mentor, for about 10% more cost."},
-		{0.75, 0.5, 71, "In our tests: 75% of tasks done instead of 50%, for about 30% less cost."},
-		{0.7, 0.75, 103, "In our tests: 70% of tasks done instead of 75%, for about the same cost."},
+		{with: 0.62, alone: 0.48, cost: 118, tests: "In our tests: 60% of tasks done instead of 50%, for about 20% more cost."},
+		{with: 0.85, alone: 0.83, cost: 110, tests: "In our tests: 85% of tasks done, as without a mentor, for about 10% more cost."},
+		{with: 0.75, alone: 0.5, cost: 71, tests: "In our tests: 75% of tasks done instead of 50%, for about 30% less cost."},
+		{with: 0.7, alone: 0.75, cost: 103, tests: "In our tests: 70% of tasks done instead of 75%, for about the same cost."},
 	} {
 		mentor.Tag.Worker = PickerMetrics{Success: row.with, NanoUsdPerPass: row.cost}
 		worker.Tag.Worker.Success = row.alone
@@ -485,6 +485,10 @@ func TestInferPickerRefusals(t *testing.T) {
 				Unavailable: "its provider is not among the network's allowed providers", RefusedBy: ComputeModelRuleProvider},
 			{Name: "chutes-qwen3.8-27b-tee-high", Kind: InferCatalogKindTee, Provider: "chutes", Label: ComputeLabelAp, Signed: true,
 				Unavailable: "no glob of allow matches it", RefusedBy: ComputeModelRuleAllow},
+			{Name: "chatgpt-gpt-6-luna-high", Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt, Label: ComputeLabelNone,
+				Unavailable: "its label is below the network's assurance floor AP", RefusedBy: ComputeModelRuleFloor},
+			{Name: "chatgpt-gpt-6.2-sol-high", Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt, Label: ComputeLabelNone,
+				Unavailable: "tee_only keeps to TEE models", RefusedBy: ComputeModelRuleTeeOnly},
 		},
 	}
 	hidden, err := BuildInferPicker(listing, nil, PickerFiles, false, "")
@@ -498,6 +502,8 @@ func TestInferPickerRefusals(t *testing.T) {
 	for id, want := range map[string]string{
 		"local-gemma-4-26b-a4b-off":   "Needs 48 GiB of memory; this phone has 8",
 		"engy-glm-5.2-high":           "Your team doesn't allow engy",
+		"chatgpt-gpt-6-luna-high":     "Your team allows models in a TEE or on your device",
+		"chatgpt-gpt-6.2-sol-high":    "TEE only is on",
 		"grok-grok-4.7-high":          "Your team doesn't allow Grok",
 		"chutes-qwen3.8-27b-tee-high": "no glob of allow matches it",
 	} {

@@ -54,11 +54,11 @@ func TestPlanListNeverOpensAnAccount(t *testing.T) {
 func TestPlanControlErrorSaysWhatTheCompanyAnswered(t *testing.T) {
 	secret := errors.New("a provider text containing a credential")
 	for _, c := range []struct{ err, want error }{
-		{planRefusal(PlanCodeNotAllowed, PlanIdGrok, secret, "a tier"), ErrPlanTierRefused},
-		{planRefusal(PlanCodeUnreachable, PlanIdGrok, secret, "no answer"), ErrPlanSigninUnanswered},
-		{fmt.Errorf("%w: %w", ErrPlanSigninUnkept, errConnectionVersionless), ErrPlanSigninUnkept},
-		{fmt.Errorf("%w: another", ErrPlanAccountMismatch), ErrPlanAccountMismatch},
-		{planRefusal(PlanCodeOff, PlanIdGrok, secret, "off"), ErrPlanSigninRefused},
+		{err: planRefusal(PlanCodeNotAllowed, PlanIdGrok, secret, "a tier"), want: ErrPlanTierRefused},
+		{err: planRefusal(PlanCodeUnreachable, PlanIdGrok, secret, "no answer"), want: ErrPlanSigninUnanswered},
+		{err: fmt.Errorf("%w: %w", ErrPlanSigninUnkept, errConnectionVersionless), want: ErrPlanSigninUnkept},
+		{err: fmt.Errorf("%w: another", ErrPlanAccountMismatch), want: ErrPlanAccountMismatch},
+		{err: planRefusal(PlanCodeOff, PlanIdGrok, secret, "off"), want: ErrPlanSigninRefused},
 	} {
 		answered := PlanControlError(c.err)
 		if answered != c.want || strings.Contains(answered.Error(), "credential") {

@@ -33,7 +33,7 @@ func harnessChoiceWords(text string) string {
 	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSuffix(text, ".")), " "))
 }
 
-// HarnessGoingOnQuestion reports whether a question only asks to go on with
+// Whether a question only asks to go on with
 // agreed work or to leave it. The wording and every choice have to say so, with
 // at least one choice each way, or the question is the person's.
 func HarnessGoingOnQuestion(question HarnessQuestion) bool {

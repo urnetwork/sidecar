@@ -523,8 +523,11 @@ func TestHarnessReadDetailsPastEntryCap(t *testing.T) {
 		t.Fatalf("the run ended with %q", stop)
 	}
 	requests := router.made()
-	if last := requests[len(requests)-1].Messages; len(requests) != 2 || last[len(last)-1].ToolCallId != "call_d" || last[len(last)-1].Text() != "the result text" {
-		t.Fatalf("after %d requests the model read %+v", len(requests), last[len(last)-1])
+	messages := requests[len(requests)-1].Messages
+	last := messages[len(messages)-1]
+	// the turn's status follows the result as a part of its own
+	if len(requests) != 2 || last.ToolCallId != "call_d" || len(last.Parts) == 0 || last.Parts[0].Text != "the result text" || strings.Contains(last.Text(), "amount_nano_usd") {
+		t.Fatalf("after %d requests the model read %q of %q", len(requests), last.Text(), last.ToolCallId)
 	}
 	shown := false
 	for _, event := range events {

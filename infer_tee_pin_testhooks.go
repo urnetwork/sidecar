@@ -114,6 +114,7 @@ func SetInferTeeClockForTest(device *Sidecar, clock Clock) error {
 	return nil
 }
 
+// The TEE path device built for itself.
 func inferTeePathForTest(device *Sidecar) (*inferTeePath, error) {
 	if device == nil {
 		return nil, errors.New("a TEE path for a test: a Sidecar")
@@ -129,6 +130,7 @@ func inferTeePathForTest(device *Sidecar) (*inferTeePath, error) {
 	return path, nil
 }
 
+// What a test reads of one kept target.
 func inferTeeTargetForTest(kept inferTeeTarget) InferTeeTargetForTest {
 	return InferTeeTargetForTest{InstanceId: kept.instance, KeySha256: kept.key, Chip: kept.chip, Holder: kept.holder}
 }

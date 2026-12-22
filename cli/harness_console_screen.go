@@ -53,13 +53,18 @@ func (self *urHarnessLiveScreen) refreshPills(ctx context.Context) {
 		pending = fmt.Sprintf("question:%s:%d", request.Id, len(view.questions.answers))
 		input.frame.needsYouCount++
 	}
+	input.frame.needsYouCount += len(view.approvals)
+	waiting := pending
+	if waiting == "" && len(view.approvals) != 0 {
+		waiting = urHarnessApprovalSubject + view.approvals[0].id.String()
+	}
 	input.frame.running = view.running
 	input.pills = nil
 	for _, name := range []string{"Session", "Model", "Harness", "Agents", "Balance"} {
 		input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, name, name))
 	}
-	if pending != "" {
-		input.pills = append(input.pills, urHarnessLiveChoice(pending, "Needs you", "Needs you"))
+	if waiting != "" {
+		input.pills = append(input.pills, urHarnessLiveChoice(waiting, "Needs you", "Needs you"))
 	}
 	if view.running {
 		input.pills = append(input.pills, urHarnessLiveChoice(view.agent.Run, "Stop", "Stop"))
