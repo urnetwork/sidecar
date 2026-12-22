@@ -110,6 +110,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -436,6 +437,20 @@ func (self *bridgeFileView) ownRule(ruleId []byte) (*BridgeLedgerRule, error) {
 }
 
 // Whether address, of block, lies in the exposed prefix of one of this host's subnet routes the ledger holds, read into
+// D-BRIDGE-8 for a route of this host's against every other host's in force, before anybody is asked for a body each
+// reader would void. This host's own rule of the same body is the exposure asked again, which its use answers.
+func (self *bridgeFileView) routeOverlap(route *bridge.BridgeRouteBody) error {
+	for _, other := range self.ledger.Rules(bridge.SignedType_SIGNED_BRIDGE_ROUTE) {
+		if other.Owner == self.self || !other.Active() {
+			continue
+		}
+		if err := bridgeRouteOverlap(other.Route, route); err != nil {
+			return fmt.Errorf("%w: another host routes one of these ranges, so both name one site and stand in for each other, or one is remapped: %w", ErrBridgeFileRefused, err)
+		}
+	}
+	return nil
+}
+
 // block.
 func (self *bridgeFileView) exposedHolds(block bridgePrefix, address uint32) bool {
 	if self.ledger == nil {
@@ -629,6 +644,9 @@ func (self *BridgeFiler) Expose(ctx context.Context, origin *BridgeFileOrigin, r
 		return nil, fmt.Errorf("%w: %w", ErrBridgeFileRefused, err)
 	}
 	stored, err := bridgeRouteAction(view.self, route)
+	if err := view.routeOverlap(route); err != nil {
+		return nil, err
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -660,6 +678,10 @@ func (self *BridgeFiler) routeRuleIds(view *bridgeFileView, route *bridge.Bridge
 	}
 	var local *AclLocalPolicy
 	if self.args.AclLocal != nil {
+	if errors.Is(err, ErrAclRequestNoMatch) {
+		// no request was filed, so the refusal itself says which ranges are too wide for the policy
+		return nil, fmt.Errorf("the network's policy lets nobody ask to route %s through this device: %w", strings.Join(stored.Action.GetCidrs(), ", "), err)
+	}
 		local = self.args.AclLocal()
 	}
 	if local == nil {
