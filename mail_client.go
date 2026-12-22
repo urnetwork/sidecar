@@ -9,7 +9,8 @@
 //	          it from the Sidecar as each piece stands, and a host such as the page Worker binds its own. Until an
 //	          EvsClient and an engine with a state are there, a call answers ErrMailUnbound, never a guess
 //	mailbox   the member's mailbox (§15.7): an untagged device's own member's, by MailRepos.Mailbox. A tagged device
-//	          has no mailbox of its own here
+//	          has no mailbox of its own here. An agents' enclave reads its sponsor's and does nothing else of mail's
+//	          (mailReaderOf; DESIGN-COMPUTE §11.4)
 //	enable    ensures mailcfg (a config writer creates it, §8.8), the member's mailbox and this device's RepoAdmin of
 //	          it, then POST /mail/enable, which turns on §12's mail records. Mail is on from there, or once GET
 //	          /mail/status says so: it keeps a daemon from idling out (§5.8) and starts the receiver where policy
@@ -529,6 +530,18 @@ func mailMemberOf(state *AclState, sidecarId Id) (Id, bool) {
 	return sidecar.memberId, true
 }
 
+// The member whose mail this device reads: mailMemberOf's, and on a standing agents' enclave its sponsor, one of whose
+// devices it is (DESIGN-COMPUTE §11.4). The rest of mail, its ingest, sends and addresses, is an untagged device's.
+func mailReaderOf(state *AclState, sidecarId Id, now time.Time) (Id, bool) {
+	if memberId, ok := mailMemberOf(state, sidecarId); ok {
+		return memberId, true
+	}
+	if !state.AgentsEnclaveStanding(sidecarId, now.UnixMilli()) {
+		return Id{}, false
+	}
+	return state.sidecarState(sidecarId).memberId, true
+}
+
 // The network's MailRepos over the binding, built once a binding.
 func (self *MailClient) mailRepos() (*MailRepos, *AclState, error) {
 	binding, parts, state, err := self.state()
@@ -563,11 +576,23 @@ func (self *MailClient) mailRepos() (*MailRepos, *AclState, error) {
 
 // This device's member's mailbox, or ErrMailNoMailbox.
 func (self *MailClient) mailboxId() (Id, error) {
+	return self.mailboxOf(mailMemberOf)
+}
+
+// The mailbox this device reads (mailReaderOf), or ErrMailNoMailbox.
+func (self *MailClient) readMailboxId() (Id, error) {
+	return self.mailboxOf(func(state *AclState, sidecarId Id) (Id, bool) {
+		return mailReaderOf(state, sidecarId, self.clock.Now())
+	})
+}
+
+// The mailbox of the member memberOf names for this device.
+func (self *MailClient) mailboxOf(memberOf func(state *AclState, sidecarId Id) (Id, bool)) (Id, error) {
 	repos, state, err := self.mailRepos()
 	if err != nil {
 		return Id{}, err
 	}
-	memberId, ok := mailMemberOf(state, self.sidecarId)
+	memberId, ok := memberOf(state, self.sidecarId)
 	if !ok {
 		return Id{}, ErrMailNoMailbox
 	}
