@@ -24,6 +24,7 @@ type testEnclaveLifecycleStore struct {
 	afterAccept   func(*EnclaveRecord)
 	afterCreating func(*enclaveLease)
 	reviews       int
+	monthOff      *bool
 }
 
 func (self *testEnclaveLifecycleStore) accept(ctx context.Context, requested *EnclaveRecord, start bool, limits enclaveLaunchLimits) (*EnclaveRecord, error) {
@@ -46,6 +47,7 @@ func (self *testEnclaveLifecycleStore) accept(ctx context.Context, requested *En
 	}
 	copy := *requested
 	self.record = &copy
+	self.monthOff = limits.monthOff
 	if self.records == nil {
 		self.records = map[EnclaveIncarnation]*EnclaveRecord{}
 		self.events = map[EnclaveIncarnation][]enclaveRunWindowState{}

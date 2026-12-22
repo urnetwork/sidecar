@@ -124,8 +124,11 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	for _, repo := range preview.FileRepositories {
 		cli.printf("Also in a file's name in %s. The name will stay the same.\n", repo)
 	}
+	sent := map[string]bool{}
 	for _, caveat := range preview.Caveats {
-		cli.printf("%s\n", urRedactionCaveat(caveat))
+		line := urRedactionCaveat(caveat)
+		sent[line] = true
+		cli.printf("%s\n", line)
 	}
 	question := fmt.Sprintf("Redact this %d-character string wherever it is met from now on?", preview.Length)
 	switch {
@@ -160,6 +163,12 @@ func urRedact(ctx context.Context, cli *urCli, network string, text string) erro
 	for _, repo := range decided.FileRepositories {
 		if !slices.Contains(preview.FileRepositories, repo) {
 			cli.printf("Also in a file's name in %s. The name has not changed.\n", repo)
+		}
+	}
+	// a copy that left while the person was deciding
+	for _, caveat := range decided.Caveats {
+		if line := urRedactionCaveat(caveat); !sent[line] {
+			cli.printf("%s\n", line)
 		}
 	}
 	if decided.HistoryRewritePending {

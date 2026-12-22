@@ -511,13 +511,31 @@ func (self *harnessAgent) closePushedChildren() {
 	ids := slices.Collect(maps.Keys(self.childIds))
 	self.stateLock.Unlock()
 	for _, id := range ids {
-		if child, open := self.harness.agentOf(id); open && child.pushedWriter() {
+		if child, open := self.harness.agentOf(id); open && child.copyDone() {
 			child.Close()
 		}
 	}
 }
 
-// Whether this is a writer child at rest whose every branch is on EVS.
+// Whether nothing needs this writer child's copy any more: its parent merged
+// every branch, or its parent's run ended and EVS holds them all. A call that
+// is parked for the person outlives the turn that made it (Q-PAR-8), as do a
+// question, a job and a child, and closing the agent would drop them. So a
+// child with any of them keeps its copy until the last one ends (workEnded).
+func (self *harnessAgent) copyDone() bool {
+	parent := self.parent
+	if parent == nil || len(self.branches) == 0 || self.isClosed() || !self.treeAtRest() || !self.pushedWriter() {
+		return false
+	}
+	if parent.isClosed() {
+		return true
+	}
+	parent.stateLock.Lock()
+	defer parent.stateLock.Unlock()
+	return !slices.ContainsFunc(self.branches, func(branch harnessChildBranch) bool { _, waits := parent.childTips[branch]; return waits })
+}
+
+// Whether this is a writer child between turns whose every branch is on EVS.
 func (self *harnessAgent) pushedWriter() bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

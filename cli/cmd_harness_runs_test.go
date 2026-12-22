@@ -61,6 +61,19 @@ func (self *testUrHarnessRunsTarget) harnessRunsAutoExpire(ctx context.Context, 
 	return nil
 }
 
+// A hosted network can near its cap by bytes no expiry frees: the warning still names the largest run, and offers none.
+func TestUrHarnessRunsOffersNoEmptyExpiry(t *testing.T) {
+	cli, stdout, _ := newTestUrCli("")
+	run := &sidecar.SessionRunSize{RunId: sidecar.NewId(), NodeCount: 1, NodeByteCount: 1024}
+	printUrHarnessRuns(cli, &sidecar.SessionSizes{Runs: []*sidecar.SessionRunSize{run}, Largest: []*sidecar.SessionRunSize{run}, Caps: &sidecar.SessionCapState{
+		StorageLimit: 8 << 20, NetworkCap: 7 << 20, NetworkUsed: 7 << 20, MemberShare: 1, MemberCap: 8 << 20, MemberUsed: 1 << 20, Warning: sidecar.SessionCapNetwork}})
+	out := stdout.String()
+	if !strings.Contains(out, "warning: history is near the network cap; the largest runs:\n  "+run.RunId.String()) ||
+		!strings.Contains(out, "expiring blobs frees nothing") || strings.Contains(out, "frees 0 B") {
+		t.Fatalf("the view:\n%s", out)
+	}
+}
+
 // The runs print their nodes' and blobs' bytes apart, what is held back, the totals and the warning naming the largest
 // run; --size and --agent reach the daemon; --expire and --auto-expire call nothing before a yes, then call confirmed.
 func TestUrHarnessRunsSizesBlobsApart(t *testing.T) {

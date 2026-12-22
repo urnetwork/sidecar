@@ -14,7 +14,7 @@ import (
 	"github.com/urnetwork/sidecar/sidecartest/conformance/harnessbench"
 )
 
-// Combine the authenticated cumulative tool-result meter with the closed
+// Combine the authenticated cumulative meter of the run's last message with the closed
 // fixture's dependency timeline. An incomplete writer cut earns no report.
 func (self *Observation) ParallelTrace(steps []harnessbench.ParallelStep) (harnessbench.ParallelTrace, error) {
 	if self == nil || self.Incomplete || self.Parallel == nil || len(steps) == 0 {

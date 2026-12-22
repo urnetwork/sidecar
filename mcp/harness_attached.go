@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/urnetwork/sidecar"
@@ -184,7 +185,8 @@ func (self *mcpAttachedBindings) closeSession(ctx context.Context, session *McpS
 
 // A hook and its relay must resolve independently to the same network. Do
 // not use the most recent MCP tool's network or a network from the payload.
-func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, hello *sidecar.DaemonHello, caller mcpCallerProcess, event *HookEvent, payload []byte) {
+// The hook is held no longer than wait.
+func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, hello *sidecar.DaemonHello, caller mcpCallerProcess, event *HookEvent, payload []byte, wait time.Duration) {
 	if event.SessionId == "" || event.Harness != hello.Harness || !caller.harness.Known() || caller.harness.StartMillis <= 0 {
 		return
 	}
@@ -226,11 +228,6 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 	defer func() {
 		bindings.stateLock.Unlock()
 		if observation != nil {
-			wait := self.settings.Ingest.HookExitTimeout
-			if HookTakesTask(event) {
-				// the task goes to the session as this event left it
-				wait = self.settings.Ingest.HookTaskTimeout
-			}
 			observation.start(ctx, wait)
 		}
 	}()

@@ -119,6 +119,39 @@ func TestHarnessUrKeepsGateAndTaint(t *testing.T) {
 	}
 }
 
+// A parent that waits for its child through ur holds nothing the child writes in the workspace they share. A command
+// that writes still waits for the reads before it, whose taint its gate checks.
+func TestHarnessUrCommandKeys(t *testing.T) {
+	settings := DefaultHarnessSettings()
+	settings.SmallToolNames = []string{harnessToolUr, "read"}
+	evsWrite := &harnessTestTool{name: HarnessToolEvsWrite, tier: HarnessToolTierWrite,
+		schema: []byte(`{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"],"additionalProperties":false}`)}
+	world := newHarnessStrengthTestWorldWith(t, settings, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr],
+		HarnessToolEvsWrite: harnessTestSpec(evsWrite, true, HarnessProfileLocal)})
+	agent := world.agent(t, harnessStrengthTestWeakModel)
+	calls := []*HarnessPiToolCall{
+		{Id: "wait", Name: harnessToolUr, Arguments: json.RawMessage(`{"command":"ur agents wait orbit-docs"}`)},
+		{Id: "list", Name: harnessToolUr, Arguments: json.RawMessage(`{"command":"ur ls"}`)},
+		{Id: "write", Name: harnessToolUr, Arguments: json.RawMessage(`{"command":"ur evs write ur://acme/notes.md","stdin":"A note."}`)},
+	}
+	keys := agent.batchKeys(t.Context(), calls, make([]*harnessCallResult, len(calls)))
+	queue := &agent.workspaceRef.keyQueue
+	wait := queue.reserve(keys[0], calls[0].Id)
+	edit := queue.reserve([]HarnessToolKey{harnessFileKey("docs/orbit.md", true)}, "child")
+	if len(edit.earlier) != 0 {
+		t.Errorf("the child's edit waits for its parent's wait, which touches %v", keys[0])
+	}
+	queue.release(edit)
+	queue.release(wait)
+	list := queue.reserve(keys[1], calls[1].Id)
+	write := queue.reserve(keys[2], calls[2].Id)
+	if len(write.earlier) != 1 || write.earlier[0] != list {
+		t.Errorf("a write touching %v does not wait for the list before it, which touches %v", keys[2], keys[1])
+	}
+	queue.release(write)
+	queue.release(list)
+}
+
 // The build owns the weak prompt before the skill core. Count exactly what the model receives.
 func TestHarnessUrPromptBudget(t *testing.T) {
 	text := harnessStrengthSkillText(HarnessStrengthWeak, "core")

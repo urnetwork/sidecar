@@ -60,3 +60,74 @@ func TestMemberReplicaAppSignsConfirmedConfig(t *testing.T) {
 		t.Fatalf("the owner's app lost its standing with the admin's: %v", err)
 	}
 }
+
+// An app that holds its own island writes the network's config only while it does (DESIGN-COMPUTE §15.3; decision 816):
+// one ref refuses a device that joined another's store since, whose network's store is api's, that is no config writer,
+// or whose admission is revoked, and writes again on its island.
+func TestMemberReplicaIslandSignsOnlyOnItsOwnIsland(t *testing.T) {
+	core, replica, net, _ := newTestMemberTeamScope(t)
+	island := &QuotaLimits{Tier: storageTierCommunity}
+	core.setStorageLimits(island)
+	ref, ok := replica.ConfirmedAclConfigRef().(*memberConfigRef)
+	if !ok {
+		t.Fatal("an app on its own island has no confirmed config writer")
+	}
+	requireWriter := func(when string) {
+		t.Helper()
+		if err := ref.standing(); err != nil {
+			t.Fatalf("%s, the island's owner may not sign its config: %v", when, err)
+		}
+	}
+	requireWriter("at first")
+	holderId := NewId()
+	core.setStorageHolderSource(func() (*Id, string, bool) { return &holderId, "indexer", true })
+	if err := ref.standing(); !errors.Is(err, ErrSidecarActNoAuthority) {
+		t.Fatalf("a device that joined the network's store still signs its config: %v", err)
+	}
+	core.setStorageHolderSource(nil)
+	requireWriter("back on its island")
+	core.setStorageLimits(&QuotaLimits{Tier: storageTierTeam})
+	if err := ref.standing(); !errors.Is(err, ErrSidecarActNoAuthority) {
+		t.Fatalf("a device whose network's store is api's still signs its config: %v", err)
+	}
+	core.setStorageLimits(island)
+	requireWriter("back on Community")
+
+	memberId, device := net.consentedMember("a member with an island")
+	memberCore, memberReplica, _ := newTestConnectionReplica(t, testConnectionStatusReplicaArgs{running: true}, net, memberId, device)
+	memberCore.setStorageLimits(island)
+	memberRef, ok := memberReplica.ConfirmedAclConfigRef().(*memberConfigRef)
+	if !ok {
+		t.Fatal("the member's app on its own island has no confirmed config writer")
+	}
+	if err := memberRef.standing(); !errors.Is(err, ErrConfigHeadMismatch) {
+		t.Fatalf("a plain member's island may sign the network's config: %v", err)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_ADMIN_SET, &protocol.AdminSet{
+		Header: net.header(), Owners: [][]byte{net.ownerMemberId.Bytes()}, Admins: [][]byte{memberId.Bytes()},
+	})
+	if err := memberRef.standing(); err != nil {
+		t.Fatalf("the member made an admin may not sign the network's config on her island: %v", err)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SIDECAR_REVOKE, net.revocation(device, bridge.SidecarRevokeReason_SIDECAR_REVOKE_REASON_REMOVED))
+	if err := memberRef.standing(); !errors.Is(err, ErrSidecarActNoAuthority) {
+		t.Fatalf("a revoked admin's island still signs the network's config: %v", err)
+	}
+	requireWriter("after the admin's revocation")
+}
+
+// A member device keeps as much of the log as its host class has it keep, so a desktop's restart needs no store (§7.9's
+// retain row).
+func TestMemberReplicaKeepsTheLogAsItsHostDoes(t *testing.T) {
+	for _, retain := range []bool{false, true} {
+		settings := DefaultSidecarSettings()
+		if settings.RetainFullAuthLog {
+			t.Fatal("a phone's default keeps the whole log")
+		}
+		settings.RetainFullAuthLog = retain
+		replica := &MemberReplica{running: &Sidecar{settings: settings}, trustFirstUse: true}
+		if kept := replica.followerSettings(); kept.ConfigClient.RetainFullTail != retain || !kept.TrustFirstUse {
+			t.Fatalf("a host that keeps the whole log %t follows with %+v", retain, kept.ConfigClient)
+		}
+	}
+}

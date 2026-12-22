@@ -968,9 +968,16 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			}
 			return running, nil
 		}
-		// a Sidecar per recorded network, each on the one instance, so the key store's wrap of U opens them all
+		// a Sidecar per recorded network, each on the one instance, so the key store's wrap of U opens them all, and
+		// one for each that started over and still waits for its new device, which ur login enrolls into it
+		networkIds := []sidecar.Id{}
 		for _, record := range instance.Networks() {
-			networkId := record.NetworkId
+			networkIds = append(networkIds, record.NetworkId)
+		}
+		for _, pending := range instance.PendingStartOverNetworks() {
+			networkIds = append(networkIds, pending.NetworkId)
+		}
+		for _, networkId := range networkIds {
 			running, err := network.start(&networkId)
 			if err != nil {
 				log.Warningf("[ur]network %s runs no sidecar: %s", networkId, err)
