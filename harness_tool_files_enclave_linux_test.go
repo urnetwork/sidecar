@@ -66,6 +66,31 @@ func TestHarnessEnclaveFileToolsLinuxRootBound(t *testing.T) {
 	}
 }
 
+// An enclave's agents work in its container's own files or not at all: a
+// container without the measured role gets no workspace on the daemon's own
+// disk, unless a test's hook gave the Harness that container.
+func TestHarnessEnclaveWorkspaceNeedsMeasuredRole(t *testing.T) {
+	for _, hooked := range []bool{false, true} {
+		settings := DefaultHarnessSettings()
+		settings.unmeasuredContainer = hooked
+		harness := &Harness{settings: settings, clock: RealClock{}, container: newTestHarnessBashContainer(), workspaceParent: t.TempDir(), workspaceCap: 1024}
+		workspace, err := harness.agentWorkspace(t.Context())
+		if hooked {
+			if err != nil {
+				t.Fatalf("a test's container: %v", err)
+			}
+			workspace.Remove()
+			continue
+		}
+		if workspace != nil || !errors.Is(err, ErrHarnessContainerUnavailable) {
+			t.Fatalf("a container without the role gave a workspace %v, %v", workspace, err)
+		}
+		if entries, err := os.ReadDir(harness.workspaceParent); err != nil || len(entries) != 0 {
+			t.Fatalf("a refused agent left %v on the daemon's disk, %v", entries, err)
+		}
+	}
+}
+
 // DUE-28. File tools start where the agent's commands run. They started at the
 // container's root, so an edit of a file the plan names was not found there,
 // and one in a later item reached the person's own checkout, where no check of
