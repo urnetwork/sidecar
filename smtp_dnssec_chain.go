@@ -13,8 +13,9 @@
 // wildcard's, and holds only beside a proof that no closer name exists (RFC 4035 §5.3.4). Absence holds
 // by NSEC (RFC 4035 §5.4) or NSEC3 (RFC 5155 §8): a name with no such type, a name that does not exist,
 // and a delegation with no DS, which makes everything below it insecure rather than bogus. RSA/SHA-256,
-// ECDSA P-256/SHA-256 and Ed25519 (algorithms 8, 13 and 15); DS digests SHA-256 and SHA-384 (types 2
-// and 4). A DS RRset naming none of those leaves its zone insecure (RFC 4035 §5.2).
+// ECDSA P-256/SHA-256, ECDSA P-384/SHA-384, which the dns edges sign with (owner decision 821), and
+// Ed25519 (algorithms 8, 13, 14 and 15); DS digests SHA-256 and SHA-384 (types 2 and 4). A DS RRset
+// naming none of those leaves its zone insecure (RFC 4035 §5.2).
 //
 // So the result tells three outcomes apart: TLSA records proven, TLSA proven absent, and an insecure
 // path, where DANE does not apply. Anything else, a broken signature, an expired one, a missing DS or
@@ -48,6 +49,7 @@ import (
 const (
 	smtpDnssecAlgorithmRsaSha256       uint8 = 8
 	smtpDnssecAlgorithmEcdsaP256Sha256 uint8 = 13
+	smtpDnssecAlgorithmEcdsaP384Sha384 uint8 = 14
 	smtpDnssecAlgorithmEd25519         uint8 = 15
 	smtpDnssecDigestSha256             uint8 = 2
 	smtpDnssecDigestSha384             uint8 = 4
@@ -399,7 +401,11 @@ func (self *smtpDnssecValidator) supportedDs(rrset *smtpDnsRrset) bool {
 
 // Whether this validator verifies a key algorithm.
 func smtpDnssecAlgorithmSupported(algorithm uint8) bool {
-	return algorithm == smtpDnssecAlgorithmRsaSha256 || algorithm == smtpDnssecAlgorithmEcdsaP256Sha256 || algorithm == smtpDnssecAlgorithmEd25519
+	switch algorithm {
+	case smtpDnssecAlgorithmRsaSha256, smtpDnssecAlgorithmEcdsaP256Sha256, smtpDnssecAlgorithmEcdsaP384Sha384, smtpDnssecAlgorithmEd25519:
+		return true
+	}
+	return false
 }
 
 // zone's validated keys, from its parent's DS or, at the root, the anchors (RFC 4035 §5.2).
@@ -611,19 +617,28 @@ func smtpDnssecVerifySignature(key *smtpDnsDnskey, data []byte, signature []byte
 		digest := sha256.Sum256(data)
 		return rsa.VerifyPKCS1v15(&rsa.PublicKey{N: modulus, E: int(exponent.Int64())}, crypto.SHA256, digest[:], signature) == nil
 	case smtpDnssecAlgorithmEcdsaP256Sha256:
-		if len(key.publicKey) != 64 || len(signature) != 64 {
-			return false
-		}
-		publicKey, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), append([]byte{4}, key.publicKey...))
-		if err != nil {
-			return false
-		}
 		digest := sha256.Sum256(data)
-		return ecdsa.Verify(publicKey, digest[:], new(big.Int).SetBytes(signature[:32]), new(big.Int).SetBytes(signature[32:]))
+		return smtpDnssecVerifyEcdsa(elliptic.P256(), key.publicKey, digest[:], signature)
+	case smtpDnssecAlgorithmEcdsaP384Sha384:
+		digest := sha512.Sum384(data)
+		return smtpDnssecVerifyEcdsa(elliptic.P384(), key.publicKey, digest[:], signature)
 	case smtpDnssecAlgorithmEd25519:
 		return len(key.publicKey) == ed25519.PublicKeySize && ed25519.Verify(ed25519.PublicKey(key.publicKey), data, signature)
 	}
 	return false
+}
+
+// RFC 6605: a point's two coordinates, and a signature's r and s, each at the curve's width.
+func smtpDnssecVerifyEcdsa(curve elliptic.Curve, point []byte, digest []byte, signature []byte) bool {
+	byteCount := (curve.Params().BitSize + 7) / 8
+	if len(point) != 2*byteCount || len(signature) != 2*byteCount {
+		return false
+	}
+	publicKey, err := ecdsa.ParseUncompressedPublicKey(curve, append([]byte{4}, point...))
+	if err != nil {
+		return false
+	}
+	return ecdsa.Verify(publicKey, digest, new(big.Int).SetBytes(signature[:byteCount]), new(big.Int).SetBytes(signature[byteCount:]))
 }
 
 // The validated denial records of zone: each NSEC or NSEC3 RRset under it whose signature verifies,

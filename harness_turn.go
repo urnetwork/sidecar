@@ -163,13 +163,30 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	self.recordOutcome(self.jobs.consume(input.job))
 	seq := self.emitDeliveredMessage(message, &newMessages)
 	input.calendar.publish(ctx, self, input.origin, message, seq)
-	if plan {
+	approved := self.programWorkApproved
+	declared, err := self.startProgramWork(ctx, &newMessages)
+	if err != nil {
+		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+		return
+	}
+	if declared && approved && !self.spec.PlanFirst {
+		// /plan is a choice for one prompt, and the person's Go to this graph is how the program came to keep it
+		plan = false
+	}
+	if plan && declared {
+		// the program's declared plan is the one to review, before the first model call
+		self.setPlanning(harnessPlanning{required: true})
+		if end := self.reviewPlan(ctx, false, &newMessages); end != nil {
+			self.settle(ctx, newMessages, end)
+			return
+		}
+	} else if plan {
 		if err := self.beginPlan(ctx, &newMessages); err != nil {
 			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 			return
 		}
 	}
-	if !input.wake && !plan && len(input.images) == 0 {
+	if !input.wake && !plan && (!declared || self.refinement != nil) && len(input.images) == 0 {
 		if err := self.programAttempts(ctx, input.text, &newMessages); err != nil {
 			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 			return
@@ -352,6 +369,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	if err := self.harness.journal.TurnEnd(context.Background(), self.run.Id()); err != nil {
 		self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 	}
+	self.keepProgramWork(ctx)
 	if self.parent != nil && (end.stopReason == HarnessStopEnded || self.step != nil && end.stopReason != HarnessStopBackgrounded) {
 		if err := self.tellParent(cut); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
 			self.harness.log.Warningf("[harness]child answer withheld: %v", err)

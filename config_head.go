@@ -229,6 +229,9 @@ type configHeadFile struct {
 	blob   *Blob
 	size   int64
 	digest [sha256.Size]byte
+	// the sidecar whose verified push last wrote this version (evs_config_head.go), zero for a file no push gave, one a
+	// writer has yet to push among them
+	signerId Id
 	// a read of the blob failed, so the evs reader reads this version again rather than answer it
 	failed atomic.Bool
 
@@ -480,6 +483,16 @@ func (self *ConfigHead) Paths() []string {
 // Whether the head holds a file at path, from what it keeps of it, reading nothing.
 func (self *ConfigHead) HasFile(path string) bool {
 	return self.files[path].present()
+}
+
+// The sidecar whose verified push last wrote the file at path as this head holds it: false when the head holds none, and
+// for a file no push gave, such as one of a head made from bytes.
+func (self *ConfigHead) fileSigner(path string) (Id, bool) {
+	file := self.files[path]
+	if !file.present() || file.signerId == (Id{}) {
+		return Id{}, false
+	}
+	return file.signerId, true
 }
 
 // One file's size, false when the head holds none, reading nothing.

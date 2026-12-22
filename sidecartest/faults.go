@@ -44,6 +44,9 @@ const (
 	// The power goes as a local store's write, sync or rename begins: every process on that disk dies, the
 	// calling one here, and the disk drops every write since its last sync (FakeFs; owner decision 816).
 	PowerLoss
+	// A blob request ends in its caller's own queue for a connection: it never leaves, nothing applies, and the
+	// caller's error says so (sidecar.ErrBlobUnsent), as a store client at its cap on a host's connections answers.
+	Unsent
 )
 
 func (self FaultResult) String() string {
@@ -68,6 +71,8 @@ func (self FaultResult) String() string {
 		return "DriveMiss"
 	case PowerLoss:
 		return "PowerLoss"
+	case Unsent:
+		return "Unsent"
 	}
 	return fmt.Sprintf("FaultResult(%d)", int(self))
 }
@@ -175,6 +180,10 @@ func (self *FaultPlan) validate() error {
 	case Held:
 		if self.Op != FaultOpPut && self.Op != FaultOpGet && self.Op != FaultOpDelete {
 			return fmt.Errorf("fault plan %s: only a request on a key is held", self)
+		}
+	case Unsent:
+		if self.Op != FaultOpPut && self.Op != FaultOpGet && self.Op != FaultOpList && self.Op != FaultOpDelete {
+			return fmt.Errorf("fault plan %s: only a store request waits for a host's connection", self)
 		}
 	case QuorumLoss:
 		if self.Op != FaultOpPut && self.Op != FaultOpGet && self.Op != FaultOpList && self.Op != FaultOpDelete {

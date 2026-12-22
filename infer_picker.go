@@ -57,6 +57,8 @@ type InferPicker struct {
 	Pick            string            `json:"pick,omitempty"`
 	Recommendations []string          `json:"recommendations"`
 	Rows            []*InferPickerRow `json:"rows"`
+	// The independent reviewer beside the chosen combination, never one of the rows.
+	Reviewer *InferPickerReviewer `json:"reviewer,omitempty"`
 }
 
 // Return only a row that actually appears under the current filter.
@@ -447,7 +449,7 @@ func (self *Sidecar) validateModelPicks(ctx context.Context, change *InferModels
 		if id == "" {
 			continue
 		}
-		listing, err := self.InferModels(ctx, &InferModelsFilter{Task: task, All: true}, nil)
+		listing, err := self.inferModels(ctx, &InferModelsFilter{Task: task, All: true}, nil)
 		if err != nil {
 			return err
 		}
@@ -489,7 +491,7 @@ func (self *Harness) resolveTask(ctx context.Context, spec *HarnessAgentSpec) (*
 	if settings.Unreadable {
 		return nil, ErrInferPickRequired
 	}
-	listing, err := network.sidecar.InferModels(ctx, &InferModelsFilter{Task: string(task), All: true}, nil)
+	listing, err := network.sidecar.inferModels(ctx, &InferModelsFilter{Task: string(task), All: true}, nil)
 	if err != nil {
 		return nil, err
 	}
