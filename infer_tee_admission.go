@@ -15,6 +15,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -170,7 +171,7 @@ func beginInferTeeAdmission(ctx context.Context, call *InferCall, sharedVerifier
 		return nil, inferErrorOf(ctx.Err())
 	}
 	if err != nil {
-		return nil, inferTeeRefuse(SupportLogTeeRefusalEvidenceUnreachable, newInferError(InferErrorTeeUnverified, "the device could not read its pinned TEE evidence"))
+		return nil, inferTeeRefuse(SupportLogTeeRefusalEvidenceUnreachable, inferTeeEvidenceError(call, err, verifier.clock.Now()))
 	}
 	evidence, err := ParseAttestChutesEvidence(document, scope.providerModelId, verifier.settings)
 	if err != nil {
@@ -185,6 +186,29 @@ func beginInferTeeAdmission(ctx context.Context, call *InferCall, sharedVerifier
 	state := new(atomic.Pointer[inferTeeAdmissionState])
 	state.Store(&inferTeeAdmissionState{verifier: verifier, evidence: evidence, nonce: nonce, evidenceExpires: evidenceExpires})
 	return &inferTeeAdmission{scope: scope, state: state}, nil
+}
+
+// The call's error where its evidence read failed with err. A fetch refused for its rate, by the broker past §5.7's
+// tunnels a minute for one sidecar or by the provider's own limit on its endpoint, says nothing of the instances: it
+// backs off, the call failing capacity with the time to ask again, which a run waits out (D-TEEP-10). Any other failure
+// leaves the instances unverified.
+func inferTeeEvidenceError(call *InferCall, err error, now time.Time) *InferError {
+	var broker *ComputeServiceError
+	var host *attestHostRefusal
+	retryAfter := time.Duration(0)
+	switch {
+	case errors.As(err, &broker) && broker.Code == "rate_limited":
+		retryAfter = broker.RetryAfter
+	case errors.As(err, &host) && host.status == http.StatusTooManyRequests:
+		retryAfter = host.retryAfter
+	default:
+		return newInferError(InferErrorTeeUnverified, "the device could not read its pinned TEE evidence")
+	}
+	failure := &InferError{Code: InferErrorCapacity, Model: call.Name, Message: "the device's TEE evidence reads are past their rate"}
+	if 0 < retryAfter {
+		failure.RetryAtMs = now.Add(retryAfter).UnixMilli()
+	}
+	return failure
 }
 
 // A candidate whose key was verified under the same provider-model selection.
