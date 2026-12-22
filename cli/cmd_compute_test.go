@@ -634,6 +634,32 @@ func TestUrComputePrintsRefusalCodes(t *testing.T) {
 	}
 }
 
+// An amount credits are not sold in is refused naming the $5 steps and the $500 limit, $0 among them, before the balance
+// is read or a checkout opens (TIER-5).
+func TestUrComputeBuyRefusesAmountsNotSold(t *testing.T) {
+	for _, c := range []struct {
+		usd  string
+		want string
+	}{
+		{usd: "12", want: "$12: credits are bought in $5 steps, from $5 to $500"},
+		{usd: "0", want: "$0: credits are bought in $5 steps, from $5 to $500"},
+		{usd: "505", want: "$505: credits are bought in $5 steps, from $5 to $500"},
+		{usd: "five", want: `"five" is no count of credits`},
+	} {
+		stand := newTestUrComputeStand()
+		cli, output := testUrComputeCli(t, stand)
+		if code := cli.main(context.Background(), []string{"ur", "compute", "buy", c.usd}); code == urExitOk {
+			t.Errorf("bought %s", c.usd)
+		}
+		if calls, _, _ := stand.recorded(); len(calls) != 0 || len(output.opened) != 0 {
+			t.Errorf("%s: called %v, opened %v", c.usd, calls, output.opened)
+		}
+		if text := output.stderr.String(); !strings.Contains(text, c.want) {
+			t.Errorf("%s printed %q, want %q", c.usd, text, c.want)
+		}
+	}
+}
+
 // The budget view is CACL's, not built yet: ur compute budget refuses, naming why, and sends nothing.
 func TestUrComputeBudgetListWaitsForItsView(t *testing.T) {
 	stand := newTestUrComputeStand()
