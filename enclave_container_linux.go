@@ -291,6 +291,16 @@ type enclaveContainerLinuxProcess struct {
 	cgroupPath string
 	// whether cgroupPath is this process's own leaf, removed once it exits
 	cgroupLeaf bool
+	// what the leaf said of its memory, read by Wait before the leaf goes
+	memoryPeak   int64
+	memoryKilled bool
+}
+
+var _ EnclaveContainerMemoryKill = (*enclaveContainerLinuxProcess)(nil)
+
+// See EnclaveContainerMemoryKill.
+func (self *enclaveContainerLinuxProcess) MemoryKill() (int64, bool) {
+	return self.memoryPeak, self.memoryKilled
 }
 
 // The process's pid in the daemon's namespace.
@@ -302,6 +312,7 @@ func (self *enclaveContainerLinuxProcess) Pid() int {
 func (self *enclaveContainerLinuxProcess) Wait() (int, error) {
 	err := self.cmd.Wait()
 	if self.cgroupLeaf {
+		self.memoryPeak, self.memoryKilled = enclaveContainerMemoryKill(self.cgroupPath)
 		// empty once its processes are gone; one that forked away and lives keeps it, and Kill ends them
 		os.Remove(self.cgroupPath)
 	}
@@ -459,6 +470,9 @@ func (self *enclaveContainerLinuxSystem) PrepareExecCgroup(plan *EnclaveContaine
 	if err := os.Mkdir(plan.ExecCgroupPath, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
+	// Each command's leaf then counts its own memory. A host that does not
+	// delegate the controller runs commands the same, with no such count.
+	os.WriteFile(filepath.Join(plan.ExecCgroupPath, "cgroup.subtree_control"), []byte("+memory"), 0)
 	return nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"runtime/metrics"
+	"sync"
 	"time"
 )
 
@@ -107,7 +108,13 @@ func (self *harnessHostLease) completed(oom bool) {
 	// deferred cleanup must not account for the following work a second time.
 	self.started = time.Time{}
 	if (peak > 0 || oom) && self.pool.hosts[self.host.source.SidecarId] == self.host {
-		self.pool.measureWithLock(self.host, self.request.work.kind, peak, cpu, oom)
+		kind := self.request.work.kind
+		self.pool.measureWithLock(self.host, kind, peak, cpu, oom)
+		history := self.host.history[kind]
+		if now := self.pool.clock.Now(); oom && history.raised <= self.memory {
+			// What it was admitted with was a guess, or an earlier raise.
+			history.raise(self.memory, now, self.pool.settings)
+		}
 	}
 	self.pool.stateLock.Unlock()
 }
@@ -126,6 +133,7 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 		work.bytes = int64(len(args))
 	case HarnessToolGit:
 	case harnessToolBash:
+		work.kind = harnessCommandKind(args)
 		work.shell = true
 		work.short = false
 		work.threads = 1
@@ -139,7 +147,9 @@ func (self *HarnessCall) toolLease(ctx context.Context, tier string, args []byte
 }
 
 // A restartable read has no outward effects. A platform pressure stop
-// or first-pass preemption may authorize a fresh attempt.
+// or first-pass preemption may authorize a fresh attempt. A command the
+// kernel killed for memory is queued again with its figure raised (§35.15),
+// so the attempts end where no host has that much.
 func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
 	started := false
 	for {
@@ -154,11 +164,17 @@ func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, ar
 			}
 			started = true
 		}
+		killed := false
 		result, err := func() (*HarnessToolResult, error) {
 			execution := ctx
 			if lease != nil {
 				execution = lease.ctx
-				defer lease.completed(false)
+				defer func() {
+					peak, oom := self.memoryKill.take()
+					lease.observeKill(peak, oom)
+					lease.completed(oom)
+					killed = oom
+				}()
 			}
 			observed, done := harnessObserveToolWork(execution, self)
 			defer done()
@@ -169,6 +185,9 @@ func (self *HarnessCall) executeOnHost(ctx context.Context, tool HarnessTool, ar
 			})
 			return result, err
 		}()
+		if killed && ctx.Err() == nil {
+			continue
+		}
 		if lease != nil && lease.interrupted() && ctx.Err() == nil && errors.Is(err, context.Canceled) {
 			continue
 		}
@@ -185,6 +204,7 @@ func (self *harnessHostLease) keepCopy(used int64) {
 	self.pool.stateLock.Lock()
 	defer self.pool.stateLock.Unlock()
 	self.retained = true
+	self.copiedAt = self.pool.clock.Now()
 	self.request.work.bytes = used
 	self.pool.changedWithLock()
 }
@@ -277,4 +297,39 @@ func (self *harnessAgent) admitParentBranches(ctx context.Context, parent *harne
 	volume.end(started, actual)
 	lease.keepCopy(actual)
 	return nil
+}
+
+// What the kernel did to a call's own processes. The container reports it
+// before the call returns, and the lease takes it once.
+type harnessMemoryKill struct {
+	stateLock sync.Mutex
+	killed    bool
+	peak      int64
+}
+
+// Record a kill of any process the call started.
+func (self *harnessMemoryKill) set(peak int64) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.killed = true
+	self.peak = max(self.peak, peak)
+}
+
+// The most memory the killed processes held, and whether there was a kill.
+func (self *harnessMemoryKill) take() (int64, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	peak, killed := self.peak, self.killed
+	self.peak, self.killed = 0, false
+	return peak, killed
+}
+
+// A killed job's own count holds even where it did not run alone.
+func (self *harnessHostLease) observeKill(peak int64, killed bool) {
+	if !killed {
+		return
+	}
+	self.pool.stateLock.Lock()
+	defer self.pool.stateLock.Unlock()
+	self.peak = max(self.peak, peak)
 }
