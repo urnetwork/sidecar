@@ -66,6 +66,10 @@ type ProgramSettings struct {
 	ScheduleMaxCount int
 	// How long a runner waits before it reads its schedules again after a read that failed. Zero never reads again.
 	ScheduleReadRetryInterval time.Duration
+	// How long after its due time a run still starts on time, whatever its catch-up window: a runner that is awake at the
+	// time takes a moment to read the schedule before it starts, and a window of 0 skips only what came due while it was
+	// off. Zero starts a run only within its catch-up window.
+	ScheduleStartGrace time.Duration
 	// Scheduled runs per program per day. Zero allows none.
 	ScheduleRunDayMaxCount int
 	// Minimum whole hours for an "every" trigger. Zero is outside the trigger's range.
@@ -184,6 +188,7 @@ func DefaultProgramSettings() *ProgramSettings {
 		ArchiveMemoryMaxByteCount:  1024 * 1024,
 		ScheduleMaxCount:           20,
 		ScheduleReadRetryInterval:  time.Minute,
+		ScheduleStartGrace:         time.Minute,
 		ScheduleRunDayMaxCount:     24,
 		EveryMinHours:              DefaultProgramActionSettings().TriggerEveryMinHours,
 		EveryMaxHours:              DefaultProgramActionSettings().TriggerEveryMaxHours,

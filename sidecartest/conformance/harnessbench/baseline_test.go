@@ -18,7 +18,7 @@ func TestBaselinePreservesThinkingAfterClearing(t *testing.T) {
 	const user = `[{"type":"text","text":"Run the checks."}]`
 	const answer = `[{"type":"tool_result","tool_use_id":"r","content":"ok"}]`
 	calls := 0
-	session, err := NewBaselineSession(trial, "2026-12-14", 8192, []BaselineTool{
+	session, err := NewBaselineSession(trial, "2026-12-14", 8192, "", []BaselineTool{
 		{Name: "ur", InputSchema: json.RawMessage(`{"type":"object"}`)},
 		{Name: "tools_load"}, {Name: "context_edit"},
 		{Name: "report_problem", InputSchema: json.RawMessage(`{"type":"object"}`), Deferred: true},
@@ -89,7 +89,7 @@ func TestBaselineSweepAndStops(t *testing.T) {
 	source := testCalibrationSource(t)
 	levels := map[string]bool{}
 	calibration, err := CalibrateModel(t.Context(), pins, StrengthWeak, []string{"low", "medium", "high", "xhigh", "max"}, func(ctx context.Context, trial CalibrationRequest) (CalibrationObservation, error) {
-		session, err := NewBaselineSession(trial, "2026-12-14", 8192, nil, func(ctx context.Context, r BaselineRequest) (BaselineReply, error) {
+		session, err := NewBaselineSession(trial, "2026-12-14", 8192, "", nil, func(ctx context.Context, r BaselineRequest) (BaselineReply, error) {
 			if r.Messages.OutputConfig.Effort != trial.Effort {
 				return BaselineReply{}, errors.New("sweep effort absent")
 			}
@@ -116,7 +116,7 @@ func TestBaselineSweepAndStops(t *testing.T) {
 		{"other-model", "end_turn", "model_changed"},
 	} {
 		request := CalibrationRequest{Provenance: pins, TaskId: "HB-1", Strength: StrengthStrong, Effort: calibration.Effort, Limit: limit}
-		session, err := NewBaselineSession(request, "2026-12-14", 8192, nil, func(ctx context.Context, request BaselineRequest) (BaselineReply, error) {
+		session, err := NewBaselineSession(request, "2026-12-14", 8192, "", nil, func(ctx context.Context, request BaselineRequest) (BaselineReply, error) {
 			return BaselineReply{Model: row.model, StopReason: row.reason}, nil
 		})
 		if err != nil {

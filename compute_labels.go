@@ -43,7 +43,6 @@ import (
 	"slices"
 	"time"
 	"unicode/utf8"
-
 )
 
 // How a name reaches a model (§9.13).

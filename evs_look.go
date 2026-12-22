@@ -106,6 +106,7 @@ type evsLookQuestion struct {
 	newestLife   bool
 	noWait       bool
 	maxByteCount int64
+	versionCount int
 }
 
 // Where a ref's pin stood, the zero value for none.
@@ -182,7 +183,8 @@ func (self *evsLooks) answer(ctx context.Context, repo *evsLookedRepo, method st
 		return answer, false, err
 	}
 	question := evsLookQuestion{method: method, path: args.Path, version: args.Version, settings: args.Settings, indexFiles: args.IndexFiles,
-		provenance: args.Provenance, newestLife: args.NewestLife, noWait: args.NoWait, maxByteCount: args.MaxByteCount}
+		provenance: args.Provenance, newestLife: args.NewestLife, noWait: args.NoWait, maxByteCount: args.MaxByteCount,
+		versionCount: args.VersionCount}
 	held := func() *evsLookAnswer {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
