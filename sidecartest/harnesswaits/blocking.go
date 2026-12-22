@@ -55,6 +55,7 @@ var Exceptions = map[string]string{
 	"harness_hosts_run.go:close:self.workers.Wait()":                           "Join scheduled host samples after cancelling the prompt and stopping its timer.",
 	"harness_host_prefetch.go:prefetchBuild:worker.Wait()":                     "Join cancelled read-only cache advice after reaping the one authorized build.",
 	"harness_priority.go:harnessPriorityWorker:worker.Wait()":                  "Join the disposable priority thread within the existing tool or inference invocation. K-97 admission has already completed.",
+	"harness_priority.go:harnessPriorityWorker:other.Wait()":                   "Join the second disposable thread the same invocation runs on where the first one is the process's main thread.",
 	"harness_pressure.go:close:self.workers.Wait()":                            "Join the interrupted local memory monitor before releasing its operating system handles.",
 	"harness_thread.go:close:<-monitor.done":                                   "Join the folder monitor after cancellation during teardown.",
 	"harness_thread.go:close:self.openings.Wait()":                             "Join the canceled reads of starts' open threads during teardown.",
