@@ -299,6 +299,10 @@ func (self *AttachedHarnessHost) enqueue(ctx context.Context, vault *attachedVau
 			session.session.Queued = session.waiting()
 			if !card.withdrawing && decision.Queued {
 				note := &AgentAttachedRun{Op: "queued", Device: card.Device, Label: session.session.Label, Place: session.session.Queued}
+				// a sender who chose to queue needs no reason beside what the run waits for
+				if request.WhenBusy != HarnessWhenBusyQueue {
+					note.Reason = decision.Reason
+				}
 				if _, err := vault.reply(ctx, card, note, AgentMessageId{}); err != nil {
 					self.release(session, msg.Thread)
 					return err

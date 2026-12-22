@@ -240,7 +240,8 @@ func TestFakeTeeAuthorityBillsBoundOperations(t *testing.T) {
 	}
 	authority.SetAccountPassed(true)
 	authority.SetTechnicalPassed(true)
-	if eligibility, err := authority.CheckTechnical(ctx, line, now); err != nil || eligibility.AccountId != "test-account" || !now.Before(eligibility.Until) {
+	eligibility, err := authority.CheckTechnical(ctx, line, now)
+	if err != nil || eligibility.AccountId != "test-account" || !now.Before(eligibility.Until) {
 		t.Fatalf("the technical checks: %+v %v", eligibility, err)
 	}
 	if _, err := authority.CheckTechnical(ctx, world.second.PolicyProvider(), now); !errors.Is(err, ErrFakeTeeGate) {
@@ -253,6 +254,10 @@ func TestFakeTeeAuthorityBillsBoundOperations(t *testing.T) {
 	world.clock.Advance(time.Minute)
 	if again, err := authority.Quote(ctx, testTeeModelId, 1); err != nil || again != quote {
 		t.Fatalf("a quote read again: %+v, then %+v, %v", quote, again, err)
+	}
+	// the broker refuses a call whose terms changed between two of its steps
+	if again, err := authority.CheckTechnical(ctx, line, world.clock.Now()); err != nil || again != eligibility {
+		t.Fatalf("a check read again: %+v, then %+v, %v", eligibility, again, err)
 	}
 
 	if err := world.chutes.Script(&FakeTeeTurn{Text: "an answer", Usage: &FakeInferenceUsage{InputTokens: 1000, OutputTokens: 100, CachedInputTokens: 500}}); err != nil {

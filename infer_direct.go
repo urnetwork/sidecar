@@ -227,6 +227,18 @@ type InferDirectPath struct {
 
 var _ InferRemotePath = (*InferDirectPath)(nil)
 
+// The form entry's seller takes it in: its half's own word where it has one, else its kind's.
+func (self *InferDirectPath) apiForm(entry *InferCatalogEntry) InferApiForm {
+	if entry != nil && entry.Remote != nil {
+		if half, err := self.halves(entry.Provider, self.settings); err == nil {
+			if forms, ok := half.(inferProviderHalfForms); ok {
+				return forms.ApiForm(entry.Remote.ProviderModelId)
+			}
+		}
+	}
+	return inferApiFormOf(entry)
+}
+
 // A direct path over args.
 func NewInferDirectPath(args *InferDirectPathArgs) (*InferDirectPath, error) {
 	if args == nil || args.Settings == nil || args.Broker == nil || args.Gate == nil || args.Salts == nil || (args.Egress == nil && args.ModelEgress == nil) {
@@ -506,6 +518,8 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 	switch {
 	case result.bounded:
 		return newInferError(InferErrorEngineFailed, "the call reached its bound of %s from its nonce", self.settings.DirectCallMaxDuration)
+	case !end.Complete && call.Egress != "":
+		return newInferError(InferErrorEngineFailed, "the provider's stream closed before its end: %s", modelEgressLeftBy(call.Egress))
 	case !end.Complete:
 		return newInferError(InferErrorEngineFailed, "the provider's stream closed before its end")
 	}

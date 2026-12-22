@@ -19,16 +19,19 @@
 //	           - a buffered call's (stream false) one e2e_buffered event, whose unpadded base64url data is the
 //	             provider's sealed answer whole (QD-1832): the answer's body;
 //	           - a streamed call's provider frames, byte for byte: the answer's body;
+//	           - where the provider refused the call, one ur_provider_status event in place of any answer, whose data
+//	             is its status in decimal digits (QD-1831): the relayed answer's status;
 //	           - the closing ur_usage event, InferInvokeUsage, the broker's charge for the call (Charge), after
 //	             which only the keep-alive may follow.
 //
 // The route: the broker relays only to the invoke route the signed policy pins (computeservice's broker_tee_prepare.go
 // admits nothing else), and its stream names no route, so the relayed answer reports the request's own method and
 // route. What holds the answer to that route on the device is the envelope, which opens only what the verified instance
-// sealed (D-TEEP-4). The provider's status and headers do not reach the device: the broker opens its 200 before the
-// provider answers, and QD-1831's in-stream status and refusal events are not built, so a provider's 429 or a failure
-// once the stream opened reaches the path as an answer with no body, which fails closed there (tee_unverified), never
-// moving the call to another instance.
+// sealed (D-TEEP-4). The provider's headers do not reach the device. Its status does only where it is not a 200, since
+// the broker opens its own 200 before the provider answers: Invoke reads as far as the stream's first event to know it,
+// so the path sees a 429 and moves the call. Any other failure once the stream opened, the broker's own refusal among
+// them (QD-1831's refusal event is not built), reaches the path as an answer with no body, which fails closed there
+// (tee_unverified).
 //
 // Bounds: a frame past InferTeeSettings.RelayFrameMaxByteCount, an answer past RelayAnswerMaxByteCount, a broken frame, a
 // second e2e_buffered, a provider frame in a buffered call or an e2e_buffered in a streamed one, or anything after
@@ -50,6 +53,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -73,6 +77,8 @@ const (
 	inferTeeUsageEvent = "ur_usage"
 	// A buffered call's one answer.
 	inferTeeBufferedEvent = "e2e_buffered"
+	// The provider's status where it refused the call, its only event.
+	inferTeeStatusEvent = "ur_provider_status"
 )
 
 // The broker's keep-alive: an SSE comment, which carries nothing.
@@ -247,7 +253,7 @@ func (self *inferComputeTeeBroker) Invoke(ctx context.Context, request *inferTee
 	return &inferTeeRelayedAnswer{
 		Method:     request.Method,
 		Route:      request.Route,
-		StatusCode: response.StatusCode,
+		StatusCode: body.begin(),
 		// the provider's own headers do not cross the broker's stream
 		Header: http.Header{},
 		Body:   body,
@@ -345,9 +351,24 @@ type inferTeeRelayBody struct {
 	tookBuffered bool
 	ended        bool
 	err          error
+	// whether an event has been taken, and the provider's status where the first was its refusal
+	begun  bool
+	status int
 
 	stateLock sync.Mutex
 	charged   *inferTeeCharge
+}
+
+// Reads as far as the stream's first event, and answers the status the provider refused the call with, or 200 for a
+// stream that starts any other way, whose bytes or error the reads after it give. Before the first Read.
+func (self *inferTeeRelayBody) begin() int {
+	for !self.begun && self.err == nil {
+		self.err = self.next()
+	}
+	if self.status != 0 {
+		return self.status
+	}
+	return http.StatusOK
 }
 
 // See io.Reader.
@@ -381,13 +402,27 @@ func (self *inferTeeRelayBody) next() error {
 	if err != nil {
 		return err
 	}
-	if self.ended && !bytes.Equal(frame, inferTeeKeepAlive) {
-		// nothing but the stream's keep-alive follows the charge
-		return fmt.Errorf("%w: data after the charge", errInferTeeRelayStream)
-	}
-	switch {
-	case bytes.Equal(frame, inferTeeKeepAlive):
+	if bytes.Equal(frame, inferTeeKeepAlive) {
 		return nil
+	}
+	if self.ended {
+		// nothing but the stream's keep-alive follows the charge or the provider's refusal
+		return fmt.Errorf("%w: data after the stream's last event", errInferTeeRelayStream)
+	}
+	first := !self.begun
+	self.begun = true
+	switch {
+	case event == inferTeeStatusEvent && first:
+		data, ok := inferTeeEventData(frame)
+		status, err := strconv.Atoi(string(data))
+		if !ok || err != nil || string(data) != strconv.Itoa(status) || status < 100 || 599 < status || status == http.StatusOK {
+			return fmt.Errorf("%w: a provider's status that does not read", errInferTeeRelayStream)
+		}
+		self.status = status
+		self.ended = true
+		return nil
+	case event == inferTeeStatusEvent:
+		return fmt.Errorf("%w: a provider's status after an answer", errInferTeeRelayStream)
 	case event == inferTeeUsageEvent:
 		self.ended = true
 		self.takeCharge(frame)

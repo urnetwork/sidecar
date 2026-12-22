@@ -503,6 +503,10 @@ func programLocalAgentsOf(harness *Harness, sidecarId Id) []*ProgramLocalAgent {
 		}
 		if inner, ok := agent.(*harnessAgent); ok && !inner.isClosed() {
 			agentId, runId := inner.id, inner.run.Id()
+			local.billingAgentId, local.subagent = agentId, inner.spec.Asker != nil
+			if billing := inner.run.billingAgentId; billing != nil && *billing != (Id{}) {
+				local.billingAgentId = *billing
+			}
 			member, _, _ := inner.workMember(at)
 			member.DeviceId = sidecarId
 			if inner.workEntryAgent() == inner {

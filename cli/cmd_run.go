@@ -81,7 +81,7 @@ func (self *urRunCommand) confirm(question string) (bool, error) {
 // controlling terminal return the list, and send nothing.
 func (self *urRunCommand) choose(offers []*sidecar.AttachedModelChoice) (*sidecar.AttachedModelChoice, error) {
 	if len(offers) == 0 {
-		return nil, errors.New("no matching attached session is open")
+		return nil, errors.New("no matching session of a connected harness is open")
 	}
 	labels := []string{}
 	for i, choice := range offers {
@@ -206,7 +206,7 @@ func urRunSummary(card *sidecar.DaemonRunCard) string {
 	}
 	text := urSearchSafe(strings.Join(fields, "  "))
 	if card.Result != "" {
-		text += "\n" + sidecar.HarnessUntrustedText("attached session", urRunDisplay(card.Result))
+		text += "\n" + sidecar.HarnessUntrustedText("connected harness", urRunDisplay(card.Result))
 	}
 	if card.Prompt != nil {
 		text += "\nPrompt " + urSearchSafe(card.Prompt.Id) + "\n" + urRunDisplay(card.Prompt.Text)
@@ -283,7 +283,7 @@ func (self *urRunCommand) follow(ctx context.Context, id string) error {
 		case "finished", "stopped":
 			return nil
 		case "failed":
-			return errors.New("the attached session refused the task")
+			return errors.New("the connected harness refused the task")
 		}
 		if p := card.Prompt; p != nil && p.Local && p.Personal && p.Relayed && p.Id != lastPrompt {
 			lastPrompt = p.Id
