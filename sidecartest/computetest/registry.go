@@ -5,11 +5,11 @@
 // real enough for npm, pip and cargo to install (the test container has npm alone; the small tests ask pip and cargo
 // where the machine has them), and its digest is what a lockfile or a featured skill's signed step pins.
 //
-// Publish makes a package and its metadata, npm's latest the highest version; PackageLock writes the npm lockfile that
-// pins what it published; Tamper has
-// the registry send another build under the same version while its metadata keeps the first one's digest, or, with
-// Relabel, metadata that agrees with the tampered build, which only a pin made before it catches. An npm package's
-// install script leaves a marker as a pack's scripts do (FakePackMarkers), so a test shows it never ran.
+// Publish makes a package and its metadata, npm's latest the highest version that is no pre-release; PackageLock writes
+// the npm lockfile that pins what it published; Tamper has the registry send another build under the same version while
+// its metadata keeps the first one's digest, or, with Relabel, metadata that agrees with the tampered build, which only a
+// pin made before it catches. An npm package's install script leaves a marker as a pack's scripts do (FakePackMarkers),
+// so a test shows it never ran.
 //
 // The requests, their faults and what no test scripted are the site's (Requests, AddFault, Err). A package that was
 // never published answers 404, as a registry's does. Safe for concurrent use.
@@ -265,14 +265,19 @@ func (self *FakeRegistry) indexWithLock(channel FakeRegistryChannel, name string
 	switch channel {
 	case FakeRegistryNpm:
 		versions := map[string]any{}
+		latest := entries[len(entries)-1].published.Version
 		for _, entry := range entries {
+			// a pre-release is latest only where there is nothing else
+			if !strings.Contains(entry.published.Version, "-") {
+				latest = entry.published.Version
+			}
 			manifest := fakeNpmManifest(entry.published)
 			digest := sha1.Sum(entry.artifact.Body)
 			manifest["dist"] = map[string]any{"tarball": entry.artifact.Address, "integrity": entry.artifact.Integrity, "shasum": hex.EncodeToString(digest[:])}
 			versions[entry.published.Version] = manifest
 		}
 		body, err := json.Marshal(map[string]any{"name": name, "versions": versions,
-			"dist-tags": map[string]string{"latest": entries[len(entries)-1].published.Version}})
+			"dist-tags": map[string]string{"latest": latest}})
 		if err != nil {
 			return err
 		}
