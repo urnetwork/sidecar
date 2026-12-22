@@ -129,7 +129,7 @@ func (self *testHarnessStrongSubstitution) Journal(ctx context.Context, run *Ses
 // Exercises the real Prompt path through signed synthetic inference and the original native append.
 func TestHarnessStrongRecordsOriginalTurnReceipt(t *testing.T) {
 	for _, scenario := range []string{"admit the replacement", "keep the admitted selection", "replaced public messages",
-		"changed leaf", "changed journal", "same parent substitution", "changed writer", "index failure after append", "redacted output", "spooled output",
+		"measured effort", "changed leaf", "changed journal", "same parent substitution", "changed writer", "index failure after append", "redacted output", "spooled output",
 		"partial", "canceled", "legacy"} {
 		testHarnessStrongPrompt(t, scenario)
 	}
@@ -143,6 +143,17 @@ func testHarnessStrongPrompt(t *testing.T, scenario string) {
 	defer cancel()
 	infer, policyA, _ := testInferHarnessStrengthCheck(t)
 	policyB := testInferHarnessStrengthReplacement(t)
+	if scenario == "measured effort" {
+		// a bench's row that names the model's effort, whose calls the record keeps like any other's
+		const pin = `"provider_model_id": "test/model-35b"`
+		measured, err := testAttestVerifyDocument(t, testAttestPolicyEdit(t, pin,
+			pin+`, "harness": "weak", "measured": true, "harness_settings": {"measured_on": "2026-12-14", "effort": "high"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		policyA = measured
+		infer.policy.setPolicy(policyA, nil)
+	}
 	host := &Sidecar{log: NewNoopLogger()}
 	registration := newSidecarComputeRegistration(computeInferComponentName, func(_ *Sidecar) (*sidecarInfer, error) {
 		return &sidecarInfer{router: infer.router}, nil
@@ -509,7 +520,8 @@ func testHarnessStrongPrompt(t *testing.T, scenario string) {
 	if ended != wantEnd || stop != wantStop || (ended != 0 && assistantEndSeq == 0) {
 		t.Fatalf("unexpected ordinary completion: %d assistant ends, %q", ended, stop)
 	}
-	wantReceipt := scenario == "admit the replacement" || scenario == "keep the admitted selection" || scenario == "replaced public messages"
+	wantReceipt := scenario == "admit the replacement" || scenario == "keep the admitted selection" || scenario == "replaced public messages" ||
+		scenario == "measured effort"
 	wantCall := wantReceipt || scenario == "legacy"
 	wantCatalogReads, wantAttempts := 0, wantEnd
 	if scenario == "legacy" {

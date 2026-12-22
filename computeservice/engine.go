@@ -116,6 +116,9 @@ type ComputeEngineDeps struct {
 	// direct authorization capacity; and BAL's direct calls, nil taking the ledger over Env (broker_authorize.go).
 	HotkeySigner ComputeHotkeySigner
 	DirectLedger ComputeDirectLedger
+	// Where the beacon's rounds are read (§5.6, broker_beacon.go), used only where the broker's settings turn the beacon
+	// on. nil: drand's relays, from the settings.
+	BeaconRounds ComputeBeaconRoundSource
 	// The optional directly paid account and stop reader. Nil keeps it disabled.
 	DirectUsd *ComputeDirectUsdInstallation
 	// The dispute route's (INFER-M12-06): BAL's disputes, nil taking controller.ComputeDispute over Env
@@ -196,6 +199,8 @@ type ComputeEngine struct {
 	search *ComputeSearchAdmission
 	// the direct path's authorization (broker_authorize.go)
 	direct *computeDirectAuthorize
+	// the beacon's evidence for prepare (broker_beacon.go), nil where the broker's settings keep it off
+	beacon *computeBeaconEvidence
 	// the evidence tunnel (tunnel.go) and the collateral cache (collateral.go)
 	tunnel     *computeTunnel
 	collateral *computeCollateralCache
@@ -281,6 +286,13 @@ func NewComputeEngine(ctx context.Context, host *sidecar.ServiceHost, settings *
 	self.catalog = newComputeCatalogCache(self)
 	if deps.Tee != nil {
 		self.SetCatalogTeeEligibility(self.ChutesUsdcGateUntil)
+	}
+	if broker := settings.Broker; broker != nil && broker.BeaconEnabled {
+		self.beacon, err = newComputeBeaconEvidence(&computeBeaconEvidenceArgs{Settings: broker, Source: deps.BeaconRounds, Clock: self.clock})
+		if err != nil {
+			cancel()
+			return nil, err
+		}
 	}
 	self.search = newComputeSearchAdmission(self)
 	self.direct = newComputeDirectAuthorize(self)

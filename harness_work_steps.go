@@ -60,6 +60,14 @@ func (self *agentWorkRun) stepWithLock(receipt *harnessStepReceipt) *agentWorkSt
 	return nil
 }
 
+// Whether the step still waits for this launch, and not for one of a plan
+// that replaced it.
+func (self *agentWorkRun) awaitsStep(receipt *harnessStepReceipt) bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stepWithLock(receipt.finish(AgentWorkDone)) != nil
+}
+
 // A receipt commits only once its encrypted entry is durable. Reopening
 // reads the launch and its end as state and never launches it a second time.
 func (self *agentWorkRun) applyStep(receipt *harnessStepReceipt, at time.Time) error {
@@ -267,10 +275,19 @@ func (self *harnessAgent) launchWorkStep(ctx context.Context, receipt *harnessSt
 	if self.separatesStep(step) {
 		return self.launchLaterItem(ctx, receipt, step, specification)
 	}
-	if placed, err := self.placeStep(ctx, receipt, step, specification); placed {
+	place := &harnessStepPlace{receipt: receipt, step: step, spec: specification}
+	if placed, err := self.placeStep(ctx, place); placed {
 		return err
 	}
-	_, err := self.harness.launchStep(ctx, self.id, specification, receipt)
+	return self.startHere(ctx, place)
+}
+
+// Starts a step's child in this Harness, which its host's scheduler may
+// still ask to move (harness_host_move.go).
+func (self *harnessAgent) startHere(ctx context.Context, place *harnessStepPlace) error {
+	spec := *place.spec
+	spec.place = place
+	_, err := self.harness.launchStep(ctx, self.id, &spec, place.receipt)
 	return err
 }
 

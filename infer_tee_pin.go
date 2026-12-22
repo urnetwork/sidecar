@@ -348,23 +348,18 @@ func (self *inferTeePath) admitAhead(ctx context.Context, call *InferCall) (*inf
 	if err != nil {
 		return nil, err
 	}
-	admission, err := beginInferTeeAdmission(ctx, call, verifier)
+	scope, err := inferTeeScopeOf(call, verifier.settings)
 	if err != nil {
 		return nil, err
 	}
-	scope := admission.scope
-	agentId := call.Request.agentForBilling()
-	answer, err := self.prepare(ctx, scope, requestId, agentId)
-	if err != nil {
-		admission.spend()
-		return nil, err
-	}
-	invocation, err := admission.takePrepared(ctx, answer, http.MethodPost, scope.invoke, scope.envelope)
+	admitted, err := self.verified(ctx, call, verifier, scope, requestId, inferTeeSendRoute{
+		method: http.MethodPost, endpoint: scope.invoke, envelope: scope.envelope,
+	})
 	if err != nil {
 		return nil, err
 	}
 	return &inferTeeAhead{
-		scope: scope, requestId: requestId, invocation: invocation,
-		catalogVersion: answer.CatalogVersion, agentId: agentId,
+		scope: admitted.scope, requestId: admitted.requestId, invocation: admitted.invocation,
+		catalogVersion: admitted.catalogVersion, agentId: call.Request.agentForBilling(),
 	}, nil
 }

@@ -53,6 +53,30 @@ type HarnessQuestion struct {
 	Recommended *int                    `json:"recommended,omitempty"`
 }
 
+// The indexes of the choices as a card lists them: the recommended one first, then the others as the agent gave them
+// (DESIGN-UI T32, CN6). An answer names a choice by its index, wherever the card lists it.
+func (self *HarnessQuestion) ListedOptions() []int {
+	order := make([]int, 0, len(self.Options))
+	if self.Recommended != nil {
+		order = append(order, *self.Recommended)
+	}
+	for i := range self.Options {
+		if self.Recommended == nil || i != *self.Recommended {
+			order = append(order, i)
+		}
+	}
+	return order
+}
+
+// A choice's label as a card shows it, the recommended one marked.
+func (self *HarnessQuestion) ListedLabel(index int) string {
+	label := self.Options[index].Label
+	if self.Recommended != nil && index == *self.Recommended {
+		label += " (recommended)"
+	}
+	return label
+}
+
 // The card raised by one call, with the run's provenance and any deadline.
 type HarnessQuestionRequest struct {
 	Id        Id                `json:"id"`
@@ -203,22 +227,9 @@ func renderHarnessQuestion(event *HarnessEvent) ([]string, error) {
 	}
 	for _, question := range request.Questions {
 		lines = append(lines, question.Header+": "+question.Question)
-		order := make([]int, 0, len(question.Options))
-		if question.Recommended != nil {
-			order = append(order, *question.Recommended)
-		}
-		for i := range question.Options {
-			if question.Recommended == nil || i != *question.Recommended {
-				order = append(order, i)
-			}
-		}
-		for _, i := range order {
+		for _, i := range question.ListedOptions() {
 			option := question.Options[i]
-			label := option.Label
-			if question.Recommended != nil && i == *question.Recommended {
-				label += " (recommended)"
-			}
-			lines = append(lines, fmt.Sprintf("  %d. %s — %s", i+1, label, option.Description))
+			lines = append(lines, fmt.Sprintf("  %d. %s — %s", i+1, question.ListedLabel(i), option.Description))
 			if option.Preview != "" {
 				for _, line := range strings.Split(option.Preview, "\n") {
 					lines = append(lines, "     "+line)

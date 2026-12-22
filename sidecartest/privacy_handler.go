@@ -79,7 +79,7 @@ func (self *PrivacyCapture) wrapHandler(engineName string, handler http.Handler,
 			fmt.Fprintf(responseHead, "%d\n", recording.statusCode())
 			recording.Header().Write(responseHead)
 			self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " response head", Body: responseHead.Bytes()})
-			self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " response body", Body: recording.body.Bytes()})
+			self.AddItem(self.responseItem(engineName+" response body", recording.body.Bytes()))
 		}
 		self.AddItem(&PrivacyItem{Class: PrivacyClassHandler, Name: engineName + " request body", Body: requestBody.Bytes()})
 
