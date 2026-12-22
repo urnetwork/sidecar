@@ -11198,7 +11198,7 @@ Three record kinds join RECORD.md section 6.3's (Appendix D), each sealed in the
 | Kind | Name | Body |
 |---|---|---|
 | 58 | `program` | the manifest of 29.4 with its kind, source, trust and favorite, and for a program made from a template each check's state and the person's marks on its findings (§41.13), and for an import its reference, values, enclave, snapshot digest and whether it was removed (§43.5, §43.16); each change appends a version naming the one before, and the newest holds |
-| 59 | `program_schedule` | the trigger, runner, catch-up window and pause limit, the standing approval's id and the manifest hash it names, and its state |
+| 59 | `program_schedule` | the trigger, runner, catch-up window and pause limit, the standing approval's id and the manifest hash it names, its state, and the last run's id, outcome and, for a template, what the run came to (`last_result_json`, 41.8) |
 | 60 | `program_share` | the share id, host, what it holds, history or not, the frozen `.agentx` as a blob, and its creation and revocation times |
 
 The kind 58 definition and its agents use these fields in `protocol/program.proto`. RECORD.md §6.4 gives the per-kind checks. The member's vault keeps the definition, its redacted starting prompt when present and any personal plan selection sealed.
@@ -13393,6 +13393,11 @@ rank      later work is ranked by its expected value per minute, the gain it add
           it runs out (Dean & Boddy; Fang et al.); an item with little chance of passing its checks gets no
           time (Learning How Hard to Think); the agent ranks it in its plan, the mentor may reorder it, and
           the person may reorder it in the plan view (Q-DUE-6)
+mentor's  a mentor_ask answer or the delivery consult may hold one line, LATER: and a JSON list of step ids; the
+          Harness puts the pending later items it names in that order, records it in the run's journal and
+          keeps it over the agent's next reports, as it keeps the person's; the line only moves items: an
+          offer stays an offer, an item in hand keeps its place, an id the plan lacks adds nothing, and an
+          order the person gave stands against it
 strengths the strong harness's gate (§33.6) requires first_pass, and deadline unless the run has none, in
           the first plan of a new prompt, as it requires goal and done; in a weak harness they are offered in
           work_plan's description, and the bench may require them for a model (35.21); the deadline, the
@@ -13437,6 +13442,17 @@ later     each later item starts from the last checkpoint, as its own verified s
           ur/<run>/tried/<n>, reverted and listed as "tried, not kept", the later list's thread naming the
           branch (§36.7); items that ran at once are kept one at a time, in the order they finish, each
           merged onto the current checkpoint and checked there (§34.8's merged checks)
+at once   a later step that names an agent runs beside the agent's own item, in a copy of the last checkpoint
+          that nobody else writes: a clone in an agents' enclave, a copy of the files on a device; beside an
+          open first pass the clone holds the files as they stand, and only the child's own change is merged.
+          An item without an agent stays one at a time, as next says, and next passes over an item that has a
+          child or builds on one. LaterItemCount, 4, bounds the items under way or waiting to be kept, the
+          agent's own among them; a step past it, or one that needs an item not yet kept, stays ready, and one
+          that needs an item only tried fails. An item that changes the same lines as one kept since it
+          started is tried, not kept. The person's next prompt, an abort and the stop put aside what is under
+          way as tried. On a device whose files hold a clone a child has a branch of its own already (§34.7),
+          and a child that only reads shares its parent's files; a run opened again after a restart doesn't
+          take its children's items up again
 replace   an item that would change the first pass's own work is kept only when its checks pass and it is
           low-risk, within one slice and touching only what the checks exercise; otherwise it is offered as its
           own change, for the person to take or leave (Fang et al.)
@@ -17419,6 +17435,24 @@ result     the run's `check` (§31.7): "Guardrails: 12 fixed, 3 left; checks pas
            the time and the cost
 ```
 
+**The run's record.** The runner writes a template run's result with the run's own end, in the version of kind 59 that says it completed, stopped or reached its pause limit: `bytes last_result_json = 17` of `ProgramScheduleBody`, RFC 8785 JSON of at most `ProgramSettings.TemplateResultMaxByteCount` bytes (32 KiB by default). It names the run by the version's own `last_run_id`.
+
+```text
+words      the one line the person reads: "Guardrails: 12 fixed, 3 left; checks pass", "Check failed: errcheck 3,
+           deadcode 2", "Tests can't run: uv isn't installed in build1"
+state      quiet, passed, failed, refused, broken or stopped
+checks     each check's name, state, and what it fixed and left
+refusals   each change the guard refused, in the words the agent got (41.11)
+failures   each failed attempt, in the words the agent got (41.9)
+notes      what the run says beside its verdict, one kind each: a finding left with its reason (`question`), a crash
+           that didn't reproduce (`flaky`), a fuzz target that found nothing (`quiet`), a deletion without a signal
+           from outside the code (`owner`), a proposal the checks themselves need (`changes`)
+score      the mutation score of the finished work, as counts (41.16)
+cost       the attempts, the time from the run's start to its end, and what the run's meter spent
+```
+
+Only the runner of a claimed run writes it, for a template's program alone, and only in that run's terminal version. Its next claim starts without one, a skipped occurrence and a person's own edit keep it as it is, and any other change of it breaks the schedule's history, which then starts nothing. A reader that doesn't know the field refuses the runner's version the same way. The words come from the Harness's readers and guard, never from the agent's reply, except a note's reason, which is marked as the agent's. Text is cut to one line and to the setting's lengths, and nothing in it is an instruction or an authority. It is sealed as the rest of the kind is: the person's devices show it on the program's page, in `ur program show` and in `ur program checks`, and no server, manifest, export, share or model input holds it.
+
 A run that finds its task or environment broken, a test suite that can't run, a missing toolchain or a check that contradicts the task, says so and ends. It changes nothing to get past it. Once entry 14 is folded in, it reports it with `report_problem` (§42.15), an open thread the person sees; until then its result says what is broken, and the run's end check files it (§36.10).
 
 ### 41.9 What the model sees
@@ -17435,6 +17469,8 @@ tools      in the enclave: `bash`, the file tools and `git` for local commits; n
            repository's host, since the Harness delivers (41.8)
 words      at most 250 words a template, plain, with no booster or ritual, checked at each release
 ```
+
+**The run's agent.** One agent works all of a run's attempts, in the run's own checkout inside the agents' container, under the schedule's approval: its model, the template's tools inside the approved ones, and the run's budget, deadline and turns, which its meter shows after each turn. Its Harness doesn't check a finished answer itself, since the run's checks do (41.8). What the checks found, each failure and each refusal reach it whole, as untrusted text. Its last words decide nothing. A line of them that names a finding still there by its rule and its file and line, with a reason, makes that finding a question for the person (41.11); a run whose agent changed nothing and explained every finding ends there, without another attempt. (TMPL-8)
 
 Guardrails' instructions, whole, with its checks and the run's limits filled in by the Harness:
 
@@ -18303,6 +18339,11 @@ weak        the model orders and delegates the work itself: it sets its steps to
 backstop    in a weak harness the scheduler is the backstop for:
               resources: every start is admitted and placed by capacity (§35.15, §35.16); where capacity is
                 short, pass-1 work starts first and later work waits with cause host (§35.13)
+                a later step the model sets to doing waits this way too, in its own report and before the plan
+                changes (K-97): it is admitted once, behind waiting pass-1 work, and gives that room back at
+                once, since each call the step makes is admitted by itself; the wait ends when the step may no
+                longer start, at the first pass's due or where the step wouldn't finish before finalize, and
+                the report is then refused with that reason; where no host's capacity can be read it starts
               deadlines: the clock on the meter, no new step in the wrap-up window, and later work stopped
                 at the deadline (§35.8, §35.9)
               the first pass: the steps marked pass 1 are delivered as soon as their checks pass (§35.7);
