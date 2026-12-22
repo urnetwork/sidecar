@@ -189,3 +189,34 @@ func TestEvsFormat2AdmittedReadsCoresGates(t *testing.T) {
 		t.Error("admitted once the source was removed")
 	}
 }
+
+// api's gates speak for its own stores: with format2 open there, a client of an island or of a network's store on a NAS
+// still writes format 1, which that store takes, and it needs no core answer to know so.
+func TestEvsFormat2GateOfAHeldStoreIsClosed(t *testing.T) {
+	open := &SidecarSyncCore{Version: 2, Gates: []string{EvsFormat2GateName}}
+	for _, c := range []struct {
+		held     bool
+		core     *SidecarSyncCore
+		admitted bool
+		known    bool
+	}{
+		{held: false, core: open, admitted: true, known: true},
+		{held: false, core: nil},
+		{held: true, core: open, known: true},
+		{held: true, core: nil, known: true},
+	} {
+		if admitted, known := evsFormat2GateOf(c.held, c.core); admitted != c.admitted || known != c.known {
+			t.Errorf("held %t, core %v: admitted %t, known %t", c.held, c.core, admitted, known)
+		}
+	}
+	device := &Sidecar{settings: DefaultSidecarSettings()}
+	tracker := device.storeTracker()
+	for mode, held := range map[StorageMode]bool{StorageModeHosted: false, StorageModeIsland: true, StorageModeNetwork: true} {
+		tracker.stateLock.Lock()
+		tracker.initialized, tracker.inUse = true, StorageStoreRef{Mode: mode}
+		tracker.stateLock.Unlock()
+		if device.storeInUseHeld() != held {
+			t.Errorf("a client on the %s store reads held %t", mode, !held)
+		}
+	}
+}
