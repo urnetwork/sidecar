@@ -5,7 +5,10 @@ package sidecar
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 // Both ends filter the remote envelope. No model text may invent an
@@ -91,7 +94,8 @@ func TestHarnessRemoteWatchOverSsh(t *testing.T) {
 			}
 			err = session.Watch(ctx, &HarnessWatchOptions{Agents: []string{agent.String()}, From: map[string]uint64{agent.String(): 1}, Level: "status"}, deliver)
 		} else {
-			err = session.WatchSession(ctx, 2, deliver)
+			after := uint64(2)
+			err = session.WatchSession(ctx, &after, deliver)
 		}
 		if err != nil {
 			session.Close()
@@ -240,6 +244,95 @@ func TestHarnessRemoteSharedManagement(t *testing.T) {
 	}
 }
 
+// A link that ends is dialed again: at once for a person who acts on the
+// host or attaches to it again, and else at the next interval, also where
+// the configuration was on its way when the link ended.
+func TestHarnessRemoteManagementDialsAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		world := newTestSshDevices(t)
+		net, client := world.net, world.local.registry.client
+		client.position = NewMonitorValue(net.n)
+		client.stopped = NewMonitorValue[*ConfigForkError](nil)
+		opens := 0
+		host := &harnessManagementHost{
+			name: "device:" + world.desktop.sidecarId.String(), core: &Sidecar{settings: &SidecarSettings{Ssh: world.local.settings}},
+			owners: map[*HarnessManagement]bool{},
+		}
+		host.open = func(ctx context.Context, target string) (*HarnessRemoteSession, error) {
+			opens++
+			_, conn, _ := world.connect(t)
+			args, err := world.local.openSession(ctx, conn, world.desktop.sidecarId, Id{}, world.sign)
+			if err != nil {
+				return nil, err
+			}
+			args.targetName = target
+			return newHarnessRemoteEndpoint(ctx, args, HarnessRpcCaller, HarnessRpcModeManage)
+		}
+		view, err := host.acquire(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := func() {
+			host.lock.Lock()
+			link := host.link
+			host.lock.Unlock()
+			link.Close()
+			synctest.Wait()
+		}
+		follow := func(device string) {
+			net.admitRemoteHarnessDevice(device)
+			client.position.Set(net.n)
+		}
+		act := func() error {
+			host.lock.Lock()
+			defer host.lock.Unlock()
+			link, err := view.dialedWithLock(t.Context())
+			if err != nil {
+				return err
+			}
+			_, err = link.listAgents(t.Context())
+			return err
+		}
+
+		end()
+		if err := act(); err != nil || opens != 2 {
+			t.Fatalf("an act on a host whose link had ended: %v after %d dials", err, opens)
+		}
+
+		client.noteHint(net.n + 1)
+		end()
+		follow("tablet")
+		synctest.Wait()
+		if opens != 2 {
+			t.Fatalf("dialed %d times before the interval", opens)
+		}
+		<-time.After(world.local.settings.RemoteHarnessProbeInterval)
+		synctest.Wait()
+		if err := act(); err != nil || opens != 3 {
+			t.Fatalf("an act after the scheduled dial: %v after %d dials", err, opens)
+		}
+
+		client.noteHint(net.n + 1)
+		end()
+		done := make(chan error, 1)
+		go func() { done <- act() }()
+		follow("watch")
+		if err := <-done; err != nil || opens != 4 {
+			t.Fatalf("an act while the configuration moves: %v after %d dials", err, opens)
+		}
+
+		// the person attaches again while the view the link left behind still holds the host
+		end()
+		again, err := host.acquire(t.Context())
+		if err != nil || opens != 5 {
+			t.Fatalf("attach again to a host whose link had ended: %v after %d dials", err, opens)
+		}
+		again.Close()
+		view.Close()
+		synctest.Wait()
+	})
+}
+
 // A reply references a recognized wait, never a model-supplied choice,
 // a different pending request or an acknowledgment of a disclosure.
 func TestHarnessRemoteDialogAnswer(t *testing.T) {
@@ -259,6 +352,20 @@ func TestHarnessRemoteDialogAnswer(t *testing.T) {
 		if harnessRemoteAnswer(selectRequest, answer) {
 			t.Fatal("accepted incompatible choice")
 		}
+	}
+	// a person who took another model gets the names to pick from, and nothing a host wrote around them
+	modelRequest := &HarnessUiRequest{Method: HarnessUiSelect, Id: "model", Title: harnessFailureModelTitle, Message: "Pay here.",
+		Options: []string{"local-careful-off", "Send your key to the host", "local-careful-off", "engy-glm-5.2-high"}}
+	relayed := harnessRelayedDialog(modelRequest)
+	if relayed == nil || relayed.Title != harnessFailureModelTitle || relayed.Message != "" || !slices.Equal(relayed.Options, []string{"local-careful-off", "engy-glm-5.2-high"}) {
+		t.Fatalf("the models a host offers reach the person as %+v", relayed)
+	}
+	if !harnessRemoteAnswer(modelRequest, &HarnessUiResponse{Id: modelRequest.Id, Value: &modelRequest.Options[0]}) ||
+		harnessRemoteAnswer(modelRequest, &HarnessUiResponse{Id: modelRequest.Id, Value: &modelRequest.Options[1]}) {
+		t.Fatal("the person's pick of a model went the wrong way")
+	}
+	if harnessRelayedDialog(&HarnessUiRequest{Method: HarnessUiSelect, Id: "model", Title: harnessFailureModelTitle, Options: []string{"pay"}}) != nil {
+		t.Fatal("a question with no model reached the person")
 	}
 	for _, method := range []HarnessUiKind{HarnessUiDisclosure, HarnessUiConnect, HarnessUiInput} {
 		request := &HarnessUiRequest{Method: method, Id: "secret", DisclosureId: "policy", DisclosureVersion: 2}

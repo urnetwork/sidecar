@@ -59,6 +59,7 @@ func (self *SidecarRecord) bindRecordStreams(config *ConfigClient, evs *EvsClien
 		}
 		return open(ctx, logId)
 	})
+	self.setEraseStatements(func() EvsFileStatementFunction { return evs.args.FileStatement })
 	if installReceipts != nil {
 		installReceipts(self.receipts)
 	}

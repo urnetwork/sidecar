@@ -337,12 +337,20 @@ func caseRecordStreamsBodiesApart(ctx context.Context, world RecordStreamsWorld,
 	if _, err := writer.Append(ctx, repoId, second); err != nil {
 		return fmt.Errorf("a later push with an earlier header's body: %w", err)
 	}
+	// the third header's goes alone, in a push that brings no entry and so no slot
+	third := recordStreamsSuitePush(world, writerId)
+	third.SlotId, third.Entries, third.SlotRows = sidecar.Id{}, nil, nil
+	third.Bodies = []*sidecar.RecordStreamBody{{Path: pathOf(3, true), Body: sidecar.BlobOf([]byte("sealed body 3"))}}
+	if _, err := writer.Append(ctx, repoId, third); err != nil {
+		return fmt.Errorf("a push of a body alone: %w", err)
+	}
 	versions, err := reader.ReadStream(ctx, repoId, writerId, 0)
 	if err != nil {
 		return err
 	}
 	defer sidecar.CloseRecordStreamVersions(versions)
-	if len(versions) != 2 || len(versions[0].Entries) != 2 || len(versions[0].Bodies) != 1 || len(versions[1].Bodies) != 1 {
+	if len(versions) != 3 || len(versions[0].Entries) != 2 || len(versions[0].Bodies) != 1 || len(versions[1].Bodies) != 1 ||
+		len(versions[2].Entries) != 0 || len(versions[2].Bodies) != 1 || versions[2].SlotId != (sidecar.Id{}) {
 		return fmt.Errorf("the versions read: %d", len(versions))
 	}
 	if versions[0].Bodies[0].Path != pathOf(1, true) || versions[1].Bodies[0].Path != pathOf(2, true) {
@@ -353,7 +361,7 @@ func caseRecordStreamsBodiesApart(ctx context.Context, world RecordStreamsWorld,
 			return fmt.Errorf("a body file read as an entry")
 		}
 	}
-	for i, want := range []string{"sealed body 1", "sealed body 2"} {
+	for i, want := range []string{"sealed body 1", "sealed body 2", "sealed body 3"} {
 		body, err := reader.ReadBody(ctx, repoId, writerId, versions[i].Version, pathOf(uint64(i+1), true))
 		if err != nil || !recordStreamsSuiteHolds(body, []byte(want)) {
 			return fmt.Errorf("body %d read: %v", i+1, err)
@@ -364,7 +372,7 @@ func caseRecordStreamsBodiesApart(ctx context.Context, world RecordStreamsWorld,
 		protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND); err != nil {
 		return err
 	}
-	if err := wantRecordStreamRefusal("a body no push created", errOf(reader.ReadBody(ctx, repoId, writerId, versions[0].Version, pathOf(3, true))),
+	if err := wantRecordStreamRefusal("a body no push created", errOf(reader.ReadBody(ctx, repoId, writerId, versions[0].Version, pathOf(4, true))),
 		protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND); err != nil {
 		return err
 	}

@@ -3001,10 +3001,12 @@ devices    rows bytes    decoded and loaded    ratio     with the reader key in 
   1,000       461,206        2,331,144           5.1       1,204,911 ->  3,056,936
   5,000     2,181,164       10,528,336           4.8       5,898,574 -> 14,161,032   (rows over 4 MiB)
  20,000     8,644,252       40,961,848           4.7      (rows over 4 MiB either way)
-estimate(compile) = 5 x rows_byte_count + 2 x head byte count + the newest base's tail bytes + 1 MiB
+estimate(compile) = 6 x rows_byte_count + 2 x head byte count + the newest base's tail bytes + 1 MiB
 admit iff  estimate <= CompileMemoryMaxByteCount
       and  (CompileHeapCeilingByteCount = 0 or heap in use + estimate <= CompileHeapCeilingByteCount)
 ```
+
+Amended 2026-12-22 (CTEST's local checks): the rows and the indexes over them have grown since this table was measured. The same fixture now holds 157,880 B at 6 devices, 409,408 at 100, 2,869,304 at 1,000 and 13,545,744 at 5,000 from 2,206,396 B of rows, about 6.1 times the rows, and 5 x rows + 1 MiB counted 12,080,556 B there, less than the load. The factor is 6. The cap stays 10 MiB, so the Apple extensions compile rows up to 1.5 MiB, about 3,500 devices at this mix where the text below says 1.8 MiB and 4,300. A 3,000-device team still compiles there and a 5,000-device one is still refused.
 
 Section 5.4 estimated two to three times the bytes; the measurement is five, because a row decodes into a struct and a separate allocation for each id, key and hash it holds. In the Apple extensions the cap is 10 MiB and the ceiling 30 MiB, under the tunnel's 32 MiB soft limit: rows up to 1.8 MiB compile, about 4,300 devices at this fixture's mix, when the tunnel sits at its measured 19.6 MiB; under provider load (26.0 to 27.4 MiB) only 770 to 1,440 devices' rows fit at that moment and the compile is deferred. A compile that the cap refuses raises `bridge_alarm` (`compile_over_budget`) and never runs on that device; one the ceiling defers retries at `CompileRetryInterval` and raises `compile_deferred` after 10 min. Either way the last verified state stays in force and denials keep applying. A narrowing entry that waits meanwhile raises 4.2.5's alarm at 10 min and again on 4.2.5's schedule, which backs off to once a day (QD-696), and never forces pending (QD-621, which QD-620's answer now follows): a network refused for memory keeps forwarding by its last compiled state. A network already over the cap when a device first sets it up has no compiled state to keep: it is pending there with `compile_over_budget`, as every network is before its first compile, and works on Android, Windows and Linux. (Question details-4-ios-compile-memory, option 1; QD-620.)
 

@@ -122,6 +122,8 @@ func TestProgramTemplateGoFailures(t *testing.T) {
 		{output: runs + event("pass", "api", "FuzzParser/seed#0") + event("fail", "api", "FuzzParser") + event("fail", "api", ""), want: []string{"api/FuzzParser"}, tests: 3},
 		{output: runs + event("pass", "api", "FuzzParser/seed#0") + event("pass", "api", "FuzzParser") + event("fail", "api", ""), want: []string{"api"}, tests: 3},
 		{output: fuzz + event("fail", "api/client", ""), want: []string{"api/FuzzParser/seed#0", "api/client"}, tests: 3},
+		{output: fuzz + event("skip", "api/doc", ""), want: []string{"api/FuzzParser/seed#0"}, tests: 3},
+		{output: runs + event("pass", "api", "FuzzParser/seed#0") + event("skip", "api", "FuzzParser") + event("skip", "api/doc", ""), want: []string{"api/FuzzParser"}, tests: 3},
 	} {
 		report, err := templateRunnerReport("test2json", []byte(row.output), 1)
 		if err != nil || !slices.Equal(report.findings, row.want) || len(report.tests) != row.tests {

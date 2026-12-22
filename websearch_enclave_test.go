@@ -165,14 +165,16 @@ func (self *testWebSearchEnclaveDialer) Session(ctx context.Context, args *WebSe
 
 // A budget that admits every hold, recording whose.
 type testWebSearchEnclaveBudget struct {
-	stateLock sync.Mutex
-	agentIds  []*Id
+	stateLock  sync.Mutex
+	agentIds   []*Id
+	runBudgets []*ComputeBudget
 }
 
-func (self *testWebSearchEnclaveBudget) Hold(ctx context.Context, holdId Id, agentId *Id, priceNanoUsd int64) error {
+func (self *testWebSearchEnclaveBudget) Hold(ctx context.Context, holdId Id, agentId *Id, runBudgets []*ComputeBudget, priceNanoUsd int64) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.agentIds = append(self.agentIds, agentId)
+	self.runBudgets = append(self.runBudgets, runBudgets...)
 	return nil
 }
 

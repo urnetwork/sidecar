@@ -102,6 +102,46 @@ func scriptedTestAnswer(t *testing.T, model *ScriptedModel, call *sidecar.InferC
 	return events
 }
 
+// A turn after a tool's result takes the call that carries it with whatever was said since, and no call that carries
+// another result, or whose model answered that one already.
+func TestScriptedModelMatchesAfterToolResult(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	model := newTestScriptedModel(t, clock, &ScriptedTurn{Match: &ScriptedMatch{AfterToolCallId: "call_7"}, Text: []string{"one"}})
+	result, note := scriptedTestToolResult("call_7", "written"), scriptedTestUser("the next step is ready")
+	for _, messages := range [][]*sidecar.InferMessage{
+		{note},
+		{result, scriptedTestToolResult("call_8", "written"), note},
+		{result, {Role: sidecar.InferRoleAssistant}, note},
+	} {
+		if err := model.Generate(t.Context(), scriptedTestCall(ScriptedModelDefaultName, messages...), (&scriptedTestEvents{}).emit); !errors.Is(err, ErrScriptedModelUnmatched) {
+			t.Fatalf("a call without the newest result answered %v", err)
+		}
+	}
+	if text := scriptedTestAnswer(t, model, scriptedTestCall(ScriptedModelDefaultName, result, note, scriptedTestUser("and a steer"))).text(); text != "one" {
+		t.Fatalf("the call after the result answered %q", text)
+	}
+}
+
+// A turn for a prompt takes the call that carries it with the Harness's notes after it, and no call without the prompt,
+// or whose model answered it already.
+func TestScriptedModelMatchesAfterUserText(t *testing.T) {
+	clock := sidecartest.NewFakeClock(sidecartest.DefaultClockStart())
+	model := newTestScriptedModel(t, clock, &ScriptedTurn{Match: &ScriptedMatch{AfterUserText: "say alpha"}, Text: []string{"one"}})
+	prompt, note := scriptedTestUser("say alpha in 10 minutes"), scriptedTestUser("deliver the first pass on its checks")
+	for _, messages := range [][]*sidecar.InferMessage{
+		{note},
+		{scriptedTestToolResult("call_7", "say alpha"), note},
+		{prompt, {Role: sidecar.InferRoleAssistant}, note},
+	} {
+		if err := model.Generate(t.Context(), scriptedTestCall(ScriptedModelDefaultName, messages...), (&scriptedTestEvents{}).emit); !errors.Is(err, ErrScriptedModelUnmatched) {
+			t.Fatalf("a call without the prompt answered %v", err)
+		}
+	}
+	if text := scriptedTestAnswer(t, model, scriptedTestCall(ScriptedModelDefaultName, prompt, note)).text(); text != "one" {
+		t.Fatalf("the call after the prompt answered %q", text)
+	}
+}
+
 // Each call takes the first turn not yet taken, in script order, whose match holds: an unmatched turn waits for a call
 // it matches, a call no turn left matches is refused with a named error and takes nothing, and once every turn is
 // taken a call is refused as the script having run out.

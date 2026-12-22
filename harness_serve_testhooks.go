@@ -31,7 +31,7 @@ func ServeEnclaveContainerForTest(t testing.TB, settings *HarnessSettings, conta
 		cancel()
 		t.Fatal(err)
 	}
-	settings.container = role
+	settings.container, settings.unmeasuredContainer = role, true
 	t.Cleanup(func() {
 		cancel()
 		stop()

@@ -411,6 +411,17 @@ type EvsCreateRepoArgs struct {
 	LabelMac []byte
 	// A person confirmed the creating command on /dev/tty or in an app's UI (§5.8).
 	Confirmed bool
+	// Files this create's statements in place of EvsClientArgs.FileStatement, nil for the client's own: a daemon's
+	// client files nothing by itself, and a command a person confirmed brings Sidecar.ConfirmedStatements.
+	FileStatement EvsFileStatementFunction
+}
+
+// What files the create's statements: its own, or the client's, nil for neither.
+func (self *EvsCreateRepoArgs) statements(client *EvsClient) EvsFileStatementFunction {
+	if self.FileStatement != nil {
+		return self.FileStatement
+	}
+	return client.args.FileStatement
 }
 
 // Uses the explicit inbox role when set, falling back to the legacy group-inbox flag.
@@ -449,7 +460,7 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 	if !aclRepoLabelMacFits(args.Kind, args.LabelMac) {
 		return nil, fmt.Errorf("%w: a keyed label on an agent repo alone, of %d bytes", errInvalidSettings, AgentRepoLabelMacByteCount)
 	}
-	if self.args.FileStatement == nil {
+	if args.statements(self) == nil {
 		return nil, ErrEvsNoStatementPoster
 	}
 	if args.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
@@ -542,7 +553,7 @@ func (self *EvsClient) placeRepo(ctx context.Context, args *EvsCreateRepoArgs) (
 			repoId = *args.proposedRepoId
 		}
 		create := &protocol.RepoCreate{RepoId: repoId.Bytes(), Kind: args.Kind, Inbox: args.inboxRole(), LabelMac: bytes.Clone(args.LabelMac)}
-		if err := self.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_CREATE, create); err != nil {
+		if err := args.statements(self)(ctx, bridge.SignedType_SIGNED_REPO_CREATE, create); err != nil {
 			return Id{}, fmt.Errorf("evs: RepoCreate: %w", err)
 		}
 		err := self.placeFiledRepo(ctx, repoId)
@@ -554,19 +565,28 @@ func (self *EvsClient) placeRepo(ctx context.Context, args *EvsCreateRepoArgs) (
 }
 
 // Places a repo whose RepoCreate is filed. The place call is the first to need the admin scope that entry gives its
-// filer, which api's gate may not hold yet, as STATEMENT_MISSING says evs's does not: the exchange's invalid_scope goes
-// again ReadRetryWait apart until ExchangeScopeWaitTimeout has passed since the first, the last try at its end (QD-1226).
+// filer, which api's gate may not hold yet, as STATEMENT_MISSING says evs's does not.
 func (self *EvsClient) placeFiledRepo(ctx context.Context, repoId Id) error {
-	// the end of the scope's wait, zero while no exchange refused it
+	return self.Repo(repoId).callFreshAdmin(ctx, evsPlaceCall(repoId), func(err error) bool {
+		return errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused
+	})
+}
+
+// A lifecycle call, one of the first to need the admin scope that an entry just filed gives this device: what lagging
+// says of a gate that does not hold the entry yet, such as the exchange's invalid_scope, goes again ReadRetryWait
+// apart until ExchangeScopeWaitTimeout has passed since the first, the last try at its end (QD-1226).
+func (self *EvsRepo) callFreshAdmin(ctx context.Context, call *evsCall, lagging func(err error) bool) error {
+	clock, settings := self.client.clock, self.client.settings
+	// the end of the scope's wait, zero while nothing refused it
 	var scopeWaitEnd time.Time
 	for {
-		err := self.Repo(repoId).callLifecycle(ctx, evsPlaceCall(repoId))
-		if !errors.Is(err, errEvsNoServiceToken) || !sidecarServiceTokenRefusalOf(err).scopeRefused {
+		err := self.callLifecycle(ctx, call)
+		if err == nil || !lagging(err) {
 			return err
 		}
-		now := self.clock.Now()
+		now := clock.Now()
 		if scopeWaitEnd.IsZero() {
-			scopeWaitEnd = now.Add(self.settings.ExchangeScopeWaitTimeout)
+			scopeWaitEnd = now.Add(settings.ExchangeScopeWaitTimeout)
 		}
 		if !now.Before(scopeWaitEnd) {
 			return err
@@ -574,7 +594,7 @@ func (self *EvsClient) placeFiledRepo(ctx context.Context, repoId Id) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-ClockAfterAt(self.clock, earlierTime(scopeWaitEnd, now.Add(self.settings.ReadRetryWait))):
+		case <-ClockAfterAt(clock, earlierTime(scopeWaitEnd, now.Add(settings.ReadRetryWait))):
 		}
 	}
 }

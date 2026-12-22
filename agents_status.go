@@ -101,6 +101,8 @@ type AgentStatus struct {
 	Work *AgentWorkSnapshot `json:"work,omitempty"`
 	// Only in the absence of a status plan, including before the first reported goal.
 	WorkWaits *AgentStatusWaits `json:"work_waits,omitempty"`
+	// What the run's own check found when it last ended, nil while it works and for a harness that checks nothing.
+	Check *AgentStatusCheck `json:"check,omitempty"`
 }
 
 // The status as its file's bytes, in §20.6's field order.
@@ -112,6 +114,7 @@ type agentStatusWire struct {
 	RunId     string            `json:"run_id"`
 	Work      json.RawMessage   `json:"work,omitempty"`
 	WorkWaits *AgentStatusWaits `json:"work_waits,omitempty"`
+	Check     *AgentStatusCheck `json:"check,omitempty"`
 }
 
 // The optional member's overhead in a status whose earlier fields are present.
@@ -179,6 +182,7 @@ func EncodeAgentStatus(status *AgentStatus, settings *SkillSettings) ([]byte, er
 		}
 		wire.Work = work
 	}
+	wire.Check = status.Check
 	encoded := bytes.Buffer{}
 	encoder := json.NewEncoder(&encoded)
 	encoder.SetEscapeHTML(false)
@@ -245,6 +249,12 @@ func ParseAgentStatus(data []byte, settings *SkillSettings) (*AgentStatus, error
 			return nil, fmt.Errorf("%w: work_waits", ErrAgentStatusInvalid)
 		}
 		status.WorkWaits = wire.WorkWaits
+	}
+	if wire.Check != nil {
+		if status.RunId == (Id{}) || !wire.Check.valid(settings) {
+			return nil, fmt.Errorf("%w: check", ErrAgentStatusInvalid)
+		}
+		status.Check = wire.Check
 	}
 	if workByteCount != 0 {
 		if status.RunId == (Id{}) || json.Unmarshal(wire.Work, &status.Work) != nil || !agentStatusWorkValid(status.Work, workSettings) {
@@ -334,10 +344,18 @@ func agentStatusWorkItemsValid(items *agentWorkItemSummary, settings *AgentWorkS
 // writer's base status and as much of its work as fits that limit.
 func encodeCompatibleAgentStatus(status *AgentStatus, settings *SkillSettings) ([]byte, error) {
 	base := *status
-	base.Work, base.WorkWaits = nil, nil
+	base.Work, base.WorkWaits, base.Check = nil, nil, nil
 	data, err := EncodeAgentStatus(&base, settings)
 	if err != nil {
 		return nil, err
+	}
+	if status.Check != nil {
+		// how the run ended comes before its plan, and the older fields before both
+		checked := base
+		checked.Check = status.Check
+		if encoded, err := EncodeAgentStatus(&checked, settings); err == nil {
+			base, data = checked, encoded
+		}
 	}
 	waits := status.WorkWaits
 	if status.Work != nil {
@@ -486,7 +504,7 @@ func (self *AgentsClient) writeStatus(ctx context.Context, write *AgentStatusWri
 		Writes: []*EvsPathWrite{{
 			Path:    agentStatusPath(write.Name),
 			Content: bytes.NewReader(data),
-			Options: &EvsWriteOptions{Versioning: EvsVersioningOff},
+			Options: &EvsWriteOptions{Versioning: agentStatusVersioning(place.agentsRepo)},
 		}},
 		AgentId: &agentId,
 		Tainted: write.Tainted,
@@ -497,6 +515,15 @@ func (self *AgentsClient) writeStatus(ctx context.Context, write *AgentStatusWri
 		return true, fmt.Errorf("%w: %w", ErrEvsVersionlessConflict, err)
 	}
 	return true, err
+}
+
+// How repo keeps a status: only the newest where the network admits format 2, else every version. A held store takes
+// format 1 alone, and its members' agents still show what they do.
+func agentStatusVersioning(repo AgentsRepoAccess) string {
+	if repo, ok := repo.(*EvsRepo); ok && !repo.Client().Format2Admitted() {
+		return EvsVersioningKeepSetting
+	}
+	return EvsVersioningOff
 }
 
 // One status path as a reader judged it.
@@ -1018,6 +1045,8 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 				status.State = member.Busy
 				status.Activity = AgentStatusText(member.Activity, self.settings.StatusActivityCharCount)
 			}
+			// a run that ended since the note says so in this write
+			status.Check = native.statusCheck(status.RunId, self.settings)
 			native.projectWorkSnapshot(snapshot, now)
 			if member.RunId == status.RunId && status.RunId != (Id{}) {
 				waits = agentStatusObservedWaits(&member)
@@ -1180,6 +1209,10 @@ func agentsTurnStatusNote(agent HarnessAgent, writer *AgentStatusWriter, run *Ha
 		runId = run.Id()
 	}
 	var work *agentStatusWork
+	var check *AgentStatusCheck
+	if native, ok := agent.(*harnessAgent); ok {
+		check = native.statusCheck(runId, writer.settings)
+	}
 	if native, ok := agent.(*harnessAgent); ok && native.harness != nil && run != nil && native.statusCardId != (Id{}) {
 		if owner, bound := native.statusWriter(); bound && owner == writer {
 			work = &agentStatusWork{agentId: native.statusCardId, run: run, settings: native.harness.workSettings(), agent: native}
@@ -1192,6 +1225,7 @@ func agentsTurnStatusNote(agent HarnessAgent, writer *AgentStatusWriter, run *Ha
 			Activity: AgentStatusText(activity, writer.settings.StatusActivityCharCount),
 			Updated:  writer.clock.Now(),
 			RunId:    runId,
+			Check:    check,
 		},
 		Done: harnessAgentDone(agent),
 		work: work,
@@ -1248,6 +1282,10 @@ func (self *agentsTurnHook) noteStatus(agent HarnessAgent, state AgentState, act
 		if err != nil {
 			continue
 		}
+		var check *AgentStatusCheck
+		if native, ok := agent.(*harnessAgent); ok {
+			check = native.statusCheck(runId, writer.settings)
+		}
 		writer.note(&AgentStatusNote{
 			Name: name,
 			Status: &AgentStatus{
@@ -1255,6 +1293,7 @@ func (self *agentsTurnHook) noteStatus(agent HarnessAgent, state AgentState, act
 				Activity: AgentStatusText(activity, writer.settings.StatusActivityCharCount),
 				Updated:  writer.clock.Now(),
 				RunId:    runId,
+				Check:    check,
 			},
 			Tainted: tainted,
 			Done:    harnessAgentDone(agent),

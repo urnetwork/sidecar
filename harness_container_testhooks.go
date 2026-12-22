@@ -10,6 +10,6 @@ func (self *HarnessSettings) SetContainerForTest(container HarnessContainer) err
 	if self == nil || self.container != nil || container == nil {
 		return ErrHarnessContainerUnavailable
 	}
-	self.container = container
+	self.container, self.unmeasuredContainer = container, true
 	return nil
 }

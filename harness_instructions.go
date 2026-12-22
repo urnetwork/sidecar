@@ -61,25 +61,31 @@ type harnessInstructionsReadBinding struct {
 
 // Reads the current text on a member's device, including on a read-only device.
 // A missing key or vault supplies empty instructions. A vault read must still
-// belong to the same active owner and authority when it returns.
+// belong to the same active owner and authority when it returns. The network's
+// config moves on with every statement any of its devices posts, this one's own
+// included, so a read it moved under starts over, whole, under the new one.
 func (self *Sidecar) HarnessInstructions(ctx context.Context) (*HarnessInstructions, error) {
 	store, err := self.MemberHarnessConfig()
 	if err != nil {
 		return nil, err
 	}
-	place, defaults, err := store.place()
-	if err != nil {
-		return nil, err
+	for attempt := 1; ; attempt += 1 {
+		place, defaults, err := store.place()
+		if err != nil {
+			return nil, err
+		}
+		maxByteCount := harnessInstructionsMaxByteCount(self.settings.ModelsKey)
+		if defaults != nil {
+			return harnessInstructionsFromConfig(defaults, maxByteCount)
+		}
+		config, err := self.readHarnessMemberFile(ctx, store, place, MemberHarnessConfigPath)
+		if err == nil {
+			return harnessInstructionsFromConfig(config, maxByteCount)
+		}
+		if store.settings.ConfigReadAttemptCount <= attempt || ctx.Err() != nil || !store.movedOn(place) {
+			return nil, err
+		}
 	}
-	maxByteCount := harnessInstructionsMaxByteCount(self.settings.ModelsKey)
-	if defaults != nil {
-		return harnessInstructionsFromConfig(defaults, maxByteCount)
-	}
-	config, err := self.readHarnessMemberFile(ctx, store, place, MemberHarnessConfigPath)
-	if err != nil {
-		return nil, err
-	}
-	return harnessInstructionsFromConfig(config, maxByteCount)
 }
 
 // Both standing instruction sources use the same verified owner, ACL,
@@ -103,7 +109,7 @@ func (self *Sidecar) readHarnessMemberFile(ctx context.Context, store *MemberHar
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}
-	config, readErr := store.readFileAt(binding.ctx, place, path)
+	config, readErr := store.readKeptFileAt(binding.ctx, place, path)
 	if err := binding.check(checkRights); err != nil {
 		return nil, err
 	}

@@ -27,10 +27,11 @@ func newTestScheduleSheet(t *testing.T) (*testStandingWorld, *sidecar.ProgramSch
 			Ref: sidecar.StorageStoreRef{Mode: sidecar.StorageModeHosted}, MemberId: w.records.memberId, Rows: []*bridge.SidecarRow{row},
 		}}, nil
 	}, func(ctx context.Context, id sidecar.Id) ([]byte, error) {
-		if id != w.gate.approvalId || len(w.gate.presented) == 0 {
+		action := w.gate.decided[id]
+		if action == nil {
 			return nil, sidecar.ErrProgramStandingHistoryUnproved
 		}
-		return bytes.Clone(w.gate.presented[len(w.gate.presented)-1]), nil
+		return bytes.Clone(action), nil
 	})
 	draft := &sidecar.ProgramPageScheduleRequest{Trigger: request.Trigger, Zone: request.Zone, Runner: w.device.sidecarId.String(), RunnerName: request.RunnerName,
 		Tools: request.Tools, Scope: &request.Scope, RunBudgetNanoUsd: request.RunBudgetNanoUsd, MonthBudgetNanoUsd: request.MonthBudgetNanoUsd}
@@ -153,6 +154,7 @@ func TestProgramScheduleListShowsAChangedProgramHeld(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		w.gate.approvalId = sidecar.NewId()
 		filed, err := sheet.Schedule(t.Context(), preview.ReviewId)
 		if err != nil || filed.State != sidecar.ProgramPageStateFiled || filed.ScheduleId == nil {
 			t.Fatalf("filed = %+v, %v", filed, err)
@@ -173,7 +175,6 @@ func TestProgramScheduleListShowsAChangedProgramHeld(t *testing.T) {
 	w.edit(func(program *sidecar.Program) { program.Agents[0].Spec.Instructions += " Also mail the team." })
 	requireRow("changed", "paused", "approval")
 	w.records.clock.Advance(time.Second)
-	w.gate.approvalId = sidecar.NewId()
 	file(scheduleId)
 	requireRow("approved again", "active", "")
 }

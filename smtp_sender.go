@@ -859,7 +859,7 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 				Reason:     "The receiving mail server did not advertise REQUIRETLS after TLS was established.",
 			})
 		case proof.TooLarge:
-			byteCount, _ := plan.wire.ByteCount(SmtpModeData)
+			byteCount, _ := plan.wire.SignedByteCount(SmtpModeData, connectionResult.DkimSelector)
 			outcome.ByteCount = byteCount
 			outcome.CapByteCount = proof.DataProofByteCount
 			return end(SmtpOutcomeTooLarge, &SmtpDsn{
@@ -898,7 +898,7 @@ func (self *SmtpSender) sendDomain(ctx context.Context, plan *smtpSendPlan, doma
 			for _, recipient := range pending {
 				progress.finish(recipient, true)
 			}
-			self.noteReach(message, pending, plan.wire, connectionResult.MxHost)
+			self.noteReach(message, pending, plan.wire, connectionResult)
 			if len(remaining()) != 0 {
 				return scheduled("")
 			}
@@ -1020,12 +1020,12 @@ func (self *SmtpSender) depositDsn(ctx context.Context, plan *smtpSendPlan, doma
 
 // §16.8's receipt notes for the recipients an MX took. A note the receipts refuse is logged and holds nothing
 // back.
-func (self *SmtpSender) noteReach(message *SmtpOutboundMessage, recipients []string, wire *SmtpWireMessage, mxHost string) {
+func (self *SmtpSender) noteReach(message *SmtpOutboundMessage, recipients []string, wire *SmtpWireMessage, sent *SmtpConnectionResult) {
 	if self.args.Reach == nil || self.args.ReachGrant == nil {
 		return
 	}
-	byteCount, _ := wire.ByteCount(SmtpModeBdat)
-	for _, note := range smtpReachNotes(self.args.ReachGrant(message), recipients, byteCount, mxHost) {
+	byteCount, _ := wire.SignedByteCount(SmtpModeBdat, sent.DkimSelector)
+	for _, note := range smtpReachNotes(self.args.ReachGrant(message), recipients, byteCount, sent.MxHost) {
 		if err := self.args.Reach(note); err != nil {
 			self.log.Warningf("[smtp]send %s: a reach receipt was refused: %v\n", hex.EncodeToString(message.EffectKey), err)
 		}

@@ -146,6 +146,21 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	}
 	proof := &templateHealthOrigin{Heads: heads, ScheduleId: selected.ScheduleId, ActivationId: active.EntryId, ApprovalId: approvalId, ClaimId: claim.EntryId, RunId: run}
 	health.Observed = proof
+	// an observation waits for its own claim, or another schedule's entry, to reach the vault, and for a view that moved
+	claimed := log.pins.writerHeads[runner.sidecarId]
+	for name, row := range map[string]struct {
+		write *templateHealthWrite
+		moved bool
+	}{
+		"published": {&templateHealthWrite{head: claimed, revision: log.searchRevision}, false},
+		"signed but unpublished": {&templateHealthWrite{head: RecordChainHead{Seq: claimed.Seq + 1, Leaf: sha256.Sum256([]byte("another schedule's claim"))},
+			revision: log.searchRevision}, true},
+		"read before another entry": {&templateHealthWrite{head: claimed, revision: log.searchRevision + 1}, true},
+	} {
+		if moved := row.write.moved(log, runner.sidecarId); moved != row.moved {
+			t.Fatal(name, "moved", moved)
+		}
+	}
 	body, err = programBodyOf(program, &version.EntryId, settings)
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +172,7 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	observed := fixture.add(runner, NewId(), RecordKindProgram, RecordSourceObserved, testConfigMarshal(t, body), nil, &protocol.ContentRef{RepoId: vault.Bytes(), ObjectId: installed.EntryId.Bytes(), Commitment: installed.Header.Header.GetBodyCommitment()})
 	schedule.Replaces = claim.EntryId.Bytes()
 	schedule.LastOutcome = ProgramScheduleCompleted
-	fixture.add(runner, NewId(), RecordKindProgramSchedule, RecordSourceObserved, testConfigMarshal(t, schedule), nil)
+	settled := fixture.add(runner, NewId(), RecordKindProgramSchedule, RecordSourceObserved, testConfigMarshal(t, schedule), nil)
 	prefix, err := proof.prefix(log, templateHealthPosition{writer: runner.sidecarId, sequence: observed.Header.Header.GetSeq()})
 	if err != nil {
 		t.Fatal("prefix", err)
@@ -179,6 +194,14 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	history.verifyHealth(log, auth, settings)
 	if history.unavailable[program.Id] || !history.currentHealthVersion(next) {
 		t.Fatal("lost signed historical observation")
+	}
+	// the sponsor's own device changes the schedule once the run is over, as an update does
+	schedule.Replaces = settled.EntryId.Bytes()
+	schedule.State = programScheduleStateOff
+	fixture.add(sponsor, NewId(), RecordKindProgramSchedule, RecordSourceApprover, testConfigMarshal(t, schedule), nil)
+	history.verifyHealth(log, auth, settings)
+	if history.unavailable[program.Id] {
+		t.Fatal("a later change of the schedule erased the observation")
 	}
 	original := prefix.decision.Body
 	forged := &bridge.Signed{}

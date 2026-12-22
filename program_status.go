@@ -300,6 +300,10 @@ func (self *ProgramList) runProjection(read *programListRead, program Id, run *p
 	entryId := Id{}
 	if run.entry != nil {
 		entryId = run.entry.agentId
+		if run.entry.measured != nil {
+			// the Harness measures an agent under its own id, not its card's
+			entryId = run.entry.measured.AgentId
+		}
 	}
 	projection := ProjectAgentWorkRun(run.runId, entryId, members, nil)
 	// A pause belongs to the program once, including without a run. It has no measured
@@ -503,7 +507,7 @@ func programLocalAgentsOf(harness *Harness, sidecarId Id) []*ProgramLocalAgent {
 		}
 		if inner, ok := agent.(*harnessAgent); ok && !inner.isClosed() {
 			agentId, runId := inner.id, inner.run.Id()
-			local.billingAgentId, local.subagent = agentId, inner.spec.Asker != nil
+			local.billingAgentId, local.subagent, local.cardId = agentId, inner.spec.Asker != nil, inner.statusCardId
 			if billing := inner.run.billingAgentId; billing != nil && *billing != (Id{}) {
 				local.billingAgentId = *billing
 			}

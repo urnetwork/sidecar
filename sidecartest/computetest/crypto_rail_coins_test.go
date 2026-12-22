@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/connect"
@@ -169,6 +170,80 @@ func TestFakeCryptoRailKeepsItsRequestsAndActsItsFaults(t *testing.T) {
 	response.Body.Close()
 	connect.AssertEqual(t, response.StatusCode, http.StatusUnauthorized)
 	connect.AssertEqual(t, len(rail.Requests()), 5)
+}
+
+// Monero's daemons and Bitcoin's two sources fail as Zcash's do: an outage issues no address, a lost answer issues one
+// the caller never heard of, each counted where it acted, on the source it was armed on alone.
+func TestFakeCryptoRailFaultsActOnEveryRail(t *testing.T) {
+	monero := NewFakeCryptoRail(nil, nil)
+	defer monero.Close()
+	bitcoin := NewFakeBitcoinRail(nil, nil)
+	defer bitcoin.Close()
+	client := &testCryptoRailClient{t: t, rail: monero, rpcUrl: monero.WalletRpcUrl()}
+	_, account := testBitcoinCoinbase(t, bitcoin, http.MethodGet, "/v2/accounts/BTC", "", "Bearer a.b.c")
+	for _, rail := range []struct {
+		name     string
+		requests *FakeCryptoRailRequests
+		daemon   string
+		method   string
+		// asks for an address: the answer's status, or the connection's error
+		ask func() (int, error)
+		// the addresses issued so far
+		issued func() int
+	}{
+		{"monero", monero.FakeCryptoRailRequests, "wallet", "create_address", func() (int, error) {
+			response, err := client.send("create_address", map[string]any{"account_index": 0})
+			if err != nil {
+				return 0, err
+			}
+			response.Body.Close()
+			return response.StatusCode, nil
+		}, func() int {
+			monero.stateLock.Lock()
+			defer monero.stateLock.Unlock()
+			// the first is the primary
+			return len(monero.addresses) - 1
+		}},
+		{"bitcoin", bitcoin.FakeCryptoRailRequests, "coinbase", "address", func() (int, error) {
+			request, err := http.NewRequest(http.MethodPost, bitcoin.Url()+"/v2/accounts/"+account["id"].(string)+"/addresses", strings.NewReader(`{"name":"deposit","network":"bitcoin"}`))
+			if err != nil {
+				return 0, err
+			}
+			request.Header.Set("Authorization", "Bearer a.b.c")
+			response, err := http.DefaultClient.Do(request)
+			if err != nil {
+				return 0, err
+			}
+			response.Body.Close()
+			return response.StatusCode, nil
+		}, func() int {
+			bitcoin.stateLock.Lock()
+			defer bitcoin.stateLock.Unlock()
+			return len(bitcoin.addresses)
+		}},
+	} {
+		connect.AssertEqual(t, rail.requests.Arm(FakeCryptoRailFaultDown, "another source", "", 1), nil)
+		connect.AssertEqual(t, rail.requests.Arm(FakeCryptoRailFaultDown, rail.daemon, rail.method, 1), nil)
+		status, err := rail.ask()
+		if err != nil || status != http.StatusServiceUnavailable || rail.issued() != 0 {
+			t.Fatalf("%s down: %d %v, %d issued", rail.name, status, err, rail.issued())
+		}
+		connect.AssertEqual(t, rail.requests.Arm(FakeCryptoRailFaultAnswerLost, rail.daemon, rail.method, 1), nil)
+		if status, err := rail.ask(); err == nil || rail.issued() != 1 {
+			t.Fatalf("%s's lost answer: %d, %d issued", rail.name, status, rail.issued())
+		}
+		status, err = rail.ask()
+		if err != nil || status != http.StatusOK || rail.issued() != 2 {
+			t.Fatalf("%s after its faults: %d %v, %d issued", rail.name, status, err, rail.issued())
+		}
+		connect.AssertEqual(t, [2]int{rail.requests.Acted(FakeCryptoRailFaultDown), rail.requests.Acted(FakeCryptoRailFaultAnswerLost)}, [2]int{1, 1})
+		connect.AssertEqual(t, rail.requests.Calls(rail.daemon, rail.method), 3)
+		connect.AssertEqual(t, rail.requests.Unscripted(), nil)
+	}
+	testBitcoinCoinbase(t, bitcoin, http.MethodGet, "/v2/accounts/DOGE", "", "Bearer a.b.c")
+	testBitcoinCall(t, bitcoin, "sendrawtransaction", `[]`)
+	connect.AssertEqual(t, errors.Is(bitcoin.Unscripted(), ErrFakeCryptoRailUnscripted), true)
+	connect.AssertEqual(t, bitcoin.Unserved(), []string{"coinbase/GET /v2/accounts/DOGE", "node/sendrawtransaction"})
 }
 
 // Every source answers a coin's one rate until one is made to differ, and a coin with no rate is a named error.

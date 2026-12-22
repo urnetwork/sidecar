@@ -53,4 +53,13 @@ func TestFakeSkillScannersReportAtACommit(t *testing.T) {
 	if _, err := scanners.Scan("unheard-of", pin, pack.Files); !errors.Is(err, computetest.ErrFakeScannerUnscripted) || scanners.Err() == nil {
 		t.Fatal(err)
 	}
+	for _, set := range []func(scanners *computetest.FakeSkillScanners){
+		func(scanners *computetest.FakeSkillScanners) { scanners.Find("unheard-of", packCommit) },
+		func(scanners *computetest.FakeSkillScanners) { scanners.Fail("unheard-of", packCommit, 1) },
+	} {
+		other := computetest.NewFakeSkillScanners(nil)
+		if set(other); !errors.Is(other.Err(), computetest.ErrFakeScannerUnscripted) {
+			t.Fatalf("a finding set on no scanner: %v", other.Err())
+		}
+	}
 }

@@ -83,9 +83,10 @@ type urDaemonClientsArgs struct {
 	Log             sidecar.Logger
 }
 
-// The hook command and environment ur daemon gives its mounts: executable git-hook, under instance.
+// The hook command and environment ur daemon gives its mounts: executable git-hook, under instance, and where the
+// daemon's socket is, since git runs its hooks in a cleaned environment.
 func urDaemonGitHookCommand(executable string, instance string) ([]string, []string) {
-	return []string{executable, "git-hook"}, []string{"UR_INSTANCE=" + instance}
+	return []string{executable, "git-hook"}, append([]string{"UR_INSTANCE=" + instance}, sidecar.DaemonSocketEnvironment()...)
 }
 
 // Set by ur daemon before it starts a Sidecar; nil for none.

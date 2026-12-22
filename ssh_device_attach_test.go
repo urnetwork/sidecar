@@ -65,6 +65,8 @@ type testSshDevices struct {
 	refuse   bool
 	editor   testHarnessFileReceiver
 	agent    *harnessAgent
+	// the calling device's own copy of the network's log, where a test's caller lists its harnesses from it
+	roster *testEnclaveNet
 }
 
 // Record only well-formed reach receipts on the connection's server.

@@ -9,8 +9,10 @@
 //	                     searched in (w) with its count
 //	                     there (wc), which {cmps}'s equal share reads. Refused: day, with the next UTC midnight;
 //	                     rate, with the GCRA's wait. A key found absent is rebuilt from the day's search rows
-//	                     (§9.7's lost cache), the script answering absent and the broker asking again with the day's
-//	                     count
+//	                     (§9.7's lost cache), by each search before its own hold (rebuild): so a search that holds
+//	                     has a key that stands, and the rows a rebuild counts are of searches the lost key counted,
+//	                     never of one that comes to the script yet. A key lost between the two is rebuilt by the
+//	                     script answering absent and the broker asking again with the day's count
 //	{cmps}               the payer's global rate in windows of GlobalWindow, GlobalWindowCount each: the window (w),
 //	                     its searches (n), the networks active in it (a) and in the one before (pa), counts alone, no
 //	                     network. A network takes a search while the window has room and its own count there is below
@@ -116,6 +118,30 @@ end
 redis.call('HSET', KEYS[1], 'tat', cs_str(tat + emission), 'd', day, 'c', cs_str(count + 1), 'w', window, 'wc', cs_str(windowCount + 1))
 redis.call('PEXPIRE', KEYS[1], ttl)
 return {'ok', '0', cs_str(count + 1), cs_str(windowCount), first}
+`,
+}
+
+// The rate key's rebuild. KEYS[1] {cmpr_<network_id>}. ARGV: the UTC day, the day's count, empty to ask alone, and
+// the key's ttl in ms. Answers 1 where the key stands, untouched where it stood before, and 0 where it is absent.
+var computeSearchRateRebuildScript = &sidecar.RedisScript{
+	Name: "compute_search_rate_rebuild",
+	Source: `
+local function cs_int(value, what)
+	if type(value) ~= 'string' or 16 < #value or not string.match(value, '^%d+$') then
+		return error('compute search: ' .. what .. ' is no count')
+	end
+	return tonumber(value)
+end
+local ttl = cs_int(ARGV[3], 'ttl')
+if redis.call('EXISTS', KEYS[1]) == 1 then
+	return 1
+end
+if ARGV[2] == '' then
+	return 0
+end
+redis.call('HSET', KEYS[1], 'd', ARGV[1], 'c', string.format('%.0f', cs_int(ARGV[2], 'count')))
+redis.call('PEXPIRE', KEYS[1], ttl)
+return 1
 `,
 }
 
@@ -343,6 +369,51 @@ func (self *computeSearchLimits) rateTake(ctx context.Context, networkId sidecar
 	return answer, nil
 }
 
+// Whether networkId's rate key stands, once written with the day's count where one is given and it was absent.
+func (self *computeSearchLimits) rateRebuild(ctx context.Context, networkId sidecar.Id, clock *computeSearchClock, count *int64) (bool, error) {
+	key := ComputeSearchRateRedisKey(networkId)
+	redis, err := self.engine.MainRedis(key)
+	if err != nil {
+		return false, err
+	}
+	countStr := ""
+	if count != nil {
+		countStr = strconv.FormatInt(max(0, *count), 10)
+	}
+	reply, err := redis.RunScript(ctx, computeSearchRateRebuildScript, []string{key}, []string{
+		clock.dayStr,
+		countStr,
+		strconv.FormatInt(max(1, self.settings.NetworkRateKeyTtl.Milliseconds()), 10),
+	})
+	if err != nil {
+		return false, err
+	}
+	if reply == nil || reply.Kind != sidecar.RedisReplyInteger || reply.Integer < 0 || 1 < reply.Integer {
+		return false, errors.New("compute search: the rate key's rebuild answered no 0 or 1")
+	}
+	return reply.Integer == 1, nil
+}
+
+// Rebuilds networkId's rate key from the day's search rows where it is absent. A search asks this before its own hold:
+// one that counted rows after it would count the searches held beside it, each of which counts itself at the script,
+// and the day would end short of its limit. errComputeSearchLedgerUnread where the rows do not answer.
+func (self *computeSearchLimits) rebuild(ctx context.Context, networkId sidecar.Id, clock *computeSearchClock) error {
+	stands, err := self.rateRebuild(ctx, networkId, clock, nil)
+	if err != nil || stands {
+		return err
+	}
+	ledger := self.ledger()
+	if ledger == nil {
+		return fmt.Errorf("%w: %w", errComputeSearchLedgerUnread, errComputeSearchNoLedger)
+	}
+	count, err := ledger.SearchCount(ctx, networkId, clock.dayStartUtc)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errComputeSearchLedgerUnread, err)
+	}
+	_, err = self.rateRebuild(ctx, networkId, clock, &count)
+	return err
+}
+
 // Gives back what rateTake took at clock, after {cmps} refused the search.
 func (self *computeSearchLimits) rateRefund(ctx context.Context, networkId sidecar.Id, clock *computeSearchClock) error {
 	key := ComputeSearchRateRedisKey(networkId)
@@ -409,7 +480,7 @@ const (
 // Takes one search of networkId's limits at clock: its rate and day under the day's limit (dayMax where the policy
 // sets one, else DefaultDayMaxCount, never above the search cap), then the payer's global rate, refunding the first
 // where the second refuses.
-// An absent rate key is rebuilt from the day's search rows and asked once more.
+// A rate key lost since the search's own rebuild is rebuilt from the day's search rows and asked once more.
 func (self *computeSearchLimits) take(ctx context.Context, networkId sidecar.Id, clock *computeSearchClock, dayMax uint32) (*computeSearchLimitsAnswer, error) {
 	limit, err := self.dayLimit(ctx, networkId, dayMax, clock.now)
 	if err != nil {
@@ -507,3 +578,6 @@ func (self *computeSearchLimits) searchCap(ctx context.Context, networkId sideca
 
 // No ledger to ask: an engine built with none, which answers capacity.
 var errComputeSearchNoLedger = errors.New("compute search: no ledger")
+
+// The ledger did not give the day's rows, which answers capacity by the ledger's reason rather than the limits' own.
+var errComputeSearchLedgerUnread = errors.New("compute search: the ledger did not count the day")

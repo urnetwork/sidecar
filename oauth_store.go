@@ -274,6 +274,13 @@ func (self *ConnectionStore) list(ctx context.Context, memberId Id) ([]*Connecti
 			}
 			continue
 		}
+		if connectionRepoHoldsNone(err) {
+			// another device is making or deleting it this moment, or stopped halfway: no other connection waits on it
+			if self.log.V(1).Enabled() {
+				self.log.Infof("[connections]%s holds no connection: %v", repoId, err)
+			}
+			continue
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -289,6 +296,24 @@ func (self *ConnectionStore) list(ctx context.Context, memberId Id) ([]*Connecti
 		)
 	})
 	return entries, nil
+}
+
+// Whether a read's error says that its repo can hold no connection: gkm holds no group for it, so nothing was ever sealed
+// to it, or evs answers that it is deleted. A repo of either kind stands in the state from its RepoCreate until its
+// group forms, and from its deletion until this device reads the RepoDelete.
+func connectionRepoHoldsNone(err error) bool {
+	return errors.Is(err, errGkmGroupUnformed) ||
+		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_DELETED) ||
+		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING)
+}
+
+// Whether a read's error is one that another device's work on the repo passes through: a group whose first generation
+// has not reached this device, a repo that evs has not activated, or a scope that api no longer gives, or does not give
+// yet. A repo may also stay so, and one that does may hold a connection, so a caller waits only for a time.
+func connectionRepoUnsettled(err error) bool {
+	return errors.Is(err, ErrGkmKeyMissing) ||
+		IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_REPO_KEYING) ||
+		(errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused)
 }
 
 // The connection repoId holds, read and checked; nil where no connection.json stands.
@@ -1164,15 +1189,6 @@ func (self *connectionSidecarRepos) createRepo(ctx context.Context, memberId Id,
 		return Id{}, err
 	}
 	return repo.RepoId(), nil
-}
-
-// See connectionRepos: deleted now, so no restore brings the sealed copies back.
-func (self *connectionSidecarRepos) deleteRepo(ctx context.Context, repoId Id) error {
-	client, err := self.evs()
-	if err != nil {
-		return err
-	}
-	return client.Repo(repoId).Delete(ctx, true)
 }
 
 // See connectionRepos.

@@ -4,12 +4,14 @@
 package sidecar
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -650,6 +652,32 @@ func TestEvsCreateRepoFilesThenPlacesThenActivates(t *testing.T) {
 	}
 }
 
+// A daemon's client files nothing by itself, so what a person confirms there brings its own poster: a create and a
+// delete file through it, and without it both still refuse.
+func TestEvsConfirmedCommandFilesThroughItsOwnPoster(t *testing.T) {
+	routes := []string{}
+	test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		routes = append(routes, request.Method)
+		writer.WriteHeader(http.StatusOK)
+	}), newEvsTestStore(t))
+	test.client.args.FileStatement = nil
+	person := &evsTestPoster{}
+	repo, err := test.client.CreateRepo(context.Background(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, FileStatement: person.file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes = nil
+	if err := repo.Delete(context.Background(), false); !errors.Is(err, ErrEvsNoStatementPoster) || len(routes) != 0 {
+		t.Fatalf("a delete with no poster: %v, sent %v", err, routes)
+	}
+	if err := repo.FiledBy(person.file).Delete(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if want := []bridge.SignedType{bridge.SignedType_SIGNED_REPO_CREATE, bridge.SignedType_SIGNED_REPO_DELETE}; !slices.Equal(person.filed, want) {
+		t.Fatalf("the person's poster filed %v", person.filed)
+	}
+}
+
 // QD-927: a placement evs answers 409 REPO_PLACED, its id placed by another creator first, is filed and placed again
 // under another random id, at most RepoPlacedRetryCount times, and the repo made is the one placed; a create resuming
 // its id gets the refusal back with nothing filed; STATEMENT_MISSING keeps the id (the test above).
@@ -758,6 +786,66 @@ func TestEvsDeleteAndShredStayThin(t *testing.T) {
 	refusing := newEvsTestClient(t, evsRefusingHandler(t, 409, &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING}, nil), newEvsTestStore(t))
 	if err := refusing.client.Repo(evsTestId("repo")).Delete(context.Background(), false); !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SHREDDING) {
 		t.Errorf("a refused delete: %v", err)
+	}
+}
+
+// The verified state's one repo row, for a client that reads who administers it.
+type evsTestRepoView struct {
+	GkmAuthView
+	row *protocol.AclRepo
+}
+
+func (self *evsTestRepoView) Repo(repoId Id) *protocol.AclRepo { return self.row }
+
+// A device that is no admin of its owner's repo makes itself one, then deletes it, waiting out a gate that does not
+// hold the entry yet; an admin files the delete alone, and is not kept waiting by a scope evs refuses it.
+func TestEvsDeleteOwnedJoinsTheAdmins(t *testing.T) {
+	admin := func(name string, removedAt uint64) *protocol.AclRepoAdminRow {
+		return &protocol.AclRepoAdminRow{SidecarId: evsTestId(name).Bytes(), RemovedAt: removedAt}
+	}
+	cases := []struct {
+		name   string
+		admins []*protocol.AclRepoAdminRow
+		joins  bool
+	}{
+		{name: "made by another device", admins: []*protocol.AclRepoAdminRow{admin("phone", 0)}, joins: true},
+		{name: "its admin row removed", admins: []*protocol.AclRepoAdminRow{admin("phone", 0), admin("sidecar", 9)}, joins: true},
+		{name: "made here", admins: []*protocol.AclRepoAdminRow{admin("sidecar", 0)}},
+	}
+	for _, c := range cases {
+		sent := 0
+		test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			sent += 1
+			if 1 < sent {
+				writer.WriteHeader(http.StatusOK)
+				return
+			}
+			body, _ := proto.Marshal(&protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE})
+			writer.WriteHeader(http.StatusForbidden)
+			writer.Write(body)
+		}), newEvsTestStore(t))
+		view := &evsTestRepoView{row: &protocol.AclRepo{Admins: c.admins}}
+		test.client.args.Config = func() GkmAuthView { return view }
+		repo := test.client.Repo(evsTestId("repo"))
+		err := repo.DeleteOwned(t.Context(), true)
+		want := []bridge.SignedType{bridge.SignedType_SIGNED_REPO_DELETE}
+		if c.joins {
+			want = []bridge.SignedType{bridge.SignedType_SIGNED_REPO_ADMIN, bridge.SignedType_SIGNED_REPO_DELETE}
+		}
+		if !slices.Equal(test.poster.filed, want) {
+			t.Fatalf("%s: filed %v", c.name, test.poster.filed)
+		}
+		if !c.joins {
+			if !IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE) || sent != 1 {
+				t.Errorf("%s: %v after %d requests", c.name, err, sent)
+			}
+			continue
+		}
+		joined := test.poster.bodies[0].(*protocol.RepoAdmin)
+		if err != nil || sent != 2 || !bytes.Equal(joined.GetRepoId(), repo.RepoId().Bytes()) || !bytes.Equal(joined.GetSidecarId(), evsTestId("sidecar").Bytes()) ||
+			joined.GetChange() != protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD || !test.poster.bodies[1].(*protocol.RepoDelete).GetNow() {
+			t.Errorf("%s: %v after %d requests, filed %v", c.name, err, sent, test.poster.bodies)
+		}
 	}
 }
 

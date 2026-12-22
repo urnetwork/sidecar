@@ -47,7 +47,8 @@ func (self *harnessHostLease) priority() harnessWorkPriority {
 
 // Run one synchronous invocation. A locked thread exits with its worker,
 // even after a panic. Returning it to the Go runtime would leak its lowered
-// class to unrelated callers and on Linux raising it may be forbidden.
+// class to unrelated callers and on Linux raising it may be forbidden. Only
+// the process's main thread never exits, so no call is lowered on that one.
 func harnessPriorityWorker(priority harnessWorkPriority, call func()) {
 	if priority == harnessFullSpeed || runtime.GOOS == "js" {
 		call()
@@ -55,11 +56,25 @@ func harnessPriorityWorker(priority harnessWorkPriority, call func()) {
 	}
 	var worker sync.WaitGroup
 	var fault any
-	worker.Go(func() {
-		runtime.LockOSThread()
+	lowered := func() {
 		defer func() { fault = recover() }()
 		harnessInstallPriority(priority)
 		call()
+	}
+	worker.Go(func() {
+		runtime.LockOSThread()
+		if !harnessMainThread() {
+			lowered()
+			return
+		}
+		// Held here, the main thread runs nothing else, so this one is another.
+		defer runtime.UnlockOSThread()
+		var other sync.WaitGroup
+		other.Go(func() {
+			runtime.LockOSThread()
+			lowered()
+		})
+		other.Wait()
 	})
 	worker.Wait()
 	if fault != nil {

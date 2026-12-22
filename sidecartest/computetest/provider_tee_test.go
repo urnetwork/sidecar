@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +33,8 @@ type testTeeProviderWorld struct {
 	net      *FakeEvidenceNet
 	policy   *sidecar.ComputePolicy
 	verifier *sidecar.AttestVerifier
+	// the requests signed, which set their nonces apart
+	signCount atomic.Int64
 }
 
 const (
@@ -162,26 +165,60 @@ func (self *testTeeProviderWorld) list(service *FakeTeeService, modelId string) 
 // Posts envelope to an instance under nonce: the status and the bytes answered.
 func (self *testTeeProviderWorld) invoke(service *FakeTeeService, modelId string, instanceId string, nonce string, envelope []byte) (int, []byte, http.Header) {
 	self.t.Helper()
-	request, err := http.NewRequest(http.MethodPost, "https://"+service.ApiHost()+"/e2e/invoke", bytes.NewReader(envelope))
+	answer := self.send(service, modelId, instanceId, nonce, envelope, nil)
+	if answer.err != nil {
+		self.t.Fatal(answer.err)
+	}
+	return answer.status, answer.body, answer.header
+}
+
+type testTeeAnswer struct {
+	status int
+	body   []byte
+	header http.Header
+	err    error
+}
+
+// The same for a caller on a goroutine of its own, signed by signer where there is one, under the API key where not.
+func (self *testTeeProviderWorld) send(service *FakeTeeService, modelId string, instanceId string, nonce string, envelope []byte, signer *FakeBtauthSigner) testTeeAnswer {
+	request, err := http.NewRequest(http.MethodPost, "https://"+service.ApiHost()+fakeTeeInvokePath, bytes.NewReader(envelope))
 	if err != nil {
-		self.t.Fatal(err)
+		return testTeeAnswer{err: err}
+	}
+	if signer == nil {
+		request.Header.Set("Authorization", "Bearer "+service.ApiKey())
+	} else if err := self.sign(service, request, envelope, signer); err != nil {
+		return testTeeAnswer{err: err}
 	}
 	for name, value := range map[string]string{
-		"Authorization": "Bearer " + service.ApiKey(), "Content-Type": "application/octet-stream", "X-Chute-Id": modelId,
-		"X-Instance-Id": instanceId, "X-E2E-Nonce": nonce, "X-E2E-Stream": "false",
+		"Content-Type": "application/octet-stream", "X-Chute-Id": modelId, "X-Instance-Id": instanceId, "X-E2E-Nonce": nonce, "X-E2E-Stream": "false",
 	} {
 		request.Header.Set(name, value)
 	}
+	return self.do(request)
+}
+
+// Signs request by btauth/1 to service's hotkey, under a nonce of its own.
+func (self *testTeeProviderWorld) sign(service *FakeTeeService, request *http.Request, body []byte, signer *FakeBtauthSigner) error {
+	nonce := self.clock.Now().UnixNano() + self.signCount.Add(1)
+	header, err := signer.Sign(request.Method, request.URL.RequestURI(), FakeBtauthBodySha256(body), nonce, service.provider.receiverHotkey)
+	if err != nil {
+		return err
+	}
+	for name := range header {
+		request.Header.Set(name, header.Get(name))
+	}
+	return nil
+}
+
+func (self *testTeeProviderWorld) do(request *http.Request) testTeeAnswer {
 	response, err := self.net.HttpClient().Do(request)
 	if err != nil {
-		self.t.Fatal(err)
+		return testTeeAnswer{err: err}
 	}
 	defer response.Body.Close()
-	answer, err := io.ReadAll(response.Body)
-	if err != nil {
-		self.t.Fatal(err)
-	}
-	return response.StatusCode, answer, response.Header
+	body, err := io.ReadAll(response.Body)
+	return testTeeAnswer{status: response.StatusCode, body: body, header: response.Header, err: err}
 }
 
 func testChutesHalf(t *testing.T) sidecar.InferProviderHalf {
@@ -262,6 +299,9 @@ func TestFakeTeeProviderEvidenceVerifies(t *testing.T) {
 		if err := world.verify(world.chutes, evidence, instance.Id(), instance.PublicKey(), nonce); err != nil {
 			t.Fatalf("instance %s: %v", instance.Id(), err)
 		}
+		if read := world.chutes.EvidenceReads()[0]; read.BodySha256s[instance.Id()] != sha256.Sum256(evidence.Instance(instance.Id()).AttestedBody) {
+			t.Fatalf("instance %s: the read names another evidence", instance.Id())
+		}
 	}
 	evidence = world.evidence(world.second, testTeeSecond, nonce)
 	instances := world.second.Instances(testTeeSecond)
@@ -278,7 +318,8 @@ func TestFakeTeeProviderEvidenceVerifies(t *testing.T) {
 	}
 }
 
-// Every wrapper fault, and a CPU fault, refuses the one instance it is on, is counted, and leaves with the fault.
+// Every wrapper fault refuses the one instance it is on, at its own check, is counted once for each answer that carried
+// it, and leaves with the fault.
 func TestFakeTeeProviderFaultsAreRefused(t *testing.T) {
 	world := newTestTeeProviderWorld(t, nil)
 	nonce := bytes.Repeat([]byte{9}, 32)
@@ -295,7 +336,10 @@ func TestFakeTeeProviderFaultsAreRefused(t *testing.T) {
 	}
 	for _, fault := range FakeInstanceFaults {
 		if fault == FakeInstanceFaultGpuMissing {
-			// an instance with no GPUs has none to miss
+			// an instance with no GPUs has none to miss: TestFakeTeeProviderGpuFaultsAreServed gives it to one that has
+			if err := faulty.SetFaults(&FakeTeeInstanceFaults{Wrapper: []FakeInstanceFault{fault}}); !errors.Is(err, ErrFakeProviderInvalid) {
+				t.Fatalf("%s on an instance with no GPU: %v", fault, err)
+			}
 			continue
 		}
 		if err := faulty.SetFaults(&FakeTeeInstanceFaults{Wrapper: []FakeInstanceFault{fault}}); err != nil {
@@ -318,11 +362,15 @@ func TestFakeTeeProviderFaultsAreRefused(t *testing.T) {
 			t.Fatalf("%s: listed apart %t, served %d times", fault, listed, world.chutes.FaultCount(string(fault)))
 		}
 	}
-	if err := faulty.SetFaults(&FakeTeeInstanceFaults{Cpu: []FakeTeeFault{FakeTeeFaultDebug}}); err != nil {
+	// an instance the answer leaves out carries none of its other faults
+	if err := faulty.SetFaults(&FakeTeeInstanceFaults{
+		Wrapper: []FakeInstanceFault{FakeInstanceFaultSignature, FakeInstanceFaultFailed}, Cpu: []FakeTeeFault{FakeTeeFaultDebug},
+	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := world.verify(world.chutes, world.evidence(world.chutes, testTeeModelId, nonce), faulty.Id(), faulty.PublicKey(), nonce); err == nil {
-		t.Fatal("a debug TD passed")
+	world.evidence(world.chutes, testTeeModelId, nonce)
+	if world.chutes.FaultCount(string(FakeInstanceFaultFailed)) != 2 || world.chutes.FaultCount(string(FakeInstanceFaultSignature)) != 1 || world.chutes.FaultCount(string(FakeTeeFaultDebug)) != 0 {
+		t.Fatal("a fault that no answer carried was counted")
 	}
 	if err := faulty.SetFaults(nil); err != nil {
 		t.Fatal(err)
@@ -332,6 +380,117 @@ func TestFakeTeeProviderFaultsAreRefused(t *testing.T) {
 	}
 	if err := faulty.SetFaults(&FakeTeeInstanceFaults{Wrapper: []FakeInstanceFault{"none such"}}); !errors.Is(err, ErrFakeProviderInvalid) {
 		t.Fatalf("an unknown fault: %v", err)
+	}
+}
+
+// Every fault of a CPU's quote refuses the instance it is on at the check it names, is counted once, and leaves with the
+// fault. Each verification has a new collateral client, so none passes on what an earlier one kept.
+func TestFakeTeeProviderCpuFaultsAreRefused(t *testing.T) {
+	world := newTestTeeProviderWorld(t, nil)
+	nonce := bytes.Repeat([]byte{11}, 32)
+	faulty := world.chutes.Instances(testTeeModelId)[0]
+	verify := func() []string {
+		t.Helper()
+		verifier, err := world.tee.Verifier(func() (*sidecar.ComputePolicy, error) { return world.policy, nil }, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		world.verifier = verifier
+		err = world.verify(world.chutes, world.evidence(world.chutes, testTeeModelId, nonce), faulty.Id(), faulty.PublicKey(), nonce)
+		if err != nil && len(sidecar.AttestChecksOf(err)) == 0 {
+			t.Fatalf("no check refused, but: %v", err)
+		}
+		return sidecar.AttestChecksOf(err)
+	}
+	checks := map[FakeTeeFault]string{
+		FakeTeeFaultDebug:             sidecar.AttestTeeCheckDebug,
+		FakeTeeFaultMeasurement:       sidecar.AttestTeeCheckMeasurement,
+		FakeTeeFaultRtmr:              sidecar.AttestTeeCheckMeasurement,
+		FakeTeeFaultTcbStale:          sidecar.AttestTeeCheckTcb,
+		FakeTeeFaultTcbRevoked:        sidecar.AttestTeeCheckTcb,
+		FakeTeeFaultPckRevoked:        sidecar.AttestTeeCheckRevocation,
+		FakeTeeFaultCollateralExpired: sidecar.AttestTeeCheckCollateral,
+		FakeTeeFaultCollateralAged:    sidecar.AttestTeeCheckCollateral,
+		FakeTeeFaultTcbEvaluationLow:  sidecar.AttestTeeCheckCollateral,
+		FakeTeeFaultReportData:        sidecar.AttestTeeCheckBinding,
+		FakeTeeFaultReplayedNonce:     sidecar.AttestTeeCheckBinding,
+
+		FakeTeeFaultConfigurationAndSwHardening: sidecar.AttestTeeCheckTcb,
+		FakeTeeFaultOutOfDateConfiguration:      sidecar.AttestTeeCheckTcb,
+		FakeTeeFaultTdRelaunchAdvised:           sidecar.AttestTeeCheckTcb,
+		FakeTeeFaultTdProfiling:                 sidecar.AttestTeeCheckTdAttributes,
+		FakeTeeFaultTdMigratable:                sidecar.AttestTeeCheckTdAttributes,
+		FakeTeeFaultServiceTd:                   sidecar.AttestTeeCheckMeasurement,
+	}
+	for _, fault := range FakeTeeFaultsOf(sidecar.ComputePolicyCpuTdx) {
+		check := checks[fault]
+		if check == "" {
+			t.Fatalf("no check is named for %s", fault)
+		}
+		if err := faulty.SetFaults(&FakeTeeInstanceFaults{Cpu: []FakeTeeFault{fault}}); err != nil {
+			t.Fatal(err)
+		}
+		if failed := verify(); !slices.Equal(failed, []string{check}) || world.chutes.FaultCount(string(fault)) != 1 {
+			t.Fatalf("%s: refused at %v, served %d times", fault, failed, world.chutes.FaultCount(string(fault)))
+		}
+		if err := faulty.SetFaults(nil); err != nil {
+			t.Fatal(err)
+		}
+		if failed := verify(); len(failed) != 0 {
+			t.Fatalf("after %s: refused at %v", fault, failed)
+		}
+	}
+	if err := faulty.SetFaults(&FakeTeeInstanceFaults{Cpu: []FakeTeeFault{"none such"}}); err == nil {
+		t.Fatal("an unknown fault was taken")
+	}
+}
+
+// Every GPU fault reaches NRAS in the machine's own evidence, which fails it there and is counted, and a machine that
+// leaves its GPUs' evidence out is refused before NRAS is asked. The device refuses a sound machine with GPUs too
+// (QD-2142), so what tells them apart is NRAS's verdict and the reason, not the check.
+func TestFakeTeeProviderGpuFaultsAreServed(t *testing.T) {
+	world := newTestTeeProviderWorld(t, nil)
+	nonce := bytes.Repeat([]byte{13}, 32)
+	machine := world.second.Instances(testTeeSecond)[0]
+	// the refusal, and how many attestations NRAS had been asked for once it came
+	verify := func() (string, int) {
+		t.Helper()
+		err := world.verify(world.second, world.evidence(world.second, testTeeSecond, nonce), machine.Id(), machine.PublicKey(), nonce)
+		if checks := sidecar.AttestChecksOf(err); !slices.Equal(checks, []string{sidecar.AttestCheckGpu}) {
+			t.Fatalf("a machine with GPUs was refused at %v: %v", checks, err)
+		}
+		return err.Error(), len(world.tee.NrasCalls())
+	}
+	sound, asked := verify()
+	if asked != 1 || !world.tee.NrasCalls()[0].Passed || strings.Contains(sound, "overall result") {
+		t.Fatalf("NRAS did not pass a sound machine: %s", sound)
+	}
+	for _, fault := range FakeGpuFaults {
+		if err := machine.SetFaults(&FakeTeeInstanceFaults{Gpu: map[string][]FakeGpuFault{"gpu-2": {fault}}}); err != nil {
+			t.Fatal(err)
+		}
+		reason, count := verify()
+		asked += 1
+		if count != asked || world.tee.NrasCalls()[count-1].Passed || !strings.Contains(reason, "overall result") || world.second.GpuFaultCount(fault) != 1 {
+			t.Fatalf("%s: %d attestations, served %d times: %s", fault, count, world.second.GpuFaultCount(fault), reason)
+		}
+	}
+	if world.second.FaultCount(string(FakeTeeFaultMeasurement)) != 0 {
+		t.Fatal("a GPU's fault was counted as the CPU's of the same word")
+	}
+	if err := machine.SetFaults(&FakeTeeInstanceFaults{
+		Wrapper: []FakeInstanceFault{FakeInstanceFaultGpuMissing}, Gpu: map[string][]FakeGpuFault{"gpu-2": {FakeGpuFaultNonce}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if reason, count := verify(); count != asked || !strings.Contains(reason, "carries none") ||
+		world.second.FaultCount(string(FakeInstanceFaultGpuMissing)) != 1 || world.second.GpuFaultCount(FakeGpuFaultNonce) != 1 {
+		t.Fatalf("a machine without its GPUs' evidence: %d attestations, %s", count, reason)
+	}
+	for _, faults := range []map[string][]FakeGpuFault{{"gpu-2": {"none such"}}, {"gpu-3": {FakeGpuFaultNonce}}} {
+		if err := machine.SetFaults(&FakeTeeInstanceFaults{Gpu: faults}); !errors.Is(err, ErrFakeProviderInvalid) {
+			t.Fatalf("%v was taken: %v", faults, err)
+		}
 	}
 }
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // One synchronous scripted process per invocation, owned by the test loop.
@@ -165,6 +166,45 @@ func TestHarnessDeadlineCheckoutOriginalGate(t *testing.T) {
 		if dir != harnessAttemptSource && dir != candidate && dir != copied && dir != refused {
 			t.Fatalf("unexpected directory %q", dir)
 		}
+	}
+}
+
+// DUE-5. The item still open at the deadline is put aside on its own branch, however busy its host is. The run's limit has
+// passed by then, and ends every wait but this one's.
+func TestHarnessDeadlineCheckoutPutsOpenItemAside(t *testing.T) {
+	container := &testDeadlineCheckout{tree: strings.Repeat("c", 40)}
+	world := newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+		harnessToolBash:   harnessToolSpecs[harnessToolBash],
+	}, &HarnessArgs{Container: container})
+	agent := world.agent(t, nil).(*harnessAgent)
+	agent.enclaveDir = harnessAttemptSource
+	agent.startDeadline(&harnessInput{requested: world.clock.Now()})
+	agent.startAmplifier()
+	if err := agent.freezeCheckout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := agent.openLaterWorkspace(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	copied := agent.delivery.checkout.directory
+	agent.delivery.laterActive = 1
+	world.clock.Advance(2 * time.Hour)
+	sample := testHarnessHostSample(world.clock, NewId())
+	sample.Load = 1
+	world.harness.hosts = testHarnessHostPool(t, world.clock, &sample).hosts
+	if reading := agent.deadlineSnapshot(world.clock.Now()); reading.Phase != "stop" {
+		t.Fatalf("the run's deadline has not passed: %+v", reading)
+	}
+	if err := agent.finishLater(t.Context(), "", true); err != nil {
+		t.Fatalf("put the open item aside: %v", err)
+	}
+	results := agent.delivery.results
+	if len(results) != 1 || results[0].Stage != "tried, not kept" || results[0].Checks != "failed" || results[0].Checkpoint == "" || !strings.Contains(results[0].Branch, "/tried/") {
+		t.Fatalf("the open item came to %+v", results)
+	}
+	if last := container.commands[len(container.commands)-1]; copied == "" || !strings.HasSuffix(last, "rm -rf -- "+copied) || agent.enclaveDir != harnessAttemptSource {
+		t.Fatalf("the item's copy %q was left behind after %q", copied, last)
 	}
 }
 

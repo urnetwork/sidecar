@@ -776,15 +776,6 @@ func (self *calendarLinkSidecarRepos) createRepo(ctx context.Context, memberId I
 	return repo.RepoId(), nil
 }
 
-// See calendarLinkRepos: deleted now, so no restore brings the sealed copies back.
-func (self *calendarLinkSidecarRepos) deleteRepo(ctx context.Context, repoId Id) error {
-	client, err := self.evs()
-	if err != nil {
-		return err
-	}
-	return client.Repo(repoId).Delete(ctx, true)
-}
-
 // See calendarLinkRepos.
 func (self *calendarLinkSidecarRepos) versionlessAdmitted() bool {
 	client, err := self.evs()

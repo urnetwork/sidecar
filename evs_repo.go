@@ -44,6 +44,22 @@ var EvsMainRefName = []byte("main")
 type EvsRepo struct {
 	client *EvsClient
 	repoId Id
+	// files the lifecycle acts' statements in place of the client's poster (FiledBy)
+	fileStatement EvsFileStatementFunction
+}
+
+// This repo with its lifecycle acts, Delete, Restore and Shred, filing through poster, as a daemon's confirmed command
+// does (EvsCreateRepoArgs.FileStatement). A nil poster is the client's own.
+func (self *EvsRepo) FiledBy(poster EvsFileStatementFunction) *EvsRepo {
+	return &EvsRepo{client: self.client, repoId: self.repoId, fileStatement: poster}
+}
+
+// What files this repo's lifecycle statements, nil for none.
+func (self *EvsRepo) statements() EvsFileStatementFunction {
+	if self.fileStatement != nil {
+		return self.fileStatement
+	}
+	return self.client.args.FileStatement
 }
 
 // The repo's id.
@@ -490,30 +506,79 @@ func (self *EvsRepo) VerifiedSince(refId Id) time.Time {
 // §11.12's delete: files RepoDelete{repo_id, a new deletion_id, now}, then DELETE /evs/v1/repos/<id>, ?now=1 with
 // now. Members get a hint and stop syncing; without now, Restore may bring it back within 7 days.
 func (self *EvsRepo) Delete(ctx context.Context, now bool) error {
-	if self.client.args.FileStatement == nil {
+	call, err := self.fileDelete(ctx, now)
+	if err != nil {
+		return err
+	}
+	return self.callLifecycle(ctx, call)
+}
+
+// Delete by any consented device of an owner-bound repo's owner, not only the one that made it: a device that is no
+// admin of the repo files its own RepoAdmin{add} first, which the log takes of such a device alone (§8.8's RepoAdmin
+// row). Neither api's gate nor evs's may hold that entry when the route is called.
+func (self *EvsRepo) DeleteOwned(ctx context.Context, now bool) error {
+	if self.statements() == nil {
 		return ErrEvsNoStatementPoster
 	}
+	if self.administers() {
+		return self.Delete(ctx, now)
+	}
+	identity := self.client.args.Identity()
+	admin := &protocol.RepoAdmin{RepoId: self.repoId.Bytes(), SidecarId: identity.SidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
+	if err := self.statements()(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, admin); err != nil {
+		return fmt.Errorf("evs: RepoAdmin: %w", err)
+	}
+	call, err := self.fileDelete(ctx, now)
+	if err != nil {
+		return err
+	}
+	return self.callFreshAdmin(ctx, call, func(err error) bool {
+		return IsEvsRefusal(err, protocol.EvsRefusalCode_EVS_REFUSAL_SCOPE) ||
+			errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused
+	})
+}
+
+// Whether the newest verified state names this device an admin of the repo that stands; true too where the client
+// cannot tell, whose statement the log then judges.
+func (self *EvsRepo) administers() bool {
+	if self.client.args.Config == nil || self.client.args.Identity == nil {
+		return true
+	}
+	state, identity := self.client.args.Config(), self.client.args.Identity()
+	if state == nil || identity == nil || state.Repo(self.repoId) == nil {
+		return true
+	}
+	return slices.ContainsFunc(state.Repo(self.repoId).GetAdmins(), func(admin *protocol.AclRepoAdminRow) bool {
+		return bytes.Equal(admin.GetSidecarId(), identity.SidecarId.Bytes()) && AclRepoAdminStands(admin)
+	})
+}
+
+// Files RepoDelete{repo_id, a new deletion_id, now} and answers the DELETE that follows it.
+func (self *EvsRepo) fileDelete(ctx context.Context, now bool) (*evsCall, error) {
+	if self.statements() == nil {
+		return nil, ErrEvsNoStatementPoster
+	}
 	deletion := &protocol.RepoDelete{RepoId: self.repoId.Bytes(), DeletionId: NewEvsRepoId().Bytes(), Now: now}
-	if err := self.client.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_DELETE, deletion); err != nil {
-		return fmt.Errorf("evs: RepoDelete: %w", err)
+	if err := self.statements()(ctx, bridge.SignedType_SIGNED_REPO_DELETE, deletion); err != nil {
+		return nil, fmt.Errorf("evs: RepoDelete: %w", err)
 	}
 	path := "/evs/v1/repos/" + evsUrlId(self.repoId)
 	if now {
 		path += "?now=1"
 	}
-	return self.callLifecycle(ctx, &evsCall{
+	return &evsCall{
 		route:  "DELETE /evs/v1/repos/{repo_id}",
 		method: http.MethodDelete,
 		path:   path,
 		repoId: self.repoId,
 		role:   evsScopeAdmin,
-	})
+	}, nil
 }
 
 // §11.12's restore: files RepoRestore of the deletion the newest verified config state holds for the repo, then
 // POST /evs/v1/repos/<id>/restore. A repo past deleted answers 409 SHREDDING.
 func (self *EvsRepo) Restore(ctx context.Context) error {
-	if self.client.args.FileStatement == nil {
+	if self.statements() == nil {
 		return ErrEvsNoStatementPoster
 	}
 	if self.client.args.Config == nil {
@@ -528,7 +593,7 @@ func (self *EvsRepo) Restore(ctx context.Context) error {
 		return fmt.Errorf("%w: the repo has no restorable deletion", errInvalidSettings)
 	}
 	restore := &protocol.RepoRestore{RepoId: self.repoId.Bytes(), DeletionId: deletion.GetDeletionId()}
-	if err := self.client.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_RESTORE, restore); err != nil {
+	if err := self.statements()(ctx, bridge.SignedType_SIGNED_REPO_RESTORE, restore); err != nil {
 		return fmt.Errorf("evs: RepoRestore: %w", err)
 	}
 	return self.callLifecycle(ctx, &evsCall{

@@ -54,9 +54,36 @@ func TestSetupRefusesInstallOptions(t *testing.T) {
 	}
 }
 
+// A failed step ends setup with that step's own words and exit code, and ur doctor beside them in one readable line.
+func TestSetupNamesDoctorBesideAStepsOwnWords(t *testing.T) {
+	declined := errors.New("the sign-in was declined")
+	noTerminal := errors.New("No terminal for the checklist: name the harnesses, or use --all --yes.")
+	for _, row := range []struct {
+		step string
+		err  error
+		want string
+	}{
+		{step: "login", err: declined, want: "ur setup: ur login: the sign-in was declined, or run ur doctor\n"},
+		{step: "install", err: noTerminal, want: "ur setup: ur install: No terminal for the checklist: name the harnesses, or use --all --yes. Or run ur doctor.\n"},
+		{step: "install", err: &urExitError{code: urExitInterrupted, err: declined}, want: "ur setup: ur install: the sign-in was declined, or run ur doctor\n"},
+	} {
+		cli, _, _, _, _ := testInstallBatch(t)
+		failed := urSetupStepFailed(row.step, row.err)
+		code := urExitFailed
+		var exit *urExitError
+		if errors.As(row.err, &exit) {
+			code = exit.code
+		}
+		if got := cli.commandExit("setup", failed); got != code || cli.stderr.(*bytes.Buffer).String() != row.want {
+			t.Fatalf("a failed %s: exit %d, %q, not %d and %q", row.step, got, cli.stderr, code, row.want)
+		}
+	}
+}
+
 // An auto-spawned daemon ends when it is idle. An instance that was signed in is still found signed in: setup starts
 // its daemon to ask, and signs in nowhere again. A fresh instance starts none to ask.
 func TestSetupFindsAnIdleInstanceSignedIn(t *testing.T) {
+	const label = "k7q2m9"
 	networkId, sidecarId := sidecar.NewId(), sidecar.NewId()
 	for _, ran := range []bool{true, false} {
 		cli, tty, _, state, _ := testInstallBatch(t)
@@ -68,7 +95,7 @@ func TestSetupFindsAnIdleInstanceSignedIn(t *testing.T) {
 		spawned := 0
 		cli.spawnDaemon = func([]string) error {
 			spawned++
-			daemon := startTestControlDaemon(t, &testUrSetupTarget{networks: []urNetworkStatus{{NetworkId: networkId, SidecarId: &sidecarId}}}, nil)
+			daemon := startTestControlDaemon(t, &testUrSetupTarget{networks: []urNetworkStatus{{NetworkId: networkId, Name: label, SidecarId: &sidecarId}}}, nil)
 			socketPath = daemon.socketPath
 			return nil
 		}
@@ -83,7 +110,7 @@ func TestSetupFindsAnIdleInstanceSignedIn(t *testing.T) {
 			return dial(ctx, socketPath, hello)
 		}
 		code := cli.main(t.Context(), []string{"ur", "setup"})
-		skipped := strings.Contains(tty.written.String(), "already signed in to "+networkId.String()+" on ")
+		skipped := strings.Contains(tty.written.String(), "already signed in to "+label+" on ")
 		if ran && (code != 0 || spawned != 1 || asked || !skipped) || !ran && (code == 0 || spawned != 0 || !asked || skipped) {
 			t.Fatalf("an instance that ran before (%t): exit %d, %d daemons started, sign-in asked %t: %s%s", ran, code, spawned, asked, tty.written.String(), cli.stderr)
 		}

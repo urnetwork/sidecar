@@ -125,9 +125,10 @@ type SmtpGate interface {
 	Breaker() (state *SmtpBreakerState, ok bool)
 	// The Community tier's limits, which a restricted network sends at (§14.7). ok false until loaded.
 	CommunityLimits() (limits *sidecar.QuotaLimits, ok bool)
-	// Loads the network's facts again and waits for them, unless memory's are at most maxAge old. True once a load
-	// ended, whatever it found: after a failed one the network is not loaded.
-	Reread(ctx context.Context, networkId sidecar.Id, maxAge time.Duration) bool
+	// Waits for a load of the network's facts, limits included, that began after the call and read them from no cache.
+	// Such loads of one network begin at least interval apart, so callers share them. True once one ended, whatever it
+	// found: after a failed one the network is not loaded. False when ctx ended first.
+	Reread(ctx context.Context, networkId sidecar.Id, interval time.Duration) bool
 }
 
 // What the gate judges of one preamble: the ticket's identity and the declared From.

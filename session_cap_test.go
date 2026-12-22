@@ -213,7 +213,7 @@ func testSessionHistoryStopsLeavingAtCap(t *testing.T, member bool) {
 	if state := world.check(); state.Capped() {
 		t.Fatalf("still capped after the tap: %+v", state)
 	}
-	testRecordAppend(t, world.record, testRecordNote(nil, "a later push the held bodies ride"))
+	// the check found room, so the held bodies leave with no later entry to carry them
 	if err := world.record.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}

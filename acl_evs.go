@@ -176,6 +176,13 @@ func aclRepoKindAgentRepos(kind protocol.RepoKind) bool {
 	return kind == protocol.RepoKind_REPO_KIND_AGENTS || kind == protocol.RepoKind_REPO_KIND_AGENT
 }
 
+// The owner-bound kinds beside the vault that an agents' enclave reads and writes as one of its sponsor's devices
+// (DESIGN-COMPUTE §11.4): the agent repos, and the secret repos of their connections and calendar links. The mailbox,
+// which §11.4 gives it too, is not opened here.
+func aclRepoKindEnclaveShared(kind protocol.RepoKind) bool {
+	return aclRepoKindAgentRepos(kind) || kind == protocol.RepoKind_REPO_KIND_SECRET
+}
+
 // The owner-bound kinds, whose readers only the owner's consent adds (§8.5, owner decision 126): vault, mailbox and
 // secret, and the agent_repos feature's agents and agent (DESIGN-COMPUTE §20.4, D-SKILL-1), so no admin reads a
 // member's agents by granting itself.
@@ -344,10 +351,12 @@ func (self *AclState) sidecarEvsAccess(sidecar *aclSidecarState, repoId Id, audi
 					AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
 					Rights:      AclEvsRead,
 				}
-			case aclRepoKindAgentRepos(repo.kind) && repo.ownerId == sidecar.memberId && self.sidecarEvsConsented(sidecar, repo):
-				// Its Harness's agents keep their cards, status and messages in its sponsor's agents and agent repos, which
-				// it reads and writes as one of their devices with no share (DESIGN-COMPUTE §20.4, CO-43). Its admission's
-				// signer consents to each repo as to the vault. It administers none.
+			case aclRepoKindEnclaveShared(repo.kind) && repo.ownerId == sidecar.memberId && self.sidecarEvsConsented(sidecar, repo):
+				// Its Harness's agents keep their cards, status and messages in its sponsor's agents and agent repos, and its
+				// tools read its sponsor's connections and calendar links in their secret repos, each token sealed again
+				// inside to the devices that use it. It reads and writes them as one of the sponsor's devices with no share
+				// (DESIGN-COMPUTE §11.4, §20.4, §25.6, CO-43, IC-20). Its admission's signer consents to each repo as to the
+				// vault. It administers none.
 				return AclEvsAccess{
 					AclDecision: AclDecision{Allowed: true, Reason: AclReasonKindDefault},
 					Rights:      AclEvsRead | AclEvsWrite | AclEvsDeposit,

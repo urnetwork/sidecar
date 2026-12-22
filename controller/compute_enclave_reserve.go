@@ -322,9 +322,15 @@ func ComputeEnclaveReserveEnd(env operator.Env, ctx context.Context, settings *m
 // Ends reserve, open and locked, at endTime in tx: what it has left beyond its enclave's unbooked intervals in the
 // period returned, the version raised. What returned and what stays pending; reserve as it stands after.
 func computeEnclaveReserveEndInTx(env operator.Env, ctx context.Context, tx operator.DbTx, reserve *model.ComputeReserve, endTime time.Time) (int64, int64, error) {
-	// ended first, so that only the intervals started before the end stay pending: a later one never draws this month,
-	// and its rest would wait for a booking that never comes
-	ended, err := model.ComputeEnclaveReserveEndInTx(env, ctx, tx, reserve.ReserveId, endTime, 0)
+	// only the intervals started before the end stay pending: a later one never draws this month, and its rest would wait
+	// for a booking that never comes
+	settled, open, err := model.ComputeEnclaveReserveEndPendingInTx(env, ctx, tx, reserve, endTime)
+	if err != nil {
+		return 0, 0, err
+	}
+	pending := min(reserve.LeftNanoUsd(), max(0, settled)+max(0, open))
+	returned := reserve.LeftNanoUsd() - pending
+	ended, err := model.ComputeEnclaveReserveEndInTx(env, ctx, tx, reserve.ReserveId, endTime, returned)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -333,20 +339,7 @@ func computeEnclaveReserveEndInTx(env operator.Env, ctx context.Context, tx oper
 	}
 	end := endTime.UTC()
 	reserve.EndTime = &end
-	settled, open, err := model.ComputeEnclaveReservePendingInTx(env, ctx, tx, reserve)
-	if err != nil {
-		return 0, 0, err
-	}
-	pending := min(reserve.LeftNanoUsd(), max(0, settled)+max(0, open))
-	returned := reserve.LeftNanoUsd() - pending
 	if 0 < returned {
-		moved, err := model.ComputeEnclaveReserveReturnInTx(env, ctx, tx, reserve.ReserveId, returned)
-		if err != nil {
-			return 0, 0, err
-		}
-		if !moved {
-			return 0, 0, fmt.Errorf("%w: month %s did not return its rest", ErrComputeEnclaveReserveArgs, reserve.ReserveId)
-		}
 		total := returned
 		if reserve.ReturnedNanoUsd != nil {
 			total += *reserve.ReturnedNanoUsd
@@ -437,7 +430,7 @@ func computeEnclaveReserveRoomInTx(env operator.Env, ctx context.Context, tx ope
 }
 
 // What an interval of the enclave may hold beyond the balance, read once before its hold: its month's room and, for
-// the network's indexer enclave, its grace at suspension.
+// the network's indexer enclave, its grace once the balance is spent.
 type computeIntervalReserveRoom struct {
 	reserveNanoUsd int64
 	graceNanoUsd   int64

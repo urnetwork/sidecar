@@ -21,8 +21,8 @@
 //     signer is asked again with its ticket, the sealed payee the retry sent and the admission's own amount and minute,
 //     and re-signs to the same bytes, so a retry neither holds nor signs anew; one in flight answers capacity. A retry
 //     names its admission's amount, device and agent, else it is none and answers invalid
-//  7. the hold, by the ledger's search script on {cmp_<network_id>} under D-BAL-14's key, its row committed before the
-//     answer admits: insufficient_quota for the balance (grace, suspended, below zero, promotional credit paying none,
+//  7. the network's count of the day rebuilt where its key was lost (search_limits.go), then the hold, by the ledger's
+//     search script on {cmp_<network_id>} under D-BAL-14's key, its row committed before the answer admits: insufficient_quota for the balance (grace, suspended, below zero, promotional credit paying none,
 //     §9.9, §9.11), a budget (§16.4, §16.5) or open holds, capacity where the ledger cannot take it
 //  8. the limits' second script (search_limits.go): the network's rate and its day under day_max (DefaultDayMaxCount
 //     where the policy sets none), never above the search cap, then the payer's global rate with each active network's
@@ -51,6 +51,7 @@ package computeservice
 import (
 	"bytes"
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -563,6 +564,14 @@ func (self *ComputeSearchAdmission) authorize(request *ComputeRequest, body *pro
 	if caller.MemberId != (sidecar.Id{}) {
 		member := caller.MemberId
 		memberId = &member
+	}
+	// the day's count rebuilt first where it was lost, so no search held beside this one is in it
+	if err := self.limits.rebuild(ctx, caller.NetworkId, clock); err != nil {
+		dropClaim()
+		if errors.Is(err, errComputeSearchLedgerUnread) {
+			return nil, self.capacity(ComputeSearchCapacityReasonLedger)
+		}
+		return nil, self.capacity(ComputeSearchCapacityReasonAdmissions)
 	}
 	testHookBarrier(BarrierComputeSearchHoldBefore, sidecar.EvsKeyId(opKey))
 	if refusal := self.engine.paymentPause(ctx); refusal != nil {

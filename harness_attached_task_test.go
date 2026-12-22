@@ -122,7 +122,7 @@ func TestAttachedTaskProgressSaysASubagentsWords(t *testing.T) {
 		{&attachedCard{State: "queued", Position: 2, Reason: "starts when that session next finishes a turn"},
 			AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: AttachedTaskQueued}, Position: 2, Reason: "starts when that session next finishes a turn"}},
 		{&attachedCard{State: "started", Position: 2, Reason: "hook", Tool: "shell", LastWords: "reading"},
-			AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: HarnessSubagentWorking, Tools: []string{"shell"}}, Message: "reading"}},
+			AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: HarnessSubagentWorking, Tools: []string{"shell"}, Message: "reading"}}},
 		{&attachedCard{State: "waiting", Reason: "hook", relayed: true},
 			AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: HarnessSubagentWaiting, Prompt: &HarnessSubagentPrompt{At: HarnessSubagentPromptAtDevices}}}},
 		{&attachedCard{State: "waiting", Prompt: &attachedPrompt{Id: "secret-prompt", Text: "secret-text"}},
@@ -161,6 +161,15 @@ func TestHarnessModelNamedAsSaid(t *testing.T) {
 		if HarnessModelNamed(model, said) {
 			t.Error("named by", said)
 		}
+	}
+	// another company's harness runs the same model under the same id
+	for _, said := range []string{"claude-opus-5-5", "Opus 5.5"} {
+		if !HarnessModelNamed("harness/copilot/claude-opus-5-5", said) {
+			t.Error("Copilot's not named by", said)
+		}
+	}
+	if HarnessModelNamed("harness/copilot/claude-opus-5-5", "opus 5") {
+		t.Error("Copilot's named by another version")
 	}
 	if HarnessModelNamed("server:granted", "granted") {
 		t.Error("a model server's model named as a harness's")

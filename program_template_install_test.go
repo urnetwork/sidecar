@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -117,8 +118,12 @@ func (self *templateFixture) Check(ctx context.Context, check sidecar.ProgramTem
 		return []byte(`[{"filePath":"web.ts","messages":[]}]`), 0, nil
 	case "vitest":
 		return []byte(`{"testResults":[{"assertionResults":[{"fullName":"example","status":"passed"}]}]}`), 0, nil
-	case "junit":
+	case "junit", "nextest":
 		return []byte(`<testsuite><testcase name="example"/></testsuite>`), 0, nil
+	case "import-linter":
+		return []byte("Contracts: 1 kept, 0 broken.\n"), 0, nil
+	case "cargo-deny":
+		return []byte(`{"type":"summary","fields":{}}`), 0, nil
 	case "pyright":
 		return []byte(`{"generalDiagnostics":[]}`), 0, nil
 	case "json":
@@ -129,6 +134,8 @@ func (self *templateFixture) Check(ctx context.Context, check sidecar.ProgramTem
 		return []byte(`{"summary":{"violations":[]}}`), 0, nil
 	case "biome":
 		return []byte(`{"diagnostics":[]}`), 0, nil
+	case "sarif":
+		return []byte(`{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"a"}},"results":[]}]}`), 0, nil
 	}
 	return nil, 0, nil
 }
@@ -165,6 +172,13 @@ func (self *templateFixture) Close() error { return nil }
 func templateService(t *testing.T) (*testStandingWorld, *sidecar.ProgramStanding, *templateFixture, *sidecar.ProgramTemplateRequest) {
 	t.Helper()
 	world := newTestStandingWorld(t)
+	standing, host, request := templateServiceOn(t, world)
+	return world, standing, host, request
+}
+
+// The same service on a world that already stands.
+func templateServiceOn(t *testing.T, world *testStandingWorld) (*sidecar.ProgramStanding, *templateFixture, *sidecar.ProgramTemplateRequest) {
+	t.Helper()
 	host := &templateFixture{gate: world.gate, receipts: map[sidecar.Id]sidecar.ProgramTemplateResult{}, snapshot: sidecar.ProgramTemplateRepository{
 		ReleaseTool: func(tool, version string) (sidecar.ProgramSha256, bool) {
 			return sha256.Sum256([]byte(tool + " " + version)), true
@@ -179,7 +193,7 @@ func templateService(t *testing.T) (*testStandingWorld, *sidecar.ProgramStanding
 		t.Fatal(err)
 	}
 	sidecar.StandingReviewersForTest(standing)
-	return world, standing, host, &sidecar.ProgramTemplateRequest{Template: "guardrails", Repository: "acme/service"}
+	return standing, host, &sidecar.ProgramTemplateRequest{Template: "guardrails", Repository: "acme/service"}
 }
 
 // A preview is a pure read. Repeating an install after the tap must present identical bytes.
@@ -546,6 +560,58 @@ func TestProgramTemplateResumeOnce(t *testing.T) {
 	host.revoked = true
 	if _, err := standing.ResumeTemplate(ctx, expected.Schedule, entry); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) || host.deliveries != 1 {
 		t.Fatalf("replayed after revocation %v", err)
+	}
+}
+
+// A run that comes due while the installation still waits for its answer writes its outcome on the same schedule. The
+// approval stands for both, so the installation still finishes, and only its own first entry resumes it.
+func TestProgramTemplateResumeAfterRun(t *testing.T) {
+	world, standing, host, request := templateService(t)
+	ctx := t.Context()
+	host.snapshot.RunnerId, request.Trigger = world.device.sidecarId, "every 1h"
+	preview, err := standing.PreviewTemplate(ctx, request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.PreviewSha256 = preview.PreviewSha256
+	world.gate.approved = true
+	host.loseDelivery = true
+	if _, err := standing.InstallTemplate(ctx, request, true); !errors.Is(err, errTestStandingAnswerLost) {
+		t.Fatal(err)
+	}
+	host.loseDelivery = false
+	expected, entry := host.delivery.Result, host.entry
+	world.records.clock.Advance(time.Hour)
+	scheduler := &sidecar.ProgramScheduler{Standing: standing, Clock: world.records.clock, RunnerId: world.device.sidecarId,
+		Eligible: func(ctx context.Context, id sidecar.Id) error { return ctx.Err() },
+		Decision: func(ctx context.Context, id sidecar.Id) ([]byte, error) { return world.gate.decided[id], ctx.Err() },
+		Run: func(ctx context.Context, start *sidecar.ProgramScheduledStart) error {
+			return sidecar.ErrProgramTemplateUnavailable
+		}}
+	if result, _ := scheduler.RunDue(ctx, expected.Schedule); result == nil || result.Outcome != sidecar.ProgramScheduleStopped {
+		t.Fatalf("the run ended %+v", result)
+	}
+	if err := world.record.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.record.Reader().Sync(ctx, world.records.vaultId); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := world.record.Reader().EntriesOfKinds(world.records.vaultId, 0, sidecar.RecordKindProgramSchedule)
+	if len(entries) != 3 {
+		t.Fatalf("%d entries hold the approval, the run's start and its end", len(entries))
+	}
+	for _, later := range entries {
+		if later.EntryId == entry {
+			continue
+		}
+		if _, err := standing.ResumeTemplate(ctx, expected.Schedule, later.EntryId); !errors.Is(err, sidecar.ErrProgramStandingNotCovered) {
+			t.Fatalf("a run's outcome resumed the installation: %v", err)
+		}
+	}
+	installed, err := standing.InstallTemplate(ctx, request, true)
+	if err != nil || *installed != expected || host.entry != entry || host.deliveries != 1 {
+		t.Fatalf("the installation answered %+v after %d deliveries: %v", installed, host.deliveries, err)
 	}
 }
 
