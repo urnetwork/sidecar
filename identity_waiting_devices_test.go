@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -162,6 +163,29 @@ func TestAMembersDeviceAdmitsNoneWhileSelfAdmitIsOff(t *testing.T) {
 		if posts := world.api.delta.postsSoFar(); len(posts) != 0 {
 			t.Fatalf("%d statements were signed", len(posts))
 		}
+	}
+}
+
+// A device whose client the network ended, as a removed phone's is, signs no admission: it would wait for a post that
+// never lands, and its person would read it as made.
+func TestAnEndedDeviceApprovesNoDevice(t *testing.T) {
+	world := newTestDeviceAdmission(t)
+	world.consentSelf()
+	preview, err := world.sidecar.PreviewDeviceAdmission(t.Context(), world.api.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		world.sidecar.stateLock.Lock()
+		defer world.sidecar.stateLock.Unlock()
+		world.sidecar.lifecycle = sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonParentLost}
+	}()
+	if err := world.sidecar.ConfirmDeviceAdmission(t.Context(), world.api.target, *preview, nil); !errors.Is(err, ErrSidecarDevicesPrecondition) ||
+		!strings.Contains(err.Error(), "approve on another") {
+		t.Fatalf("an ended device's approval: %v", err)
+	}
+	if posts := world.api.delta.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("%d statements were signed", len(posts))
 	}
 }
 
