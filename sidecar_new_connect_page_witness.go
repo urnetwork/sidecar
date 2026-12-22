@@ -182,8 +182,11 @@ func newPageWitnessSourcesAtStore(running *Sidecar, boundStore *StorageStoreRef)
 				return nil, Id{}, false
 			}
 			group.stateLock.Lock()
-			sealing := group.state
+			sealing, _ := group.state.(*ConfigState)
 			group.stateLock.Unlock()
+			if sealing == nil {
+				return nil, Id{}, false
+			}
 			repoId, known := repoOf(group, groupId)
 			return sealing, repoId, known
 		},
