@@ -261,7 +261,7 @@ func (self *ModelCalibration) MeasureDeadlines(ctx context.Context, run Deadline
 						return nil, err
 					}
 					report.Arms[frame][skeleton] = arm
-					if err := report.addEstimate(row, outcome.Estimated); err != nil {
+					if err := report.addEstimate(row); err != nil {
 						return nil, err
 					}
 					report.Tasks = append(report.Tasks, row)

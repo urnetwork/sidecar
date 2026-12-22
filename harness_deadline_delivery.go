@@ -356,7 +356,10 @@ func (self *harnessAgent) nextLater(ctx context.Context) (*harnessQueued, error)
 			}
 			d.laterActive, d.laterStep = d.laterIndex, step
 			if d.checkout != nil && harnessPruneItem.MatchString(item.Text) {
-				if err := self.settleLater(ctx, self.pruneFirstPass(ctx), true); err != nil {
+				err := self.settleLater(ctx, self.pruneFirstPass(ctx), true)
+				self.closeCheckout(ctx)
+				self.closeLaterWorkspace()
+				if err != nil {
 					return nil, err
 				}
 				at = self.harness.clock.Now()
@@ -520,6 +523,8 @@ func (self *harnessAgent) finishLater(ctx context.Context, report string, interr
 	if d.laterActive == 0 {
 		return nil
 	}
+	defer self.closeLaterWorkspace()
+	defer self.closeCheckout(ctx)
 	checks := harnessOutcome{status: "failed", detail: "The item stopped before the checks could finish."}
 	if !interrupted {
 		checks = self.deliveryChecks(ctx, report)
@@ -528,11 +533,9 @@ func (self *harnessAgent) finishLater(ctx context.Context, report string, interr
 }
 
 // Keep the open candidate where its checks passed and it is one low-risk
-// slice, or keep it aside as tried. Either way the item closes here.
+// slice, or keep it aside as tried.
 func (self *harnessAgent) settleLater(ctx context.Context, checks harnessOutcome, slice bool) error {
 	d := &self.delivery
-	defer self.closeLaterWorkspace()
-	defer self.closeCheckout(ctx)
 	files, err := self.outputFiles()
 	if err != nil {
 		checks.status, checks.detail = "failed", err.Error()
