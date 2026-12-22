@@ -749,6 +749,40 @@ func TestEvsQueueRefusedChangeKeepsItsCode(t *testing.T) {
 	}
 }
 
+// A holder whose disk is full refuses a queued change each round, at the round's one send: the change waits however often
+// that is, past QueueFailureCount too, and lands once the holder has room.
+func TestEvsQueueWaitsForAHolderWithRoom(t *testing.T) {
+	writer := newEvsQueueTestWriter(t)
+	client := writer.test.client
+	client.settings.QueueFailureCount = 2
+	writer.commit(t, "out/seed.txt", []byte("seed"))
+	writer.holder.goAway()
+	id := writer.queue(t, "out/a.txt", []byte("a"), 1, nil)
+	writer.holder.comeBack()
+	setRefusals := func(refusals ...*evsTestRefusal) {
+		writer.server.stateLock.Lock()
+		defer writer.server.stateLock.Unlock()
+		writer.server.pushRefusals = refusals
+	}
+	for round := range client.settings.QueueFailureCount + 2 {
+		setRefusals(&evsTestRefusal{status: http.StatusTooManyRequests, reply: &protocol.EvsRefusalReply{
+			Code: protocol.EvsRefusalCode_EVS_REFUSAL_RESOURCE_EXHAUSTED, Quota: &protocol.EvsQuotaRefusal{LimitKey: QuotaLimitKeyStoreDisk, Limit: 73, Used: 80},
+		}})
+		err := client.DeliverQueue(context.Background())
+		if refusal, ok := EvsErrorOf(err); !ok || !refusal.noWindowLocalCapacity() {
+			t.Fatalf("round %d on a full holder: %v", round, err)
+		}
+		if entry := writer.entry(t, id); entry.State != EvsQueueWaiting || client.QueueCount() != 1 {
+			t.Fatalf("round %d left the change %+v, %d waiting", round, entry, client.QueueCount())
+		}
+	}
+	setRefusals()
+	if err := client.DeliverQueue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	writer.requireCommittedOnceInOrder(t, id)
+}
+
 // One week offline: count changes made a few minutes apart over 7 days, across 8 paths, each path's later changes
 // queued behind its earlier, and a removal among them; the status counts them all; once the holder is back one round
 // delivers every one in the order made, each committing once, the last of each path standing.

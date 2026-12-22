@@ -23,9 +23,10 @@
 //	outcomes  committed: the push, its version and the path versions kept, the content out of the cache; PATH_CONFLICT,
 //	          evs's or the planner's on a base a newer version passed, and a removal of a path gone: conflict, kept
 //	          against the queue_id and raising evs_conflict {RepoId, RefId, Path: the written path, RequestId: the
-//	          queue_id}, never rebased; an answer evs gave for good: refused with its code; the holder away or the
-//	          generation's end: the change stays and the round stops; any other failure the same, counted, and once
-//	          past QueueFailureCount with no attempt open, refused (EVS_QUEUE_FAILED)
+//	          queue_id}, never rebased; an answer evs gave for good: refused with its code; the holder away, or at its
+//	          cap or its disk's reserve, or the generation's end: the change stays and the round stops; any other
+//	          failure the same, counted, and once past QueueFailureCount with no attempt open, refused
+//	          (EVS_QUEUE_FAILED)
 //	pick      a round delivers each change from the copy evsQueue.pick read, the change picked until the round lets it
 //	          go, so no join (evs_queue_join.go) rewrites it meanwhile and none of a join's writes is lost to the copy
 //	loop      a round at each change queued, the holder link's change of state, an endpoint swap and every
@@ -371,6 +372,13 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 			// evs's answer for good, its code kept
 			record.State, record.Code = EvsQueueRefused, strings.TrimPrefix(evsError.Code.String(), "EVS_REFUSAL_")
 			return self.end(record)
+		}
+		if evsError.noWindowLocalCapacity() {
+			// the holder has no room yet: the change waits for it uncounted, as for a holder that is away
+			if keepErr := self.keep(record); keepErr != nil {
+				return keepErr
+			}
+			return err
 		}
 	}
 	for _, invalid := range evsQueueInvalidErrors {
