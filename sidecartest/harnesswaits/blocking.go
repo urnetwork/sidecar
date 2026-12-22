@@ -18,6 +18,9 @@ import (
 var Exceptions = map[string]string{
 	"harness_attached_daemon.go:DaemonRunsMethods:<-call.SessionDone":              "Revoke the app control when its daemon session disconnects.",
 	"harness_attached_daemon.go:DaemonRunsMethods:<-ctx.Done()":                    "A completed control call releases its disconnect watcher.",
+	"harness_memory.go:keepMemory:<-kept":                                          "What an answered run learned is written, for MemoryKeepTimeout at most.",
+	"harness_memory.go:keepMemory:<-expired":                                       "Past that the write goes on behind the run, which never waits for the store.",
+	"harness_memory.go:keepMemory:<-ctx.Done()":                                    "A stop ends that write.",
 	"harness_mentor_limit.go:endMentorAsk:<-ask.done":                              "The next prompt cancels the mentor's limit question, and its goroutine ends without the person.",
 	"harness_plan_first.go:reviewPlan:<-self.planCard.answered":                    "Join the plan card's own K-18 wait, which its answer, Stop or the run's deadline ends.",
 	"harness_session_lease.go:maintain:<-self.ctx.Done()":                          "Stop the lease service on cancellation even while the session is idle.",
