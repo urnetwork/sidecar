@@ -540,6 +540,7 @@ func (self *testTeeBroker) Prepare(ctx context.Context, request *inferTeePrepare
 // See inferTeeBroker.
 func (self *testTeeBroker) Invoke(ctx context.Context, request *inferTeeInvokeRequest) (*inferTeeRelayedAnswer, error) {
 	self.stateLock.Lock()
+	spent := slices.ContainsFunc(self.invokes, func(invoke *inferTeeInvokeRequest) bool { return invoke.RequestId == request.RequestId })
 	self.invokes = append(self.invokes, request)
 	offRoute, reportSigned, onInvoke, invokeErr := self.offRoute, self.reportSigned, self.onInvoke, self.invokeErr
 	self.stateLock.Unlock()
@@ -548,6 +549,12 @@ func (self *testTeeBroker) Invoke(ctx context.Context, request *inferTeeInvokeRe
 	}
 	if invokeErr != nil {
 		return nil, invokeErr
+	}
+	if spent {
+		// the broker's grants spend a request id with its first send, and a replay's stream ends with no event
+		return &inferTeeRelayedAnswer{
+			Method: request.Method, Route: request.Route, StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody,
+		}, nil
 	}
 	route := request.Route
 	if offRoute {
@@ -1979,9 +1986,9 @@ func TestTeePathServesThroughRegisteredSidecarRouter(t *testing.T) {
 	}
 }
 
-// An instance that answers at capacity moves the call to the next verified instance of the same selection, sealed afresh
-// to that instance's own key and nonce, on the signed route: the call is served by the one instance that was not busy,
-// its attestation the only one the caller sees.
+// An instance that answers at capacity moves the call to another verified instance, under an admission and a request id
+// of its own, sealed afresh to that instance's own key and nonce, on the signed route: the call is served by the one
+// instance that was not busy, its attestation the only one the caller sees.
 func TestTeePathMovesToAnotherVerifiedInstanceAtCapacity(t *testing.T) {
 	world := newTestTeePathWorld(t, func(world *testTeePathWorld) {
 		world.provider("teeone").busy = map[string]bool{"instance-a1": true, "instance-a2": true}
@@ -1990,11 +1997,17 @@ func TestTeePathMovesToAnotherVerifiedInstanceAtCapacity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, invokes := world.broker.asked()
+	prepares, invokes := world.broker.asked()
+	if len(prepares) != len(invokes) {
+		t.Fatalf("%d prepares for %d sends", len(prepares), len(invokes))
+	}
 	instances := []string{}
-	for _, invoke := range invokes {
+	for i, invoke := range invokes {
 		if invoke.Route != world.provider("teeone").transport.Invoke || slices.Contains(instances, invoke.InstanceId) {
 			t.Fatal("a move left the signed route or went to an instance twice")
+		}
+		if invoke.RequestId != prepares[i].RequestId {
+			t.Fatal("a move was not sent under its own prepare's request id")
 		}
 		instances = append(instances, invoke.InstanceId)
 	}
