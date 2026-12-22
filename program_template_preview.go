@@ -170,6 +170,11 @@ func (self *Program) templateFiles() map[string]string {
 	// a line a field, so a moved pin reads as one changed line and merges beside a person's own change
 	data, _ := json.MarshalIndent(self.Template.Checks, "", "  ")
 	values["checks.json"] = string(data) + "\n"
+	// the update's diff shows each moved pin (§41.22)
+	if len(self.Template.Tools) != 0 {
+		data, _ = json.MarshalIndent(self.Template.Tools, "", "  ")
+		values["tools.json"] = string(data) + "\n"
+	}
 	return values
 }
 
@@ -210,7 +215,7 @@ func templateProposal(installed, changed, latest *Program) []ProgramTemplateChan
 		default:
 			merged := gitMergeText(&gitMergeTextArgs{Base: []byte(original), Ours: []byte(mine[change.Path]), Theirs: []byte(change.After), Settings: DefaultGitSettings()})
 			change.Action = "beside"
-			if known && len(merged.Regions) == 0 && (change.Path != "checks.json" || json.Valid(merged.Content)) {
+			if known && len(merged.Regions) == 0 && (change.Path != "checks.json" && change.Path != "tools.json" || json.Valid(merged.Content)) {
 				change.Action, change.After = "merge", string(merged.Content)
 			}
 		}
@@ -431,6 +436,8 @@ func templateCargoLints(manifest string) bool {
 
 // Plans a release install from the member's read-only snapshot. A missing runner still allows a preview.
 func (self *ProgramStanding) PreviewTemplate(ctx context.Context, request *ProgramTemplateRequest) (*ProgramTemplatePreview, error) {
+	// an app that was closed while its request waited takes it up again on the way to the templates
+	self.filings.follow()
 	if request != nil && request.DraftChange {
 		change, err := self.reviewTemplateDrafts(ctx, request)
 		if err != nil {
