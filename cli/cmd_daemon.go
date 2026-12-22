@@ -1105,7 +1105,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	configCheck = urHarnessRefreshConfigCheck(refreshCtx, daemon, gateway != nil, stateDirectory, settings, log, configCheck)
 	mcpServer.Binder().SetConfigCheck(configCheck)
 	// a session of Grok Build's TUI is recorded once, by its own entries, where ur install wrote them (§38.6)
-	mcpServer.SetGrokTuiInstalled(func() bool { return mcp.GrokTuiInstalled(stateDirectory, settings.Ingest) })
+	mcpServer.SetGrokTuiInstalled(func(grokHome string) bool {
+		return mcp.GrokTuiInstalled(stateDirectory, urGrokDirectory(grokHome, home), settings.Ingest)
+	})
 	// the gateway's run handles bind through the same run bindings (DESIGN-COMPUTE §8.9; mcp's hook_bind_gateway.go)
 	if gateway != nil {
 		gateway.SetRunBinder(mcpServer.Binder().GatewayRunBinder())

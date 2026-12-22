@@ -335,6 +335,8 @@ type HookEventParams struct {
 	Oversize  bool            `json:"oversize,omitempty"`
 	// The command was that of Grok Build's TUI's own file (hook_grok_tui.go).
 	Tui bool `json:"tui,omitempty"`
+	// GROK_HOME as the hook's process has it, "" for none: the TUI that runs the hook reads its own file there.
+	GrokHome string `json:"grok_home,omitempty"`
 }
 
 // What captures a hook event once it is bound, tainted and held (MCP-M3-19's Ingest). It runs after the ack's
@@ -348,8 +350,8 @@ type mcpHooks struct {
 	capture   HookCapture
 	// the network's status writer, nil for hookStatusWriterOf
 	statusWriterOf func(network McpNetwork) (HookStatusWriter, bool)
-	// whether Grok Build's TUI has its own entries, nil for never
-	grokTuiInstalled func() bool
+	// whether Grok Build's TUI has its own entries under a GROK_HOME, nil for never
+	grokTuiInstalled func(grokHome string) bool
 }
 
 // Sets what holds a PreToolUse's paths (MCP-M3-20).
