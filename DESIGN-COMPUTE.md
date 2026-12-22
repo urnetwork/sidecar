@@ -19785,6 +19785,11 @@ daemons   each of the person's instances restarts through its unit at its next i
           them at once; another person's daemon on the computer restarts at its own idle minute, seeing
           /usr/local/bin/ur name a newer release, and until then `ur status` says "the daemon runs 0.4.2;
           ur is 0.4.3: it restarts when idle"
+between   until that restart a harness's next hook is already the new ur's: the old daemon takes its event
+          (hello mode hook, method hook.event) and nothing else of the new ur's, so an open session's
+          record misses no event and a --required hook doesn't stop the harness. It hands that hook no
+          task: one offered to the session waits for the restart, and a turn that ends still ends its own.
+          The daemon of an enclave's container takes its own image's hooks alone (45.5)
 clean     sudo: the release before the previous one, and .incoming's archive
 cut off   a step that fails before the switch changes nothing in use, and its folder is removed; an update
           cut off between steps is cleaned up first by the next `ur update`, which names it in the preview
@@ -19793,6 +19798,8 @@ back      `ur update --rollback` renames the link back to the kept previous rele
 ```
 
 Each `sudo` step is a plain system command, `install`, `tar`, `ln` or `mv`, shown in the preview as it will run, so the person sees what root does. `ur` itself never runs as root (R-UPD-8).
+
+So `hook.event` is the one call that two releases share. A release changes a hook's hello and that call's parameters only in ways the release before it reads: the old daemon refuses a field it doesn't know, and with it the event.
 
 ### 45.9 Updating a package install
 
@@ -19920,7 +19927,7 @@ ur update [--check] [--dry-run] [--yes] [--restart now] [--rollback] [--daily on
 
 **D-UPD-8 (proposed).** An update downloads and checks as the person, shows one preview and asks once on /dev/tty, then runs each root step through `sudo`, named first; the archive is checked again in root's folder before it's unpacked; one rename switches the release; a failed self-test switches back; `ur update --rollback` returns to the kept release (45.8). *Why:* R-UPD-4, R-UPD-7, R-UPD-8.
 
-**D-UPD-9 (proposed).** Each daemon takes the new release through its unit at its next idle minute, within 24 hours, or at once with `--restart now` (45.8). *Why:* R-UPD-4; Q-UPD-9.
+**D-UPD-9 (proposed).** Each daemon takes the new release through its unit at its next idle minute, within 24 hours, or at once with `--restart now`; until then it takes the new release's hook events and nothing else of it (decided 2026-12-22) (45.8). *Why:* R-UPD-4; Q-UPD-9; refused events go missing from an open session's record, and stop the session where a Team's `record_required` makes its hooks fail-closed.
 
 **D-UPD-10 (proposed).** A package install is updated by its own manager, `apt-get`, `dnf` or `rpm`, or `pacman`, from a package checked in root's `/var/cache/ur/`; `ur` writes no file a package owns (45.9). *Why:* R-UPD-5; Q-UPD-8.
 
@@ -22519,7 +22526,7 @@ Every D- item, 693 in all, all proposed but D-IMP-4, which the owner deferred (C
 | D-UPD-6 | §45 | A script install keeps each release in `/usr/local/lib/ur/<version>/`, root's, with `/usr/local/bin/ur` a link to the one in use, and keeps the release before it. |
 | D-UPD-7 | §45 | `ur` writes its stable path, `/usr/local/bin/ur` or `/usr/bin/ur`, into harness entries, seals, units and the native host's manifests, never a release's folder. |
 | D-UPD-8 | §45 | An update downloads and checks as the person, shows one preview and asks once on /dev/tty, then runs each root step through `sudo`, named first; the archive is checked again in root's folder before it's unpacked; one rename switches the release; a failed self-test switches back; `ur update --rollback` returns to the kept release. |
-| D-UPD-9 | §45 | Each daemon takes the new release through its unit at its next idle minute, within 24 hours, or at once with `--restart now`. |
+| D-UPD-9 | §45 | Each daemon takes the new release through its unit at its next idle minute, within 24 hours, or at once with `--restart now`; until then it takes the new release's hook events and nothing else of it. |
 | D-UPD-10 | §45 | A package install is updated by its own manager, `apt-get`, `dnf` or `rpm`, or `pacman`, from a package checked in root's `/var/cache/ur/`; `ur` writes no file a package owns. |
 | D-UPD-11 | §45 | Each person's daemon checks once a day at a random minute, one daemon for all their instances; `ur status` and the console's hint line tell of a newer release; `ur update --daily off` stops a person's checks and `/etc/ur/update.json` everyone's. |
 | D-UPD-12 | §45 | A check is one GET of a public file that names no person, computer or version, over the computer's own routes; nothing about updates is reported; DESIGN §2.8 gains ext-17, GitHub, and ext-11 the reads. |
