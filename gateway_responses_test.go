@@ -1183,9 +1183,9 @@ func TestPlannedRestartRefusesNewCalls(t *testing.T) {
 	}
 }
 
-// A call the restart finds between its front and its model, as while its machine's evidence is read, was taken, so the
-// drain waits for it too and it ends whole.
-func TestPlannedRestartWaitsForACallBeingChecked(t *testing.T) {
+// A call the restart finds between its front and its model, as while its machine's evidence is read, was taken, so it
+// counts as in flight and ends whole.
+func TestPlannedRestartCountsACallBeingChecked(t *testing.T) {
 	world := newTestGatewayFrontWorld(t, nil)
 	world.router.script(&testGatewayTurn{text: []string{"checked"}})
 	checking, checked := make(chan struct{}), make(chan struct{})
@@ -1202,27 +1202,17 @@ func TestPlannedRestartWaitsForACallBeingChecked(t *testing.T) {
 	case <-time.After(testGatewayWait):
 		t.Fatal("the call was never checked")
 	}
-	drained := make(chan int, 1)
-	go func() {
-		drained <- world.fronts.Drain(context.Background())
-	}()
-	world.clock.awaitArmed(t, world.settings.PlannedRestartWait)
-	select {
-	case running := <-drained:
-		t.Fatalf("the restart left a call being checked, %d running", running)
-	default:
+	ended, end := context.WithCancel(context.Background())
+	end()
+	if left := world.fronts.Drain(ended); left != 1 {
+		t.Errorf("the restart found %d calls in flight, want the one being checked", left)
 	}
 	close(checked)
 	if answer := <-done; answer.Code != http.StatusOK || !strings.Contains(answer.Body.String(), "event: response.completed") {
 		t.Errorf("the call being checked: %d %s", answer.Code, answer.Body.String())
 	}
-	select {
-	case running := <-drained:
-		if running != 0 {
-			t.Errorf("%d calls still ran", running)
-		}
-	case <-time.After(testGatewayWait):
-		t.Fatal("the drain never ended")
+	if left := world.fronts.Drain(ended); left != 0 {
+		t.Errorf("%d calls in flight after the last ended", left)
 	}
 }
 
