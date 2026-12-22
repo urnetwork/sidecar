@@ -176,7 +176,11 @@ func (self *CaseClose) GuardStores(name string, families []*CaseRedisFamily, rea
 					return nil, fmt.Errorf("cluster %s does not list: %w", cluster.ClusterId(), err)
 				}
 			}
-			reading.Looked("objects", objectCount)
+			if objectCount == 0 && self.settings.NoObjectsReason != "" {
+				reading.Note("no objects", self.settings.NoObjectsReason)
+			} else {
+				reading.Looked("objects", objectCount)
+			}
 		}
 		reading.Looked("Redis keys", len(stores.RedisKeys))
 		for _, family := range families {

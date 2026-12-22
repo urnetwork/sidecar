@@ -405,6 +405,28 @@ func TestCaseCloseMetadataFindsAFamilyWithNoRow(t *testing.T) {
 	}
 }
 
+func TestCaseCloseMetadataNeedsAnObjectUnlessTheCaseKeepsNone(t *testing.T) {
+	for _, check := range []struct {
+		name   string
+		reason string
+		wants  []string
+	}{
+		{"an empty store", "", []string{"looked at no objects"}},
+		{"a case that keeps nothing", "it ends before a file is written", nil},
+	} {
+		settings := caseTestSettings()
+		settings.NoObjectsReason = check.reason
+		blobs, _ := newTestGuardStores(t)
+		recorder := caseCloseOf(t, settings, CaseCheckMetadata, func(caseClose *CaseClose) {
+			families := []*CaseRedisFamily{{Pattern: regexp.MustCompile(`weather`), Earlier: "server"}}
+			caseClose.GuardStores("world", families, func(ctx context.Context) (*SchemaGuardStores, []*SchemaGuardCommunityNetwork, error) {
+				return &SchemaGuardStores{Blobs: blobs, RedisKeys: []string{"weather"}}, nil, nil
+			})
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
 func TestCaseCloseOnceFindsAnEffectLostTwiceOrNeverDone(t *testing.T) {
 	for _, check := range []struct {
 		name  string
@@ -497,6 +519,65 @@ func TestCaseCloseMoneyHoldsAMeterToTheBytesTheCaseKnows(t *testing.T) {
 			})
 			ledger.DrawsAtLeast("evs dana", "dana", check.least)
 			caseClose.TurnOn(CaseCheckMoney)
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
+func TestCaseCloseMoneyReadsALedgerOnceTheCaseHasClosed(t *testing.T) {
+	for _, check := range []struct {
+		name  string
+		holds int64
+		wants []string
+	}{
+		{"settled as the service stopped", 860, nil},
+		{"off by one", 861, []string{"dana holds 861 bytes"}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckMoney, func(caseClose *CaseClose) {
+			var state *CaseLedgerState
+			ledger := caseClose.Ledgers().AddAfter("transfer", "bytes", func(ctx context.Context) (*CaseLedgerState, error) {
+				if state == nil {
+					return nil, errors.New("the service still holds a lease")
+				}
+				return state, nil
+			})
+			ledger.DrawsAtLeast("evs dana", "dana", 100)
+			caseClose.TurnOn(CaseCheckMoney)
+			// what the case opens closes before the close's own last step
+			caseClose.reporter.Cleanup(func() {
+				state = &CaseLedgerState{
+					Lines:          []*CaseLedgerLine{{Id: "1", Cause: "evs dana", Account: "dana", Amount: -140}},
+					OpeningAmounts: map[string]int64{"dana": 1000}, Amounts: map[string]int64{"dana": check.holds},
+				}
+			})
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+	recorder := caseCloseOf(t, caseTestSettings(), CaseCheckMoney, func(caseClose *CaseClose) { caseClose.TurnOn(CaseCheckMoney) })
+	requireCaseErrors(t, "no ledger at all", recorder, "looked at no ledgers")
+}
+
+func TestCaseCloseRecordTakesOneEntryADeviceWritesOnItsOwnTime(t *testing.T) {
+	verified := func(ctx context.Context) error { return nil }
+	run := &CaseRecordEntry{Kind: "run", Key: "1", Verify: verified}
+	card := &CaseRecordEntry{Kind: "card", Key: "phone", Verify: verified}
+	for _, check := range []struct {
+		name    string
+		reason  string
+		entries []*CaseRecordEntry
+		wants   []string
+	}{
+		{"it came", "a device writes its card when it is idle", []*CaseRecordEntry{card, run}, nil},
+		{"it did not", "a device writes its card when it is idle", []*CaseRecordEntry{run}, nil},
+		{"it came twice", "a device writes its card when it is idle", []*CaseRecordEntry{card, run, card}, []string{"holds [run 1, card phone], want [run 1]"}},
+		{"it carries no evidence", "a device writes its card when it is idle", []*CaseRecordEntry{{Kind: "card", Key: "phone"}, run}, []string{"card phone carries no evidence"}},
+		{"no reason", " ", []*CaseRecordEntry{card, run}, []string{"holds [card phone, run 1], want [run 1]"}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckRecord, func(caseClose *CaseClose) {
+			record := caseClose.Records().Add("vault", func(ctx context.Context) ([]*CaseRecordEntry, error) { return check.entries, nil })
+			record.Holds("run", "1")
+			record.MayHold("card", check.reason)
+			caseClose.TurnOn(CaseCheckRecord)
 		})
 		requireCaseErrors(t, check.name, recorder, check.wants...)
 	}
