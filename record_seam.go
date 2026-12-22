@@ -205,6 +205,12 @@ type RecordStreamVersion struct {
 	Chain []byte
 }
 
+// A binding that rebuilds the body files of one fetch from one verified read of their stream: the view it answers is
+// that fetch's alone, since it does not see a push made after its read (record_evs_bodies.go).
+type recordBodyReadStreams interface {
+	bodyReads() RecordStreams
+}
+
 // A slot object as it stands: its live rows in ascending key_index, an erased row gone and no index shifted (§11.6).
 type RecordSlot struct {
 	SlotId Id
