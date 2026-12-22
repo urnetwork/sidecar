@@ -284,14 +284,15 @@ func (self *Harness) DeadlineFit(agentId, runId Id) (HarnessDeadlineFit, error) 
 }
 
 // A cut is permitted only on the lowest-ranked open leaf while the forecast
-// fails. A later step never becomes the prerequisite of a retained item.
+// fails. A later step never becomes the prerequisite of a retained item, and an
+// item the person moved back stays, so a cut makes its room elsewhere.
 func (self *harnessAgent) permittedCuts(current, next *AgentWorkPlan, at time.Time) map[string]bool {
 	allowed := map[string]bool{}
 	if current == nil || next == nil || self.deadlineFit(at).Fits {
 		return allowed
 	}
 	revisions := map[string]AgentWorkStep{}
-	required := map[string]bool{}
+	required := self.run.work.restoredSteps()
 	for _, step := range next.Steps {
 		revisions[step.Id] = step
 		if step.Pass != AgentWorkLater {

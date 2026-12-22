@@ -136,6 +136,7 @@ type harnessDeadlineState struct {
 	driftWarned  bool
 	started      map[string]harnessDurationSample
 	cuts         []HarnessPlanCut
+	restored     []string
 	overruns     map[string]bool
 	quarter      int
 	reviewNeeded bool
@@ -259,7 +260,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	// Older actions keep their timers when a new prompt starts.
 	state.actions = nil
 	state.driftWarned = false
-	state.started, state.overruns, state.cuts = nil, nil, nil
+	state.started, state.overruns, state.cuts, state.restored = nil, nil, nil, nil
 	state.quarter, state.reviewNeeded, state.reviewed, state.skeleton, state.nextStep = 0, false, false, false, ""
 	self.resetDelivery()
 	state.scope = nil

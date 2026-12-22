@@ -6,6 +6,8 @@ package sidecar
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -223,16 +225,11 @@ func (self *harnessAgent) beforeDeadlineCall(ctx context.Context, messages *[]*H
 		return end
 	}
 	now := self.harness.clock.Now()
-	text := self.deadlineSteer(now)
-	if fit := self.reviewFit(now); fit != "" {
-		if text != "" {
-			text += "\n"
-		}
-		text += fit
-	}
-	if text == "" {
+	lines := slices.DeleteFunc([]string{self.deadlineSteer(now), self.restoredSteer(), self.reviewFit(now)}, func(line string) bool { return line == "" })
+	if len(lines) == 0 {
 		return nil
 	}
+	text := strings.Join(lines, "\n")
 	self.stateLock.Lock()
 	leaf := self.leafNodeId
 	self.stateLock.Unlock()
