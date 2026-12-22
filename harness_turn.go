@@ -85,7 +85,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 			return
 		}
 	}
-	self.threadCheck = harnessThreadCheck{}
+	self.startThreadCheck()
 	if self.workEntryAgent().workActivity.openProgress(self.id) {
 		self.workProgressChanged()
 	}
@@ -564,6 +564,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 					return &harnessRunEnd{stopReason: HarnessStopBackgrounded}
 				}
 				turnCount += 1
+				self.lastTurn = turnCount
 				if end := self.beforeDeadlineCall(ctx, newMessages); end != nil {
 					return end
 				}
@@ -750,7 +751,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			self.pinReviewCheckout(ctx, before)
 		}
 		self.progress = harnessProgress{}
-		self.threadCheck = harnessThreadCheck{}
+		self.startThreadCheck()
 		followUp = true
 		turnCount = 0
 	}
@@ -1253,7 +1254,12 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	self.stateLock.Unlock()
 	hasTools := len(stream.toolIndexes) != 0
 	if failure != nil || !hasTools {
-		self.emitResponseUsage(model, response, nil)
+		var meter *HarnessTurnMeter
+		if failure == nil && 0 < len(self.amplifier.parallel) {
+			// no tool turn follows to show the prompt's attempts and their costs on the meter
+			meter = self.settleMeter(ctx, response, self.lastTurn)
+		}
+		self.emitResponseUsage(model, response, meter)
 	}
 	stream.closeOpen()
 	if failure != nil {
@@ -1334,7 +1340,7 @@ func (self *harnessAgent) journalAside(message *HarnessPiMessage) {
 	if err != nil {
 		marks = harnessMarkAll
 	}
-	node := &HarnessJournalNode{names: self.workspaceNames(), RunId: self.run.Id(), AgentId: self.id, Entry: entry, Tainted: self.run.Tainted(), Marks: marks}
+	node := &HarnessJournalNode{names: self.workspaceNames(), session: self.name, RunId: self.run.Id(), AgentId: self.id, Entry: entry, Tainted: self.run.Tainted(), Marks: marks}
 	if err := self.harness.journal.Journal(context.Background(), node); err != nil {
 		self.harness.log.Warningf("[harness]a failed call's output did not journal: %v", err)
 	}

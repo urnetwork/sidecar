@@ -119,6 +119,10 @@ type urNetworkStatus struct {
 	Config       string `json:"config,omitempty"`
 	ConfigReason string `json:"config_reason,omitempty"`
 	ConfigPin    uint64 `json:"config_pin,omitempty"`
+	// Where the log is held (§16.6): the position of the base that turned on the features ConfigLacks names, which this
+	// release does not implement. Nothing past it applies here before an update. Zero while the log follows on.
+	ConfigHeldAt uint64 `json:"config_held_at,omitempty"`
+	ConfigLacks  string `json:"config_lacks,omitempty"`
 	// The search index's share of the network's storage as the Sidecar last read it (D-QUOTA-10): counts and a time,
 	// nothing secret. Absent before any read.
 	IndexShare *sidecar.SidecarIndexShare `json:"index_share,omitempty"`
@@ -287,10 +291,20 @@ func (self *urDaemonNetwork) networkStatuses() []urNetworkStatus {
 			followerStatus := follower.Status()
 			networkStatus.Config, networkStatus.ConfigReason = string(followerStatus.State), followerStatus.Reason
 			networkStatus.ConfigPin = followerStatus.Pin.GetVersion()
+			if client := follower.Client(); client != nil {
+				networkStatus.setConfigHold(client.Fork())
+			}
 		}
 		statuses = append(statuses, networkStatus)
 	}
 	return statuses
+}
+
+// Names the hold the log stands at, if stop is one, so a held network never reads as one that follows (START-6).
+func (self *urNetworkStatus) setConfigHold(stop *sidecar.ConfigForkError) {
+	if stop.Held() && !stop.Rederiving {
+		self.ConfigHeldAt, self.ConfigLacks = stop.N, stop.UpgradeRequired.String()
+	}
 }
 
 // The name a person knows a hosted network by, empty while its label table holds none.
@@ -818,6 +832,9 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			return err
 		}
 	}
+	// the clock the hosted networks' api answers give, so a wrong clock here is named as one (device_clock.go)
+	sidecar.SetDeviceClockSkewSource(daemon)
+	defer sidecar.SetDeviceClockSkewSource(nil)
 	// §28.7's support log: this process's ring under <state>/support-log, which every Sidecar the daemon hosts writes
 	// through; its stop is recorded last, after every Sidecar has closed (cmd_support.go)
 	stopSupportLog, err := startUrSupportLog(daemon, stateDirectory, settings, ephemeral, autoSpawned, log)
@@ -899,6 +916,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	// the bridges and ur tun end with the daemon, the tun's routes removed, on every path Run returns by; each network's
 	// bridge is built over its config follower (daemon_config.go)
 	bridgeArgs := urBridgeDaemonArgsOf(cli.instance, log)
+	harnessEvidence := mcp.NewHarnessEvidenceStore(settings.Ingest, settings.Clock)
 	bridgeArgs.Build = newUrBridgeBuild(&urBridgeBuildArgs{
 		StateDirectory: stateDirectory,
 		Listeners:      daemon.LocalListeners,
@@ -912,6 +930,7 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			}
 			return nil
 		},
+		Harness: harnessEvidence,
 	})
 	// sidecar.json's order of enrollment, which decides who routes a block two networks hold (§17.4)
 	bridgeArgs.JoinOrder = func() []sidecar.Id {
@@ -1094,16 +1113,18 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	// §16.6's harness evidence: each PermissionRequest the capture sealed, kept for a network's gate to ask about
 	// (MCP-M3-10), on the hook path after the ingest's capture
-	mcp.NewHarnessEvidenceStore(settings.Ingest, settings.Clock).Install(mcpServer)
+	harnessEvidence.Install(mcpServer)
 	// §16.6's config check over the seals ur install wrote (cmd_install.go): a harness with none, or
 	// whose files no longer hold ur's entries, taints its runs
-	configCheck := mcp.HarnessConfigCheck(mcp.NewHarnessConfigHashes(&mcp.HarnessConfigHashesArgs{
+	configHashes := mcp.NewHarnessConfigHashes(&mcp.HarnessConfigHashesArgs{
 		StateDirectory: stateDirectory,
 		Executable:     urHarnessExecutable,
 		Ingest:         settings.Ingest,
 		// while a hosted network's record_required is set, a fail-open install reads changed (status_settings.go)
 		RecordRequired: func() bool { return urDaemonRecordRequired(daemon.Sidecars()) },
-	}).Check)
+	})
+	configCheck := mcp.HarnessConfigCheck(configHashes.Check)
+	mcpServer.Binder().SetConfigSha256(configHashes.ConfigSha256)
 	// the skills ur install wrote kept in step with the release's set (cmd_install_refresh.go) and, where the daemon
 	// runs the gateway, the gateway's harness settings with the models key (cmd_gateway_refresh.go), before each check
 	refreshCtx, cancelRefresh := context.WithCancel(ctx)

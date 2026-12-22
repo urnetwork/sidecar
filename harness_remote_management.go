@@ -10,6 +10,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -391,6 +392,16 @@ func (self *HarnessManagement) Launch(ctx context.Context, spec *HarnessAgentSpe
 	link, err := self.dialedWithLock(ctx)
 	if err != nil {
 		return Id{}, err
+	}
+	if _, run := HarnessCallFromContext(ctx); !run && strings.HasPrefix(self.host.name, "enclave:") {
+		// the enclave registers the agent in the person's agents repo, which only a device of theirs makes (§20.4)
+		agents, err := self.host.core.AgentsClient()
+		if err == nil {
+			err = agents.OpenRepo(ctx)
+		}
+		if err != nil {
+			return Id{}, err
+		}
 	}
 	return link.LaunchAgent(ctx, spec)
 }

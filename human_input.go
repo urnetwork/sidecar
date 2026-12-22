@@ -479,6 +479,9 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 		}
 	}
 	if len(request.Fields) == 0 {
+		if call.humanFilled(ctx, &request, fields, afresh, standIns) != nil {
+			return nil, ErrHumanInputUnavailable
+		}
 		ok = true
 		return values, nil
 	}
@@ -514,6 +517,12 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	}
 	if err := self.recordAnswer(wait, run, &request, bound, standIns, values, uses, answer.Values); err != nil {
 		return nil, err
+	}
+	if call.humanFilled(wait, &request, fields, afresh, standIns) != nil {
+		return nil, ErrHumanInputUnavailable
+	}
+	if pending != nil {
+		pending.filled.Store(true)
 	}
 	ok = true
 	return values, nil

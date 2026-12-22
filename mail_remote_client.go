@@ -430,8 +430,11 @@ func (self *mailRemoteCall) gatedSend(ctx context.Context, binding *MailBinding,
 		AgentId:   args.Action.AgentId,
 		Summary:   args.Action.Summary,
 		Effect:    effect,
+		mayAsk:    mailSendMayAsk(binding, plan),
 	}
-	if err := binding.Gate.Authorize(ctx, action, args.Action.Decision); err != nil {
+	if err := binding.Gate.Authorize(ctx, action, args.Action.Decision); errors.Is(err, errMailSendStanding) {
+		return mailSendRefusedResult(plan), nil
+	} else if err != nil {
 		return nil, err
 	}
 	outcome := action.Outcome
