@@ -115,10 +115,10 @@ func TestHarnessBusyAdmission(t *testing.T) {
 		request HarnessSessionRequest
 		reason  string
 	}{
-		{HarnessSessionRequest{Directory: facts.Directory}, "queued: it would write in the same folder"},
-		{HarnessSessionRequest{Program: facts.Program}, "queued: it continues the current work"},
-		{HarnessSessionRequest{Directory: other}, harnessQueuedNoStart},
-		{HarnessSessionRequest{Directory: facts.Directory, ReadOnly: true}, harnessQueuedNoStart},
+		{request: HarnessSessionRequest{Directory: facts.Directory}, reason: "queued: it would write in the same folder"},
+		{request: HarnessSessionRequest{Program: facts.Program}, reason: "queued: it continues the current work"},
+		{request: HarnessSessionRequest{Directory: other}, reason: harnessQueuedNoStart},
+		{request: HarnessSessionRequest{Directory: facts.Directory, ReadOnly: true}, reason: harnessQueuedNoStart},
 	} {
 		if decision := offer(check.request); !decision.Queued || decision.Reason != check.reason {
 			t.Fatalf("%+v reads %q, want %q", check.request, decision.Reason, check.reason)

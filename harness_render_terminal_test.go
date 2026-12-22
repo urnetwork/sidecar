@@ -219,13 +219,13 @@ func TestHarnessBadgeNamesTheHolder(t *testing.T) {
 		result *protocol.AttestationResult
 		want   string
 	}{
-		{ComputeLabelAp, &protocol.AttestationResult{Label: "AP", Holder: "anonymous", RegionClaim: "Finland"},
-			"AP · anonymous holder · seller says it’s in Finland · provider trusted"},
-		{ComputeLabelAp, &protocol.AttestationResult{Label: "AP", Holder: "custodian", Custodian: "Example Cloud", RegionClaim: "Finland"},
-			"AP · custodian: Example Cloud · seller says it’s in Finland · provider trusted"},
-		{ComputeLabelAp, nil, "AP · anonymous holder · provider trusted"},
-		{ComputeLabelNone, nil, "not in a TEE: the provider can read this"},
-		{ComputeLabelLocal, nil, "on this device"},
+		{label: ComputeLabelAp, result: &protocol.AttestationResult{Label: "AP", Holder: "anonymous", RegionClaim: "Finland"},
+			want: "AP · anonymous holder · seller says it’s in Finland · provider trusted"},
+		{label: ComputeLabelAp, result: &protocol.AttestationResult{Label: "AP", Holder: "custodian", Custodian: "Example Cloud", RegionClaim: "Finland"},
+			want: "AP · custodian: Example Cloud · seller says it’s in Finland · provider trusted"},
+		{label: ComputeLabelAp, result: nil, want: "AP · anonymous holder · provider trusted"},
+		{label: ComputeLabelNone, result: nil, want: "not in a TEE: the provider can read this"},
+		{label: ComputeLabelLocal, result: nil, want: "on this device"},
 	} {
 		renderer, out := newTestHarnessRenderer(false, nil)
 		renderer.Render(context.Background(), NewHarnessAttestationEvent(model, test.label, test.result))

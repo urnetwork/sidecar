@@ -159,9 +159,9 @@ func TestHarnessRemoteChildSendReadsTheDaemonsCredentials(t *testing.T) {
 		secrets      SafetySecretMatcher
 		rules        []uint32
 	}{
-		{"Read the plan.", held, nil},
-		{"Use fixture credential.", held, []uint32{uint32(SafetyRuleSecret)}},
-		{"Read the plan.", nil, []uint32{uint32(SafetyRuleSecret)}},
+		{instructions: "Read the plan.", secrets: held, rules: nil},
+		{instructions: "Use fixture credential.", secrets: held, rules: []uint32{uint32(SafetyRuleSecret)}},
+		{instructions: "Read the plan.", secrets: nil, rules: []uint32{uint32(SafetyRuleSecret)}},
 	} {
 		offer := &harnessChildOffer{Parent: NewId(), Card: NewId(), ParentName: "parent", Leaf: NewHarnessPiEntryId(), Depth: 2,
 			Name: "child", Model: "fixture", Instructions: check.instructions, Tools: []string{AgentToolList}, Turns: 1, Deadline: time.Now().Add(time.Hour)}

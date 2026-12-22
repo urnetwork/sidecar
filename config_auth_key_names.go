@@ -35,6 +35,7 @@ type ConfigAuthKeyNameSettings struct {
 	MaxCount         int
 }
 
+// Fresh settings: names of 64 characters, 2,000 of them.
 func DefaultConfigAuthKeyNameSettings() *ConfigAuthKeyNameSettings {
 	return &ConfigAuthKeyNameSettings{NameMaxRuneCount: 64, MaxCount: 2000}
 }
