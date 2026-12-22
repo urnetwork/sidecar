@@ -181,6 +181,8 @@ type testGatewayTurn struct {
 // checkRefusal; the catalog holds the scripted models.
 type testGatewayRouter struct {
 	catalog *InferCatalog
+	// runs in each Check, before its answer; nil for nothing
+	checking func()
 
 	stateLock    sync.Mutex
 	checkRefusal *InferError
@@ -220,6 +222,9 @@ func (self *testGatewayRouter) Catalog(ctx context.Context) (*InferCatalog, erro
 }
 
 func (self *testGatewayRouter) Check(ctx context.Context, request *InferRequest) error {
+	if self.checking != nil {
+		self.checking()
+	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.checked = append(self.checked, request)
@@ -1175,6 +1180,49 @@ func TestPlannedRestartRefusesNewCalls(t *testing.T) {
 	}
 	if answer := <-done; !strings.Contains(answer.Body.String(), "event: response.completed") {
 		t.Errorf("the call in flight: %s", answer.Body.String())
+	}
+}
+
+// A call the restart finds between its front and its model, as while its machine's evidence is read, was taken, so the
+// drain waits for it too and it ends whole.
+func TestPlannedRestartWaitsForACallBeingChecked(t *testing.T) {
+	world := newTestGatewayFrontWorld(t, nil)
+	world.router.script(&testGatewayTurn{text: []string{"checked"}})
+	checking, checked := make(chan struct{}), make(chan struct{})
+	world.router.checking = func() {
+		close(checking)
+		<-checked
+	}
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() {
+		done <- world.serve(gatewayResponsesFront{}, testGatewayCodexBody(true), nil)
+	}()
+	select {
+	case <-checking:
+	case <-time.After(testGatewayWait):
+		t.Fatal("the call was never checked")
+	}
+	drained := make(chan int, 1)
+	go func() {
+		drained <- world.fronts.Drain(context.Background())
+	}()
+	world.clock.awaitArmed(t, world.settings.PlannedRestartWait)
+	select {
+	case running := <-drained:
+		t.Fatalf("the restart left a call being checked, %d running", running)
+	default:
+	}
+	close(checked)
+	if answer := <-done; answer.Code != http.StatusOK || !strings.Contains(answer.Body.String(), "event: response.completed") {
+		t.Errorf("the call being checked: %d %s", answer.Code, answer.Body.String())
+	}
+	select {
+	case running := <-drained:
+		if running != 0 {
+			t.Errorf("%d calls still ran", running)
+		}
+	case <-time.After(testGatewayWait):
+		t.Fatal("the drain never ended")
 	}
 }
 
