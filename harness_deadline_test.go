@@ -266,6 +266,8 @@ func TestHarnessDeadlineFinalDeliveryConsult(t *testing.T) {
 		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{
 			"write": harnessToolSpecs["write"], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
 		}, &HarnessArgs{Settings: settings})
+		// a trailing work report waits for the clock before the agent can close
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
 		agent := world.agent(t, &HarnessAgentSpec{Mentor: mentor}).(*harnessAgent)
 		log := harnessCollect(t, agent)
 		router.script(
