@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	gomcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/urnetwork/sidecar"
@@ -80,7 +81,7 @@ func (self *McpServer) attachHandshake(ctx context.Context, session *McpSession,
 	defer func() {
 		bindings.stateLock.Unlock()
 		if observation != nil {
-			observation.run(ctx)
+			observation.start(ctx, self.settings.Ingest.HookExitTimeout)
 		}
 	}()
 	if session.attachedClosed {
@@ -184,7 +185,8 @@ func (self *mcpAttachedBindings) closeSession(ctx context.Context, session *McpS
 
 // A hook and its relay must resolve independently to the same network. Do
 // not use the most recent MCP tool's network or a network from the payload.
-func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, hello *sidecar.DaemonHello, caller mcpCallerProcess, event *HookEvent, payload []byte) {
+// The hook is held no longer than wait.
+func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, hello *sidecar.DaemonHello, caller mcpCallerProcess, event *HookEvent, payload []byte, wait time.Duration) {
 	if event.SessionId == "" || event.Harness != hello.Harness || !caller.harness.Known() || caller.harness.StartMillis <= 0 {
 		return
 	}
@@ -193,7 +195,8 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 		Model: event.Model, Permission: event.PermissionMode, End: event.Kind == HookEventSessionEnd,
 		Notification: event.Kind == HookEventNotification && event.Harness == "copilot",
 		Start:        event.Kind == HookEventSessionStart && event.Start == HookStartFresh,
-		Idle:         event.Kind == HookEventSessionStart || event.Kind == HookEventStop || event.Kind == HookEventNotification && ingestPayloadString(payload, "notification_type") == "idle_prompt"}
+		Idle: event.Kind == HookEventSessionStart || event.Kind == HookEventStop && event.HarnessEvent != "SubagentStop" ||
+			event.Kind == HookEventNotification && ingestPayloadString(payload, "notification_type") == "idle_prompt"}
 	if event.attached != nil && event.attached.run.networkId == networkId && event.attached.run.runId != (sidecar.Id{}) {
 		hook.RecordStart = event.attached.start
 		// Grok and Codex lack SessionStart. Ingest has admitted the first
@@ -225,7 +228,7 @@ func (self *McpServer) noteAttached(ctx context.Context, networkId sidecar.Id, h
 	defer func() {
 		bindings.stateLock.Unlock()
 		if observation != nil {
-			observation.run(ctx)
+			observation.start(ctx, wait)
 		}
 	}()
 	for _, relay := range bindings.relays {

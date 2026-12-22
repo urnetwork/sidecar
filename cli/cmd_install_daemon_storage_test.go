@@ -209,9 +209,17 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 	}
 }
 
-// A key store that is locked for deletes.
+// A key store that is locked.
 type testLockedKeyStore struct {
 	sidecar.SidecarKeyStore
+}
+
+func (self *testLockedKeyStore) PutSecret(name string, value []byte) sidecar.SidecarKeyStoreStatus {
+	return sidecar.SidecarKeyStoreLocked
+}
+
+func (self *testLockedKeyStore) GetSecret(name string) ([]byte, sidecar.SidecarKeyStoreStatus) {
+	return nil, sidecar.SidecarKeyStoreLocked
 }
 
 func (self *testLockedKeyStore) DeleteSecret(name string) sidecar.SidecarKeyStoreStatus {
@@ -275,6 +283,74 @@ func TestUrUninstallDaemonPurgeDeletesTheKeyStoreItem(t *testing.T) {
 	}
 }
 
+// --purge on an instance that signed an agent up names its wallet, whose network the daemon does not know, and asks
+// about it by itself: a no, or a key store that is locked, keeps the wallet and its key; a yes deletes both. A wallet
+// that does not read is asked about too.
+func TestUrUninstallDaemonPurgeNamesTheAgentWallet(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		lines   []string
+		locked  bool
+		damaged bool
+		purged  bool
+		// the unit is gone though the state is kept
+		stopped bool
+	}{
+		{name: "a no to the wallet", lines: []string{"n"}},
+		{name: "a no to the purge", lines: []string{"y", "n"}},
+		{name: "a yes to both", lines: []string{"y", "y"}, purged: true},
+		{name: "locked", lines: []string{"y", "y"}, locked: true, stopped: true},
+		{name: "a no to a damaged wallet", lines: []string{"n"}, damaged: true},
+		{name: "a yes to a damaged wallet", lines: []string{"y", "y"}, damaged: true, purged: true},
+	} {
+		runner := &testUnitRunner{}
+		target := &testStoreUrDaemonTarget{testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner}}
+		daemon := startTestStoreUrDaemon(t, target, &testUrMigrations{})
+		cli, tty, unitPath := newTestStoreUninstallCli(t, daemon.socketPath, runner, c.lines...)
+		state := filepath.Join(t.TempDir(), "state")
+		store := sidecar.NewSidecarMemoryKeyStore()
+		wallet, _, _, err := urAgentWalletKey(urAgentFiles(state), store)
+		if err != nil {
+			t.Fatal(err)
+		}
+		walletPath := filepath.Join(state, urAgentDirectoryName, urAgentWalletName)
+		named := wallet.WalletAddress
+		if c.damaged {
+			named = filepath.Dir(walletPath)
+			if err := os.WriteFile(walletPath, []byte("{"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cli.stateDirectory = func(string) (string, error) { return state, nil }
+		cli.systemKeyStore = func(string) (sidecar.SidecarKeyStore, error) {
+			if c.locked {
+				return &testLockedKeyStore{SidecarKeyStore: store}, nil
+			}
+			return store, nil
+		}
+		stdout, stderr := &strings.Builder{}, &strings.Builder{}
+		cli.stdout, cli.stderr = stdout, stderr
+		code := cli.main(context.Background(), []string{"ur", "--instance", "work", "uninstall-daemon", "--purge"})
+		if !strings.Contains(stdout.String(), named) || !strings.Contains(tty.written.String(), "Delete the agent's wallet") || !strings.Contains(tty.written.String(), named) {
+			t.Errorf("%s: %s is not named: %q, %q", c.name, named, stdout.String(), tty.written.String())
+		}
+		_, walletErr := os.Stat(walletPath)
+		_, unitErr := os.Stat(unitPath)
+		_, status := store.GetSecret(wallet.KeyStoreItem)
+		if c.purged {
+			// a damaged wallet no longer names its item
+			if code != urExitOk || !errors.Is(walletErr, os.ErrNotExist) || !errors.Is(unitErr, os.ErrNotExist) || !c.damaged && status != sidecar.SidecarKeyStoreAbsent {
+				t.Errorf("%s: exit %d %q, the wallet %v, the unit %v, the key %v", c.name, code, stderr.String(), walletErr, unitErr, status)
+			}
+			continue
+		}
+		if walletErr != nil || status != sidecar.SidecarKeyStorePresent || (code == urExitOk) == c.stopped || errors.Is(unitErr, os.ErrNotExist) != c.stopped ||
+			!c.stopped && !strings.Contains(stdout.String(), "nothing changed") {
+			t.Errorf("%s: exit %d %q %q, the wallet %v, the unit %v, the key %v", c.name, code, stdout.String(), stderr.String(), walletErr, unitErr, status)
+		}
+	}
+}
+
 // A device that joined another's store still holds its island until its move: --purge names it with its size on disk and
 // offers the move, and a no deletes nothing. A move that ended, every repo freed, leaves nothing to name; a repo the
 // person skipped stays in it, and is named.
@@ -314,12 +390,16 @@ func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
 		}
 		cli, tty, _ := newTestStoreUninstallCli(t, daemon.socketPath, runner, c.lines...)
 		state := filepath.Join(t.TempDir(), "state")
-		object := filepath.Join(state, "net", networkId.String(), "store", "synthetic", "object")
-		if err := os.MkdirAll(filepath.Dir(object), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(object, make([]byte, 3<<20), 0o600); err != nil {
-			t.Fatal(err)
+		// its store, the second one a move makes beside it, and another network's, which is not in the size
+		object := filepath.Join(state, "store", networkId.String(), "log", "object")
+		for name, byteCount := range map[string]int{object: 2 << 20, filepath.Join(state, "store", networkId.String()+"-0123456789abcdef", "log", "object"): 1 << 20,
+			filepath.Join(state, "store", sidecar.NewId().String(), "log", "object"): 5 << 20} {
+			if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(name, make([]byte, byteCount), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		cli.stateDirectory = func(string) (string, error) { return state, nil }
 		stdout, stderr := &strings.Builder{}, &strings.Builder{}

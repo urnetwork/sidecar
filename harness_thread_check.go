@@ -9,7 +9,8 @@
 //	          the run's workspace (thread_scan.go)
 //	strong    a strong agent with a finding nobody filed gets one follow-up naming what is left, and after its next
 //	          reply the Harness files whatever is still unfiled, marked found
-//	weak      a weak agent's findings are filed by the Harness at once, marked found, with no follow-up (Q-HARN-33)
+//	weak      a weak agent's findings are filed by the Harness at once, marked found, with no follow-up (Q-HARN-33);
+//	          so are those of an agent launched with tools that leave out thread_file, which has nothing to file with
 //	never     the check never tells the agent to run a git action and never loops: one follow-up at most a prompt; a
 //	          repository it cannot read is filed unverified
 //	result    agent_end carries leftOpen, the run's threads still counted (§7.6); a run that leaves nothing says
@@ -63,7 +64,7 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 	checkCtx, cancel := context.WithTimeout(ctx, settings.EndCheckTimeout)
 	defer cancel()
 	gathered := self.threadsGather(checkCtx, *newMessages, false)
-	if self.controls.RequireAsks.enabled(!self.weakHarness()) && !self.threadCheck.followUpSent {
+	if self.controls.RequireAsks.enabled(!self.weakHarness()) && !self.threadCheck.followUpSent && self.filesThreads() {
 		if named := self.threadsUnfiled(checkCtx, gathered); 0 < len(named) {
 			if self.deliverThreadsFollowUp(ctx, harnessThreadsFollowUpText(named), newMessages) {
 				self.threadCheck.followUpSent = true
@@ -75,6 +76,14 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 	self.threadCheck.leftOpen = self.threadsFile(checkCtx, gathered)
 	self.threadCheck.ran = true
 	return false
+}
+
+// Whether the agent has thread_file, the call the follow-up asks for.
+func (self *harnessAgent) filesThreads() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	_, _, ok := self.toolSet.tool(HarnessToolThreadFile)
+	return ok
 }
 
 // What agent_end lists: the natural end's check, or for a run that ended otherwise, a check now that files at once.
@@ -120,7 +129,7 @@ func (self *harnessThreadCheck) planAsks(work *agentWorkRun, settings *AgentWork
 // The next message from the person in this session answers only its prose questions.
 // The journal must have accepted the message first. Child prompts and automatic notes are never answers.
 func (self *harnessAgent) threadsNextMessage(ctx context.Context, origin *HarnessOrigin, text string) {
-	if self.harness.threads == nil || origin == nil || origin.Kind != HarnessOriginPerson {
+	if self.harness.threads == nil || origin == nil || origin.Kind != HarnessOriginPerson || !self.replied() {
 		return
 	}
 	store := self.harness.threads.store
@@ -140,6 +149,21 @@ func (self *harnessAgent) threadsNextMessage(ctx context.Context, origin *Harnes
 			self.harness.log.Warningf("[harness]the reply could not close an open question: %v", err)
 		}
 	}
+}
+
+// Whether the model has replied in this run, so that it can have asked something in prose. The first message to an agent
+// answers nothing, and its reply waits for no read of the vault, which takes minutes where the device is far behind.
+func (self *harnessAgent) replied() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return slices.ContainsFunc(self.contextNodes, func(node *harnessContextNode) bool {
+		switch node.entry.Type() {
+		case HarnessPiEntryCompaction, HarnessPiEntryBranchSummary:
+			return true
+		}
+		message := node.entry.Message()
+		return message != nil && message.Role() == HarnessPiRoleAssistant
+	})
 }
 
 // The questions, the stopped asks and the scans one check reads.

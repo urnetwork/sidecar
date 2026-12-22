@@ -7,6 +7,7 @@ package sidecar
 // cached tokens served.
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -254,6 +255,58 @@ func TestCacheMissLabelsEachCause(t *testing.T) {
 	} {
 		if label.valid() {
 			t.Errorf("%+v reads as a label", label)
+		}
+	}
+}
+
+// A marker that moves to the new tail moves nothing of the prefix, wherever it stands in its block: the next request
+// holds the last one whole, and its call is no miss (D-CACHE-23, D-CACHE-27).
+func TestCachePrefixLeavesAMovedMarkerOut(t *testing.T) {
+	text := strings.Repeat("a turn's words. ", 400)
+	bodies := map[string]func(marked int, count int, marker func(member string, rest string) string) string{
+		"messages": func(marked int, count int, marker func(member string, rest string) string) string {
+			messages := []string{}
+			for i := range count {
+				block := fmt.Sprintf(`"text":%q,"type":"text"`, text)
+				if i == marked {
+					block = marker(`"cache_control":{"type":"ephemeral"}`, block)
+				}
+				messages = append(messages, fmt.Sprintf(`{"content":[{%s}],"role":"user"}`, block))
+			}
+			return fmt.Sprintf(`{"system":[{"text":"[ur:00ff] the head","type":"text"}],"messages":[%s]}`, strings.Join(messages, ","))
+		},
+		"responses": func(marked int, count int, marker func(member string, rest string) string) string {
+			items := []string{}
+			for i := range count {
+				item := fmt.Sprintf(`"content":%q,"role":"user"`, text)
+				if i == marked {
+					item = marker(`"prompt_cache_breakpoint":{"ttl":"30m"}`, item)
+				}
+				items = append(items, "{"+item+"}")
+			}
+			return fmt.Sprintf(`{"input":[{"content":"[ur:00ff] the head","role":"developer"},%s]}`, strings.Join(items, ","))
+		},
+	}
+	places := map[string]func(member string, rest string) string{
+		"first":  func(member string, rest string) string { return member + "," + rest },
+		"spaced": func(member string, rest string) string { return " " + member + " , " + rest },
+		"last":   func(member string, rest string) string { return rest + "," + member },
+		"middle": func(member string, rest string) string {
+			before, after, _ := strings.Cut(rest, `","`)
+			return before + `",` + member + `,"` + after
+		},
+	}
+	for api, body := range bodies {
+		for place, marker := range places {
+			last, next := testCachePrefix(t, []byte(body(0, 1, marker))), testCachePrefix(t, []byte(body(2, 3, marker)))
+			if shared := next.SharedByteCount(last); shared != last.ByteCount() {
+				t.Errorf("%s with the marker %s: %d of %d bytes kept", api, place, shared, last.ByteCount())
+			}
+			labeler := NewInferCacheMissLabeler(nil)
+			labeler.Observe(last, nil, &InferUsage{InputTokens: 2000})
+			if miss := labeler.Observe(next, nil, &InferUsage{InputTokens: 6000, CachedTokens: 2000}); miss != nil {
+				t.Errorf("%s with the marker %s: %s in %s", api, place, miss.Text(), miss.Part)
+			}
 		}
 	}
 }

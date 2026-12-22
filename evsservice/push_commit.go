@@ -660,9 +660,12 @@ func (self *pushAttempt) foldEverything(arrival *protocol.EvsRepoObject) *pushOu
 	}
 	deadline := self.reads.readAt.Add(self.settings.PushStepSevenWindow - self.settings.PushPageOutReserve)
 	if _, err := engine.folder.foldAll(self.writeCtx, self.cluster, self.repoId, self.refId, head, readAt, deadline, arrival); err != nil {
+		engine.log.Infof("[evs] repo %s ref %s: a path epoch waits for its fold: %v", sidecar.EvsKeyId(self.repoId), sidecar.EvsKeyId(self.refId), err)
 		return self.unavailable()
 	}
-	if engine.folder.Horizon(self.repoId, self.refId, self.head.Head) < self.head.Version() {
+	if horizon := engine.folder.Horizon(self.repoId, self.refId, self.head.Head); horizon < self.head.Version() {
+		engine.log.Infof("[evs] repo %s ref %s: a path epoch waits for its fold: folded through %d of %d",
+			sidecar.EvsKeyId(self.repoId), sidecar.EvsKeyId(self.refId), horizon, self.head.Version())
 		return self.unavailable()
 	}
 	return nil

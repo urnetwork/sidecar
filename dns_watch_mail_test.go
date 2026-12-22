@@ -293,7 +293,7 @@ func TestDnsWatchMailHostOfAScopeAndUnwatched(t *testing.T) {
 }
 
 // A DKIM selector holds exactly the sender's record, a changed key alarms, and a retired selector alarms only while
-// something is still there; Forget drops it.
+// something but the zone's wildcard is still there; Forget drops it.
 func TestDnsWatchDkimSelectorHeldExactlyAndRetired(t *testing.T) {
 	resolver := newTestMailWatchResolver()
 	selector := "s1._domainkey." + testMailWatchApex
@@ -316,6 +316,11 @@ func TestDnsWatchDkimSelectorHeldExactlyAndRetired(t *testing.T) {
 	resolver.set(selector, sidecar.DnsWatchTypeTxt)
 	if watch.Pass(context.Background()) || len(alarms()) != 1 {
 		t.Fatalf("a retired selector gone: %v", alarms())
+	}
+	// a label's last selector gone: the zone's wildcard answers for its name
+	resolver.set(selector, sidecar.DnsWatchTypeTxt, "v=spf1 -all")
+	if watch.Pass(context.Background()) || len(alarms()) != 1 {
+		t.Fatalf("a retired selector answered by the zone's wildcard: %v", alarms())
 	}
 	resolver.set(selector, sidecar.DnsWatchTypeTxt, record)
 	if !watch.Pass(context.Background()) || len(alarms()) != 2 || alarms()[1] != sidecar.SidecarDnsAlarmUnrequested {

@@ -23,8 +23,9 @@ var errUrNoTty = errors.New("this needs a terminal: ur reads a pass or a confirm
 // The controlling terminal, opened for one question.
 type urTty interface {
 	io.Writer
-	// One line without its newline, typed with echo off. The caller zeroes it.
-	readSecretLine() ([]byte, error)
+	// Asks prompt with echo already off, so an answer typed or pasted the moment it shows is never displayed, then
+	// one line without its newline. The caller zeroes it.
+	readSecretLine(prompt string) ([]byte, error)
 	// One line without its newline, echoed.
 	readLine() (string, error)
 	Close() error
@@ -38,8 +39,7 @@ func readPassFromTty(cli *urCli, prompt string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %w", errUrNoTty, err)
 	}
 	defer tty.Close()
-	fmt.Fprint(tty, prompt)
-	pass, err := tty.readSecretLine()
+	pass, err := tty.readSecretLine(prompt)
 	fmt.Fprint(tty, "\n")
 	if err != nil {
 		return nil, err

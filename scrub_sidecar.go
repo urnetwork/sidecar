@@ -10,6 +10,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"unicode"
@@ -93,8 +94,12 @@ func (self *Sidecar) activeRedactions() *RedactionList {
 	return list
 }
 
-// Counts only bodies already held here and readable by this device. The
-// list alone remains usable before a vault has been bound or unlocked.
+// Counts the bodies this device may read: what the vault took since its last
+// sync is read first, then the session bodies filed apart, which it fetches,
+// scans and drops (§24.5, §37.10, §37.12). All that reading has one bounded
+// wait. A vault that does not answer in time leaves the bodies held already,
+// and a count that says it is not complete. The list alone remains usable
+// before a vault has been bound or unlocked.
 func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*RedactionPreview, error) {
 	if !self.RedactionsPersonal() {
 		return nil, ErrRedactionsTagged
@@ -116,12 +121,21 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 	if err != nil || !auth.Reads(route.logId, record.writer.sidecarId) {
 		return preview, ctx.Err()
 	}
+	readCtx, cancel := context.WithTimeout(ctx, list.Settings().HistorySyncTimeout)
+	defer cancel()
+	readErr := record.readNewest(readCtx, route.logId)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	err = preview.scanHistory(ctx, value, list.Settings(), func(ctx context.Context, from int, limit int) ([]*RecordReadEntry, int, error) {
 		return record.reader.EntriesPage(ctx, route.logId, from, limit)
+	}, func(visit func(*RecordReadEntry) error) error {
+		return record.reader.visitDeferredBodies(readCtx, route.logId, visit)
 	})
 	if err != nil {
 		return nil, err
 	}
+	preview.PlacesCounted = preview.PlacesCounted && readErr == nil
 	if len(preview.fileNames) != 0 {
 		current := record.writer.auth()
 		config, ok := current.(*configRecordAuth)
@@ -141,6 +155,14 @@ func (self *Sidecar) PreviewRedaction(ctx context.Context, value []byte) (*Redac
 		return nil, ErrRecordNotReader
 	}
 	return preview, nil
+}
+
+// Sends what this device's writer still holds, then reads what logId has past
+// the reader's last sync. An entry that could not be sent does not keep the
+// others from being read. An error leaves the reader what it verified.
+func (self *SidecarRecord) readNewest(ctx context.Context, logId Id) error {
+	sendErr := self.Flush(ctx)
+	return errors.Join(sendErr, self.reader.Sync(ctx, logId))
 }
 
 // The label comes from the owner's installed network, never from an
@@ -183,6 +205,7 @@ func (self *Sidecar) RedactValue(ctx context.Context, value []byte) (*RedactionD
 	}
 	if preview, err := self.PreviewRedaction(ctx, value); err == nil && self.historyList() == list {
 		decided.FileRepositories = preview.FileRepositories
+		decided.Caveats = preview.Caveats
 	}
 	return decided, nil
 }

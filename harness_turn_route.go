@@ -55,7 +55,7 @@ func (self *harnessTurnRoute) openWithPair(ctx context.Context, selection *Infer
 		self.tried = append(self.tried, selection.Name)
 	}
 	watched, cacheBody := harnessWatchCacheBody(ctx)
-	child, cancel := context.WithCancel(watched)
+	child, cancel := context.WithCancel(self.agent.scheduledContext(watched))
 	attempt := &harnessTurnAttempt{charge: call.turnCharge, selection: selection, hold: hold, hedge: hedge, cancel: cancel, cacheBody: cacheBody,
 		key: harnessTiming(selection.Entry, self.tokens)}
 	attempt.key.effort = selection.Effort
@@ -358,17 +358,6 @@ func (self *harnessTurnRoute) moveNotice(hedge bool, provider string, primary st
 	default:
 		return fmt.Sprintf("%s answered: %s was busy", provider, primary)
 	}
-}
-
-// A provider's name as it writes it, for a line a person reads: its slug but for SayGM's and Chutes'.
-func inferProviderWord(slug string) string {
-	switch slug {
-	case inferSaygmProvider:
-		return "SayGM"
-	case inferChutesProvider:
-		return "Chutes"
-	}
-	return slug
 }
 
 // Only a follower enters K-140, before any provider dispatch. A deadline

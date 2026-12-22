@@ -387,6 +387,9 @@ type ThreadSettings struct {
 	ListMaxCount int
 	// The newest open pulls to include from the repository connection (§36.14).
 	ContextPullCount int
+	// The longest an agent's start waits for the open threads it gets as context (§36.14): 5 seconds. Past it the agent
+	// starts without them.
+	OpeningWait time.Duration
 	// How often a thread seen again by a scan writes a version only for its seen time: a day.
 	SeenRefresh time.Duration
 	// How long a thread closed on evidence stays under the review's Recently closed: 7 days (§36.9's seen).
@@ -438,6 +441,7 @@ func DefaultThreadSettings() *ThreadSettings {
 		ProblemMaxCount:     5,
 		ListMaxCount:        200,
 		ContextPullCount:    20,
+		OpeningWait:         5 * time.Second,
 		SeenRefresh:         24 * time.Hour,
 		RecentlyClosed:      7 * 24 * time.Hour,
 		DroppedKept:         30 * 24 * time.Hour,

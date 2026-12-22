@@ -22,6 +22,8 @@ type attachedReservation struct {
 	queued  bool
 	last    time.Time
 	handled map[AgentMessageId]bool
+	// The session showed a permission prompt since its last tool call ended.
+	prompted bool
 }
 
 // What the adapter receives after the request was admitted. Text is
@@ -52,7 +54,19 @@ func (self *AttachedHarnessHost) BindQueue(queue *HarnessSessionQueue) error {
 // Device-local queue identity. Equal aliases in different networks never
 // share a queue position or a receipt.
 func (self *attachedHostSession) key() string {
-	return self.relay.NetworkId.String() + "/" + self.relay.Binary + "/" + self.session.Session
+	return self.relay.queueKey(self.session.Session)
+}
+
+// The queue identity of one of the relay's sessions.
+func (self *AttachedHarnessRelay) queueKey(session string) string {
+	return self.NetworkId.String() + "/" + self.Binary + "/" + session
+}
+
+// Whether queue has a task for one of the relay's sessions, waiting or
+// running. The host's lock, held across the network, is not taken, so a hook
+// can be answered at once.
+func (self *AttachedHarnessRelay) HasTask(queue *HarnessSessionQueue, session string) bool {
+	return queue != nil && queue.Holds(self.queueKey(session))
 }
 
 // Release before forgetting a relay. No replacement or automatic replay
@@ -108,7 +122,7 @@ func (self *attachedVault) reply(ctx context.Context, card *attachedCard, respon
 	msg := opening.Message
 	to := msg.From.Name
 	if msg.From.Person {
-		to, _ = self.agents.personRepo(ctx, self.place)
+		to, _ = self.person(ctx)
 	}
 	args := &AgentSendArgs{From: msg.To.Name, To: to, Thread: msg.Thread, ThreadRepoId: opening.RepoId, Tainted: opening.attachedTaint}
 	prepared, err := self.agents.prepareSend(ctx, args, false, AgentMessageKindRun)
@@ -372,8 +386,17 @@ func (self *AttachedHarnessHost) begin(ctx context.Context, vault *attachedVault
 		self.release(session, id)
 		return nil, err
 	}
-	if !self.holdsSession(ctx, vault, session) {
+	if !self.holdsRegistration(ctx, vault, session) {
 		self.release(session, id)
+		return nil, errAttachedStale
+	}
+	// Writing the start receipt can outlive that policy read as well. No task
+	// text has left yet, but the card reads started, so the run ends in words.
+	if err := self.eligible(ctx, vault, session.relay); err != nil {
+		ended := self.endRefused(ctx, vault, session, held, err)
+		if attachedPolicyRefusal(session.session.Harness, err) {
+			return nil, ended
+		}
 		return nil, errAttachedStale
 	}
 	held.last = self.clock.Now()

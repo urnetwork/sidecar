@@ -486,6 +486,83 @@ func TestHarnessWebSearchResultRecordedAsStub(t *testing.T) {
 	}
 }
 
+// Runs one call of a tool of tier whose details are too large for a session entry and hold no string to keep apart.
+func testHarnessDetailsPastCap(t *testing.T, tier string) (world *harnessRecordTestWorld, router *harnessScriptedRouter, events []*HarnessEvent, details []byte) {
+	t.Helper()
+	days := []map[string]int64{}
+	for day := range int64(1024) {
+		days = append(days, map[string]int64{"amount_nano_usd": day, "count": day})
+	}
+	details, err := json.Marshal(map[string]any{"days": days})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if limit := DefaultRecordBodySettings().SessionItemByteCount; len(details) <= limit {
+		t.Fatalf("details of %d bytes fit an entry of %d", len(details), limit)
+	}
+	router = newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelNone, InferEffortHigh))
+	lookup := &harnessTestTool{name: "lookup", tier: tier, execute: func(ctx context.Context, callId string, args []byte, update func(*HarnessToolUpdate)) (*HarnessToolResult, error) {
+		return &HarnessToolResult{Text: "the result text", Details: details, Trust: HarnessToolTrusted}, nil
+	}}
+	world = newHarnessRecordTestWorld(t, router, map[string]*HarnessToolSpec{"lookup": harnessTestSpec(lookup, true, HarnessProfileLocal)})
+	router.script(harnessToolsCall([3]string{"call_d", "lookup", `{}`}), harnessTextCall("found"))
+	agent := world.agent(t, &HarnessAgentSpec{Name: "reader"})
+	log := harnessCollect(t, agent)
+	if err := agent.Prompt(context.Background(), "look", nil); err != nil {
+		t.Fatal(err)
+	}
+	return world, router, log.until(t, HarnessEventAgentSettled), details
+}
+
+// A read whose details no session entry can hold does not end its run: the model reads the text, the screen gets the
+// details, and the entry keeps the text alone (PAY-1's compute_spend, 30 days of figures).
+func TestHarnessReadDetailsPastEntryCap(t *testing.T) {
+	world, router, events, details := testHarnessDetailsPastCap(t, HarnessToolTierRead)
+	var stop string
+	if settled := events[len(events)-1]; !settled.Decode("stopReason", &stop) || stop != HarnessStopEnded {
+		t.Fatalf("the run ended with %q", stop)
+	}
+	requests := router.made()
+	if last := requests[len(requests)-1].Messages; len(requests) != 2 || last[len(last)-1].ToolCallId != "call_d" || last[len(last)-1].Text() != "the result text" {
+		t.Fatalf("after %d requests the model read %+v", len(requests), last[len(last)-1])
+	}
+	shown := false
+	for _, event := range events {
+		if message := event.Message(); event.Type == HarnessEventMessageEnd && message != nil && message.Role() == HarnessPiRoleToolResult {
+			shown = bytes.Equal(message.Details(), details)
+		}
+	}
+	if !shown {
+		t.Fatal("the screen did not get the details")
+	}
+	kept := 0
+	sessionDrafts, _ := world.record.ofKind(RecordKindSessionEntry)
+	for _, draft := range sessionDrafts {
+		item := string(harnessRecordBody(t, draft, &protocol.SessionEntryBody{}).GetItem())
+		if !strings.Contains(item, "the result text") {
+			continue
+		}
+		kept += 1
+		if strings.Contains(item, "amount_nano_usd") {
+			t.Fatalf("the entry holds the details: %s", item)
+		}
+	}
+	if kept != 1 {
+		t.Fatalf("%d entries hold the result", kept)
+	}
+}
+
+// Another result's details may be a receipt the run reads back, so an entry that cannot hold them still ends the run.
+func TestHarnessWriteDetailsPastEntryCapRefused(t *testing.T) {
+	_, router, events, _ := testHarnessDetailsPastCap(t, HarnessToolTierWrite)
+	var stop, message string
+	settled := events[len(events)-1]
+	settled.Decode("errorMessage", &message)
+	if !settled.Decode("stopReason", &stop) || stop != HarnessStopError || !strings.Contains(message, "past its cap") || len(router.made()) != 1 {
+		t.Fatalf("after %d requests the run ended with %q: %s", len(router.made()), stop, message)
+	}
+}
+
 // A mail tool's result is journaled as its reference, its text in no session entry. The call before the read is exact,
 // its request_sha256 the request sent's; the next call, which carried the text, is inexact, its request_sha256 of the
 // request as recorded: the reference's content, naming the SHA-256 of the text the model read, in the text's place,

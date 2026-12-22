@@ -32,6 +32,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -635,7 +636,7 @@ func (self *attachedRecordTarget) start(ctx context.Context, origin sidecar.Atta
 	state := run.state
 	if state == nil || !state.Started || state.Covered || state.Bypass || state.Harness != self.harness ||
 		state.SessionId != self.session || run.attached[origin.ThreadId] {
-		return errAttachedRecord
+		return fmt.Errorf("%w: the session's run takes no entry now", errAttachedRecord)
 	}
 	body := &protocol.ContextBody{Stage: 2, Harness: state.Harness, Run: &protocol.AttachedRun{
 		ThreadId: slices.Clone(origin.ThreadId[:]), SidecarId: origin.SidecarId.Bytes(), MemberId: origin.MemberId.Bytes(),
@@ -653,7 +654,7 @@ func (self *attachedRecordTarget) start(ctx context.Context, origin sidecar.Atta
 		kind: sidecar.RecordKindContext, source: sidecar.RecordSourceHook, body: body, coverageSource: sidecar.RecordCoverageSourceHooks,
 	})
 	if !ok || ref == nil {
-		return errAttachedRecord
+		return fmt.Errorf("%w: the entry is not sealed yet", errAttachedRecord)
 	}
 	return nil
 }

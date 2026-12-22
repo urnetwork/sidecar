@@ -3,6 +3,7 @@
 package computer_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -21,7 +23,9 @@ import (
 // A computer, closed with the test, which holds that every program in it was followed.
 func newComputer(t *testing.T, args *computer.Args) *computer.Computer {
 	t.Helper()
-	args.Directory = t.TempDir()
+	if args.Directory == "" {
+		args.Directory = t.TempDir()
+	}
 	made, err := computer.New(args)
 	if errors.Is(err, computer.ErrUnsupported) {
 		t.Skipf("not run: %v", err)
@@ -341,6 +345,30 @@ func TestComputerFillsItsDisk(t *testing.T) {
 	shell(t, on, 0, "sudo cp /etc/hosts /var/cache/ur/copy")
 }
 
+// A program that fills the worker's own disk is still heard, so a test that ran out of room says so.
+func TestComputerHearsAProgramOnAFullDisk(t *testing.T) {
+	// the worker's smallest disk, so filling it takes little
+	directory, err := os.MkdirTemp("/dev/shm", "computer")
+	if err != nil {
+		t.Skipf("not run: no /dev/shm to fill: %v", err)
+	}
+	t.Cleanup(func() {
+		os.RemoveAll(directory)
+	})
+	on := newComputer(t, &computer.Args{Family: computer.Plain, Directory: directory})
+	got := shell(t, on, 3, `cat /dev/zero > "$HOME/fill"; echo "the disk is full" >&2; exit 3`)
+	if !strings.Contains(got.Stderr, "No space left on device") || !strings.Contains(got.Stderr, "the disk is full") {
+		t.Fatalf("got %q", got.Stderr)
+	}
+	if _, err := on.Run(t.Context(), &computer.Command{Argv: []string{"true"}}); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("a program with no room to speak: %v", err)
+	}
+	if err := os.Remove(on.Host("/home/dana/fill")); err != nil {
+		t.Fatal(err)
+	}
+	shell(t, on, 0, "true")
+}
+
 func TestComputerHasAClockOfItsOwn(t *testing.T) {
 	on := newComputer(t, &computer.Args{Family: computer.Plain, ClockOffset: -400 * 24 * time.Hour, Lends: []string{"/usr/local/bin/node"}})
 	want := time.Now().Add(-400 * 24 * time.Hour).Unix()
@@ -559,5 +587,84 @@ print(int(time.time()), flush=True)
 	still := newComputer(t, &computer.Args{Family: computer.Plain})
 	if err := still.SetClockOffset(fortnight); !errors.Is(err, computer.ErrArgs) {
 		t.Fatalf("got %v for a computer on the machine's clock", err)
+	}
+}
+
+// Time passes while programs run: a day for a server that waits for it, whose clocks move on together, and never back.
+func TestComputerLetsTimePass(t *testing.T) {
+	const day = 24 * time.Hour
+	on := newComputer(t, &computer.Args{Family: computer.Plain, ClockMoves: true})
+	shell(t, on, 0, "mkfifo /tmp/ready")
+	server, err := on.Start(&computer.Command{Argv: []string{"python3", "-c", `
+import select, signal, time
+signal.signal(signal.SIGURG, lambda *_: None)
+wall, monotonic, boot = time.time(), time.monotonic(), time.clock_gettime(time.CLOCK_BOOTTIME)
+open("/tmp/ready", "w").close()
+select.select([], [], [], 86400)
+print(int(time.time() - wall), int(time.monotonic() - monotonic), int(time.clock_gettime(time.CLOCK_BOOTTIME) - boot))
+`}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Stop()
+	// ends once the server has read its first times
+	shell(t, on, 0, "cat /tmp/ready")
+	before := on.Now()
+	if err := on.Elapse(day); err != nil {
+		t.Fatal(err)
+	}
+	if passed := on.Now().Sub(before); passed < day || day+time.Minute < passed {
+		t.Errorf("the computer's clock moved on by %s", passed)
+	}
+	// a look at a time, until the server had begun to wait
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	look := time.NewTicker(50 * time.Millisecond)
+	defer look.Stop()
+	for waiting := true; waiting; {
+		select {
+		case <-server.Exited():
+			waiting = false
+		case <-look.C:
+			if err := on.Elapse(0); err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal("a day passed, and the server waits on")
+		}
+	}
+	result, err := server.Wait(ctx)
+	if err != nil || result.Exit != 0 {
+		t.Fatalf("got %+v and %v", result, err)
+	}
+	for _, text := range strings.Fields(result.Stdout) {
+		if passed, err := strconv.Atoi(text); err != nil || passed < 86400 || 86400+60 < passed {
+			t.Errorf("the server measured %q: %v", result.Stdout, err)
+		}
+	}
+	// the wall clock may be set back, and what has passed has passed
+	if err := on.SetClockOffset(0); err != nil {
+		t.Fatal(err)
+	}
+	still := newComputer(t, &computer.Args{Family: computer.Plain})
+	const clocks = `python3 -c 'import time; print(int(time.time()), int(time.monotonic()))'`
+	var wall, monotonic, machineWall, machineMonotonic int64
+	if _, err := fmt.Sscan(shell(t, still, 0, clocks).Stdout, &machineWall, &machineMonotonic); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Sscan(shell(t, on, 0, clocks).Stdout, &wall, &monotonic); err != nil {
+		t.Fatal(err)
+	}
+	if later := wall - machineWall; later < 0 || 60 < later {
+		t.Errorf("the wall clock is %d s from the machine's after it was set back", later)
+	}
+	if later := monotonic - machineMonotonic; later < 86400 || 86400+60 < later {
+		t.Errorf("%d s more have passed than on the machine, want a day", later)
+	}
+	if err := on.Elapse(-time.Second); !errors.Is(err, computer.ErrArgs) {
+		t.Errorf("got %v for time that runs back", err)
+	}
+	if err := still.Elapse(time.Second); !errors.Is(err, computer.ErrArgs) {
+		t.Errorf("got %v for a computer on the machine's clock", err)
 	}
 }

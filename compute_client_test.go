@@ -48,7 +48,7 @@ type testComputeHost struct {
 }
 
 // See computeBudgetRaiseFiler.
-func (self *testComputeHost) filedBudgetRaises(runId *Id, agentId *Id) []*StoredCanonicalAction {
+func (self *testComputeHost) filedBudgetRaises(args *ComputeBudgetRaiseArgs) []*StoredCanonicalAction {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	return slices.Clone(self.filed)
@@ -1301,7 +1301,25 @@ func TestComputeRaiseBudgetFilesKind21(t *testing.T) {
 		t.Fatalf("%d actions: a raise asked again must be the one filed, and another raise its own", len(actions))
 	}
 
+	// an approval spent on a raise the broker refused, or never answered, raised nothing
+	refusal := &ComputeServiceError{Status: http.StatusServiceUnavailable, Code: "unavailable"}
+	for _, outcome := range []*SidecarOutcome{
+		{State: ApprovalOutcomeNotDone, Err: refusal},
+		{State: ApprovalOutcomeUncertain, Err: refusal},
+		{State: ApprovalOutcomeUncertain},
+	} {
+		host.authorize = func(action *SidecarAction) error {
+			action.Outcome = outcome
+			return nil
+		}
+		result, err := client.RaiseBudget(ctx, args)
+		if result != nil || !errors.Is(err, ErrComputeBudgetRaiseNotDone) || outcome.Err != nil && !errors.Is(err, refusal) {
+			t.Errorf("a raise that came to %s: %+v, %v", outcome.State, result, err)
+		}
+	}
+
 	host.authorize = func(action *SidecarAction) error {
+		action.Outcome = &SidecarOutcome{State: ApprovalOutcomeDone}
 		return nil
 	}
 	grantId := NewId()

@@ -180,3 +180,104 @@ func TestThreadDigestOffByDefaultAndOnlyChanges(t *testing.T) {
 		t.Fatal("disabled schedule still running")
 	}
 }
+
+// Threads in a vault far behind: List answers when released, or ends with its context.
+type threadSlowStore struct {
+	*ThreadStore
+	listing  chan struct{}
+	released chan struct{}
+}
+
+func (self *threadSlowStore) List(ctx context.Context) ([]*ThreadVersion, error) {
+	self.listing <- struct{}{}
+	select {
+	case <-self.released:
+		return self.ThreadStore.List(ctx)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// An agent starts without its folder's open threads once their read has taken OpeningWait, as it did not in a vault with
+// 2,000 runs to read, where the app gave up on the start after 30 seconds (TEE-2). Until that read ends no start waits.
+func TestAgentStartLeavesASlowThreadRead(t *testing.T) {
+	memory, _ := newThreadTestStore(nil)
+	store := &threadSlowStore{ThreadStore: memory, listing: make(chan struct{}, 8), released: make(chan struct{})}
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Threads: store})
+	begin := func() (<-chan HarnessAgent, <-chan error) {
+		agents, failures := make(chan HarnessAgent, 1), make(chan error, 1)
+		go func() {
+			agent, err := world.harness.NewAgent(t.Context(), &HarnessAgentSpec{Model: harnessTestModel})
+			if err != nil {
+				failures <- err
+				return
+			}
+			agents <- agent
+		}()
+		return agents, failures
+	}
+	await := func(agents <-chan HarnessAgent, failures <-chan error) {
+		t.Helper()
+		select {
+		case <-agents:
+		case err := <-failures:
+			t.Fatal(err)
+		case <-t.Context().Done():
+			t.Fatal("the agent never started")
+		}
+	}
+
+	agents, failures := begin()
+	<-store.listing
+	select {
+	case <-agents:
+		t.Fatal("a start did not wait for its threads")
+	case err := <-failures:
+		t.Fatal(err)
+	default:
+	}
+	world.clock.Advance(store.Settings().OpeningWait)
+	await(agents, failures)
+
+	// the first read is still under way: a start neither reads again nor waits
+	await(begin())
+	if count := len(store.listing); count != 0 {
+		t.Fatalf("%d starts read beside a late read", count)
+	}
+
+	// once it ends, a start reads its threads again
+	close(store.released)
+	world.harness.threads.openings.Wait()
+	await(begin())
+	if count := len(store.listing); count != 1 {
+		t.Fatalf("a start after the late read listed the threads %d times, want once", count)
+	}
+}
+
+// A person's first message to an agent reaches the model while the vault is still being read: a run that has not replied
+// asked nothing in prose. The search for such questions held that first reply for up to two minutes (TEE-2).
+func TestFirstMessageWaitsForNoThreadRead(t *testing.T) {
+	memory, _ := newThreadTestStore(nil)
+	store := &threadSlowStore{ThreadStore: memory, listing: make(chan struct{}, 64), released: make(chan struct{})}
+	router := newHarnessScriptedRouter(t)
+	router.script(harnessTextCall("Done."))
+	world := newHarnessTestWorld(t, router, nil, &HarnessArgs{Threads: store})
+	started := make(chan HarnessAgent, 1)
+	go func() { started <- world.agent(t, nil) }()
+	<-store.listing
+	world.clock.Advance(store.Settings().OpeningWait)
+	agent := <-started
+
+	if err := agent.Prompt(t.Context(), "Fix the cache.", nil); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-router.called:
+	case <-time.After(60 * time.Second):
+		t.Fatal("the first message waited for the vault's threads")
+	}
+	close(store.released)
+	if err := agent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}

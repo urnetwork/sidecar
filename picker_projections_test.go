@@ -155,17 +155,65 @@ func TestPickerRecommendationDetail(t *testing.T) {
 		Reference: PickerMetrics{Behavioral: 1, Success: 0.9, NanoUsdPerPass: 4, MinutesPerPass: 1},
 	}
 	line := pickerDetail(tag, PickerModel{Route: "local"}, PickerModel{Id: "large", Route: "plan", Provider: "chatgpt"})
-	for _, want := range []string{"Mostly price", "1/2", "worker local and free", "finishes fewer, 85% against 90%", "twice as long", "On your ChatGPT plan, no charge per task within its limits."} {
-		if !strings.Contains(line, want) {
-			t.Fatalf("missing %q in %q", want, line)
+	check := func(line, want string) {
+		t.Helper()
+		if line != want {
+			t.Errorf("the detail reads\n%s\nwant\n%s", line, want)
 		}
 	}
-	tag.Worker.Success = 0.86
-	tag.Worker.MinutesPerPass = 0.5
-	line = pickerDetail(tag, PickerModel{Route: "local"}, PickerModel{})
-	if !strings.HasPrefix(line, "Free: no charge, electricity only") || !strings.Contains(line, "similar success") || !strings.Contains(line, "half the time") {
-		t.Fatalf("local detail %q", line)
+	check(line, "Mostly price: the worker local and free, about 1/2 the cost per finished task; finishes fewer, 85% against 90%, and takes about twice as long. On your ChatGPT plan, no charge per task within its limits.")
+	check(pickerDetail(tag, PickerModel{Route: "local"}, PickerModel{}), "Free: no charge, electricity only; finishes fewer, 85% against 90%, and takes about twice as long.")
+	tag.Worker.Success, tag.Worker.MinutesPerPass = 0.86, 0.5
+	check(pickerDetail(tag, PickerModel{Route: "local"}, PickerModel{}), "Free: no charge, electricity only, similar success, in about half the time.")
+	check(pickerDetail(tag, PickerModel{Route: "tee"}, PickerModel{}), "Mostly price: about 1/2 the cost per finished task, similar success, in about half the time.")
+
+	// Less waste carries the multiple once its ratio passes the price's.
+	tag.Worker.Success, tag.Worker.MinutesPerPass, tag.Worker.Behavioral = 0.97, 1, 2.5
+	check(pickerDetail(tag, PickerModel{Route: "tee"}, PickerModel{}), "More done for what it spends: about 1/2 the cost per finished task; finishes more, 97% against 90%.")
+	tag.Worker.NanoUsdPerPass = 3
+	check(pickerDetail(tag, PickerModel{Route: "tee"}, PickerModel{}), "More done for what it spends; finishes more, 97% against 90%.")
+}
+
+// What a measurement says under its detail: its day, tasks and rounds; below the gate its multiple and success too; and
+// who changed what since, for as long as it waits to be measured again.
+func TestPickerEvidence(t *testing.T) {
+	release, results := pickerTestRelease()
+	release.Models[1].Provider = "chutes"
+	results.Cells[1].Worker.Provider = "chutes"
+	check := func(want string) PickerTag {
+		t.Helper()
+		table, err := NewPickerTable(release, results)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tag := table.Lookup(PickerFiles, "worker")
+		if tag.Evidence != want {
+			t.Errorf("the measurement reads %q, want %q", tag.Evidence, want)
+		}
+		return tag
 	}
+	check("Measured Dec 17 · 8 tasks, 3 rounds each")
+	release.Models[1].Quantization = "fp8"
+	check("Measured Dec 17 · 8 tasks, 3 rounds each · measured before Chutes changed this model's serving; measuring again")
+	release.Models[0].Serving, release.Models[1].Quantization = "s2", ""
+	check("Measured Dec 17 · 8 tasks, 3 rounds each · measured before Opus 5.5 changed; measuring again")
+	release.Models[0].Serving, results.Bench = "s1", "test2"
+	check("Measured Dec 17 · 8 tasks, 3 rounds each · measured before our test tasks changed; measuring again")
+	results.Bench, results.Cells[1].Date = "test1", "2025-12-30"
+	check("Measured Dec 30, 2025 · 8 tasks, 3 rounds each")
+
+	// 10 passes of 24 against 24 of 24 is under half.
+	results.Cells[1].Date = "2026-12-17"
+	for i := range results.Cells[1].Trials {
+		if 10 <= i {
+			results.Cells[1].Trials[i].Counts.Passed, results.Cells[1].Trials[i].Counts.Useful = false, PickerUseful{}
+		}
+	}
+	if tag := check("Measured 8.3× · finishes 42% against 100% · Dec 17 · 8 tasks, 3 rounds each"); tag.Display != "" || tag.Status != "Not recommended for files and data" {
+		t.Errorf("below the gate: %+v", tag)
+	}
+	results = nil
+	check("")
 }
 
 // Replaying a signed historical cell cannot add a mentor or route to the

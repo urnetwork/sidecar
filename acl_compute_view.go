@@ -393,11 +393,11 @@ func (self *ComputePolicyView) ProgramsShare() protocol.ProgramsShareMode {
 	return ProgramsShareModeOf(self.block.Programs.Share)
 }
 
-// Whether the network's Owner wrote the compute block signerId's push last wrote (QD-2143): signerId is a config
-// writer's device at this state, and its member an Owner here. An Admin's edit of the file holding the block, whatever
-// it changes, takes the approval away until an Owner saves it again, and so does the Owner's device losing its standing
-// or its member the role.
-func (self *ConfigState) computeSignedByOwner(signerId Id) bool {
+// Whether signerId is a device of the network's Owner that may write the config: a config writer's at this state, its
+// member an Owner here. What the Owner's anonymous_eu needs of the device whose push turned it on (QD-2143): one an
+// Admin turned on is nobody's approval, whoever saves the policy after, until an Owner turns it off and on again, and
+// an Owner's ends when the device loses its standing or its member the role.
+func (self *ConfigState) isOwnersConfigWriter(signerId Id) bool {
 	if signerId == (Id{}) || self.base == nil || !self.IsConfigWriter(signerId) {
 		return false
 	}
@@ -418,8 +418,10 @@ func (self *sidecarComputeBlockSource) ComputeNetworkModels(ctx context.Context)
 		return nil, err
 	}
 	models := NewComputePolicyView(installed.local.Compute, state.AuthFeatureOn(AuthFeatureComputePolicy)).NetworkModels()
-	models.ownerApprovedAnonymousEu = models.AnonymousEu && self.sidecar.ConfigFollower().approvalPolicyCurrent(state, installed.local) &&
-		state.computeSignedByOwner(installed.local.computeSignerId)
+	if models.AnonymousEu && self.sidecar.ConfigFollower().approvalPolicyCurrent(state, installed.local) {
+		models.ownerApprovedAnonymousEu = state.isOwnersConfigWriter(installed.local.anonymousEuSignerId)
+		models.unapprovedAnonymousEu = !models.ownerApprovedAnonymousEu
+	}
 	if device, ok := any(self.sidecar).(interface{ pausedDirectProviders() []string }); ok {
 		models.DirectPaused = device.pausedDirectProviders()
 	}

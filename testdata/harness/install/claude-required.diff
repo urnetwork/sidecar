@@ -45,7 +45,7 @@
      ]
    },
    "hooks": {
-@@ -12,6 +28,129 @@
+@@ -12,6 +28,140 @@
          "matcher": "Edit|Write",
          "hooks": [
            { "type": "command", "command": "/opt/fmt/bin/format-on-save" }
@@ -132,6 +132,17 @@
 +      }
 +    ],
 +    "Stop": [
++      {
++        "hooks": [
++          {
++            "type": "command",
++            "command": "/opt/ur/bin/ur hook claude --required",
++            "onFailure": "block"
++          }
++        ]
++      }
++    ],
++    "StopFailure": [
 +      {
 +        "hooks": [
 +          {

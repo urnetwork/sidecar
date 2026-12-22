@@ -84,7 +84,8 @@ type FakeFileSiteSettings struct {
 	// What an endless answer writes at a time. Positive.
 	ChunkByteCount int
 	// The most an endless answer sends before it drops the connection and Err says the reader was unbounded, so a
-	// broken reader fails its test and never fills a disk. Positive.
+	// broken reader fails its test and never fills a disk. Positive, and well above what a connection's buffers hold
+	// (10 MiB on a stock Linux): the site counts what it sent, and a reader that stopped at once is still sent that much.
 	EndlessMaxByteCount int64
 }
 
@@ -222,6 +223,8 @@ type FakeFileRequest struct {
 	Path         string
 	RawQuery     string
 	Header       http.Header
+	// Whether it came through a proxy of the site's (Proxy).
+	Proxied bool
 	// The answer's status, 0 while it is served.
 	Status int
 	// How many of the body's bytes were written.
@@ -253,6 +256,8 @@ type FakeFileSite struct {
 	problems       []error
 	listeners      []io.Closer
 	connects       []string
+	// the addresses the proxies' connections to the site come from
+	proxied map[string]bool
 }
 
 // Starts a site that serves nothing yet; Close ends it.
@@ -289,6 +294,7 @@ func NewFakeFileSite(args *FakeFileSiteArgs) (*FakeFileSite, error) {
 		server:    server,
 		files:     map[string]*FakeFile{},
 		redirects: map[string]string{},
+		proxied:   map[string]bool{},
 	}, nil
 }
 
@@ -483,6 +489,7 @@ func (self *FakeFileSite) receive(request *http.Request) (*FakeFileRequest, *Fak
 	address := received.Address()
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	received.Proxied = self.proxied[request.RemoteAddr]
 	received.Index = len(self.requests)
 	self.requests = append(self.requests, received)
 	absent := slices.ContainsFunc(self.absentPrefixes, func(prefix string) bool { return strings.HasPrefix(address, prefix) })
@@ -727,6 +734,15 @@ func (self *FakeFileSite) serveConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer target.Close()
+	from := target.LocalAddr().String()
+	self.stateLock.Lock()
+	self.proxied[from] = true
+	self.stateLock.Unlock()
+	defer func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		delete(self.proxied, from)
+	}()
 	source, buffered, err := http.NewResponseController(w).Hijack()
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

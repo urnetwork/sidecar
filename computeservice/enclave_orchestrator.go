@@ -312,10 +312,14 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 	if err := self.installation.unaccepted(ctx, request); err != nil {
 		return nil, errors.Join(ErrEnclaveProvider, err)
 	}
-	record, err := self.store.accept(ctx, requested, start, enclaveLaunchLimits{
+	limits := enclaveLaunchLimits{
 		tier: self.settings.Enclave.Tiers.For(request.Tier), accountMax: request.AccountCpuMaxCount,
 		tryMaxCount: self.settings.Enclave.TryMaxCount, keeperRestart: request.keeperRestart,
-	})
+	}
+	if authorization != nil {
+		limits.monthOff = new(!reserveMonth)
+	}
+	record, err := self.store.accept(ctx, requested, start, limits)
 	if err != nil || record.State != enclaveRequested {
 		return record, err
 	}

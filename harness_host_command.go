@@ -50,12 +50,22 @@ func harnessCommandDirectory(command string) (directory, rest string, ok bool) {
 	if strings.ContainsAny(rest, "$`~") {
 		return "", command, false
 	}
-	for _, word := range strings.FieldsFunc(rest, func(r rune) bool { return strings.ContainsRune(" \t\n\r'\"=:,;&|(){}<>", r) }) {
+	for _, word := range harnessCommandWords(rest) {
 		if path.IsAbs(word) || word == "cd" || word == "pushd" || slices.Contains(strings.Split(word, "/"), "..") {
 			return "", command, false
 		}
 	}
 	return held, rest, true
+}
+
+// The command's words, those inside quotes, assignments and lists too.
+func harnessCommandWords(command string) []string {
+	return strings.FieldsFunc(command, func(r rune) bool { return strings.ContainsRune(" \t\n\r'\"=:,;&|(){}<>", r) })
+}
+
+// Whether a word of the command names git, by itself or by a path to it.
+func harnessNamesGit(command string) bool {
+	return slices.ContainsFunc(harnessCommandWords(command), func(word string) bool { return path.Base(word) == "git" })
 }
 
 // Whether the command is one test run, alone or piped into readers, whose

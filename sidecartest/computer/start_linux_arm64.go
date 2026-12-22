@@ -24,6 +24,11 @@ func supported() error {
 	return nil
 }
 
+// Keeps room on the disk for the first byteCount bytes of a file and leaves the file empty.
+func reserve(file *os.File, byteCount int64) error {
+	return syscall.Fallocate(int(file.Fd()), unix.FALLOC_FL_KEEP_SIZE, 0, byteCount)
+}
+
 // The system calls the supervisor answers or changes. The rest go to the kernel untouched, at full speed.
 var followed = []uint32{
 	unix.SYS_SETXATTR, unix.SYS_LSETXATTR, unix.SYS_GETXATTR, unix.SYS_LGETXATTR, unix.SYS_LISTXATTR, unix.SYS_LLISTXATTR, unix.SYS_REMOVEXATTR, unix.SYS_LREMOVEXATTR,
@@ -35,7 +40,7 @@ var followed = []uint32{
 	unix.SYS_SETUID, unix.SYS_SETGID, unix.SYS_SETREUID, unix.SYS_SETREGID, unix.SYS_SETRESUID, unix.SYS_SETRESGID, unix.SYS_SETFSUID, unix.SYS_SETFSGID, unix.SYS_SETGROUPS, unix.SYS_GETSOCKOPT,
 }
 
-// Those that read the wall clock, followed where the computer's differs.
+// Those that read a clock, followed where the computer's differ.
 var followedClock = []uint32{unix.SYS_CLOCK_GETTIME, unix.SYS_GETTIMEOFDAY}
 
 func becomeProgram(clock bool, program string, argv []string) {

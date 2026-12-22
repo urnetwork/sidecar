@@ -26,6 +26,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/docopt/docopt-go"
 
@@ -118,6 +119,18 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 			cli.printf("nothing changed\n")
 			return nil
 		}
+		// an agent's wallet too: the daemon knows nothing of it, so no sign-out names its network
+		stateDirectory, err := cli.stateDirectory(cli.instance)
+		if err != nil {
+			return err
+		}
+		if lossConfirmed, err = confirmUrAgentWalletLoss(cli, stateDirectory); err != nil {
+			return err
+		}
+		if !lossConfirmed {
+			cli.printf("nothing changed\n")
+			return nil
+		}
 		confirmed, err := confirmOnTty(cli, fmt.Sprintf("sign instance %s out of every network, remove its clients and delete all of its state?", cli.instance))
 		if err != nil {
 			return err
@@ -149,7 +162,7 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 		if err != nil {
 			return err
 		}
-		if err := deleteUnlockItems(cli, stateDirectory); err != nil {
+		if err := deleteKeyStoreItems(cli, stateDirectory); err != nil {
 			return err
 		}
 		if err := os.RemoveAll(stateDirectory); err != nil {
@@ -160,9 +173,10 @@ func runUrUninstallDaemon(ctx context.Context, cli *urCli, options docopt.Opts) 
 	return nil
 }
 
-// Deletes ur's items from the system's key store, while the state that names them is still there. The daemon has stopped
-// and signed out by then; a store that is locked or fails keeps the state, so running it again finishes.
-func deleteUnlockItems(cli *urCli, stateDirectory string) error {
+// Deletes ur's items from the system's key store, the instance's unlock key and its agent's wallet key, while the state
+// that names them is still there. The daemon has stopped and signed out by then; a store that is locked or fails keeps
+// the state, so running it again finishes.
+func deleteKeyStoreItems(cli *urCli, stateDirectory string) error {
 	backend, err := sidecar.NewSidecarOsBackend(stateDirectory)
 	if err != nil {
 		return err
@@ -171,7 +185,10 @@ func deleteUnlockItems(cli *urCli, stateDirectory string) error {
 	if err != nil {
 		// a state too broken to name its items is no reason to keep it: an item without its state opens nothing
 		cli.printf("ur's item in the system's key store could not be found from its state: %s\n", err)
-		return nil
+	}
+	// one that does not read was named to the person, who confirmed its loss
+	if wallet, err := readUrAgentWallet(urAgentFiles(stateDirectory)); err == nil && wallet != nil && wallet.KeyStoreItem != "" {
+		names = append(names, wallet.KeyStoreItem)
 	}
 	if len(names) == 0 {
 		return nil
@@ -443,14 +460,21 @@ func unmovedStore(ctx context.Context, cli *urCli, network *urNetworkStatus) (bo
 	if err != nil {
 		return false, 0, err
 	}
-	byteCount := int64(0)
-	err = filepath.WalkDir(filepath.Join(stateDirectory, "net", network.NetworkId.String(), "store"), func(path string, entry fs.DirEntry, err error) error {
+	// store/<network_id>/, and store/<network_id>-<g8>/ beside it while a store moves (sidecar.StorageStoreDirectoryName)
+	byteCount, stores, current := int64(0), filepath.Join(stateDirectory, "store"), sidecar.StorageStoreDirectoryName(network.NetworkId, nil)
+	err = filepath.WalkDir(stores, func(path string, entry fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			// the daemon runs, and removes a file of its own as it goes
 			return nil
 		}
-		if err != nil || entry.IsDir() {
+		if err != nil {
 			return err
+		}
+		if entry.IsDir() {
+			if name := entry.Name(); filepath.Dir(path) == stores && name != current && !strings.HasPrefix(name, current+"-") {
+				return fs.SkipDir
+			}
+			return nil
 		}
 		if info, err := entry.Info(); err == nil {
 			byteCount += info.Size()

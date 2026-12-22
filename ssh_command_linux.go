@@ -1,7 +1,8 @@
-//go:build linux && ur_enclave && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
+//go:build linux && (ur_enclave || sidecar_testhooks) && !android && !sdk_mobile_bind && !ios_extension && !sidecar_http
 
 // The guest daemon supplies this host only after the measured agents'
-// container is running. There is no desktop or generic process adapter.
+// container is running. There is no desktop or generic process adapter. A
+// test build has it too, so a world's room takes a command as a release's does.
 package sidecar
 
 import (
@@ -24,12 +25,9 @@ type sshGuestCommands struct {
 
 // Connect command handling to the running guest. The resulting handler
 // cannot be reattached to a replacement namespace, role or incarnation.
-func (self *EnclaveSshBinding) InstallCommands(container *EnclaveContainer, mark func()) error {
+func (self *EnclaveSshBinding) installCommands(container *EnclaveContainer, mark func()) error {
 	if self == nil || self.bridge == nil || !self.bridge.enclave || container == nil || container.plan == nil || container.plan.Role != EnclaveContainerRoleAgents ||
 		container.plan.ExecCgroupPath == "" || mark == nil {
-		return ErrSshCommandRefused
-	}
-	if _, ok := container.system.(*enclaveContainerLinuxSystem); !ok {
 		return ErrSshCommandRefused
 	}
 	if _, ok := container.runtime.(*enclaveNspawnRuntime); !ok {

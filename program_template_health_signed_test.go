@@ -146,6 +146,21 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	}
 	proof := &templateHealthOrigin{Heads: heads, ScheduleId: selected.ScheduleId, ActivationId: active.EntryId, ApprovalId: approvalId, ClaimId: claim.EntryId, RunId: run}
 	health.Observed = proof
+	// an observation waits for its own claim, or another schedule's entry, to reach the vault, and for a view that moved
+	claimed := log.pins.writerHeads[runner.sidecarId]
+	for name, row := range map[string]struct {
+		write *templateHealthWrite
+		moved bool
+	}{
+		"published": {&templateHealthWrite{head: claimed, revision: log.searchRevision}, false},
+		"signed but unpublished": {&templateHealthWrite{head: RecordChainHead{Seq: claimed.Seq + 1, Leaf: sha256.Sum256([]byte("another schedule's claim"))},
+			revision: log.searchRevision}, true},
+		"read before another entry": {&templateHealthWrite{head: claimed, revision: log.searchRevision + 1}, true},
+	} {
+		if moved := row.write.moved(log, runner.sidecarId); moved != row.moved {
+			t.Fatal(name, "moved", moved)
+		}
+	}
 	body, err = programBodyOf(program, &version.EntryId, settings)
 	if err != nil {
 		t.Fatal(err)
@@ -157,7 +172,7 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	observed := fixture.add(runner, NewId(), RecordKindProgram, RecordSourceObserved, testConfigMarshal(t, body), nil, &protocol.ContentRef{RepoId: vault.Bytes(), ObjectId: installed.EntryId.Bytes(), Commitment: installed.Header.Header.GetBodyCommitment()})
 	schedule.Replaces = claim.EntryId.Bytes()
 	schedule.LastOutcome = ProgramScheduleCompleted
-	fixture.add(runner, NewId(), RecordKindProgramSchedule, RecordSourceObserved, testConfigMarshal(t, schedule), nil)
+	settled := fixture.add(runner, NewId(), RecordKindProgramSchedule, RecordSourceObserved, testConfigMarshal(t, schedule), nil)
 	prefix, err := proof.prefix(log, templateHealthPosition{writer: runner.sidecarId, sequence: observed.Header.Header.GetSeq()})
 	if err != nil {
 		t.Fatal("prefix", err)
@@ -180,6 +195,14 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	if history.unavailable[program.Id] || !history.currentHealthVersion(next) {
 		t.Fatal("lost signed historical observation")
 	}
+	// the sponsor's own device changes the schedule once the run is over, as an update does
+	schedule.Replaces = settled.EntryId.Bytes()
+	schedule.State = programScheduleStateOff
+	fixture.add(sponsor, NewId(), RecordKindProgramSchedule, RecordSourceApprover, testConfigMarshal(t, schedule), nil)
+	history.verifyHealth(log, auth, settings)
+	if history.unavailable[program.Id] {
+		t.Fatal("a later change of the schedule erased the observation")
+	}
 	original := prefix.decision.Body
 	forged := &bridge.Signed{}
 	if err := proto.Unmarshal(original, forged); err != nil {
@@ -197,6 +220,45 @@ func TestProgramTemplateVaultSignedHistory(t *testing.T) {
 	history.verifyHealth(log, auth, settings)
 	if !history.unavailable[program.Id] {
 		t.Fatal("admitted disputed claim")
+	}
+	claim.State = RecordEntryLive
+
+	// a read of a log that did not change relies on the replay before it, and any other read replays
+	store.record = &SidecarRecord{reader: &RecordReader{logs: map[Id]*recordReadLog{vault: log}}, writer: &recordWriter{authFunc: func() RecordAuthView { return auth }}}
+	held := func() bool {
+		history, complete, err := store.readProgramHistory(t.Context(), vault, nil, nil)
+		if err != nil || !complete || history.entries[observed.EntryId] == nil {
+			t.Fatal("read", complete, err)
+		}
+		return !history.unavailable[program.Id]
+	}
+	if !held() {
+		t.Fatal("lost the observation on a read of the log")
+	}
+	prefix.decision.Body = testConfigMarshal(t, forged)
+	if !held() {
+		t.Fatal("replayed an unchanged log")
+	}
+	writerHead := log.pins.writerHeads[runner.sidecarId]
+	log.pins.writerHeads[runner.sidecarId] = RecordChainHead{Seq: writerHead.Seq + 1, Leaf: sha256.Sum256([]byte("an entry not read yet"))}
+	if held() {
+		t.Fatal("relied on a replay past a newer pinned head")
+	}
+	log.pins.writerHeads[runner.sidecarId] = writerHead
+	earlier := auth
+	net.admitDevice(sponsor, net.device("a later device", net.member), 0)
+	auth = newConfigRecordAuth(net.log.State(), at)
+	if held() {
+		t.Fatal("relied on a replay under another state")
+	}
+	auth = earlier
+	log.searchChangedWithLock()
+	if held() {
+		t.Fatal("relied on a replay of another revision")
+	}
+	prefix.decision.Body = original
+	if !held() {
+		t.Fatal("kept a refusal after the log was whole again")
 	}
 }
 

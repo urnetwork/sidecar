@@ -131,6 +131,51 @@ func TestHarnessParallelMeterWaits(t *testing.T) {
 	}
 }
 
+// No tool result follows a run's last response, so the response keeps the counters itself. The bench reads them there,
+// and a reopened run goes on from them.
+func TestHarnessParallelMeterOnTheLastResponse(t *testing.T) {
+	world := newHarnessRecordTestWorld(t, nil, nil)
+	agent := world.agent(t, nil).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	agent.startMeter(world.clock.Now())
+	ready, done := make(chan struct{}), make(chan error, 1)
+	wait := &HarnessWait{Row: "K-29", Cause: HarnessWaitApproval, On: "your approval to push", Holds: HarnessWaitHoldsCall,
+		RunId: agent.Run().Id(), AgentId: agent.id, CallId: "K-29", Deadline: world.clock.Now().Add(time.Hour)}
+	go func() { done <- world.harness.Wait(t.Context(), wait, ready, nil) }()
+	log.until(t, HarnessEventWait)
+	world.clock.Advance(2 * time.Minute)
+	close(ready)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	world.router.script(harnessTextCall("Checked."))
+	if err := agent.Prompt(t.Context(), "Check the build.", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	nodes := harnessMeterRecordedNodes(t, world)
+	var last *HarnessPiMessage
+	for _, node := range nodes {
+		if message := node.Entry.Message(); message != nil && message.Role() == HarnessPiRoleAssistant {
+			last = message
+		}
+	}
+	if last == nil {
+		t.Fatal("the run recorded no response")
+	}
+	meter := last.ParallelMeter()
+	if meter == nil || meter.WallMs != 120000 || meter.Waits[HarnessWaitApproval] != 120000 {
+		t.Fatalf("the last response's counters %+v", meter)
+	}
+	if restored := harnessRestoreMeter(nodes).previous; !reflect.DeepEqual(restored, meter) {
+		t.Fatalf("a reopened run goes on from %+v", restored)
+	}
+	last.object.set(harnessResponseUsageMember, &harnessResponseUsage{Parallel: &HarnessParallelMeter{WorkMs: -1}})
+	if forged := last.ParallelMeter(); forged != nil {
+		t.Fatalf("forged counters were read: %+v", forged)
+	}
+}
+
 // A journal cannot use a wait name or a false ratio as a model instruction.
 func TestHarnessParallelMeterRejectsForgedCounters(t *testing.T) {
 	valid := &HarnessParallelMeter{WallMs: 1000, WorkMs: 1500, Parallel: 1.5, ToolShare: 0.5, ToolMs: 500}

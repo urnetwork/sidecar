@@ -97,6 +97,8 @@ var (
 	ErrRecordDraftUnspoolable = errors.New("record draft too large to spool")
 	// A program version could not reach its direct journal and has no predecessor entry id to return.
 	ErrProgramJournalUnavailable = errors.New("program versions require a direct journal")
+	// Another entry took the head this one was to follow, so nothing was signed: a fresh read names the new head.
+	errRecordHeadChanged = fmt.Errorf("%w: the writer's head changed before signing", ErrProgramJournalUnavailable)
 	// An open thread's version could not reach the person's own vault stream now (DESIGN-COMPUTE §36.5): nothing was
 	// written, and the thread is not filed.
 	ErrThreadVaultUnavailable = errors.New("open threads require the person's own vault stream")
@@ -352,6 +354,7 @@ func (self *SidecarRecord) tend(ctx context.Context) {
 	if err := self.PrepareDirectWrites(ctx); err != nil && self.writer.log.V(1).Enabled() {
 		self.writer.log.Infof("[record]a direct writer awaits its stream: %s", err)
 	}
+	self.writer.fileWantedVault(ctx)
 	self.accounting.mirrorQueued(ctx)
 	self.log.Tick(ctx)
 	self.export.Tick(ctx)
@@ -624,6 +627,10 @@ type recordWriter struct {
 	// no drain is tried before this, Unix milliseconds: a drain that failed waits PushCoalesce, so a run of Appends
 	// does not read the whole spool once each
 	drainRetryMillis int64
+	// whether an approval request waits in the spool for its author's first vault, and what makes that vault, nil
+	// for none (fileWantedVault)
+	vaultWanted bool
+	vaultFiler  func(ctx context.Context) error
 	// the newest spooled capture sealed, nil before any
 	captureMark *SpoolRecordId
 	spoolTaint  func(id SpoolRecordId, record *SpoolRecord) error
@@ -689,6 +696,14 @@ func newRecordWriter(args *SidecarRecordArgs) *recordWriter {
 func (self *recordWriter) auth() RecordAuthView {
 	_, _, auth := self.binding()
 	return resolveRecordAuth(auth)
+}
+
+// Whether this device has signed an entry of logId since its chain ended at head. An unreadable chain shows none.
+func (self *recordWriter) wrotePast(logId Id, head RecordChainHead) bool {
+	self.sealLock.RLock()
+	defer self.sealLock.RUnlock()
+	current, err := self.chain.Head(logId)
+	return err == nil && current != head
 }
 
 // Resolves a captured binding's authorization outside the writer lock.
@@ -989,8 +1004,8 @@ func (self *recordWriter) routesOf(draft *recordSpoolDraft) (*recordRoutes, erro
 			if recordDisclosureValidate(&body) != nil || draft.LogId == nil || draft.TeamOnly {
 				return nil, ErrRecordDraftInvalid
 			}
-			vault, err := recordVaultRoute(auth, self.sidecarId)
-			if err != nil || vault.deposit || vault.logId != *draft.LogId || !auth.Reads(vault.logId, self.sidecarId) {
+			vault, ok := recordDisclosureVault(auth, self.sidecarId)
+			if !ok || vault.logId != *draft.LogId {
 				return nil, ErrRecordRouteNoLog
 			}
 			return &recordRoutes{vault: vault, vaultEntry: true}, nil
@@ -1053,7 +1068,14 @@ func (self *recordWriter) sealArgs(draft *recordSpoolDraft, route *recordRoute, 
 	}
 	auth := self.auth()
 	if draft.requiredVault != nil {
-		routes, err := recordRoutesFor(auth, self.sidecarId, kind, false)
+		var routes *recordRoutes
+		var err error
+		if draft.programRunner {
+			// an enclave has no public route to its sponsor's vault, so its own grant is what must still stand
+			routes, err = self.routesOf(draft)
+		} else {
+			routes, err = recordRoutesFor(auth, self.sidecarId, kind, false)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -1192,6 +1214,7 @@ func (self *recordWriter) appendBoundDraft(draft *RecordDraft, expectedHead *Rec
 	spoolDraft.Rides = draft.Rides || draft.Kind.BodyApart()
 	routes, err := self.routesOf(spoolDraft)
 	if errors.Is(err, errRecordUnrouted) {
+		self.wantVault(spoolDraft, err)
 		return self.spoolDraft(spoolDraft, RecordCoverageGapNoVault)
 	}
 	if err != nil {
@@ -1259,7 +1282,7 @@ func (self *recordWriter) sealOne(env *RecordSealEnv, draft *recordSpoolDraft, r
 			return nil, errors.Join(ErrProgramJournalUnavailable, err)
 		}
 		if head != *draft.expectedHead {
-			return nil, fmt.Errorf("%w: the writer's head changed before signing", ErrProgramJournalUnavailable)
+			return nil, errRecordHeadChanged
 		}
 	}
 	args, err := self.sealArgs(draft, route, kind, body, content, captureId)
@@ -1358,6 +1381,54 @@ func (self *recordWriter) spoolDraft(draft *recordSpoolDraft, gapCode string) ([
 	return []*RecordEntryRef{{Spooled: true}}, nil
 }
 
+// Installs what makes this device's member's vault (RecordVault.Ensure), which the push loop calls while an approval
+// request waits for one. Nil makes none.
+func (self *SidecarRecord) SetVaultFiler(file func(ctx context.Context) error) {
+	self.writer.stateLock.Lock()
+	defer self.writer.stateLock.Unlock()
+	self.writer.vaultFiler = file
+}
+
+// Notes a draft that found no route for want of its author's first vault. Only an approval request asks for the vault:
+// a person waits on it, and their devices list a request from its log alone. Any other draft keeps in the spool, as
+// it can, until the member has a vault.
+func (self *recordWriter) wantVault(draft *recordSpoolDraft, err error) {
+	if RecordKind(draft.Kind) != RecordKindApproval || !errors.Is(err, errRecordNoVault) {
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.vaultWanted = true
+}
+
+// Makes the author's vault while an approval request waits for one: section 11.12's first device with an entry to
+// write. A filing that fails is tried again at the spool's next drain, going on from its journal.
+func (self *recordWriter) fileWantedVault(ctx context.Context) {
+	if !self.drainDue() {
+		return
+	}
+	file := func() func(ctx context.Context) error {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if !self.vaultWanted {
+			return nil
+		}
+		return self.vaultFiler
+	}()
+	if file == nil {
+		return
+	}
+	if err := file(ctx); err != nil {
+		if self.log.V(1).Enabled() {
+			self.log.Infof("[record]an approval request waits for its author's vault: %s", err)
+		}
+		return
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.vaultWanted = false
+}
+
 // Counts one gap against a run, when the entry has one.
 func (self *recordWriter) countGap(runId *Id, code string) {
 	self.support.recordGap(code)
@@ -1412,6 +1483,7 @@ func (self *recordWriter) drainSpool(ctx context.Context) error {
 			routes, err = self.routesOf(draft)
 		}
 		if errors.Is(err, errRecordUnrouted) {
+			self.wantVault(draft, err)
 			return fmt.Errorf("%w: %v", errRecordSpoolUnhandled, err)
 		}
 		if err == nil {
@@ -1577,6 +1649,12 @@ func (self *recordWriter) load() error {
 			}
 		}
 	}
+	committedBodies := map[*recordPushPlan]bool{}
+	for _, plan := range plans {
+		if committedBodies[plan], err = self.bodiesCommitted(plan); err != nil {
+			return err
+		}
+	}
 	// Only the queue's durable answer can distinguish a partial acknowledgement from a missing journal
 	// file on restore. Check before adopting or discarding anything in memory.
 	for _, plan := range plans {
@@ -1590,7 +1668,7 @@ func (self *recordWriter) load() error {
 		for _, entry := range pendingLogEntries[plan.LogId] {
 			delete(missing, entry.Seq)
 		}
-		if len(missing) != 0 {
+		if len(missing) != 0 || committedBodies[plan] {
 			binding, ok := self.boundStreams().(recordQueueBinding)
 			if !ok {
 				return ErrRecordStreamsUnavailable
@@ -1630,8 +1708,8 @@ func (self *recordWriter) load() error {
 		}
 		for _, plan := range plans {
 			queue := self.queueWithLock(plan.LogId)
-			if !queue.adoptPlanWithLock(plan) {
-				// a plan naming a seq no longer journaled committed before the kill
+			if committedBodies[plan] || !queue.adoptPlanWithLock(plan) {
+				// a plan naming a seq no longer journaled, or a held body no longer held, committed before the kill
 				committedPlans = append(committedPlans, plan)
 			}
 		}

@@ -72,10 +72,15 @@ func readProgramShareFrozenPreview(share *protocol.ProgramShareBody, input io.Re
 	}
 	digest := [sha256.Size]byte(share.AgentxSha256)
 	archive := &agentxByteLimit{reader: input, remaining: int64(share.AgentxSize), refusal: mismatch}
-	preview, err := readAgentxWorkPreview(archive, settings)
+	// a shared import's file is its reference alone (DESIGN-COMPUTE §43.5), which the page shows as the program it describes
+	read, err := readAgentxForReview(archive, settings, nil, true)
 	if err != nil {
 		return nil, err
 	}
+	if read.reference != nil {
+		read.definition = read.reference.program(Id{})
+	}
+	preview := agentxWorkPreviewOf(read)
 	if archive.remaining != 0 || preview.archive.sourceSha256 != digest {
 		return nil, mismatch
 	}

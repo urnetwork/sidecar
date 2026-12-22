@@ -212,6 +212,8 @@ type harnessDeliveryReviewer struct {
 	// The enclave checkout before the worker's first turn, and the tree the last verdict judged.
 	checkout *harnessReviewCheckout
 	tree     string
+	// What the person asked, while a later item's own words stand in the task.
+	request string
 	// The files the last judged delivery changed, by name, for the attempt after a fail.
 	changed []string
 }
@@ -259,7 +261,11 @@ func (self *harnessDeliveryReviewer) check(ctx context.Context, input harnessRev
 		}
 		err = self.dispatch(send, request, self.model, response.receive)
 		if response.usage != nil {
-			charge.record(response.usage.ChargeNanoUsd)
+			cost := response.usage.ChargeNanoUsd
+			if response.usage.ChargeUnknown() {
+				cost = self.budget.worst
+			}
+			charge.record(cost)
 			self.agent.countUsage(response.usage, false)
 		} else if response.started || err == nil && !harnessRunBudgetUnsent(response.failure) {
 			charge.record(self.budget.worst)

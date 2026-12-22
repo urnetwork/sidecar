@@ -189,6 +189,7 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		if previous == nil {
 			return errAttachedSession
 		}
+		self.endTasks(ctx, previous)
 		self.forget(event.Session)
 		return self.publish(ctx)
 	}
@@ -206,6 +207,7 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 	// SessionStart is a new adapter registration, even if its process,
 	// session label and member are unchanged. It must reacquire the CAS.
 	if previous != nil && event.Start {
+		self.endTasks(ctx, previous)
 		self.forget(event.Session)
 		previous = nil
 	}
@@ -225,12 +227,13 @@ func (self *AttachedHarnessHost) Observe(ctx context.Context, relay *AttachedHar
 		name = previous.session.Agent
 		hook.Codex = previous.hook.Codex
 		if previous.codex != nil {
+			temporary := previous.codex.leaving && previous.session.Path == "app-server"
 			for _, task := range previous.tasks {
-				if task.started {
-					// A temporary turn model cannot replace the user's settings.
-					hook.Model, hook.Effort = previous.hook.Model, previous.hook.Effort
-					break
-				}
+				temporary = temporary || task.started
+			}
+			if temporary {
+				// A temporary turn model cannot replace the user's settings.
+				hook.Model, hook.Effort = previous.hook.Model, previous.hook.Effort
 			}
 		}
 		hook.Directory = previous.hook.Directory
@@ -347,6 +350,7 @@ func (self *AttachedHarnessHost) CloseRelay(ctx context.Context, relay *Attached
 	changed := false
 	for key, row := range self.sessions {
 		if row.relay == relay {
+			self.endTasks(ctx, row)
 			self.forget(key)
 			changed = true
 		}

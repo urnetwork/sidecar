@@ -512,16 +512,16 @@ func (self *InferDirectPath) finish(ctx context.Context, call *InferCall, plan *
 			shown.ProviderChargeNanoUsd = charge.Usage.ProviderChargeNanoUsd
 			shown.CoveredNanoUsd = charge.Usage.CoveredNanoUsd
 			shown.OverrunNanoUsd = charge.Usage.OverrunNanoUsd
+		} else {
+			shown.chargeUnknown = true
 		}
 		emit(&InferEvent{Kind: InferEventUsage, Usage: &shown})
 	}
 	switch {
 	case result.bounded:
 		return newInferError(InferErrorEngineFailed, "the call reached its bound of %s from its nonce", self.settings.DirectCallMaxDuration)
-	case !end.Complete && call.Egress != "":
-		return newInferError(InferErrorEngineFailed, "the provider's stream closed before its end: %s", modelEgressLeftBy(call.Egress))
 	case !end.Complete:
-		return newInferError(InferErrorEngineFailed, "the provider's stream closed before its end")
+		return newInferError(InferErrorEngineFailed, "%s", inferDirectLeftBy(call, "the provider's stream closed before its end"))
 	}
 	if checkedUsage && ctx.Err() == nil {
 		if slot := inferDirectReceiptSlot(ctx); slot != nil {

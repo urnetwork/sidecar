@@ -728,6 +728,11 @@ func judgeDnsWatchAnswer(item *dnsWatchItem, answer *DnsWatchAnswer) (SidecarDns
 		return "", true
 	}
 	if item.expected != nil {
+		// a TXT this device removed: the zone's wildcard answers for the name unless a sibling still stands there
+		removed := item.qType == DnsWatchTypeTxt && len(item.expected.Values) == 0
+		if answer.Cname == "" && removed && slices.Equal(answer.Values, []string{mailZoneWildcardTxt}) {
+			return "", true
+		}
 		if answer.Cname != "" || !slices.Equal(answer.Values, item.expected.Values) {
 			return SidecarDnsAlarmUnrequested, false
 		}

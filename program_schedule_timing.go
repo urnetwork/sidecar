@@ -97,7 +97,7 @@ func (self *programScheduledRun) coversTiming(ctx context.Context, agent *harnes
 	if self == nil || discounted && !self.cheapestBy || self.deadline.IsZero() || !now.Before(self.deadline) ||
 		self.checkWindow(ctx) != nil || agent == nil || agent.lifeCtx == nil || agent.lifeCtx.Err() != nil ||
 		agent.run == nil || !agent.run.scheduleRestricted || agent.run.schedule != self || agent.spec == nil || agent.id != agent.run.AgentId() ||
-		model == "" || self.models[agent.spec.Name] != model || ctx.Value(approvalScheduleContextKey{}) != self ||
+		!self.covers(agent.spec.Name, model) || ctx.Value(approvalScheduleContextKey{}) != self ||
 		scheduledReviewOf(ctx).owner != nil || !self.currentInference(ctx) {
 		return false
 	}

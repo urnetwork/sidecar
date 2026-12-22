@@ -177,7 +177,9 @@ func (self *AgentsClient) WriteSummary(ctx context.Context, write *AgentSummaryW
 	if err != nil {
 		return err
 	}
-	agentsHarnessTurnHook.summaryWritten(agentId)
+	if write.Summary.Source == AgentSummarySourceAgent {
+		agentsHarnessTurnHook.summaryWritten(agentId)
+	}
 	return nil
 }
 
@@ -665,12 +667,21 @@ func (self *AgentSummaryClock) MechanicalSummary(facts *AgentSummaryFactSet) *Ag
 	return summary
 }
 
-// The agent's own summary reset its clock, where the turn hook holds one.
-func (self *agentsTurnHook) summaryWritten(agentId Id) {
-	self.stateLock.Lock()
-	entry := self.agentIdClocks[agentId]
-	self.stateLock.Unlock()
-	if entry != nil {
-		entry.clock.Written()
+// The agent whose card carries cardId wrote its own summary, which resets its clock where the turn hook holds one. A
+// Harness agent's own id is new each run, so its clock is found by its card.
+func (self *agentsTurnHook) summaryWritten(cardId Id) {
+	written := func() []*AgentSummaryClock {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		clocks := []*AgentSummaryClock{}
+		for agentId, entry := range self.agentIdClocks {
+			if agentId == cardId || entry.cardId == cardId {
+				clocks = append(clocks, entry.clock)
+			}
+		}
+		return clocks
+	}()
+	for _, clock := range written {
+		clock.Written()
 	}
 }

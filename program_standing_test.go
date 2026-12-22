@@ -470,6 +470,27 @@ func testStandingManifest(t *testing.T, program *sidecar.Program) sidecar.Progra
 	return sidecar.ProgramSha256(digest)
 }
 
+// The review names the fallback the person set on an agent, with the disclosure these runs acknowledge for it, and one
+// this device cannot label is no review.
+func TestStandingReviewNamesFallback(t *testing.T) {
+	world := newTestStandingWorld(t)
+	world.edit(func(program *sidecar.Program) { program.Agents[0].Spec.Fallback = "none-model" })
+	name := world.program.Agents[0].Spec.Name
+	for _, agent := range world.review(world.request()).Approval.Agents {
+		want := sidecar.ProgramStandingFallback{}
+		if agent.Name == name {
+			want = sidecar.ProgramStandingFallback{Model: "none-model", Label: "none", DisclosureId: "inference:example", DisclosureVersion: 3}
+		}
+		if agent.Fallback != want {
+			t.Fatalf("agent %s is reviewed with the fallback %+v", agent.Name, agent.Fallback)
+		}
+	}
+	world.edit(func(program *sidecar.Program) { program.Agents[0].Spec.Fallback = "unknown-model" })
+	if _, err := world.standing.Review(t.Context(), world.request()); !errors.Is(err, sidecar.ErrProgramStandingInvalid) {
+		t.Fatalf("a fallback with no label was reviewed: %v", err)
+	}
+}
+
 // Kind 29 holds its kind, its version and its device action alone (QD-1675), and the body holds the whole scope: the
 // program, version and manifest hash; the trigger, zone, runner and windows; each agent with its model, label and
 // disclosure; the tools; the outward scope in the one form a body writes; and the budgets.

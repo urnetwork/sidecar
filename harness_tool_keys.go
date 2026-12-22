@@ -15,6 +15,7 @@
 //	          keys and reads its workspace. A leading "cd <dir> &&" makes that directory the command's workspace, where
 //	          the rest names nothing outside it (harness_host_command.go)
 //	none      result_read, skill_read, web_search, web_fetch, compute_balance: nothing the run shares
+//	ur        a weak harness's ur command that only reads touches what its tool does (commandKeys)
 //	unknown   any other tool, unless it names its keys (HarnessToolKeyed), writes every key
 //
 // Keys nest: a workspace:<dir> or repo:<root> holds every file: and repo: key beneath it. Two keys conflict where one
@@ -31,6 +32,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -274,10 +276,15 @@ var harnessReadOnlyCommands = map[string]bool{
 
 // A bash command's keys (§34.6's read-only and writes rows): its directory read for a read-only pipeline, with the plain
 // names it redirects to or tees written as file: keys; its directory written for anything else. The directory is
-// workspace:. unless a leading cd names one, so test shards that each run in their own directory run at once.
+// workspace:. unless a leading cd names one, so test shards that each run in their own directory run at once. A git
+// command that writes does so in its whole repository, the index and the branch among it, and the repository may begin
+// above the directory, so it writes workspace:. wherever it runs.
 func harnessBashKeys(command string) []HarnessToolKey {
 	if directory, rest, ok := harnessCommandDirectory(command); ok {
 		keys := harnessBashKeys(rest)
+		if keys[0].Writes && harnessNamesGit(rest) {
+			return keys
+		}
 		for i := range keys {
 			keys[i].Name = strings.ToLower(path.Join(directory, keys[i].Name))
 		}
@@ -458,6 +465,18 @@ func (self *harnessKeyClaim) acquireUntil(ctx context.Context, agent *harnessAge
 		return ErrHarnessWaitDeadline
 	}
 	return nil
+}
+
+// What a running call and whoever shows its end each call once: claim goes at the later of the two, so the run shows no
+// call behind this one to end before it. A call that became a job is shown to end first, and holds its keys on.
+func (self *harnessKeyQueue) releaseShown(claim *harnessKeyClaim) func() {
+	left := atomic.Int32{}
+	left.Store(2)
+	return func() {
+		if left.Add(-1) == 0 {
+			self.release(claim)
+		}
+	}
 }
 
 // Wake all dependent calls only after the effect and its result have settled.
