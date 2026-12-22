@@ -37,6 +37,9 @@ type ProgramTemplateOffer struct {
 	Hosted             bool
 	Actions            bool
 	ToolPins           map[string]ProgramSha256
+	// How Model is served to this owner, as the bench names a measured pair,
+	// with no template or manifest. Zero is unmeasured.
+	Cell ProgramTemplateCell
 }
 
 // A first installation names the approved schedule entry. A later check

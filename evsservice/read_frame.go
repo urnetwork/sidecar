@@ -349,17 +349,21 @@ func (self *readAttempt) streamRange(stream *readStream, readRange *protocol.Evs
 		return stream.missing(kind, segmentId[:], 0)
 	}
 	from, byteCount := int64(readRange.GetOffset()), int64(readRange.GetLength())
+	// the aligned range covering the request, sent of a segment too large to send whole
+	alignedFrom, alignedByteCount := from, byteCount
+	mayBeWhole := false
 	if !exact {
 		if handled, ok := self.streamStagedRange(stream, readRange); handled || !ok {
 			return ok
 		}
+		align := self.settings.ReadSegmentRangeAlign
 		end := from + byteCount
-		if end <= self.settings.ReadSegmentWholeByteCount {
-			from, byteCount = 0, 0
-		} else {
-			align := self.settings.ReadSegmentRangeAlign
-			from -= from % align
-			byteCount = (end - from + align - 1) / align * align
+		alignedFrom -= from % align
+		alignedByteCount = (end - alignedFrom + align - 1) / align * align
+		from, byteCount = alignedFrom, alignedByteCount
+		if mayBeWhole = end <= self.settings.ReadSegmentWholeByteCount; mayBeWhole {
+			// the segment's size is known only once it opens, so this asks for all that a small one holds
+			from, byteCount = 0, self.settings.ReadSegmentWholeByteCount
 		}
 	}
 	object, err := self.engine.segments.OpenSegment(sidecar.WithBlobClientPaced(self.ctx), self.cluster, self.repoId, segmentId, from, byteCount)
@@ -371,6 +375,14 @@ func (self *readAttempt) streamRange(stream *readStream, readRange *protocol.Evs
 		return false
 	}
 	defer object.Body.Close()
+	if mayBeWhole && self.settings.ReadSegmentWholeByteCount < object.ByteCount {
+		// the reader's network pays for every byte sent, so a large segment's header brings no more than its range
+		if _, err := io.CopyN(io.Discard, object.Body, alignedFrom-from); err != nil {
+			stream.fail("segment_read_failed", err)
+			return false
+		}
+		from, byteCount = alignedFrom, alignedByteCount
+	}
 	// the range's bytes, or the rest of the segment from its offset where the store gives its size, which is the whole
 	// object's even for a range; else not known
 	var body io.Reader = object.Body

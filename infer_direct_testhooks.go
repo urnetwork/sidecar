@@ -46,6 +46,9 @@ type EnrolledDirectInferTestArgs struct {
 	// settle route, its charge checked as the device checks it, in place of
 	// Settlement.
 	SettleAtBroker bool
+	// Set by a caller from before the router read the member's
+	// harness.cache_longer choice in every case, as the release's does.
+	CacheLonger bool
 	// The production TEE path over private evidence hosts, in TeePath's place
 	// (infer_tee_path_testhooks.go).
 	Tee *EnrolledTeeInferTestArgs
@@ -90,7 +93,7 @@ func NewEnrolledDirectInferForTest(args *EnrolledDirectInferTestArgs) (*Enrolled
 	}
 	broker := &enrolledDirectInferTestBroker{client: client}
 	catalog, err := newInferRemoteCatalog(&inferRemoteCatalogArgs{
-		Ctx: device.ctx, Fetcher: broker, Policy: args.Policy.PolicyCurrent,
+		Ctx: device.ctx, Fetcher: broker, Policy: args.Policy.PolicyCurrent, PolicyNow: args.Policy.Now,
 		Settings: settings, Clock: clock, Log: device.log,
 	})
 	if err != nil {

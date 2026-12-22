@@ -229,6 +229,24 @@ func TestStorageServiceFillsTheHostItsEnginesTake(t *testing.T) {
 	}
 }
 
+// On a device whose OS keeps no synchronized clock the store still takes pushes, and deletes nothing.
+func TestStorageServiceServesOnAnUnsynchronizedClock(t *testing.T) {
+	world := newStorageServiceTestWorld()
+	world.osClock.syncKnown, world.osClock.synced = true, false
+	engines := &storageServiceTestEngines{}
+	world.open(t, engines)
+	host := engines.hosts[0]
+	for range 3 {
+		world.clock.Advance(sidecar.DefaultStorageClockSettings().SampleInterval)
+		if !host.RequestClock().Sure() {
+			t.Fatal("the store would refuse a push for its device's clock")
+		}
+		if host.ClockCheck.Sure() {
+			t.Fatal("the store would delete by a clock nothing keeps")
+		}
+	}
+}
+
 // Two engines on a FakeFs through DialStream: a push lands in the store and hints its repo, a read takes it back, and
 // the hint arrives on the peer's kind 2 stream after its reset.
 func TestStorageServicePushReadAndHintEndToEnd(t *testing.T) {

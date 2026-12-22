@@ -86,6 +86,9 @@ func (self *Sidecar) enrollMintedClient(ctx context.Context, credential *Sidecar
 	if self.instance == nil || self.sidecarApi == nil {
 		return ErrSidecarClosed
 	}
+	if err := self.awaitUnlockReconciled(ctx); err != nil {
+		return err
+	}
 	self.enrollLock.Lock()
 	defer self.enrollLock.Unlock()
 	knownNetworkId := self.enrolledNetworkId()
