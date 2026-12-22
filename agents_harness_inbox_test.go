@@ -114,7 +114,8 @@ func TestHarnessInboxLimitReachesTheStatus(t *testing.T) {
 	defer cancel()
 	env := newTestAgentStatusEnv(t)
 	inboxes := newAgentsHarnessInboxes(nil, NewNoopLogger())
-	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Untaken: inboxes})
+	world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{Untaken: inboxes,
+		TurnHooks: map[string]HarnessTurnHook{agentsTurnHookName: agentsHarnessTurnHook}})
 	world.harness.skill = NewAgentsHarnessSkill(&AgentsHarnessSkillArgs{
 		Client:       func() (*AgentsClient, error) { return env.laptop, nil },
 		StatusWriter: func() (*AgentStatusWriter, error) { return env.writer, nil },
