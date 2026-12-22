@@ -560,6 +560,20 @@ func (self *memberSearchSource) refs(repo *SearchScopeRepo, unrestricted bool, l
 		}
 		self.evs.pins.stateLock.Unlock()
 	}
+	if unrestricted && !repo.privateScan && defaultFileRef != "" && !memberSearchRecordKind(repo.Kind) {
+		id, err := EvsRefId(key, []byte(defaultFileRef))
+		if err != nil {
+			return nil, err
+		}
+		if refs[id] == nil {
+			// a repo this device has never read is synced as the others are (§16.10's sync row): no query scans it before,
+			// and the first round's verified head pins it
+			live[[2]Id{repo.RepoId, id}] = true
+			if err := self.follow(repo, &SearchScopeRef{RefId: id, Name: defaultFileRef, Default: true}); err != nil {
+				return nil, err
+			}
+		}
+	}
 	out := make([]*SearchScopeRef, 0, len(refs))
 	for _, r := range refs {
 		if unrestricted && !repo.privateScan && (r.Companion || defaultFileRef != "" && (!memberSearchRecordKind(repo.Kind) || r.Name == defaultFileRef)) {
@@ -613,7 +627,7 @@ func (self *memberSearchSource) follow(repo *SearchScopeRepo, ref *SearchScopeRe
 			self.followed = make(map[[2]Id]bool)
 		}
 		self.followed[key] = nonWriter
-		if self.lease != nil && self.leases[key] == nil {
+		if self.lease != nil && self.leases[key] == nil && self.policy.KeepsLatest(repo.Kind) {
 			if self.leases == nil {
 				self.leases = map[[2]Id]*memberSearchLease{}
 			}
