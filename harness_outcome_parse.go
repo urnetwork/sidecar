@@ -37,6 +37,9 @@ func harnessParseFile(name string, data []byte) (bool, error) {
 				err = nil
 				break
 			}
+			if err == nil {
+				err = harnessYamlKeys(&node)
+			}
 			if err != nil {
 				break
 			}
@@ -48,6 +51,33 @@ func harnessParseFile(name string, data []byte) (bool, error) {
 		return true, fmt.Errorf("%s: %w", name, err)
 	}
 	return true, nil
+}
+
+// Reject a mapping with one key twice, which a parse into nodes keeps without
+// an error. Two branches can each add a key and merge cleanly into such a file.
+func harnessYamlKeys(node *yaml.Node) error {
+	if node.Kind == yaml.MappingNode {
+		type scalarKey struct{ tag, value string }
+		keyLines := map[scalarKey]int{}
+		for i := 0; i+1 < len(node.Content); i += 2 {
+			name := node.Content[i]
+			if name.Kind != yaml.ScalarNode {
+				continue
+			}
+			key := scalarKey{tag: name.ShortTag(), value: name.Value}
+			if line, found := keyLines[key]; found {
+				return fmt.Errorf("line %d: mapping key %q already defined at line %d", name.Line, name.Value, line)
+			}
+			keyLines[key] = name.Line
+		}
+	}
+	// An alias names a node that is checked where the document defines it.
+	for _, child := range node.Content {
+		if err := harnessYamlKeys(child); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Check Markdown inline link destinations without following them. Ignore

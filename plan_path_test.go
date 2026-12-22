@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/urnetwork/sidecar"
@@ -275,6 +276,82 @@ func TestPlan401RenewsOnce(t *testing.T) {
 	}
 }
 
+// Another device renews after this one read its token and before the call leaves. The call takes the newer token
+// instead of failing, and the older one never leaves.
+func TestPlanCallTakesANewerToken(t *testing.T) {
+	path := newTestPlanPath(t)
+	other := path.device(nil)
+	entry, err := path.deviceA.Plans.Get(t.Context(), sidecar.PlanIdGrok)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The other device asks for its copy of the login, and this one seals it.
+	other.Device.Sync(entry.RepoId)
+	path.deviceA.Device.Sync(entry.RepoId)
+	reads := 0
+	path.router.AfterEachToken(func() {
+		reads += 1
+		if reads != 1 {
+			return
+		}
+		// The router's goroutine runs this, so a failure lets the call go on to its own end.
+		shared, err := other.Renewal.PlanToken(t.Context(), sidecar.PlanIdGrok)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		if err := other.Renewal.PlanUnauthorized(t.Context(), shared); err != nil {
+			t.Error(err)
+			return
+		}
+		if renewed := testPlanToken(t.Context(), other); renewed.err != nil || !renewed.fresh {
+			t.Errorf("the other device's renewal: %v", renewed.err)
+		}
+	})
+	path.answer()
+	if reads != 2 || path.transport.Renewals() != 1 || len(path.api.Requests()) != 2 {
+		t.Fatalf("%d token reads, %d renewals and %d requests", reads, path.transport.Renewals(), len(path.api.Requests()))
+	}
+}
+
+// A call under a login the company ended asks for a new sign-in, and one whose plan it does not let in never does.
+func TestPlanRefusalSaysWhetherToSignIn(t *testing.T) {
+	refused := func(path *testPlanPath) string {
+		t.Helper()
+		_, err := path.router.Infer(t.Context(), path.request)
+		var failure *sidecar.InferError
+		if !errors.As(err, &failure) || failure.Code != sidecar.InferErrorPlanNotAllowed {
+			t.Fatalf("a call without the company's leave: %v", err)
+		}
+		return failure.Message
+	}
+	ended := newTestPlanPath(t)
+	for _, grant := range ended.issuer.Oauth().Grants() {
+		if err := ended.issuer.Oauth().EndGrant(grant.RefreshToken); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if text := refused(ended); text != "your grok login ended: sign in again" {
+		t.Fatalf("an ended login: %s", text)
+	}
+	const outside = "the company does not let your grok plan in, and signing in again does not change that"
+	renewal := newTestPlanPath(t)
+	if err := renewal.issuer.SetTierAllowed(testPlanPerson, false); err != nil {
+		t.Fatal(err)
+	}
+	renewal.world.Advance(6 * time.Hour)
+	if text := refused(renewal); text != outside {
+		t.Fatalf("a renewal the company refused: %s", text)
+	}
+	call := newTestPlanPath(t)
+	if err := call.api.Script(computetest.FakePlanTurn{Model: "plain", Status: http.StatusForbidden}); err != nil {
+		t.Fatal(err)
+	}
+	if text := refused(call); text != outside {
+		t.Fatalf("a call the company refused: %s", text)
+	}
+}
+
 // Scan what the fake API saw, including its raw body.
 func TestPlanRequestNamesNoOne(t *testing.T) {
 	path := newTestPlanPath(t)
@@ -331,6 +408,34 @@ type testPlanRedirect struct{ calls int }
 func (self *testPlanRedirect) RoundTrip(request *http.Request) (*http.Response, error) {
 	self.calls++
 	return &http.Response{Request: request, StatusCode: http.StatusTemporaryRedirect, Header: http.Header{"Location": []string{"https://elsewhere.example/secret"}}, Body: io.NopCloser(strings.NewReader("company text"))}, nil
+}
+
+// An answer whose connection breaks in its middle.
+type testPlanBreak struct{}
+
+// Half an event, then the broken connection.
+func (self *testPlanBreak) RoundTrip(request *http.Request) (*http.Response, error) {
+	half := io.MultiReader(strings.NewReader("event: response.created\ndata: {"), iotest.ErrReader(errors.New("connection reset by a private address")))
+	return &http.Response{Request: request, StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(half)}, nil
+}
+
+// A person whose exit goes away in the middle of an answer reads which one it was, and nothing of the network's words.
+func TestPlanBrokenAnswerNamesItsExit(t *testing.T) {
+	path := newTestPlanPath(t)
+	path.transport.base = &testPlanBreak{}
+	events, err := path.router.Infer(t.Context(), path.request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var failure *sidecar.InferError
+	for event := range events {
+		if event.Kind == sidecar.InferEventError {
+			failure = event.Error
+		}
+	}
+	if failure == nil || failure.Code != sidecar.InferErrorEngineFailed || !strings.Contains(failure.Error(), "the call left by device") || strings.Contains(failure.Error(), "private address") {
+		t.Fatalf("a broken answer reads %v", failure)
+	}
 }
 
 // The access token stays on the signed origin and a provider failure stays private.

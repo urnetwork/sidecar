@@ -537,6 +537,8 @@ func (self *fakeBlobCluster) request(
 	switch result {
 	case FailBeforeApply:
 		return blobClientError(errBlobTransport, isWrite)
+	case Unsent:
+		return blobClientError(sidecar.ErrBlobUnsent, isWrite)
 	case Precondition:
 		return sidecar.ErrBlobPrecondition
 	case Held:

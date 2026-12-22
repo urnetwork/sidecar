@@ -17,7 +17,9 @@ import (
 // Owned only by the prompt loop. A failed slice never moves the last
 // checked parent. The model chooses neither the object ids nor the clone.
 type harnessDeadlineCheckout struct {
-	original  string
+	original string
+	// The first pass's own commit, which later checkpoints move the parent past.
+	first     string
 	parent    string
 	verified  string
 	candidate string
@@ -46,8 +48,7 @@ g read-tree HEAD
 g add --all -- .
 g write-tree`
 
-// Added tests run beside the originals. Edits, renames, type changes and
-// removals of existing tests all withhold the delivery.
+// The files a repository's tests live in, by the names their runners look for.
 const harnessCheckoutTests = ` -- ':(glob,icase)**/*_test.go' ':(glob,icase)**/test_*' ':(glob,icase)**/*.test.*' ':(glob,icase)**/*.spec.*' ':(glob,icase)**/tests/**'`
 
 // Accept one complete object identifier, never a revision expression.
@@ -113,28 +114,13 @@ g commit-tree "$(g write-tree)" -p HEAD -m 'Original checks'`)
 	return err
 }
 
-// Require the original object and reject replacements. A zero exit code
-// from an edited test cannot serve as evidence.
-func (self *harnessAgent) checkoutTree(ctx context.Context, protect bool) (string, error) {
-	c := self.delivery.checkout
+// Name the checkout as it stands now, its untracked files among it.
+func (self *harnessAgent) checkoutTree(ctx context.Context) (string, error) {
 	raw, err := self.checkoutCommand(ctx, harnessCheckoutSnapshot)
 	if err != nil {
 		return "", err
 	}
-	tree, err := harnessCheckoutOid(raw)
-	if err != nil {
-		return "", err
-	}
-	if protect {
-		if c.original == "" {
-			return "", errHarnessCheckout
-		}
-		check := "g diff --quiet --no-ext-diff --no-textconv --no-renames --diff-filter=a " + c.original + " " + tree + harnessCheckoutTests
-		if _, err := self.checkoutCommand(ctx, check); err != nil {
-			return "", err
-		}
-	}
-	return tree, nil
+	return harnessCheckoutOid(raw)
 }
 
 // Pin the tree on both sides of the configured test. A commit references
@@ -142,8 +128,8 @@ func (self *harnessAgent) checkoutTree(ctx context.Context, protect bool) (strin
 func (self *harnessAgent) checkCheckout(ctx context.Context, report string) harnessOutcome {
 	c := self.delivery.checkout
 	c.verified = ""
-	failed := harnessOutcome{status: "failed", detail: "The original tests or checked files changed. Restore them before delivery."}
-	before, err := self.checkoutTree(ctx, true)
+	failed := harnessOutcome{status: "failed", detail: "The checked files changed while the checks ran. Run them again before delivery."}
+	before, err := self.checkoutTree(ctx)
 	if err != nil {
 		return failed
 	}
@@ -157,7 +143,14 @@ func (self *harnessAgent) checkCheckout(ctx context.Context, report string) harn
 	if checks.status != "passed" {
 		return checks
 	}
-	after, err := self.checkoutTree(ctx, true)
+	original := self.originalOutcome(ctx, before)
+	if original.status == "failed" {
+		return original
+	}
+	if original.status == "passed" {
+		checks.detail += ", " + original.detail
+	}
+	after, err := self.checkoutTree(ctx)
 	if err != nil || before != after {
 		return failed
 	}
@@ -211,8 +204,8 @@ func (self *harnessAgent) closeCheckout(ctx context.Context) {
 }
 
 // A new ordinary file in the agreed slice qualifies automatically. A
-// replacement needs independent evidence covering its changes. Without
-// such evidence it stays a separate offer.
+// replacement needs evidence that the checks run every line it touches
+// (harness_deadline_covered.go). Without it the change stays a separate offer.
 func (self *harnessAgent) checkoutSlice(ctx context.Context) bool {
 	c := self.delivery.checkout
 	if c.verified == "" || c.directory == "" {
@@ -223,7 +216,10 @@ func (self *harnessAgent) checkoutSlice(ctx context.Context) bool {
 		return false
 	}
 	parts := strings.Split(output, "\x00")
-	if len(parts) != 3 || parts[0] != "A" || parts[2] != "" || !slices.Contains(self.delivery.laterStep.Makes, parts[1]) {
+	if len(parts) != 3 || parts[0] != "A" {
+		return self.checkoutCovered(ctx)
+	}
+	if parts[2] != "" || !slices.Contains(self.delivery.laterStep.Makes, parts[1]) {
 		return false
 	}
 	name, err := harnessWorkspacePath(parts[1])
@@ -250,7 +246,7 @@ func (self *harnessAgent) commitCheckout(ctx context.Context, branch string) (st
 			return "", errHarnessCheckout
 		}
 		var err error
-		tree, err = self.checkoutTree(ctx, false)
+		tree, err = self.checkoutTree(ctx)
 		if err != nil {
 			return "", err
 		}
@@ -285,7 +281,7 @@ func (self *harnessAgent) checkoutClaim(ctx context.Context, name, wantSize stri
 	if err != nil || held != name || !harnessCheckoutPath.MatchString(name) || len(self.amplifier.commands) == 0 {
 		return false
 	}
-	tree, err := self.checkoutTree(ctx, true)
+	tree, err := self.checkoutTree(ctx)
 	if err != nil {
 		return false
 	}

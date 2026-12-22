@@ -82,6 +82,10 @@ var (
 	ErrPlanDiscovery = errors.New("plans: the company's sign-in metadata does not hold to the plan's signed hosts")
 	// The company refused the sign-in: its code alone, never its description.
 	ErrPlanSigninFailed = errors.New("plans: the company refused the sign-in")
+	// The company knows the account and does not let its plan in, which a new sign-in does not change (§30.3).
+	ErrPlanTierRefused = errors.New("plans: the company does not let your plan in, and signing in again does not change that")
+	// The company could not be reached, or its answer never came. Nothing was kept.
+	ErrPlanSigninUnanswered = errors.New("plans: the company did not answer the sign-in: try again")
 )
 
 // A sign-in as another account than the person's standing login of the plan (§30.5): the person confirms replacing it,

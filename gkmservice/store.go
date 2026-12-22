@@ -155,7 +155,8 @@ const gkmCreateWriteCount = 2
 // call or an earlier try of the same bytes wrote it, else the other bytes the key holds, which §10.6 answers as the
 // winner (a 409's or 412's body). A lost answer is read back: by the settle rule a read then tells what happened
 // (D-OPS-20), and a create that never landed goes once more. An outcome no read resolves comes back as the
-// sidecar.BlobUnknownError, and the caller answers 503 so its client retries the same bytes.
+// sidecar.BlobUnknownError, and the caller answers 503 so its client retries the same bytes. So does a create that
+// was never sent (sidecar.ErrBlobUnsent), with no read: the read would wait in the queue that kept the create.
 func createGkmObject(ctx context.Context, cluster sidecar.BlobCluster, key string, body []byte, maxByteCount int64) (winner []byte, err error) {
 	if err := checkGkmWriteClass(ctx); err != nil {
 		return nil, err
@@ -188,6 +189,8 @@ func createGkmObject(ctx context.Context, cluster sidecar.BlobCluster, key strin
 				return nil, nil
 			}
 			return held, nil
+		case errors.Is(err, sidecar.ErrBlobUnsent):
+			return nil, err
 		case errors.As(err, &unknown):
 			held, found, readErr := readBack()
 			switch {

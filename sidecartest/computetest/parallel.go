@@ -179,6 +179,8 @@ const (
 	FakeParallelStalled FakeParallelOutcome = "stall"
 	// The payment's payee treated as gone from the cache: PayeeLostStatus, nothing settled.
 	FakeParallelPayeeAgedOut FakeParallelOutcome = "payee_aged_out"
+	// SetDown's status, to any request as it arrives: no offer, nothing verified or settled. Never a step's.
+	FakeParallelDown FakeParallelOutcome = "down"
 )
 
 // One result as Parallel's schema writes it.
@@ -331,6 +333,8 @@ type FakeParallel struct {
 	settlements  []*FakeParallelSettlement
 	clientRecent map[string][]time.Time
 	stalls       []*FakeParallelStall
+	// 0 while the gateway answers.
+	downStatus int
 }
 
 // A gateway listening on loopback at once; Close ends it.
@@ -504,6 +508,13 @@ func (self *FakeParallel) challenge(w http.ResponseWriter, offer *FakeParallelOf
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusPaymentRequired)
 	w.Write(body)
+}
+
+// The gateway answers every request with status, such as 503, until 0 brings it back. Its queued steps stay.
+func (self *FakeParallel) SetDown(status int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.downStatus = status
 }
 
 // The first queued step of one of outcomes a request may take (an empty outcome serves), taken; or nil.
@@ -751,6 +762,14 @@ func (self *FakeParallel) serveHttp(w http.ResponseWriter, r *http.Request) {
 		request.SearchQueries = parsedBody.searchQueries
 		request.Mode = parsedBody.mode
 		request.UnknownFields = parsedBody.unknown
+	}
+	self.stateLock.Lock()
+	down := self.downStatus
+	self.stateLock.Unlock()
+	if down != 0 {
+		request.Outcome = FakeParallelDown
+		answer(down, map[string]string{"error": http.StatusText(down)})
+		return
 	}
 	paymentHeader, paymentValue := "", ""
 	for _, name := range self.settings.PaymentHeaders {
