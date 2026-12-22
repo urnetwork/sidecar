@@ -42,13 +42,17 @@ type PushClientEnv struct {
 	Log   Logger
 	// head_alarm for a durable topic a versions page showed below the version held. nil drops it.
 	Event SidecarEventFunction
+	// Called at the end of each reset the resident sends: one follows each resident's start. It runs on the frames'
+	// worker, so it must not block. nil calls none.
+	ResidentStarted func()
 }
 
 // The resident's push for one generation. NewPushClient makes one, running. Safe for concurrent use.
 type PushClient struct {
-	subprotocol *Subprotocol
-	feed        *pushFeed
-	removes     []func()
+	subprotocol     *Subprotocol
+	feed            *pushFeed
+	residentStarted func()
+	removes         []func()
 }
 
 // A running client on env.Subprotocol: it takes the dispatcher's PUSH_RESET and PUSH_HINT, answers
@@ -71,8 +75,9 @@ func newPushClient(ctx context.Context, env *PushClientEnv, versions pushVersion
 		return nil, err
 	}
 	self := &PushClient{
-		subprotocol: env.Subprotocol,
-		feed:        feed,
+		subprotocol:     env.Subprotocol,
+		feed:            feed,
+		residentStarted: env.ResidentStarted,
 	}
 	for _, registration := range []struct {
 		messageType protocol.MessageType
@@ -139,6 +144,9 @@ func (self *PushClient) dispatchReset(ctx context.Context, message *subprotocolM
 		return
 	}
 	self.feed.applyResetPart(part)
+	if part.Complete && self.residentStarted != nil {
+		self.residentStarted()
+	}
 }
 
 // One PushHint from the resident.

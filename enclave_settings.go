@@ -43,6 +43,8 @@ type EnclaveSettings struct {
 	Scratch *EnclaveScratchSettings
 	// The egress modes' application on the incarnation's daemon (enclave_egress.go; ENC-M14-12).
 	Egress *EnclaveEgressSettings
+	// The daemon's resolver, which the agents' container resolves through (enclave_resolver.go).
+	Resolver *EnclaveResolverSettings
 	// The device's client of the broker's enclave routes (enclave_client.go; ENC-M14-07).
 	Client *EnclaveClientSettings
 	// Step 6's verifier on the device (enclave_verify.go; ENC-M14-07).
@@ -75,6 +77,9 @@ type EnclaveSettings struct {
 	// may take. 5 seconds and 30 seconds; the role not ready by joining's timeout fails.
 	ReadinessPollInterval time.Duration
 	ReadinessPollTimeout  time.Duration
+	// §11.7 step 5: how long the broker holds one ask for a room's evidence, or one poll of the room's, before it answers
+	// that there is nothing yet. 25 seconds, inside the 30 the load balancer and the broker's own server give an answer.
+	EvidencePollTimeout time.Duration
 	// §43.16: how long an import's update waits for the enclave it replaced to end, asking each ReadinessPollInterval,
 	// before it says that one may still run. 5 minutes.
 	ReplacedEndTimeout time.Duration
@@ -157,6 +162,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		Firewall:                    DefaultEnclaveFirewallSettings(),
 		Scratch:                     DefaultEnclaveScratchSettings(),
 		Egress:                      DefaultEnclaveEgressSettings(),
+		Resolver:                    DefaultEnclaveResolverSettings(),
 		Client:                      DefaultEnclaveClientSettings(),
 		Verify:                      DefaultEnclaveVerifySettings(),
 		RequestedTimeout:            15 * time.Minute,
@@ -172,6 +178,7 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		KeeperNewMachineMaxPerWeek:  2,
 		ReadinessPollInterval:       5 * time.Second,
 		ReadinessPollTimeout:        30 * time.Second,
+		EvidencePollTimeout:         25 * time.Second,
 		ReplacedEndTimeout:          5 * time.Minute,
 		AuthKeyDuration:             15 * time.Minute,
 		Tiers:                       DefaultEnclaveTierLimits(),

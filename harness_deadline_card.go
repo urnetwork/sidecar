@@ -111,6 +111,8 @@ type HarnessRunCard struct {
 	Left     []string            `json:"left,omitempty"`
 	Hosts    []HarnessHostSample `json:"hosts,omitempty"`
 	Reviewed bool                `json:"reviewed,omitempty"`
+	// What the run met of the person's secrets and asked them for (§37.22), counted; nil for none.
+	Private *RunPrivateCounts `json:"private,omitempty"`
 }
 
 // A signed journal item is still bound to one prompt. Treat all strings
@@ -247,6 +249,7 @@ func (self *Harness) RunCard(ctx context.Context, agentId, runId Id) (*HarnessRu
 	agent.run.work.fillCard(card)
 	card.addOffers(scope)
 	card.Hosts = self.hostPool().cardHosts(ctx)
+	card.Private = agent.run.privateCounts()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -444,6 +447,7 @@ func (self *HarnessRunCard) Lines() []string {
 		}
 		lines = append(lines, "Left for later · "+strings.Join(left, " · "))
 	}
+	lines = append(lines, self.Private.Lines()...)
 	if cpu := harnessHostsLine(self.Hosts, DefaultHarnessSettings().Hosts); cpu != "" {
 		lines = append(lines, cpu)
 	}
