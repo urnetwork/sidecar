@@ -51,6 +51,7 @@ func (self *harnessThreads) installWorkHost() {
 			files: &threadDropLocal{local: host, settings: host.settings, member: self.dropMemberAccess}, wake: make(chan struct{}, 1)}
 		self.work.drops.name, self.work.drops.asker = host.deviceName, host.dropAsker
 		self.work.drops.waiting = self.work.carryDrops
+		self.work.drops.container = self.containerFiles
 		self.work.cancel = func(ctx context.Context, approvalId Id) error {
 			approver, err := host.sidecar.ApprovalApprover()
 			if err != nil {

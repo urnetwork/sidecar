@@ -93,7 +93,7 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		if err != nil {
 			return err
 		}
-		if choice.Verb == ThreadDrop && d.work.drop != nil && d.version.Thread.Where.PullRequest != "" {
+		if choice.Verb == ThreadDrop && d.work.drop != nil && !d.work.drop.gone && d.version.Thread.Where.PullRequest != "" {
 			return host.previewPullClose(ctx, d, choice, d.work.drop.journal.Receipt.Label.Place)
 		}
 		return nil

@@ -51,7 +51,8 @@ func gitContainerWorkerAdmitted(uidBase string, uidCount string) error {
 	return nil
 }
 
-// Scan the agents' repositories read-only and answer on the pipe (thread_scan_container.go).
+// Scan the agents' repositories, or do one step of the person's decision on a thread, and answer on the pipe
+// (thread_scan_container.go, thread_container_work.go).
 func runThreadContainerWorker(args []string) error {
 	if len(args) != 2 {
 		return errThreadContainerWorker
@@ -59,7 +60,7 @@ func runThreadContainerWorker(args []string) error {
 	if err := gitContainerWorkerAdmitted(args[0], args[1]); err != nil {
 		return err
 	}
-	return serveThreadContainerScan(context.Background(), "/", os.Stdin, os.Stdout)
+	return serveThreadContainer(context.Background(), "/", os.Stdin, os.Stdout)
 }
 
 // Serve one worktree of the agents' to the daemon's Git porcelain.

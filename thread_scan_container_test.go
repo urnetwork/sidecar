@@ -27,9 +27,18 @@ type testThreadContainer struct {
 	root   string
 	answer func(request *threadContainerRequest) ([]byte, error)
 	asked  []*threadContainerRequest
+	// Runs the bundled Git in a directory of the container; nil has none.
+	git func(ctx context.Context, directory string, args []string) (*GitResult, error)
 }
 
-func (self *testThreadContainer) threadContainerScan(ctx context.Context, request []byte, limit int64) ([]byte, error) {
+func (self *testThreadContainer) threadContainerGit(ctx context.Context, harness *Harness, directory string, args []string) (*GitResult, error) {
+	if self.git == nil {
+		return nil, errThreadContainerWorker
+	}
+	return self.git(ctx, directory, args)
+}
+
+func (self *testThreadContainer) threadContainerRun(ctx context.Context, request []byte, limit int64) ([]byte, error) {
 	asked := &threadContainerRequest{}
 	if err := json.Unmarshal(request, asked); err != nil {
 		return nil, err
@@ -39,7 +48,7 @@ func (self *testThreadContainer) threadContainerScan(ctx context.Context, reques
 		return self.answer(asked)
 	}
 	output := &bytes.Buffer{}
-	err := serveThreadContainerScan(ctx, self.root, bytes.NewReader(request), output)
+	err := serveThreadContainer(ctx, self.root, bytes.NewReader(request), output)
 	return output.Bytes(), err
 }
 
@@ -195,7 +204,7 @@ func TestThreadContainerScanRefusesForgedAnswers(t *testing.T) {
 				return nil, err
 			}
 			output := &bytes.Buffer{}
-			if err := serveThreadContainerScan(t.Context(), container.root, bytes.NewReader(asked), output); err != nil {
+			if err := serveThreadContainer(t.Context(), container.root, bytes.NewReader(asked), output); err != nil {
 				return nil, err
 			}
 			answer := &threadContainerAnswer{}
@@ -373,7 +382,7 @@ func TestThreadContainerWorkerSpec(t *testing.T) {
 	}
 	container := newTestHarnessBashContainer()
 	role := &enclaveHarnessRole{active: &enclaveHarnessService{ctx: t.Context(), container: container, mark: func() {}, check: func(context.Context) error { return nil }}}
-	if _, err := role.threadContainerScan(t.Context(), nil, 1024); !errors.Is(err, errThreadContainerWorker) {
+	if _, err := role.threadContainerRun(t.Context(), nil, 1024); !errors.Is(err, errThreadContainerWorker) {
 		t.Errorf("a container no measured image booted gives %v", err)
 	}
 	if started, _ := container.started(); len(started) != 0 {
