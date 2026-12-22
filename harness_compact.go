@@ -409,6 +409,16 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 	if trial != nil && !self.refinementTimeAvailable() {
 		return "", errHarnessRefineDelivery
 	}
+	var engine *harnessHostLease
+	if beside == nil {
+		if ctx, engine, err = self.engineLease(ctx, selection); err != nil {
+			return "", err
+		}
+		defer engine.completed(false)
+	} else if self.workRank().later {
+		// it can wait for the very call it is prepared beside, so it takes its place at the engine and no lease
+		ctx = withInferLaterCall(ctx)
+	}
 	// the run's budget admits the call's worst case, under the selection it is sent with, before anything is sent
 	// (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(selection)
@@ -425,7 +435,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		asked, end = self.consultScope(ctx)
 		defer end()
 	}
-	err = self.inferWithObservedWork(asked, rendered, selection, activity, mode.waitRow(), func(event *InferEvent) {
+	err = self.inferWithObservedWork(asked, rendered, selection, activity, mode.waitRow(), engine.observing(func(event *InferEvent) {
 		switch event.Kind {
 		case InferEventStart:
 			started = true
@@ -445,7 +455,7 @@ func (self *harnessAgent) advisoryFrom(ctx context.Context, instruction string, 
 		case InferEventError:
 			failure = event.Error
 		}
-	}, nil)
+	}), nil)
 	if err != nil {
 		hold.release()
 	} else {

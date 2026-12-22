@@ -63,6 +63,45 @@ func (self *harnessAgent) localLease(ctx context.Context, work harnessHostWork) 
 	return lease, nil
 }
 
+// Admits one call to the device's own model, whichever part of the agent makes it: a turn, the review of its result, a
+// judge or a summary. A later agent's calls wait behind every first pass's at the engine, and no other call joins a
+// first pass's where that would slow it (§35.15). A model served elsewhere needs no admission here and gets no lease.
+func (self *harnessAgent) engineLease(ctx context.Context, selection *InferCatalogResolution) (context.Context, *harnessHostLease, error) {
+	if selection.Entry.Kind != InferCatalogKindLocal || self.harness.hostPool() == nil {
+		return ctx, nil, nil
+	}
+	lease, err := self.localLease(ctx, harnessHostWork{kind: "model/" + selection.Name, model: true, localEngine: true, waiting: self.parent == nil,
+		on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "local model host"}})
+	if err != nil {
+		return ctx, nil, err
+	}
+	if lease != nil && harnessHostLater <= lease.request.work.rank {
+		ctx = withInferLaterCall(ctx)
+	}
+	return ctx, lease, nil
+}
+
+// Reads the engine's speed from a call's own events on their way to receive.
+func (self *harnessHostLease) observing(receive func(*InferEvent)) func(*InferEvent) {
+	if self == nil {
+		return receive
+	}
+	var last time.Time
+	return func(event *InferEvent) {
+		switch event.Kind {
+		case InferEventText, InferEventReasoning, InferEventToolCallStart, InferEventToolCallArgs:
+			at := self.pool.clock.Now()
+			if last.IsZero() {
+				self.firstToken(at)
+			}
+			last = at
+		case InferEventUsage:
+			self.generated(event.Usage, last)
+		}
+		receive(event)
+	}
+}
+
 // Read the live heap via the runtime's non-stopping counters. This keeps a
 // floor for native work between host samples without inventing a declared size.
 func harnessHostHeap() int64 {

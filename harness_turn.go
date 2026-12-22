@@ -1056,19 +1056,11 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	self.stateLock.Lock()
 	self.clearCacheHeadWithLock()
 	self.stateLock.Unlock()
-	var engine *harnessHostLease
-	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hostPool() != nil {
-		var err error
-		engine, err = self.localLease(ctx, harnessHostWork{kind: "model/" + resolution.Name, model: true, localEngine: true, waiting: self.parent == nil,
-			on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "local model host"}})
-		if err != nil {
-			return nil, nil, err
-		}
-		defer engine.completed(false)
-		if harnessHostLater <= engine.request.work.rank {
-			ctx = withInferLaterCall(ctx)
-		}
+	ctx, engine, err := self.engineLease(ctx, resolution)
+	if err != nil {
+		return nil, nil, err
 	}
+	defer engine.completed(false)
 	var lastToken time.Time
 	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(resolution)
