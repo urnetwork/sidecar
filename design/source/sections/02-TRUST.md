@@ -200,7 +200,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 **The list** (the only TTL table; I-18):
 
 ```yaml
-# metadata_list.yml v92; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
+# metadata_list.yml v93; v7 was updated 2026-11-05 for owner decisions 112-184 and the peer review's formats and fixes (§6,
 # §7.9, §10, §11). v6 adds to v5 (2026-11-04) connect-1's ShareCert, api-6's push-token slot sentinels, api-7's
 # {acl_}q, cascade signers, recovery bindings, restored bindings' recovery windows and orphaned networks, api-13's
 # per-eraser closure counters, evs-1's secret kind and orphans, evs-3's creation block, fence time, deleted flag
@@ -612,6 +612,7 @@ For product `urnetwork`, v1 includes the support conversation, its feedback serv
 # v91, updated 2026-12-22 for MCP enclaves (DESIGN-MCP §51.7, §51.27). compute-4 names which enclave is a network's MCP enclave, until that enclave
 # is deleted, and one count over all networks.
 # v92, updated 2026-12-22 for the device a store sold a compute tier on (DESIGN-COMPUTE §48.6). compute-6 keeps its sidecar's opaque id with the tier.
+# v93, updated 2026-12-22 for a new team member's first device (§7.5's join). api-5 keeps the invite it joins by and its join's MAC with its identity.
 # Each row gives service, store (tables, Redis families, object families, logs or memory),
 # sees, why, ttl, and owner: the section that designs the value and states its ttl. Withdrawn rows keep
 # their ids so citations resolve. Public: this list ships in DESIGN.md on the public sidecar repo (owner
@@ -715,7 +716,7 @@ api-4:
 api-5:
   service: api
   store: sidecar_identity, sidecar_identity_binding
-  sees: sidecar_id, network_id, identity public key and algorithm, status, create and revoke times; append-only bindings (generation, client_id, client public key, dual signatures, time); identity lookups (GET /sidecar/identity/<sidecar_id>, with its pages of older bindings, and GET /sidecar/identity?client_id=, caller and target, and GET /sidecar/signing-key/<hash>, caller and hash; the internal POST /internal/gate/sidecar-identity-clients, by which gkm and other hosts without Postgres turn sidecar ids into client ids for §6.8's hints, logs no per-target record)
+  sees: sidecar_id, network_id, identity public key and algorithm, status, create and revoke times; append-only bindings (generation, client_id, client public key, dual signatures, time); of a new team member's first device, the id of the invite it joins by and its join's MAC, made with the invite link's one-time secret, which api never holds (§7.5); identity lookups (GET /sidecar/identity/<sidecar_id>, with its pages of older bindings, and GET /sidecar/identity?client_id=, caller and target, and GET /sidecar/signing-key/<hash>, caller and hash; the internal POST /internal/gate/sidecar-identity-clients, by which gkm and other hosts without Postgres turn sidecar ids into client ids for §6.8's hints, logs no per-target record)
   why: durable identity across the reaper; peer binding checks (§5.5, §6.4); git committer resolution (owner decision 81)
   ttl: never reaped; deleted with their network; lookups only in ops-1's logs
   owner: §5.15

@@ -102,6 +102,8 @@ type SidecarAdmissionRequest struct {
 	IdentityPublicKey []byte
 	// SidecarCapability bits the admission carries: read_only for a page Worker, invited for an invite's first device.
 	Capabilities uint32
+	// The invite this device issued that the device's join verified under (member_invite_join.go), nil for none.
+	inviteId *Id
 }
 
 // What one kind does.
@@ -199,9 +201,27 @@ func (self *Sidecar) admitsFor(authority SidecarAuthority, sidecarId Id, memberI
 	return ok && identity != nil && admissions.AdmitsAlone(identity.SidecarId, sidecarId, memberId)
 }
 
+// Whether this device signs a member's admission (§7.9's MemberAdmit row): an Owner's or Admin's approval-capable one.
+func (self *Sidecar) admitsMembers(authority SidecarAuthority) bool {
+	own, ok := self.approvalCapableAdmission(authority)
+	if !ok {
+		return false
+	}
+	role, known := sidecarMemberRole(authority, own.MemberId)
+	return known && configRoleAdmitsMembers(role)
+}
+
+// Whether this device may let in the first device of a member the log does not hold yet, by an invite of its own: it
+// signs the member's admission and then the device's (member_invite_join.go).
+func (self *Sidecar) admitsInvitee(authority SidecarAuthority, memberId Id) bool {
+	_, known := sidecarMemberRole(authority, memberId)
+	return !known && self.admitsMembers(authority)
+}
+
 // An admission: the member's consented device approves it, or an admin's for another member; anyone may dismiss.
 func sidecarAdmissionEligible(self *Sidecar, authority SidecarAuthority, item *sidecarApprovalRecord) []string {
-	if item.MemberId == nil || item.SidecarId == nil || !self.admitsFor(authority, *item.SidecarId, *item.MemberId, item.Browser) {
+	if item.MemberId == nil || item.SidecarId == nil || !self.admitsFor(authority, *item.SidecarId, *item.MemberId, item.Browser) &&
+		(item.InviteId == nil || !self.admitsInvitee(authority, *item.MemberId)) {
 		return []string{SidecarDecisionDeny}
 	}
 	return []string{SidecarDecisionApprove, SidecarDecisionDeny}
@@ -252,6 +272,7 @@ func (self *sidecarApprovalRecord) admissionRequest() (*SidecarAdmissionRequest,
 		MemberId:          *self.MemberId,
 		IdentityPublicKey: bytes.Clone(self.IdentityPublicKey),
 		Capabilities:      self.Capabilities,
+		inviteId:          self.InviteId,
 	}, nil
 }
 

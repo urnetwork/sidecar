@@ -364,6 +364,16 @@ func (self *SidecarApi) RemoveClientSigned(ctx context.Context, signed []byte) e
 // writes in standard base64 (plan-CORE-binding-wire #6).
 type sidecarBindWire struct {
 	Binding []byte `json:"binding"`
+	// a new member's first device alone: the invite it joins by and its join's MAC (§7.5)
+	InviteJoin *SidecarInviteJoin `json:"invite_join,omitempty"`
+}
+
+// What a new member's first device posts with its first binding, and api answers beside that binding (§7.5's invite
+// block): the invite it joins by and the join's MAC, which only a device that holds the invite's link can make and only
+// the device that issued the invite checks.
+type SidecarInviteJoin struct {
+	InviteId Id     `json:"invite_id"`
+	Mac      []byte `json:"mac"`
 }
 
 // POST /sidecar/bind's answer.
@@ -378,6 +388,11 @@ type sidecarBindReply struct {
 // generation_conflict or client_bound. Re-registration after a restore posts the newest binding
 // again through here.
 func (self *SidecarApi) Bind(ctx context.Context, signedBinding []byte) (int64, error) {
+	return self.BindJoining(ctx, signedBinding, nil)
+}
+
+// Bind, for a device that joins by an invite: join goes beside its first binding. Nil is Bind.
+func (self *SidecarApi) BindJoining(ctx context.Context, signedBinding []byte, join *SidecarInviteJoin) (int64, error) {
 	route := "POST /sidecar/bind"
 	if len(signedBinding) == 0 {
 		return 0, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiArgs)
@@ -389,7 +404,7 @@ func (self *SidecarApi) Bind(ctx context.Context, signedBinding []byte) (int64, 
 		method:    "POST",
 		url:       self.settings.ApiUrl + "/sidecar/bind",
 		bearer:    true,
-	}, &sidecarBindWire{Binding: signedBinding}, reply)
+	}, &sidecarBindWire{Binding: signedBinding, InviteJoin: join}, reply)
 	if err != nil {
 		return 0, err
 	}
@@ -415,6 +430,9 @@ type SidecarIdentityRecord struct {
 	// A page of the sidecar's stored bindings, newest first, at most 64 a page
 	// (plan-CORE-client-to-sidecar-lookup); empty from a client_id lookup.
 	Bindings [][]byte
+	// The invite the device joined by and its join's MAC, from a sidecar_id lookup in the caller's own network; nil for
+	// a device that joined by none.
+	InviteJoin *SidecarInviteJoin
 }
 
 // GET /sidecar/identity's answer, for both lookups.
@@ -426,6 +444,8 @@ type sidecarIdentityReply struct {
 	Status            string   `json:"status"`
 	Binding           []byte   `json:"binding"`
 	Bindings          [][]byte `json:"bindings"`
+
+	InviteJoin *SidecarInviteJoin `json:"invite_join,omitempty"`
 }
 
 // GET /sidecar/identity/<sidecar_id> (§5.15): a sidecar of the caller's own network, or of one
@@ -527,14 +547,18 @@ func sidecarIdentityRecordOf(route string, sidecarId Id, reply *sidecarIdentityR
 	if len(reply.IdentityPublicKey) == 0 || reply.IdentityAlg == "" || reply.Status == "" {
 		return nil, fmt.Errorf("sidecar api %s: %w", route, ErrSidecarApiReply)
 	}
-	return &SidecarIdentityRecord{
+	record := &SidecarIdentityRecord{
 		SidecarId:         sidecarId,
 		IdentityPublicKey: reply.IdentityPublicKey,
 		IdentityAlg:       reply.IdentityAlg,
 		Status:            reply.Status,
 		Binding:           reply.Binding,
 		Bindings:          reply.Bindings,
-	}, nil
+	}
+	if join := reply.InviteJoin; join != nil && join.InviteId != (Id{}) && len(join.Mac) != 0 {
+		record.InviteJoin = join
+	}
+	return record, nil
 }
 
 // GET /auth/refresh's answer.

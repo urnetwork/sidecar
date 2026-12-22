@@ -63,7 +63,8 @@ func (self *Sidecar) memberDeviceAdmissionRequest(ctx context.Context, target Id
 	if target == (Id{}) || target == identity.SidecarId {
 		return nil, nil, ErrDeviceAdmissionTarget
 	}
-	if !self.admitsFor(authority, target, memberId, nil) {
+	admits := self.admitsFor(authority, target, memberId, nil)
+	if !admits && !self.admitsInvitee(authority, memberId) {
 		return nil, nil, ErrSidecarApprovalAuthority
 	}
 	if self.StorageMode() == StorageModeIsland {
@@ -105,7 +106,18 @@ func (self *Sidecar) memberDeviceAdmissionRequest(ctx context.Context, target Id
 	if err != nil {
 		return nil, nil, err
 	}
-	return &SidecarAdmissionRequest{SidecarId: target, MemberId: memberId, IdentityPublicKey: binding.IdentityPublicKey},
+	request := &SidecarAdmissionRequest{SidecarId: target, MemberId: memberId, IdentityPublicKey: binding.IdentityPublicKey}
+	invited, err := self.verifiesInviteJoin(authority, record.InviteJoin, binding, memberId)
+	if err != nil {
+		return nil, nil, err
+	}
+	if invited {
+		request.inviteId = &record.InviteJoin.InviteId
+		request.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_INVITED)
+	} else if !admits {
+		return nil, nil, ErrSidecarApprovalAuthority
+	}
+	return request,
 		&DeviceAdmissionPreview{SafetyNumber: number, NetworkId: identity.NetworkId, MemberId: memberId}, nil
 }
 

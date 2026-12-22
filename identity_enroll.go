@@ -83,6 +83,13 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		return fmt.Errorf("%w: no credential", ErrSidecarApiArgs)
 	}
 	defer credential.Erase()
+	invite, err := credential.takeInvite()
+	if err != nil {
+		return err
+	}
+	if invite != nil {
+		defer invite.Erase()
+	}
 	if credential.MintChild != nil {
 		if credential.ChildJwt != "" || credential.AuthKey != "" || credential.Bundle != nil {
 			return fmt.Errorf("%w: a child enrollment takes its mint alone", ErrSidecarApiArgs)
@@ -140,6 +147,10 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 	enrollErr := self.checkEnrollable(credential)
 	if enrollErr != nil && !errors.Is(enrollErr, ErrSidecarEnrolled) {
 		return enrollErr
+	}
+	if invite != nil && knownNetworkId != nil {
+		// a sidecar of a network it holds re-enrolls; an invite admits a new device
+		return ErrMemberInviteEnrollment
 	}
 	source := sidecarBindingSource{operation: bindingAuthKey}
 	if !startingOver {
@@ -265,8 +276,15 @@ func (self *Sidecar) Enroll(ctx context.Context, credential *SidecarEnrollCreden
 		}
 		return err
 	}
+	var join *SidecarInviteJoin
+	if invite != nil {
+		join, err = invite.joinOf(result.ByClientJwt, networkId, sidecarId, keys.identityPublicKey())
+		if err != nil {
+			return abandon(err)
+		}
+	}
 	testHookBarrier("identity.bind.before", sidecarId.String())
-	boundGeneration, err := enrollApi.Bind(ctx, signedBinding)
+	boundGeneration, err := enrollApi.BindJoining(ctx, signedBinding, join)
 	testHookBarrier("identity.bind.after", sidecarId.String())
 	if err != nil {
 		return abandon(err)
