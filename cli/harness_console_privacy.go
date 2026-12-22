@@ -330,7 +330,7 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 	self.query = ""
 	hint := "Redacted on this device. " + urRedactionOutsideConsole
 	if decided.Stores != nil {
-		hint += " Attached harnesses' own files may hold it too: " + urRedactionStoresCommand(decided.EntryIds) + " in a terminal names each and asks."
+		hint += " Connected harnesses' own files may hold it too: " + urRedactionStoresCommand(decided.EntryIds) + " in a terminal names each and asks."
 	}
 	self.endPrivate(hint)
 }
