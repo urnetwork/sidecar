@@ -711,6 +711,23 @@ func (self *AclState) mailIndexer(sidecar *aclSidecarState, nowMs int64) bool {
 	return false
 }
 
+// Whether a repo of the tag:mail kind default's stands and no rule of the rows names the mail indexers, so whom the
+// default reaches is unknown here (configMailIndexersWait).
+func (self *AclState) mailIndexersUnnamed() bool {
+	if slices.ContainsFunc(self.mailIndexerRules, func(word uint64) bool { return word != 0 }) {
+		return false
+	}
+	for _, repo := range self.repos {
+		if repo.deleted || aclRepoRowScopeMailcfg(repo.row) {
+			continue
+		}
+		if kindDefault, known := aclKindDefault(repo.kind); known && kindDefault.MailIndexers != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // Whether an atom names the sidecar as §8.6's ceiling counts naming: autogroup:ephemeral, or an atom whose
 // sidecar_ids list it, which is its sidecar:<id> atom or a tag atom, or a tag its admission carries.
 func (self *AclState) namesSidecarDirectly(sidecar *aclSidecarState, atomIndex int32) bool {

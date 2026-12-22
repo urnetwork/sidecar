@@ -3,7 +3,8 @@
 // DESIGN-DETAILS 5.2.4's WriterPublishBase says:
 //
 //	fold     folded_through is the previous base's, or the tip when folding, and always the tip once the tail would
-//	         pass 4,096 entries; a fold saves a head holding the entries in (the previous fold, the tip] as records,
+//	         pass 4,096 entries, or where the network's mail waits for its tag:mail indexers' rules, which a base writes
+//	         over the mail repos its fold holds (configMailIndexersWait); a fold saves a head holding the entries in (the previous fold, the tip] as records,
 //	         BASE entries included
 //	compile  rows = compile(head, L(folded_through)), L the previous base's rows when the fold did not move, else this
 //	         device's state at folded_through, the open proposals and the replay ring with it
@@ -50,6 +51,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -553,6 +555,11 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 	// A bridge statement unfolded at the tip folds through it, so a filing stays unfolded across a base only when it
 	// lands between this head's writing and the base's acceptance (DESIGN-DETAILS 12.2.3's writer rule)
 	foldedThrough := base.GetFoldedThrough()
+	if !fold {
+		if fold, err = configMailIndexersWait(head, state); err != nil {
+			return nil, err
+		}
+	}
 	if fold || configTailMax < state.n-foldedThrough || state.Bridge().Len() != 0 {
 		foldedThrough = state.n
 	}
@@ -684,6 +691,29 @@ func (self *ConfigWriter) plan(ctx context.Context, previous *configWriterPlan, 
 		tipN:          state.n,
 		tipChain:      state.chain,
 	}, nil
+}
+
+// Whether head's tags name the network's mail indexers and a mail repo stands, while the newest base has no rule that
+// names them: tag:mail's kind default compiles over the repos a base folds, so with mail turned on after the fold the
+// indexers would refuse every letter until a fold, which ur daemon's writer runs on no clock. Folded once, the rules
+// stand, and AclState gives the default on each later mail repo (AclState.addMailIndexerRights).
+func configMailIndexersWait(head *ConfigHead, state *ConfigState) (bool, error) {
+	tags := head.File(ConfigHeadTagsPath)
+	if tags == nil {
+		return false, nil
+	}
+	table := &protocol.ConfigAtomTable{}
+	if err := proto.Unmarshal(tags, table); err != nil {
+		return false, fmt.Errorf("the config head's tags: %w", err)
+	}
+	if !slices.ContainsFunc(table.GetAtoms(), func(atom *protocol.ConfigAtomName) bool { return atom.GetName() == aclMailIndexerTag }) {
+		return false, nil
+	}
+	acl, err := state.Acl()
+	if err != nil {
+		return false, err
+	}
+	return acl.mailIndexersUnnamed(), nil
 }
 
 // The bridge ledger's fold through foldedThrough over the head being extended, by args.BridgeFold. With none, the fold
