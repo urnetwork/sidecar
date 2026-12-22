@@ -38,6 +38,8 @@ type HarnessDeadlineSettings struct {
 	MinimumBufferPercent int
 	HistoryCount         int
 	NotifyFirstPass      bool
+	// How long the first pass's notice may take to publish the result and summon the person's other devices.
+	NoticeTimeout time.Duration
 	// The fraction of each run cap left for final checks, in percent.
 	CheckReservePercent int
 }

@@ -341,26 +341,35 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	if hasObserver {
 		observer = observed.observe
 	}
+	notice := &harnessFirstPassNotice{devices: sidecar.otherDevices, timeout: settings.Deadline.NoticeTimeout, log: sidecar.log,
+		publish: func(ctx context.Context) error {
+			record, err := sidecar.Record()
+			if err != nil {
+				return err
+			}
+			return record.Flush(ctx)
+		}}
 	harness, err := NewHarness(&HarnessArgs{
-		Container:    settings.container,
-		Settings:     settings,
-		Log:          sidecar.log,
-		Clock:        sidecar.settings.ClockOrReal(),
-		Router:       &harnessSidecarRouter{sidecar: sidecar},
-		Journal:      sources.Journal,
-		Skill:        sources.Skill,
-		Runs:         &harnessSidecarRuns{sidecar: sidecar},
-		Gate:         sidecar,
-		Approvals:    &harnessSidecarApprovals{sidecar: sidecar},
-		AutoVerdicts: sources.AutoVerdicts,
-		Acks:         sources.Acks,
-		Purchases:    sources.Purchases,
-		BudgetRaiser: sources.BudgetRaiser,
-		RunBudgets:   sources.RunBudgets,
-		Foreground:   sources.Foreground,
-		Support:      support,
-		Network:      &harnessSidecarNetwork{sidecar: sidecar},
-		Observer:     observer,
+		FirstPassWake: notice.send,
+		Container:     settings.container,
+		Settings:      settings,
+		Log:           sidecar.log,
+		Clock:         sidecar.settings.ClockOrReal(),
+		Router:        &harnessSidecarRouter{sidecar: sidecar},
+		Journal:       sources.Journal,
+		Skill:         sources.Skill,
+		Runs:          &harnessSidecarRuns{sidecar: sidecar},
+		Gate:          sidecar,
+		Approvals:     &harnessSidecarApprovals{sidecar: sidecar},
+		AutoVerdicts:  sources.AutoVerdicts,
+		Acks:          sources.Acks,
+		Purchases:     sources.Purchases,
+		BudgetRaiser:  sources.BudgetRaiser,
+		RunBudgets:    sources.RunBudgets,
+		Foreground:    sources.Foreground,
+		Support:       support,
+		Network:       &harnessSidecarNetwork{sidecar: sidecar},
+		Observer:      observer,
 		OpenRuns: &harnessStoreOpenRuns{store: func() (SidecarStore, error) {
 			return sidecar.LocalStore().Directory(harnessComponentName, harnessComponentName)
 		}},
@@ -389,7 +398,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 			sidecar.log.Warningf("[harness]the local folder scanner is unavailable")
 		}
 	}
-	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness},
+	component := &sidecarHarness{sidecar: sidecar, harness: harness, component: &HarnessComponent{harness: harness, notice: notice},
 		unwatchFinishes: func() {}}
 	component.removeDeliveryLookup = sidecar.registerEffectLookup(SidecarActionDeliveryReview, harnessReviewLookup, true)
 	if finishes, err := newSidecarProgramFinishNotifier(sidecar); err != nil {
@@ -488,10 +497,12 @@ func (self *Sidecar) Harness() (*Harness, error) {
 	return component.harness, nil
 }
 
-// The Harness as one of a Sidecar's components (§5.4): it attaches nothing to a client generation, and keeps the
-// daemon up while it holds an open run.
+// The Harness as one of a Sidecar's components (§5.4): it takes a client generation's api for the first pass's notice
+// alone, and keeps the daemon up while it holds an open run.
 type HarnessComponent struct {
 	harness *Harness
+	// The first pass's notice to the member's other devices, nil where nothing sends one.
+	notice *harnessFirstPassNotice
 }
 
 var _ SidecarComponent = (*HarnessComponent)(nil)
@@ -502,8 +513,11 @@ func (self *HarnessComponent) Name() string {
 	return harnessComponentName
 }
 
-// Attaches nothing: the Harness reaches the network through its tools' own clients.
+// The Harness reaches the network through its tools' own clients. Only the first pass's notice goes from here.
 func (self *HarnessComponent) Attach(env *SidecarEnv) error {
+	if self.notice != nil && env != nil && env.SidecarApi != nil {
+		self.notice.attach(env.Ctx, env.SidecarApi.WakeSidecar)
+	}
 	return nil
 }
 
