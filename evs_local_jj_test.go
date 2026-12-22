@@ -3,6 +3,8 @@
 package sidecar
 
 import (
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -50,5 +52,17 @@ func TestEvsJjSettingCommand(t *testing.T) {
 		if command := setting.Command(); command != want {
 			t.Errorf("%q:\n  %s\nnot\n  %s", label, command, want)
 		}
+	}
+}
+
+// The enclave image carries the newest release the jj row runs, so an agent's jj there is a tested one.
+func TestEvsJjImagePin(t *testing.T) {
+	lock, err := os.ReadFile("enclave/image/jj.lock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := evsVersionText(evsJjNewestTestedVersion)
+	if want := "version=" + version + "\nurl=https://github.com/jj-vcs/jj/releases/download/v" + version + "/jj-v" + version + "-"; !strings.HasPrefix(string(lock), want) {
+		t.Errorf("the image pins %q, not jj %s", lock, version)
 	}
 }
