@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"sync"
 )
 
 // What a tool's constructor answers where its feature is off on the Harness's host, as the release's support switch
@@ -108,23 +107,13 @@ type harnessRegisteredTool struct {
 
 // One Harness's tools.
 type HarnessToolRegistry struct {
-	// Constructs nameTools once, before its first read; nil for a registry of tools already built.
-	construct func()
 	nameTools map[string]*harnessRegisteredTool
 }
 
-// The registry of specs for harness: each tool constructed once, one whose constructor fails left out and logged, and
-// one whose feature is off left out quietly. They are constructed at the registry's first use. A Sidecar's Harness is
-// built among its other components, which none may reach until all are (compute_sidecar.go), and a tool's constructor
-// asks for the ones it stands on.
+// The registry of specs built for harness: each tool constructed once, one whose constructor fails left out and logged,
+// and one whose feature is off left out quietly.
 func newHarnessToolRegistry(harness *Harness, specs map[string]*HarnessToolSpec) *HarnessToolRegistry {
 	registry := &HarnessToolRegistry{nameTools: map[string]*harnessRegisteredTool{}}
-	registry.construct = sync.OnceFunc(func() { registry.build(harness, specs) })
-	return registry
-}
-
-// Constructs each of specs' tools for harness.
-func (self *HarnessToolRegistry) build(harness *Harness, specs map[string]*HarnessToolSpec) {
 	for name, spec := range specs {
 		tool, err := spec.New(harness)
 		if errors.Is(err, ErrHarnessToolOff) {
@@ -141,22 +130,15 @@ func (self *HarnessToolRegistry) build(harness *Harness, specs map[string]*Harne
 			built.Skill = source.toolSkill()
 			spec = &built
 		}
-		self.nameTools[name] = &harnessRegisteredTool{spec: spec, tool: tool}
+		registry.nameTools[name] = &harnessRegisteredTool{spec: spec, tool: tool}
 	}
-}
-
-// The built tools, by name.
-func (self *HarnessToolRegistry) tools() map[string]*harnessRegisteredTool {
-	if self.construct != nil {
-		self.construct()
-	}
-	return self.nameTools
+	return registry
 }
 
 // The tool named name and its registration, where it serves profile; false otherwise, a tool registered for the other
 // profile alone among them.
 func (self *HarnessToolRegistry) Tool(name string, profile HarnessProfile) (HarnessTool, *HarnessToolSpec, bool) {
-	registered, ok := self.tools()[name]
+	registered, ok := self.nameTools[name]
 	if !ok || !slices.Contains(registered.spec.Profiles, profile) {
 		return nil, nil, false
 	}
@@ -166,7 +148,7 @@ func (self *HarnessToolRegistry) Tool(name string, profile HarnessProfile) (Harn
 // The profile's normal tools, sorted. Explicit-only sends are absent.
 func (self *HarnessToolRegistry) Names(profile HarnessProfile) []string {
 	names := []string{}
-	for name, registered := range self.tools() {
+	for name, registered := range self.nameTools {
 		if _, explicit := registered.tool.(harnessMailGate); explicit {
 			continue
 		}
