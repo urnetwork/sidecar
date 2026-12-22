@@ -6,9 +6,10 @@
 // writes from, and in a format-2 log the search index's part of it.
 //
 //	who       only admin on the log erases (§11.12): a repo admin of a team log, and in a vault a consented device of
-//	          its owner; a person's erasure, reason 1 or 3, runs only once its command was confirmed on /dev/tty or in an
-//	          app's UI and never from a caller with a harness process among its ancestors (§5.8), so no MCP tool and no
-//	          prompt-injected shell reaches it; a class 7 entry, which lasts as long as the log, is refused
+//	          its owner, which files its own RepoAdmin{add} with the first erasure its person confirms there; a person's
+//	          erasure, reason 1 or 3, runs only once its command was confirmed on /dev/tty or in an app's UI and never
+//	          from a caller with a harness process among its ancestors (§5.8), so no MCP tool and no prompt-injected
+//	          shell reaches it; a class 7 entry, which lasts as long as the log, is refused
 //	journal   one file a erasure, written before the first push and after each step, so a restart goes on from evs's
 //	          state: Resume sends a journaled ERASE again under its push id, which evs answers as it answered it, and
 //	          takes up the step the journal names. An erasure that waits, or that a failure stopped after its first
@@ -91,6 +92,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
 // Why an erasure ran (ErasureBody.reason).
@@ -178,6 +180,9 @@ type RecordEraseArgs struct {
 	Confirmed bool
 	// The caller has a harness process among its ancestors: a person's erasure is then refused.
 	HarnessAncestor bool
+	// Files the admin row of a vault owner's device that is no admin of the vault yet, as part of the person's
+	// confirmed act (joinAdmins). Nil takes the EVS client's own poster, which a daemon's client holds none of.
+	Statements EvsFileStatementFunction
 	// The caller journals steps of its own that follow under the erasure's id and end it, as the directory's format-2
 	// half does, whose CUT comes after these ERASEs (directory_erasure.go; DESIGN-DETAILS 15.2.10's step 2; QD-1158):
 	// no ERASE of this eraser says complete, so no reader, §5.4's erasure event and EvsRepo.Erasures among them, reads
@@ -339,6 +344,8 @@ type recordErasing struct {
 	lateLogIds        map[Id]bool
 	othersLogIdLooks  map[Id]time.Time
 	settledErasureIds map[Id]bool
+	// The bound EVS client's statement poster, nil for a client without one.
+	statements func() EvsFileStatementFunction
 }
 
 // Whether erasureId ran to its end in this process.
@@ -374,6 +381,14 @@ func (self *SidecarRecord) SetEraseIndex(open RecordEraseIndexOpen) {
 	erasing.stateLock.Lock()
 	defer erasing.stateLock.Unlock()
 	erasing.open = open
+}
+
+// Binds the statement poster of the record's EVS client, which a person's erasure files this device's admin row with.
+func (self *SidecarRecord) setEraseStatements(statements func() EvsFileStatementFunction) {
+	erasing := self.erasingState()
+	erasing.stateLock.Lock()
+	defer erasing.stateLock.Unlock()
+	erasing.statements = statements
 }
 
 // From here each sync of a log marks it for a look, and each pass of the record's loop erases the late copies it finds
@@ -556,7 +571,7 @@ func (self *RecordEraser) Erase(ctx context.Context, args *RecordEraseArgs) (*Re
 	defer self.record.eraseLock.Unlock()
 	writer := self.record.writer
 	reader := self.record.reader
-	if err := recordEraseAdmin(writer.auth(), writer.sidecarId, args.LogId); err != nil {
+	if err := self.joinAdmins(ctx, args); err != nil {
 		return nil, err
 	}
 	if err := reader.Sync(ctx, args.LogId); err != nil {
@@ -593,6 +608,45 @@ func recordEraseAdmin(auth RecordAuthView, sidecarId Id, logId Id) error {
 		return fmt.Errorf("%w: %s", ErrRecordEraseNotAdmin, logId)
 	}
 	return nil
+}
+
+// Whether this device can make itself an admin of args' log: its owner's consented devices write a vault, and V's owner
+// erases there from any of them (RECORD.md section 8), so the log takes such a device's own RepoAdmin{add} (§8.8).
+func (self *RecordEraser) joinsAdmins(auth RecordAuthView, args *RecordEraseArgs) bool {
+	sidecarId := self.record.writer.sidecarId
+	return args.Reason == RecordErasureReasonPerson && self.statements(args) != nil && !recordIsTeamLog(auth, args.LogId) &&
+		auth.Consented(args.LogId, sidecarId) && auth.Writes(args.LogId, sidecarId)
+}
+
+// What files this device's admin row: args' own poster, else the bound client's, nil for neither.
+func (self *RecordEraser) statements(args *RecordEraseArgs) EvsFileStatementFunction {
+	if args.Statements != nil {
+		return args.Statements
+	}
+	erasing := self.record.erasingState()
+	erasing.stateLock.Lock()
+	bound := erasing.statements
+	erasing.stateLock.Unlock()
+	if bound == nil {
+		return nil
+	}
+	return bound()
+}
+
+// Has this device erase in args' log. Only a vault's creating device is its admin from the start: another of its
+// owner's devices files its own admin row as part of the first erasure its person confirms there.
+func (self *RecordEraser) joinAdmins(ctx context.Context, args *RecordEraseArgs) error {
+	writer := self.record.writer
+	auth := writer.auth()
+	err := recordEraseAdmin(auth, writer.sidecarId, args.LogId)
+	if err == nil || !args.Confirmed || !self.joinsAdmins(auth, args) {
+		return err
+	}
+	admin := &protocol.RepoAdmin{RepoId: args.LogId.Bytes(), SidecarId: writer.sidecarId.Bytes(), Change: protocol.RepoAdminChange_REPO_ADMIN_CHANGE_ADD}
+	if err := self.statements(args)(ctx, bridge.SignedType_SIGNED_REPO_ADMIN, admin); err != nil {
+		return fmt.Errorf("record erase: make this device an admin of the vault: %w", err)
+	}
+	return recordEraseAdmin(writer.auth(), writer.sidecarId, args.LogId)
 }
 
 // Goes on with every journaled erasure from where it stopped: what a restart runs. The first failure stops it, the
@@ -1881,7 +1935,8 @@ func (self *RecordEraser) Plan(ctx context.Context, args *RecordEraseArgs) (*Rec
 	}
 	writer := self.record.writer
 	reader := self.record.reader
-	if err := recordEraseAdmin(writer.auth(), writer.sidecarId, args.LogId); err != nil {
+	auth := writer.auth()
+	if err := recordEraseAdmin(auth, writer.sidecarId, args.LogId); err != nil && !self.joinsAdmins(auth, args) {
 		return nil, err
 	}
 	if preview := self.privateReads(args.LogId); preview != nil {
