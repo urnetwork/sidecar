@@ -27,6 +27,10 @@ func TestPlanModelStrengthDefinition(t *testing.T) {
 		if definition.modelStrength("Plain") != (PlanModelStrength{ModelId: "Plain", Frontier: true}) || definition.modelStrength("plain") != (PlanModelStrength{}) {
 			t.Errorf("%s reads %+v", definition.Id, definition.ModelStrengths)
 		}
+		// a release names the model as the company's list would, in small letters
+		if definition.namedModelStrength("plain") != definition.ModelStrengths[0] || definition.namedModelStrength("unlisted") != (PlanModelStrength{}) {
+			t.Errorf("%s names the row plain as %+v", definition.Id, definition.namedModelStrength("plain"))
+		}
 		definition.ModelStrengths[0].Frontier = false
 		if !set.Get(definition.Id).ModelStrengths[0].Frontier {
 			t.Error("a copy changed the signed row")

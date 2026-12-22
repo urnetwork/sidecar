@@ -662,8 +662,13 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 			return ErrSidecarApprovalUnknown
 		}
 	}
-	_, err = self.log.FileDecision(ctx, waiting.LogId, storedSigned, nil)
-	return err
+	if _, err := self.log.FileDecision(ctx, waiting.LogId, storedSigned, nil); err != nil {
+		return err
+	}
+	if verdict != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
+		return nil
+	}
+	return self.activateGrant(ctx, authority, waiting.LogId, request, storedSigned)
 }
 
 // The presence keys a presence decision's countersignature may name: one this device registered for its member, live at

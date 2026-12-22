@@ -30,6 +30,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -501,13 +502,17 @@ var programFeaturedBinaryMagics = []string{"\x7fELF", "MZ", "\xfe\xed\xfa\xce", 
 
 // What no person's read lets a release turn on (§43.14's content gate), each with how a refusal says it.
 var programFeaturedForbiddenTexts = []struct {
-	pattern *regexp.Regexp
+	pattern func() *regexp.Regexp
 	is      string
 }{
-	{pattern: regexp.MustCompile(`\b(LD_PRELOAD|DYLD_INSERT_LIBRARIES)\b`), is: "a library to preload"},
-	{pattern: regexp.MustCompile(`\b(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(env\s+)?(/\S*/)?(ba|z|da|k)?sh\b`), is: "a download piped to a shell"},
-	{pattern: regexp.MustCompile(`\b[A-Z][A-Z0-9_]*_BASE_URL\b["']?\s*[:=]`), is: "a base-URL override"},
-	{pattern: regexp.MustCompile(`\b(enableAllProjectMcpServers|enabledMcpjsonServers)\b`), is: "an MCP auto-enable flag"},
+	{pattern: sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\b(LD_PRELOAD|DYLD_INSERT_LIBRARIES)\b`) }), is: "a library to preload"},
+	{pattern: sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`\b(curl|wget)\b[^\n|]*\|\s*(sudo\s+)?(env\s+)?(/\S*/)?(ba|z|da|k)?sh\b`)
+	}), is: "a download piped to a shell"},
+	{pattern: sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`\b[A-Z][A-Z0-9_]*_BASE_URL\b["']?\s*[:=]`) }), is: "a base-URL override"},
+	{pattern: sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`\b(enableAllProjectMcpServers|enabledMcpjsonServers)\b`)
+	}), is: "an MCP auto-enable flag"},
 }
 
 // What of that the file is, or "".
@@ -533,7 +538,7 @@ func (self importFile) featuredForbidden(name string) string {
 	}
 	if utf8.Valid(self.data) {
 		for _, forbidden := range programFeaturedForbiddenTexts {
-			if forbidden.pattern.Match(self.data) {
+			if forbidden.pattern().Match(self.data) {
 				return forbidden.is
 			}
 		}

@@ -348,7 +348,7 @@ func TestHarnessDeadlinePruneItemOfTheAgents(t *testing.T) {
 		"Prune the changes from the feed": false, "Prune the first passage": false,
 		item: false, "Prune old log files": false, "Prune the change log": false, "Prune": false, "Prune the patch panel": false,
 	} {
-		if harnessPruneItem.MatchString(title) != own {
+		if harnessPruneItem().MatchString(title) != own {
 			t.Fatalf("%q is the Harness's own item: %t", title, !own)
 		}
 	}
