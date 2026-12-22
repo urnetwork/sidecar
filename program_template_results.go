@@ -5,8 +5,8 @@
 package sidecar
 
 import (
-	"cmp"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
