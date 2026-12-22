@@ -9,7 +9,8 @@ import (
 	"testing"
 )
 
-// A turn that names a model waits for that model's call, and one that names none answers the next call of any (CACHE-7).
+// A turn that names a model or a text waits for that model's call or one holding the text, and one that names neither
+// answers the next call of any (CACHE-7).
 func TestFakeTeeTurnWaitsForItsModel(t *testing.T) {
 	world := newTestTeeProviderWorld(t, nil)
 	envelope := testChutesHalf(t).Envelope()
@@ -17,7 +18,8 @@ func TestFakeTeeTurnWaitsForItsModel(t *testing.T) {
 	usage := &FakeInferenceUsage{InputTokens: 10, OutputTokens: 1}
 	if err := world.chutes.Script(
 		&FakeTeeTurn{ModelId: testTeeSecond, Text: "another model's", Usage: usage},
-		&FakeTeeTurn{ModelId: testTeeModelId, Text: "its own", Usage: usage},
+		&FakeTeeTurn{Match: "another question", Text: "another call's", Usage: usage},
+		&FakeTeeTurn{ModelId: testTeeModelId, Match: "a synthetic question", Text: "its own", Usage: usage},
 		&FakeTeeTurn{Text: "any model's", Usage: usage},
 	); err != nil {
 		t.Fatal(err)
@@ -40,7 +42,7 @@ func TestFakeTeeTurnWaitsForItsModel(t *testing.T) {
 			t.Fatalf("the call was answered %s, not %q: %v", opened, want, err)
 		}
 	}
-	if world.chutes.Remaining() != 1 {
-		t.Fatalf("%d turns wait for the other model", world.chutes.Remaining())
+	if world.chutes.Remaining() != 2 {
+		t.Fatalf("%d turns wait for the other model and the other call", world.chutes.Remaining())
 	}
 }

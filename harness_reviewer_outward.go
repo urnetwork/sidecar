@@ -28,10 +28,22 @@ type harnessMailGate interface {
 type harnessMailOrigin struct {
 	generation *sidecarGeneration
 	client     *MailClient
-	binding    *MailBinding
+	source     harnessMailSource
 	member     Id
 	mailbox    Id
 	draft      [sha256.Size]byte
+}
+
+// The store and the verified state a draft is planned over. The mail
+// component binds a fresh copy of the same two on each of its passes, so
+// the copy's address cannot tell a delivery that anything has changed.
+type harnessMailSource struct {
+	evs    *EvsClient
+	engine *AclEngine
+}
+
+func harnessMailSourceOf(binding *MailBinding) harnessMailSource {
+	return harnessMailSource{evs: binding.Evs, engine: binding.Engine}
 }
 
 // Only a checked loop call can obtain a binding. A parked call keeps

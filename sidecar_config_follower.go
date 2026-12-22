@@ -785,7 +785,7 @@ func (self *SidecarConfigFollower) anchorWithRetry(networkId Id) (*SidecarAnchor
 		default:
 		}
 	})()
-	wait := self.settings.AnchorRetryInterval
+	wait, said := self.settings.AnchorRetryInterval, ""
 	for {
 		release, err := self.sidecar.awaitWorkItem(self.ctx)
 		if err != nil {
@@ -798,7 +798,9 @@ func (self *SidecarConfigFollower) anchorWithRetry(networkId Id) (*SidecarAnchor
 			return anchor, err
 		}
 		self.moveTo(SidecarConfigFollowerAnchoring, err.Error())
-		if self.log.V(1).Enabled() {
+		// each new reason once: a device that stays unanchored is otherwise silent about what it waits for
+		if reason := err.Error(); reason != said || self.log.V(1).Enabled() {
+			said = reason
 			self.log.Infof("[config]%s no anchor yet, asking again in %s: %v", networkId, wait, err)
 		}
 		next := min(2*wait, self.settings.AnchorRetryMaxInterval)

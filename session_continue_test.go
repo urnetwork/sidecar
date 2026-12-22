@@ -201,6 +201,15 @@ func newTestSessionHarnessHost(t *testing.T, world *testRecordWorld, mobile bool
 // The same record and journal with the host's registration and device or enclave profile.
 func newTestSessionHostWithSkill(t *testing.T, world *testRecordWorld, mobile bool, skill sidecar.HarnessSkill, container sidecar.HarnessContainer) *testSessionHarnessHost {
 	t.Helper()
+	router := newTestSessionRouter(t)
+	host := newTestSessionHostWithRouter(t, world, mobile, skill, container, router)
+	host.router = router
+	return host
+}
+
+// The same host, its calls answered by router.
+func newTestSessionHostWithRouter(t *testing.T, world *testRecordWorld, mobile bool, skill sidecar.HarnessSkill, container sidecar.HarnessContainer, router sidecar.InferRouter) *testSessionHarnessHost {
+	t.Helper()
 	device := world.device(true)
 	files := sidecartest.NewFakeStore()
 	runs, err := sidecar.NewRunStore(files.Root(), sidecar.DefaultSidecarSettings().Mcp, world.clock)
@@ -220,7 +229,6 @@ func newTestSessionHostWithSkill(t *testing.T, world *testRecordWorld, mobile bo
 	if err != nil {
 		t.Fatal(err)
 	}
-	router := newTestSessionRouter(t)
 	sources := sidecar.NewSessionHarnessSources(&sidecar.SessionHarnessSourcesArgs{
 		Journal: journal, Writer: record.Writer(), Redactor: redactor, Runs: runs, Version: "1.0.0", Clock: world.clock, Catalog: router.Catalog,
 	})
@@ -239,7 +247,7 @@ func newTestSessionHostWithSkill(t *testing.T, world *testRecordWorld, mobile bo
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &testSessionHarnessHost{t: t, device: device, record: record, journal: journal, runs: runs, router: router, harness: harness,
+	return &testSessionHarnessHost{t: t, device: device, record: record, journal: journal, runs: runs, harness: harness,
 		live: live, continues: continues}
 }
 
@@ -530,6 +538,69 @@ func TestSessionForkNotRefusedWhileLive(t *testing.T) {
 	}
 	if _, err := desktop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: source.run.RunId, Act: sidecar.SessionContinueActFork}); !errors.Is(err, sidecar.ErrSessionContinueInvalid) {
 		t.Fatalf("a fork naming no node: %v", err)
+	}
+}
+
+// A forked run's call through a Sidecar's own router is recorded with the context it took from the run it forked, and
+// rebuilds across both runs to the request that was sent (§24.6, §24.7); neither run counts a missed event.
+func TestSessionForkRecordsCallsWithInheritedContext(t *testing.T) {
+	world := newTestSessionJournalWorld(t, nil, nil)
+	router, model := sidecar.NewHarnessReceiptRouterForTest(t, "Two deliveries came.", "Every delivery matched its manifest.")
+	desktop := newTestSessionHostWithRouter(t, world.world, false, testSessionSkill{}, nil, router)
+	source, err := desktop.harness.NewAgent(t.Context(), &sidecar.HarnessAgentSpec{Model: model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	desktop.prompt(source, "List the deliveries.")
+	if err := desktop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	forked, err := desktop.continues.Continue(t.Context(), &sidecar.SessionContinueSpec{RunId: source.Run().Id(), Act: sidecar.SessionContinueActClone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, ok := desktop.harness.Agent(forked.AgentId)
+	if !ok {
+		t.Fatal("the fork opened no agent")
+	}
+	desktop.prompt(agent, "Summarize the checks.")
+	if err := desktop.record.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	sessions := world.world.device(true).open().SessionReader()
+	otherRun := func(ctx context.Context, runId sidecar.Id) (*sidecar.SessionRunView, error) {
+		return sessions.Open(ctx, world.world.vaultId, runId)
+	}
+	for _, runId := range []sidecar.Id{source.Run().Id(), forked.NewRunId} {
+		view, err := sessions.Open(t.Context(), world.world.vaultId, runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		call, ok := view.Call(1)
+		if !ok || len(view.Calls) != 1 {
+			t.Fatalf("run %s recorded %d calls, want 1", runId, len(view.Calls))
+		}
+		rebuilt, err := sidecar.SessionRebuild(t.Context(), &sidecar.SessionRebuildArgs{Run: view, Call: call, OtherRun: otherRun})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rebuilt.Check != sidecar.SessionCheckVerified || !rebuilt.Exact {
+			t.Fatalf("run %s's call rebuilds %s (%s), exact %t", runId, rebuilt.Check, rebuilt.Fault, rebuilt.Exact)
+		}
+		crossed := slices.ContainsFunc(rebuilt.Path, func(node *sidecar.SessionRebuiltNode) bool {
+			return node.RunId != runId
+		})
+		if crossed != (runId == forked.NewRunId) {
+			t.Fatalf("run %s's call crosses into another run: %t", runId, crossed)
+		}
+		file, err := desktop.runs.Get(runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(file.Gaps) != 0 {
+			t.Fatalf("run %s holds gaps %q", runId, file.Gaps)
+		}
 	}
 }
 
