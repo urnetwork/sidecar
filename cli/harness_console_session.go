@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -139,62 +138,15 @@ func urHarnessConsoleMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				if session == nil {
 					return nil, sidecar.ErrHarnessAgentUnknown
 				}
-				return nil, saveUrHarnessConsoleTask(call.Sidecar, session.Task)
+				return nil, call.Sidecar.SaveHarnessConsoleTask(session.Task)
 			}
 			if session != nil {
 				session.ShortGuide = shortGuide
 				return session, nil
 			}
-			return &urHarnessConsoleSession{ShortGuide: shortGuide, Task: urHarnessConsoleTask(call.Sidecar)}, nil
+			return &urHarnessConsoleSession{ShortGuide: shortGuide, Task: call.Sidecar.HarnessConsoleTask()}, nil
 		},
 	}}
-}
-
-// Only the last For row survives a closed run, sealed on this device and network.
-// An absent, unreadable or unknown value leaves the ordinary Chat default in place.
-func urHarnessConsoleTask(running *sidecar.Sidecar) sidecar.PickerTask {
-	store, err := running.LocalStore().Directory("console", "console")
-	if err != nil {
-		return ""
-	}
-	reader, err := store.Open("task")
-	if err != nil {
-		return ""
-	}
-	defer reader.Close()
-	longest := 0
-	for _, task := range sidecar.PickerTasks() {
-		longest = max(longest, len(task))
-	}
-	data, err := io.ReadAll(io.LimitReader(reader, int64(longest)+1))
-	task := sidecar.PickerTask(data)
-	if err != nil || len(data) > longest || task.Label() == "" {
-		return ""
-	}
-	return task
-}
-
-// A validated live session can remember a type, never a draft, prompt, pick or agent id.
-func saveUrHarnessConsoleTask(running *sidecar.Sidecar, task sidecar.PickerTask) error {
-	if task == "" {
-		return nil
-	}
-	if task.Label() == "" {
-		return sidecar.ErrModelsKeyInvalid
-	}
-	store, err := running.LocalStore().Directory("console", "console")
-	if err != nil {
-		return err
-	}
-	writer, err := store.Create("task")
-	if err != nil {
-		return err
-	}
-	defer writer.Close()
-	if _, err := writer.Write([]byte(task)); err != nil {
-		return err
-	}
-	return writer.Commit()
 }
 
 // Read just the signed console preference. Missing and unreadable settings use the full welcome.
