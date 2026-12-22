@@ -138,8 +138,8 @@ func (self *RecordedFloorSession) Picker(ctx context.Context, all bool) (*InferP
 // Simulate a pre-floor client by posting exactly one fixed request with
 // the actual sender's signature. All recipient checks still apply.
 func (self *RecordedFloorSession) SendLegacy(ctx context.Context) error {
-	// A floor can retire the recording while the request waits. Only a
-	// new synthetic turn may reopen it. Never reuse a prior reservation.
+	// A withdrawn binding ends the recording while the request waits. Only
+	// a new synthetic turn may reopen it. Never reuse a prior reservation.
 	row := self.session
 	model := row.Models[0]
 	hook := &AttachedHarnessHook{

@@ -43,6 +43,8 @@ var (
 		"stale: the run ended or its session changed since; read it again with harness_run_wait, or list the open sessions with harness_models", false)
 	errMcpAttachedNoOffer = NewMcpError(McpCodeRefused,
 		"no_such_offer: no open session of your person's connected harnesses offers this model there; harness_models lists what they offer, and harness \"ur\" runs any other model", false)
+	errMcpAttachedOwner = NewMcpError(McpCodeRefused,
+		"not_own_device: only your person's own untagged devices and their agents' enclave ask their connected harnesses for a run", false)
 	errMcpAttachedInvalid = NewMcpError(McpCodeInvalidArguments,
 		"invalid_request: name the task and a model harness_models lists; harness names a connected harness (claude, codex, agy, grok, gemini, copilot), when_busy is auto, new_session or queue", false)
 	errMcpAttachedFollowUp = NewMcpError(McpCodeInvalidArguments,
@@ -77,6 +79,8 @@ func mcpAttachedError(err error) error {
 		return errMcpAttachedStale
 	case "no_such_offer":
 		return errMcpAttachedNoOffer
+	case "not_own_device":
+		return errMcpAttachedOwner
 	case "invalid_request":
 		return errMcpAttachedInvalid
 	}

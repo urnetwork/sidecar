@@ -119,8 +119,8 @@ func TestAttachedTaskProgressSaysASubagentsWords(t *testing.T) {
 		card *attachedCard
 		want AttachedTaskProgress
 	}{
-		{&attachedCard{State: "queued", Position: 2, Reason: "waiting for the session to finish its turn"},
-			AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: AttachedTaskQueued}, Position: 2, Reason: "waiting for the session to finish its turn"}},
+		{&attachedCard{State: "queued", Position: 2, Reason: "starts when that session next finishes a turn"},
+			AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: AttachedTaskQueued}, Position: 2, Reason: "starts when that session next finishes a turn"}},
 		{&attachedCard{State: "started", Position: 2, Reason: "hook", Tool: "shell", LastWords: "reading"},
 			AttachedTaskProgress{HarnessSubagentProgress: &HarnessSubagentProgress{State: HarnessSubagentWorking, Tools: []string{"shell"}}, Message: "reading"}},
 		{&attachedCard{State: "waiting", Reason: "hook", relayed: true},

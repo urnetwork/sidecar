@@ -156,7 +156,7 @@ func (self *testAttachedTasks) AttachedStart(ctx context.Context, caller *sideca
 	}
 	run := testAttachedRunId(len(self.runs))
 	self.runs[run] = &testAttachedRun{asker: caller.Agent, progress: sidecar.AttachedTaskProgress{
-		HarnessSubagentProgress: &sidecar.HarnessSubagentProgress{State: sidecar.AttachedTaskQueued}, Position: 1, Reason: "waiting for the session to finish its turn"}}
+		HarnessSubagentProgress: &sidecar.HarnessSubagentProgress{State: sidecar.AttachedTaskQueued}, Position: 1, Reason: "starts when that session next finishes a turn"}}
 	return &sidecar.AttachedTaskStarted{Run: run}, nil
 }
 
@@ -318,6 +318,7 @@ func TestHarnessRunRefusesAConnectedHarnessByItsRule(t *testing.T) {
 		{&sidecar.AttachedModelRefusal{}, McpCodeRefused, "model_refused:"},
 		{errors.New("service_model"), McpCodeRefused, "service_model:"},
 		{errors.New("stale"), McpCodeRefused, "stale:"},
+		{errors.New("not_own_device"), McpCodeRefused, "not_own_device:"},
 		{&sidecar.AttachedSessionClosedError{Harnesses: []string{"Codex"}}, McpCodeRefused, "no_such_offer: no open matching session of Codex"},
 		{errors.New("invalid_request"), McpCodeInvalidArguments, "invalid_request:"},
 		{errors.New("secret-session on secret-device"), McpCodeUnavailable, ""},

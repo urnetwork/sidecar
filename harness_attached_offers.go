@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -104,10 +105,32 @@ type attachedVault struct {
 	paths   *attachedPathManifest
 }
 
+// Only a person's untagged consented devices and their agents' enclave ask
+// for a run (§7.12). Say so before any question of vaults or models: a tagged
+// runner has no member of its own, whatever its network allows.
+func (self *AgentsClient) attachedOwner() error {
+	sidecarId, err := self.args.Self()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrAgentsUnavailable, err)
+	}
+	authority, err := self.args.Authority()
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrAgentsUnavailable, err)
+	}
+	memberId, _ := authority.MemberOf(sidecarId)
+	if place := (&agentsPlace{sidecarId: sidecarId, authority: authority, memberId: memberId}); !place.attachedWriter(sidecarId, true) {
+		return errAttachedOwner
+	}
+	return nil
+}
+
 // Open the vault belonging to the live member, or to an admitted agents’ enclave’s sponsor.
 func (self *Sidecar) attachedVault() (*attachedVault, error) {
 	agents, err := self.AgentsClient()
 	if err != nil {
+		return nil, err
+	}
+	if err := agents.attachedOwner(); err != nil {
 		return nil, err
 	}
 	place, err := agents.placeWithRepo()
