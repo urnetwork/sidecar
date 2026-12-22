@@ -7,7 +7,7 @@
 //	bind      what the Sidecar holds as it stands (MailBinding): the evs component's EvsClient, with its key client
 //	          and statement poster, the config follower's AclEngine, the zone's row from the DnsClient with the
 //	          aliases in their 90 days of retiring that the zone and the network's label table keep
-//	          (dns_label_zone_row.go), the Sidecar as the outward-action gate, the generation's SidecarApi for the
+//	          (dns_label_zone_row.go), or the row that table kept where a start reaches no zone, the Sidecar as the outward-action gate, the generation's SidecarApi for the
 //	          mail routes, and the opener of the designations' sealed services over the key client's config keys
 //	          (owner decision 634). A host that bound its own (MailClient made without a Sidecar) keeps it
 //	follow    mailcfg, through MailConfig, which follows its repo itself once built
@@ -706,6 +706,12 @@ func (self *MailClient) bindFromSidecar(ctx context.Context, env *SidecarEnv) bo
 		// what a burner label must not shadow, as this pass read it
 		publishedHosts := mailBurnerPublishedLabels(zone)
 		binding.PublishedHosts = func() []string { return publishedHosts }
+	} else if self.networkRow().Label == "" {
+		// started with no network: the row the last start kept, so the member still reads their own addresses, until a
+		// pass reads the zone. PublishedHosts stays unknown, since no zone names the published hosts
+		if kept, ok := sidecar.networkLabelKeptRow(); ok {
+			self.setNetworkRow(kept)
+		}
 	}
 	binding.Network = self.networkRow
 	binding.Config = sidecar.configState
