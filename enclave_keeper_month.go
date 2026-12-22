@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // The month of a lost enclave that no keeper restarts (§48.13, TIER-9). The
 // broker keeps a month open across a failure, since a keeper's next

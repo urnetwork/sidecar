@@ -1,6 +1,7 @@
-//go:build linux && ur_enclave && !ios_extension && !sidecar_http && !sdk_mobile_bind && !android
+//go:build linux && (ur_enclave || sidecar_testhooks) && !ios_extension && !sidecar_http && !sdk_mobile_bind && !android
 
-// Measured boot is the sole owner of the daemon's enclave profile.
+// Measured boot is the sole owner of the daemon's enclave profile. A test
+// build has it too, so a world's room runs this harness.
 package sidecar
 
 import (

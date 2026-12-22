@@ -175,6 +175,13 @@ func (self *importTreeReader) readZip(data []byte) error {
 	return nil
 }
 
+// Whether header is the one git archive writes ahead of the files, which every git host's tarball starts with: a
+// comment naming the commit. A global record of any other kind would rename or resize what follows for some readers.
+func importGitHeader(header *tar.Header) bool {
+	comment, ok := header.PAXRecords["comment"]
+	return ok && len(header.PAXRecords) == 1 && importCommit(comment)
+}
+
 // Uses the program archive's POSIX type, sparse-file, checksum and trailing-byte checks.
 func (self *importTreeReader) readTar(data []byte) error {
 	inflated, err := gzip.NewReader(bytes.NewReader(data))
@@ -185,10 +192,16 @@ func (self *importTreeReader) readTar(data []byte) error {
 	stream := &agentxTarStream{limit: &agentxByteLimit{reader: inflated, remaining: self.settings.ExpandedMaxByteCount, refusal: "expanded archive bytes"}}
 	reader := tar.NewReader(stream)
 	var padding int64
+	noted := false
 	for {
 		header, err := stream.next(reader, padding)
 		if err == io.EOF {
 			return stream.finish()
+		}
+		if err == nil && header.Typeflag == tar.TypeXGlobalHeader && importGitHeader(header) && len(self.seen) == 0 && !noted {
+			// its own padding is skipped with it, so nothing is owed before the next header
+			noted, padding = true, 0
+			continue
 		}
 		if err != nil || agentxCheckHeader(header) != nil {
 			return ErrProgramImportTree

@@ -105,6 +105,16 @@ func (self *programImportOwner) current(ctx context.Context) error {
 	return ctx.Err()
 }
 
+// A review reads a public source and this member's own settings, and asks nothing of an enclave, so a device with no
+// import provider shows what a link holds too. Where a provider is enrolled its registration still binds the review,
+// and everything past the review, Get and each control, calls current.
+func (self *programImportOwner) reviewing(ctx context.Context) error {
+	if self != nil && self.provider != nil && self.live != nil {
+		return self.current(ctx)
+	}
+	return self.readable(ctx)
+}
+
 // All definition reads keep the member, vault and exact enrollment fixed.
 // The journal's own lock and predecessor checks remain mandatory for edits.
 func (self *programImportOwner) DefinitionSnapshot(ctx context.Context) (*ProgramDefinitionSnapshot, error) {
@@ -126,14 +136,14 @@ func (self *programImportOwner) DefinitionSnapshot(ctx context.Context) (*Progra
 
 // Resolve the current enrollment's model price again at the approval gate.
 func (self *programImportOwner) ImportModelPrice(ctx context.Context, model string) (ProgramImportModelPrice, error) {
-	if err := self.current(ctx); err != nil {
+	if err := self.reviewing(ctx); err != nil {
 		return ProgramImportModelPrice{}, err
 	}
 	price, err := self.member.ImportModelPrice(ctx, model)
 	if err != nil {
 		return ProgramImportModelPrice{}, err
 	}
-	if err := self.current(ctx); err != nil {
+	if err := self.reviewing(ctx); err != nil {
 		return ProgramImportModelPrice{}, err
 	}
 	return price, nil

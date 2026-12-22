@@ -309,8 +309,8 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		}
 		return nil, ErrEnclavePaused
 	}
-	if !self.installation.accepts(ctx, request) {
-		return nil, ErrEnclaveProvider
+	if err := self.installation.unaccepted(ctx, request); err != nil {
+		return nil, errors.Join(ErrEnclaveProvider, err)
 	}
 	record, err := self.store.accept(ctx, requested, start, enclaveLaunchLimits{
 		tier: self.settings.Enclave.Tiers.For(request.Tier), accountMax: request.AccountCpuMaxCount,
@@ -402,7 +402,7 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 			if errors.As(holdErr, &refused) {
 				return failed, errors.Join(refused, failErr)
 			}
-			return failed, errors.Join(ErrEnclaveFirstHold, failErr)
+			return failed, errors.Join(ErrEnclaveFirstHold, holdErr, failErr)
 		}
 
 		creating, claimErr := self.store.change(ctx, lease, func(record *EnclaveRecord) error {

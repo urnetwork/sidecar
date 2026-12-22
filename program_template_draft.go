@@ -77,7 +77,7 @@ func (self *ProgramStanding) currentDrafts(ctx context.Context, program *Program
 		return nil, nil
 	}
 	selected := template.Selection
-	if self.program.TemplateHost == nil || !program.Trusted || program.Source != "" || !program.matchesTemplateRelease(releaseTemplate(template.Id)) {
+	if self.program.TemplateHost == nil || !program.Trusted || program.Source != "" || !program.matchesTemplateInstall() {
 		return nil, ErrProgramTemplateUnavailable
 	}
 	snapshot, err := self.program.TemplateHost.TemplateRepository(ctx, selected.Repository, template.Task)

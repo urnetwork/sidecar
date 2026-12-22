@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"strings"
 	"testing"
 	"time"
 )
@@ -178,8 +179,8 @@ func testProgramTemplateEnrolledChecks(t *testing.T, mode string) {
 				t.Fatal(mode, "unsafe candidate reached the checker", tools.checks)
 			}
 		}
-		if mode == "tampered" && tools.checks != 0 {
-			t.Fatal(mode, "checker ran before inventory verification")
+		if mode == "tampered" && (tools.checks != 0 || !strings.HasSuffix(err.Error(), "suite 1: checksum doesn't match the lockfile")) {
+			t.Fatal(mode, "checker ran before inventory verification, or no tool is named", err)
 		}
 	}
 	if _, _, err := work.Meter(ctx, scope); err == nil {

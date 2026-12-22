@@ -15,7 +15,7 @@ import (
 
 // The broker's tunables.
 type ComputeBrokerSettings struct {
-	// §6.3's version rule. How long a published catalog stands before compute_provider_prices rebuilds it from the
+	// §6.3's version rule. How long a full build stands before compute_provider_prices rebuilds the catalog from the
 	// newest prices, adding the models providers added and repricing every one: 24 hours. Between rebuilds an hourly
 	// read only takes out, at once, a model whose cost passed its price or whose provider stopped offering it (§4.5).
 	// Non-positive rebuilds at every read.

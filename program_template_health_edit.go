@@ -101,7 +101,7 @@ func (self *templateHealthRecord) observed(template *ProgramTemplate, changes []
 	}
 	seen := map[Id]bool{}
 	for _, change := range changes {
-		revision := revisions[change.Rule]
+		revision := templateRuleRevision(template, revisions, change.Rule)
 		id := change.FindingId
 		if revision == "" || seen[id] || previous[id] != "" && previous[id] != change.Rule {
 			return nil, ErrProgramInvalid

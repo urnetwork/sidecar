@@ -192,8 +192,8 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 		}
 	}
 	harness := cmp.Or(options.Harness, found.harness)
-	if !slices.Contains([]string{"codex", "claude"}, harness) {
-		return nil, ErrProgramImportTree
+	if err := importHarnessCheck(harness); err != nil {
+		return nil, err
 	}
 	if err := found.selectItems(harness, options.Items); err != nil {
 		return nil, err
@@ -212,7 +212,8 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 	if name == "" {
 		name = settings.freeImportName(source.name)
 	}
-	review := &ProgramPackReview{Reference: &ProgramImportReference{Name: name, Task: "build", Fields: fields}, Items: found.items, Hosts: self.setupHosts()}
+	review := &ProgramPackReview{Reference: &ProgramImportReference{Name: name, Task: "build", Fields: fields}, Items: found.items, Hosts: self.setupHosts(),
+		Notices: importHarnessNotice(harness, model)}
 	if entry == nil {
 		near, err := featuredNameReview(name)
 		if err != nil {
@@ -344,6 +345,9 @@ func (self *ProgramSettings) ReviewSharedImport(ctx context.Context, reader Prog
 		return nil, ErrProgramImportShared
 	}
 	checkout, review, err := self.verifyImport(ctx, reader, policy, shared)
+	if unreached := importUnreached(err); unreached != nil {
+		return nil, unreached
+	}
 	if err != nil || checkout == nil {
 		return nil, ErrProgramImportShared
 	}
@@ -365,6 +369,9 @@ func (self *ProgramSettings) verifyImport(ctx context.Context, reader ProgramImp
 	}
 	source.ref = reference.Fields.Ref
 	checkout, err := self.fetchImport(ctx, reader, source, reference.Fields.Commit)
+	if unreached := importUnreached(err); unreached != nil {
+		return nil, nil, unreached
+	}
 	if err != nil || !bytes.Equal(reference.Fields.TreeSha256, checkout.digest[:]) {
 		return nil, nil, ErrProgramImportChanged
 	}

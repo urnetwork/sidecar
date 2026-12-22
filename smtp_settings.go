@@ -80,6 +80,10 @@ type SmtpSenderSettings struct {
 	// 10 min, so the sends meanwhile, signing under the selector it replaces or held as deferred, cost
 	// no lookup each, and a resolver's negative answer (RFC 2308) has time to lapse (QD-1130).
 	DkimAnswerRetryInterval time.Duration
+	// How long a send is held whose selector URnetwork's own name servers do not serve yet, before it asks them again:
+	// 5 s, the time a dns edge takes to load a published row, so a burner's first reply waits for the outbox's next pass
+	// and not for RetryFirstTimeout.
+	DkimServeRetryTimeout time.Duration
 	// How long a DKIM signature stays valid: x= is t= plus 7 days (§14.6), and a report about the
 	// message joins on the fixed signature only while it holds.
 	DkimExpireTimeout time.Duration
@@ -163,6 +167,7 @@ func DefaultSmtpSenderSettings() *SmtpSenderSettings {
 		DkimRetiredKeepTimeout:     7 * 24 * time.Hour,
 		DkimAnswerLookupTimeout:    15 * time.Second,
 		DkimAnswerRetryInterval:    10 * time.Minute,
+		DkimServeRetryTimeout:      5 * time.Second,
 		DkimExpireTimeout:          7 * 24 * time.Hour,
 		HeaderHeadMaxByteCount:     720,
 		HeaderBlockMaxByteCount:    16 * 1024,

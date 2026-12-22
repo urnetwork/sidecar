@@ -60,6 +60,10 @@ type enclaveSocketTestHost struct {
 	// when set, a hook event, having opened its run, reports it here and waits for the gate
 	hookOpened chan Id
 	hookGate   chan struct{}
+	// whether the container is an import's, and, when set, where a call named ask waits for its person
+	imported bool
+	asked    chan struct{}
+	decided  chan struct{}
 }
 
 // The harness's newest run, nil for none.
@@ -100,6 +104,10 @@ func (self *enclaveSocketTestHost) Runs() (*RunStore, error) {
 	return self.runs, nil
 }
 
+func (self *enclaveSocketTestHost) Import() bool {
+	return self.imported
+}
+
 func (self *enclaveSocketTestHost) ServeMcp(ctx context.Context, hello *DaemonHello, stream io.ReadWriter) error {
 	t := self.t
 	reader := bufio.NewReader(stream)
@@ -126,6 +134,10 @@ func (self *enclaveSocketTestHost) ServeMcp(ctx context.Context, hello *DaemonHe
 			defer self.stateLock.Unlock()
 			self.calls = append(self.calls, enclaveSocketTestCall{tool: request.Params.Name, runId: runId, tainted: tainted})
 		}()
+		if request.Params.Name == "ask" {
+			close(self.asked)
+			<-self.decided
+		}
 		if request.Params.Name == "open_run_during" {
 			opened := self.openRun(t)
 			func() {
@@ -584,6 +596,32 @@ func TestEnclaveContainerSocketOrdersHooksBeforeCalls(t *testing.T) {
 	calls := test.host.took()
 	if len(calls) != 1 || calls[0].runId == nil || *calls[0].runId != opened || !calls[0].tainted {
 		t.Errorf("the call acted in %+v, want the hook's run tainted", calls)
+	}
+}
+
+// An import's call that waits for the person holds up nothing else of its harness: a hook event is answered meanwhile.
+func TestEnclaveContainerSocketImportCallWaitsAlone(t *testing.T) {
+	test := newEnclaveSocketTest(t, nil, nil)
+	test.host.imported, test.host.asked, test.host.decided = true, make(chan struct{}), make(chan struct{})
+	test.host.hookOpened, test.host.hookGate = make(chan Id, 1), make(chan struct{})
+	close(test.host.hookGate)
+	session, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestRelay), map[string]any{"mode": DaemonModeMcp})
+	if refusal != "" {
+		t.Fatalf("the session was refused: %s", refusal)
+	}
+	hook, refusal := test.open(enclaveSocketTestPeer(enclaveSocketTestHook), map[string]any{"mode": DaemonModeHook, "harness": "claude"})
+	if refusal != "" {
+		t.Fatalf("the hook's session was refused: %s", refusal)
+	}
+	session.send(1, "tools/call", enclaveSocketTestTool("ask", nil))
+	<-test.host.asked
+	hook.send(1, enclaveContainerHookMethod, map[string]any{"payload": "synthetic"})
+	if _, code := hook.answer(); code != 0 {
+		t.Fatalf("the hook answered %d while the call waited", code)
+	}
+	close(test.host.decided)
+	if _, code := session.answer(); code != 0 {
+		t.Fatalf("the call answered %d", code)
 	}
 }
 

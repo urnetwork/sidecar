@@ -119,6 +119,9 @@ func newMailSidecarSender(client *MailClient, run *mailComponentRun, memberId, m
 		pins, NewSmtpTlsAllowanceStore(store, settings, clock), sidecar, resolver.Doh, nil, settings, clock)
 	dkim := NewSmtpDkimKeys(sidecar.instance.secrets(client.networkId, SmtpDkimSecretsNamespace), env.SidecarApi, settings, clock, client.log)
 	authority := newMailAuthority(root, resolver.Doh, clock, settings.DkimAnswerLookupTimeout)
+	if resolver.DialAuthority != nil {
+		authority.exchange = mailAuthorityExchange(resolver.DialAuthority)
+	}
 	dkim.SetDomainAnswers(&SmtpDkimDomainAnswers{Doh: resolver.Doh, Root: root, authority: authority.lookup, event: sidecar.emitEvent, zone: network.Label + "." + root,
 		watch: func(owner, value string) {
 			if watch := sidecar.mailDnsWatch(); watch != nil {

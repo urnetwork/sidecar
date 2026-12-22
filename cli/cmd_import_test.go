@@ -67,6 +67,22 @@ func TestUrImportReviewAndGet(t *testing.T) {
 	}
 }
 
+// The review shows an hour's and a million tokens' price as they are: rounded to cents, a room of $0.024 an hour reads as
+// a sixth cheaper and a small model's cached input as free (§43.13).
+func TestUrImportPrices(t *testing.T) {
+	text := urImportText(&sidecar.ProgramPackReview{
+		Offer: &sidecar.ProgramImportOffer{Provider: "cathedral", PricePerHour: 24_000_000, ModelPrice: sidecar.ProgramImportModelPrice{
+			Model: "small-model", InputNanoUsdPerMillion: 46_800_000, CachedInputNanoUsdPerMillion: 4_680_000, OutputNanoUsdPerMillion: 1_500_000_000,
+		}},
+		Reference: &sidecar.ProgramImportReference{Name: "folding", Fields: &protocol.ImportFields{Model: "small-model", BudgetMonth: 1_000_000_000}},
+	})
+	for _, want := range []string{"$0.024 per running hour", "Per million tokens $0.0468 input, $0.00468 cached input, $1.50 output", "$1.00 a month, nothing while stopped"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the review doesn't say %q:\n%s", want, text)
+		}
+	}
+}
+
 // A missing policy or an unanswered first-use notice cannot turn a typed
 // answer for the import into an acknowledgment of its reach.
 func TestUrImportNotices(t *testing.T) {
