@@ -165,3 +165,28 @@ func TestHarnessKeepsApprovedProgramWork(t *testing.T) {
 		}
 	}
 }
+
+// A plan step that stops short names itself and why to the agent whose plan it is.
+func TestHarnessStoppedStepSaysWhy(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessLaunchTestWorld(t, router, nil)
+	parent := world.agent(t, &HarnessAgentSpec{Name: "lead"})
+	held := make(chan struct{})
+	defer close(held)
+	router.script(&harnessScriptedCall{events: harnessTextCall("never").events, release: held}, harnessTextCall("read"))
+	receipt := &harnessStepReceipt{Goal: 1, Step: "docs version", Launch: "launch", State: AgentWorkDoing}
+	child, err := world.harness.launchStep(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel, Instructions: "help"}, receipt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harnessLaunchRequest(t, router)
+	child.Abort()
+	request := harnessLaunchRequest(t, router)
+	last := request.Messages[len(request.Messages)-1].Text()
+	if !strings.Contains(last, `Step "docs version" stopped: it was stopped. The steps that need it cannot start.`) {
+		t.Fatalf("the parent was told %q", last)
+	}
+	if err := parent.WaitForIdle(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}

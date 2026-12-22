@@ -107,7 +107,11 @@ func (self *harnessAgent) tellParent() error {
 		}
 		// No authored data can escape on refusal or an unsuccessful stop.
 		origin := HarnessRunOrigin(self.run.Id(), self.id, false)
-		return parent.deliverStepMessage(ctx, origin, "A plan child did not return a usable answer.", self.step.finish(AgentWorkFailed))
+		reason := "its answer was withheld"
+		if err == nil {
+			reason = harnessStepStop(out.StopReason)
+		}
+		return parent.deliverStepMessage(ctx, origin, fmt.Sprintf("Step %q stopped: %s. The steps that need it cannot start.", self.step.Step, reason), self.step.finish(AgentWorkFailed))
 	}
 	text, err := harnessJsonOf(out)
 	if err != nil {
@@ -118,6 +122,19 @@ func (self *harnessAgent) tellParent() error {
 	self.stateLock.Unlock()
 	return parent.deliverWake(ctx, &harnessQueued{wake: true, origin: HarnessRunOrigin(self.run.Id(), self.id, trust == HarnessToolUntrusted),
 		text: fmt.Sprintf("Child answer\n%s", text), step: self.step.finish(AgentWorkDone), answers: answers})
+}
+
+// Why a plan step's child stopped, in the host's own words.
+func harnessStepStop(stopReason string) string {
+	switch stopReason {
+	case HarnessStopCheckFailed:
+		return "its check failed"
+	case HarnessStopAborted:
+		return "it was stopped"
+	case HarnessStopMaxTurns:
+		return "it used every turn it had"
+	}
+	return "it ended with " + stopReason
 }
 
 // A child tells its parent before it turns idle, so an answer agent_wait returns is already queued here as a message
