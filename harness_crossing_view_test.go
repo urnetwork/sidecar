@@ -64,6 +64,42 @@ func TestSponsorCrossingViewNamesTheMembersEnclave(t *testing.T) {
 	}
 }
 
+// An enclave's own daemon takes its admission as it stands, from its entry to its end, whatever the ordinary subject
+// check says of a row with a sponsor and tags (IMP-10): refused, it would answer no file to its container.
+func TestAgentsEnclaveSponsorStandsInsideItsAdmission(t *testing.T) {
+	net := newTestEnclaveNet(t)
+	enclaveId := testConfigId("build enclave")
+	guest := net.incarnation("build incarnation")
+	net.mustPost(net.sponsorDevice, bridge.SignedType_SIGNED_SIDECAR_ADMIT, net.enclaveAdmission(guest, net.member, enclaveId))
+	for _, phase := range testEnclaveAclStartAndRestore(t, net.testConfigNet) {
+		acl, err := phase.state.Acl()
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := phase.state.SidecarRow(guest.sidecarId)
+		start, end := time.UnixMilli(row.GetAdmittedTimeMs()), time.UnixMilli(row.GetNotAfter())
+		for _, check := range []struct {
+			name           string
+			guest, enclave Id
+			at             time.Time
+			stands         bool
+		}{
+			{name: "from its entry", guest: guest.sidecarId, enclave: enclaveId, at: start, stands: true},
+			{name: "until its end", guest: guest.sidecarId, enclave: enclaveId, at: end.Add(-time.Millisecond), stands: true},
+			{name: "before its entry", guest: guest.sidecarId, enclave: enclaveId, at: start.Add(-time.Millisecond)},
+			{name: "at its end", guest: guest.sidecarId, enclave: enclaveId, at: end},
+			{name: "as another enclave", guest: guest.sidecarId, enclave: testConfigId("another enclave"), at: start},
+			{name: "its sponsor's own device", guest: net.sponsorDevice.sidecarId, enclave: enclaveId, at: start},
+			{name: "a sidecar nobody admitted", guest: testConfigId("another sidecar"), enclave: enclaveId, at: start},
+		} {
+			sponsor, stands := acl.agentsEnclaveSponsor(check.guest, check.enclave, check.at)
+			if stands != check.stands || stands != (sponsor == net.member) {
+				t.Errorf("%s, %s: stands %t for %v", phase.name, check.name, stands, sponsor)
+			}
+		}
+	}
+}
+
 // An enclave with no internet still reaches out where a rule for its tag dials another device or the services one lists
 // (§7.8, §26.7), and nowhere by a rule for others.
 func TestEnclaveDialsReadsDialAndListenerRules(t *testing.T) {

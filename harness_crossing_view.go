@@ -52,6 +52,19 @@ func (self *AclState) enclaveDials(source AclSubject, now time.Time) bool {
 	return self.resourceDecision(source, now.UnixMilli(), protocol.AclAction_ACL_ACTION_DIAL, func(rule *aclRule) bool { return len(rule.sockets) != 0 }).Allowed
 }
 
+// The sponsor of guest where it stands now as the agents' enclave enclaveId and as that member's device for evs. resolve
+// can't say it: it admits no row that names a member and tags at once, and every agents' enclave's does.
+func (self *AclState) agentsEnclaveSponsor(guest Id, enclaveId Id, now time.Time) (Id, bool) {
+	if !self.AgentsEnclaveStanding(guest, now.UnixMilli()) {
+		return Id{}, false
+	}
+	admission, ok := ConfigRowEnclaveAdmission(self.sidecarState(guest).facts.Row)
+	if !ok || admission.EnclaveTagId != EnclaveIdTagAtom(enclaveId) || !self.EvsMember(guest, admission.MemberId, now) {
+		return Id{}, false
+	}
+	return admission.MemberId, true
+}
+
 // Never infer isolation from the sponsor's desired settings alone.
 // The measured daemon's currently applied firewall and route must agree.
 func (self *Sidecar) crossingView(ctx context.Context, file *EnclaveSettingsFile, guest Id) (*harnessCrossingView, error) {
@@ -75,12 +88,8 @@ func (self *Sidecar) crossingView(ctx context.Context, file *EnclaveSettingsFile
 		return refuse("no access rules")
 	}
 	now := time.UnixMilli(max(state.TimeMs(), clockOrReal(self.clock).Now().UnixMilli()))
-	admission, ok := ConfigRowEnclaveAdmission(state.SidecarRow(guest))
-	source := AclSidecarSubject(guest)
-	current := acl.resolve(&source, now.UnixMilli())
-	if !ok || !admission.Agents || admission.EnclaveTagId != EnclaveIdTagAtom(file.EnclaveId) ||
-		current.deny != 0 || current.sidecar == nil || !acl.agentsEnclaveAdmission(current.sidecar) ||
-		!agentsEnclaveAdmitted(current.sidecar, now.UnixMilli()) || !acl.EvsMember(guest, admission.MemberId, now) {
+	sponsor, ok := acl.agentsEnclaveSponsor(guest, file.EnclaveId, now)
+	if !ok {
 		return refuse("the enclave's admission does not hold")
 	}
 	component, err := sidecarComputeComponent[fetchEnclaveComponent](self, fetchEnclaveComponentName)
@@ -95,8 +104,8 @@ func (self *Sidecar) crossingView(ctx context.Context, file *EnclaveSettingsFile
 	if !ok || applied == nil || string(applied.Mode) != file.Egress {
 		return refuse("the egress in force is not the settings'")
 	}
-	return &harnessCrossingView{owner: self, guest: guest, sponsor: admission.MemberId, pin: acl.Pin(), mode: applied.Mode,
-		dials: acl.enclaveDials(source, now), enclave: &protocol.EnclaveFields{EnclaveId: file.EnclaveId.Bytes(), Name: file.Name, Provider: file.Provider,
+	return &harnessCrossingView{owner: self, guest: guest, sponsor: sponsor, pin: acl.Pin(), mode: applied.Mode,
+		dials: acl.enclaveDials(AclSidecarSubject(guest), now), enclave: &protocol.EnclaveFields{EnclaveId: file.EnclaveId.Bytes(), Name: file.Name, Provider: file.Provider,
 			Incarnation: last.Incarnation, Shape: file.Shape, Label: file.Label}}, nil
 }
 
