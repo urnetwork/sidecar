@@ -180,6 +180,11 @@ func (self *Sidecar) noteReachWait() {
 	self.noteHeldWait(&HarnessWait{Row: "K-80", Cause: HarnessWaitApproval, Holds: HarnessWaitHoldsCall, On: "an approver of the entry's reach"})
 }
 
+// The record's entries wait for the store (§34.12, RECORD.md section 18): nothing of a run waits with them.
+func noteStoreWait(log Logger, clock Clock) {
+	noteHeldWaitTo(log, clock, &HarnessWait{Row: "K-27", Cause: HarnessWaitStore, Holds: HarnessWaitHoldsCall, On: "the store"})
+}
+
 // Over answers whether the wait has reached its deadline at now. One with none never does.
 func (self *HarnessWaitRecord) Over(now time.Time) bool {
 	return !self.Deadline.IsZero() && !now.Before(self.Deadline)

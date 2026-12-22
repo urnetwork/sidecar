@@ -793,16 +793,21 @@ func (self *AgentsClient) Take(agent AgentName, message *AgentMessageRead) error
 }
 
 // The state agent_send answers its recipient in (§20.7's where agents wait row): its status's, offline where it has
-// none or it is older than OfflineAfter. Empty for a message to every agent.
-func (self *AgentsClient) recipientState(ctx context.Context, place *agentsPlace, name AgentName) AgentState {
+// none or it is older than OfflineAfter. Empty for a message to every agent. With it, what the message waits for where
+// no Harness of ur drives the recipient: its own harness, which reads its threads as its next turn starts (§7.10, §20.9).
+func (self *AgentsClient) recipientState(ctx context.Context, place *agentsPlace, name AgentName) (AgentState, string) {
 	read, err := self.readCard(ctx, place, name)
 	if err != nil || read.Card == nil || read.Card.Person() {
-		return ""
+		return "", ""
+	}
+	waits := ""
+	if harness, _, _ := strings.Cut(read.Card.Harness, " "); harness != "" && harness != HarnessRunHarnessName {
+		waits = heldWaitOn(&HarnessWait{Row: "K-34", Cause: HarnessWaitSession, Holds: HarnessWaitHoldsCall, On: "its harness's next turn"}, self.clock.Now())
 	}
 	status, err := agentsReadStatus(ctx, place.agentsRepo, place.authority, place.memberId, read.Card, self.settings, self.clock.Now(),
 		func(version *EvsHistoryVersion) { self.alarm(place.agentsRepoId, version) })
 	if err != nil || status.Status == nil {
-		return AgentStateOffline
+		return AgentStateOffline, waits
 	}
-	return status.State
+	return status.State, waits
 }
