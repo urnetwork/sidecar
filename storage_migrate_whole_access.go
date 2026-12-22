@@ -200,7 +200,7 @@ func configHandoffPushes(ctx context.Context, mirror *EvsMirror, configRepoId Id
 			return fmt.Errorf("%w: the config repo ends at %d, before the base's %d", ErrStorageMigrateCopy, ref.Version, through)
 		}
 		for version := uint64(1); version <= through; version += 1 {
-			reader, err := mirror.Open(EvsMirrorStatementKey(ref.RefId, version))
+			reader, err := mirror.store.Open(EvsMirrorStatementKey(ref.RefId, version))
 			if err != nil {
 				return fmt.Errorf("config push %d: %w", version, err)
 			}
