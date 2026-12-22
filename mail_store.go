@@ -77,6 +77,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 var (
