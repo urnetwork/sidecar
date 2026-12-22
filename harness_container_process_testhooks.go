@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 )
@@ -26,6 +27,8 @@ type HarnessProcessContainerForTest struct {
 	root string
 	into *strings.Replacer
 	out  *strings.Replacer
+	// Whether the end check reads its repositories (ScanThreads).
+	scans atomic.Bool
 }
 
 // A container whose /workspace is a folder under root. The search path is this
@@ -66,6 +69,22 @@ func (self *HarnessProcessContainerForTest) Workspace() string {
 // Says the container holds a repository, as the agents' role does.
 func (self *HarnessProcessContainerForTest) Plan() *EnclaveContainerPlan {
 	return &EnclaveContainerPlan{Role: EnclaveContainerRoleAgents}
+}
+
+// From now on each run's end check scans the container's repositories, as a measured one's worker does. Off, the
+// container has no worker, and a run's own thread_file is all that files what it left.
+func (self *HarnessProcessContainerForTest) ScanThreads() { self.scans.Store(true) }
+
+// The worker's own code over the container's root, in this process and not one of the container's.
+func (self *HarnessProcessContainerForTest) threadContainerScan(ctx context.Context, request []byte, limit int64) ([]byte, error) {
+	if !self.scans.Load() {
+		return nil, errThreadContainerWorker
+	}
+	output := &bytes.Buffer{}
+	if err := serveThreadContainerScan(ctx, self.root, bytes.NewReader(request), output); err != nil {
+		return output.Bytes(), errThreadContainerScan
+	}
+	return output.Bytes(), nil
 }
 
 // Runs one command in a process group of its own. Its output is written once
