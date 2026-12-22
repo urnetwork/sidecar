@@ -1,0 +1,514 @@
+//go:build !ios_extension && !sidecar_http
+
+// The team directory's composition (§16.11; RECORD-M6-13 to M6-20): what a daemon, or an app's member replica, binds
+// this Sidecar's one directory client to once the network's log stands. The sidecar_http leg composes its own read_only
+// client beside its page.
+//
+//	reads      the directory's cards and streams over the network's evs client, judged at the follower's newest
+//	           verified state, and unavailable at a fork or once the host is gone
+//	runs       a daemon syncs on §16.11's cadence, with the erasure runner and the removal cleanup beside it; an app
+//	           runs no loop and syncs before a person's ask (DirectoryClient.syncForAsk)
+//	endorse    an agent's request, or a tagged sidecar's, passes §5.4's gate (endorseAccessRequest): the answer is
+//	           approval_pending until the member decides, and the agent asks again. A worker's action seals its ports
+//	           afresh each time, so the ask is matched to the action already filed for its run by what the two open to.
+//	           One decision endorses one request (DirectoryEndorsed.Once)
+//	decide     a repo's RepoGrant, or its owner's EvsShare, is signed as an act a person confirmed and filed as every
+//	           signed statement is, the same bytes again after a lost answer; a worker's ApprovalDecision is signed as
+//	           an approver's (record_approval_decide.go), for exactly the grant's own subject and end, which the
+//	           decision's payload_sha256 fixes. The presence check is the caller's (DirectoryDecideArgs.Check)
+//	reach      an approver decides the bridge_forward grant itself (§8.8), its rule found at filing, so the requester
+//	           files one GrantActivate under the approval's grant_id and a repeat finds it in the log. No grant kind
+//	           opens a socket, so a socket's request finds no approver and is refused before anybody is asked
+//	receipt    a repo approval is taken once the log holds the statement of that hash at that position, and each
+//	           decision entry is copied into the member's vault
+//	worker     a daemon's item lists what this sidecar serves now: its application sockets, its published hosts and the
+//	           TCP ports its active bridge maps answer
+//
+// Nothing here is a loop but the component's and FollowDirectory's wait. Safe for concurrent use.
+
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"slices"
+	"sync"
+	"sync/atomic"
+
+	"google.golang.org/protobuf/proto"
+
+	"github.com/urnetwork/sidecar/protocol"
+	"github.com/urnetwork/sidecar/protocol/bridge"
+)
+
+// The host's part of the directory client.
+const directoryHostPartName = "host"
+
+var (
+	// No host composes the directory here now: its network's log or evs client is gone.
+	ErrDirectoryHostUnavailable = errors.New("nothing hosts the directory here")
+	// A reach approval for another subject or end than the grant its request carries, which the decision binds whole.
+	ErrDirectoryReachTerms = errors.New("a reach approval is for the grant as the request names it")
+)
+
+// What a host composes the directory over.
+type DirectoryHostArgs struct {
+	// The network's verified log, from its standing follower.
+	Config *ConfigClient
+	// The network's evs client, which reads and writes the directory.
+	Evs *EvsClient
+	// The device's requested grants, through which a worker's reach is asked and activated; nil asks for none.
+	Grants *AclGrantFiler
+	// The host's class: a daemon's announces a worker item where the team and the device turn it on. The zero value
+	// binds no worker.
+	Worker DirectoryWorkerHost
+	// The bridge rules this sidecar filed, for the ports its worker item names; nil names none.
+	Rules func(ctx context.Context) ([]*BridgeLedgerRule, error)
+	// The harnesses installed here, by their identifiers; nil names none.
+	Harnesses func() []string
+	// Runs the sync loop, the erasure runner and the removal cleanup: a daemon's. Without it each ask syncs first.
+	Sync bool
+	// The requests' settings; nil takes the defaults.
+	Settings *DirectoryRequestSettings
+	// The erasure runner's, where Sync runs one; nil takes the defaults.
+	Erasure *DirectoryErasureSettings
+}
+
+// The composition's seams, made once with the directory client, over whichever host stands now.
+type directoryHost struct {
+	sidecar *Sidecar
+	client  *DirectoryClient
+	args    atomic.Pointer[DirectoryHostArgs]
+}
+
+var (
+	_ DirectoryStatements     = (*directoryHost)(nil)
+	_ DirectoryReceipts       = (*directoryHost)(nil)
+	_ DirectoryWorkerServices = (*directoryHost)(nil)
+)
+
+// Composes this Sidecar's directory over args until the answer is called: its evs and authorization state, its
+// requests, its eraser and, for a daemon, its worker item and its sync loop. A second call replaces the first's args,
+// and the first's answer then ends nothing of the second's.
+func (self *Sidecar) HostDirectory(args *DirectoryHostArgs) (func(), error) {
+	if args == nil || args.Config == nil || args.Evs == nil {
+		return nil, fmt.Errorf("%w: it takes a verified log and an evs client", ErrDirectoryHostUnavailable)
+	}
+	client, err := self.DirectoryClient()
+	if err != nil {
+		return nil, err
+	}
+	record, err := self.Record()
+	if err != nil {
+		return nil, err
+	}
+	cards, err := NewDirectoryEvsCards(&DirectoryEvsCardsArgs{Client: args.Evs})
+	if err != nil {
+		return nil, err
+	}
+	hosted := *args
+	host := client.part(directoryHostPartName, func() any {
+		return &directoryHost{sidecar: self, client: client}
+	}).(*directoryHost)
+	host.args.Store(&hosted)
+	client.BindFormat2Gate(args.Evs.Format2Admitted)
+	client.BindEraser(record.Eraser().Erase)
+	client.setSyncOnAsk(!args.Sync)
+	self.BindDirectoryRequests(&DirectoryRequestsBinding{
+		Limits:     host.limits,
+		Endorse:    host.endorse,
+		Grant:      host.grant,
+		Land:       record.Flush,
+		Statements: host,
+		Receipts:   host,
+		Settings:   args.Settings,
+	})
+	// last of the seams, so a directory that reads also takes and answers requests
+	client.Bind(cards, host.auth)
+	if args.Worker != 0 {
+		self.BindDirectoryWorker(args.Worker, host)
+	}
+	// the grant filer registers the same lookup for itself (AclGrantFiler.Register), which this one never displaces
+	removeLookup := self.registerEffectLookup(SidecarActionAccessRequest, sidecarAccessRequestLookup(args.Grants), true)
+	if removeLookup == nil {
+		removeLookup = func() {}
+	}
+	removeComponent := func() {}
+	if args.Sync {
+		_, err := self.directoryErasureRunner(args.Erasure)
+		if err == nil {
+			_, err = self.DirectoryRemoval()
+		}
+		if err == nil {
+			removeComponent, err = self.AddComponent(NewDirectoryComponent(client))
+		}
+		if err != nil {
+			host.args.CompareAndSwap(&hosted, nil)
+			removeLookup()
+			return nil, err
+		}
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			host.args.CompareAndSwap(&hosted, nil)
+			removeComponent()
+			removeLookup()
+		})
+	}, nil
+}
+
+// Hosts the directory over args from the entry that first names one until ctx ends, and answers why it could not. A
+// network with no team directory, a personal one or a team before its first, hosts none, and nothing is made for it.
+func (self *Sidecar) FollowDirectory(ctx context.Context, args *DirectoryHostArgs) error {
+	if args == nil || args.Config == nil {
+		return fmt.Errorf("%w: it takes a verified log", ErrDirectoryHostUnavailable)
+	}
+	advanced := make(chan struct{}, 1)
+	stop := args.Config.AddEntryCallback(func(entry *SidecarAuthorityEntry) {
+		select {
+		case advanced <- struct{}{}:
+		default:
+		}
+	})
+	defer stop()
+	for {
+		if _, named := NewDirectoryAuthView(args.Config.State()).Directory(); named {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-advanced:
+		}
+	}
+	remove, err := self.HostDirectory(args)
+	if err != nil {
+		return err
+	}
+	defer remove()
+	<-ctx.Done()
+	return nil
+}
+
+// The host standing now, or why none does.
+func (self *directoryHost) hosted() (*DirectoryHostArgs, error) {
+	if args := self.args.Load(); args != nil {
+		return args, nil
+	}
+	return nil, ErrDirectoryHostUnavailable
+}
+
+// The authorization state the directory reads by: the log's newest verified one, none at a fork.
+func (self *directoryHost) auth() DirectoryAuthView {
+	args, err := self.hosted()
+	if err != nil || args.Config.Fork() != nil {
+		return NewDirectoryAuthView(nil)
+	}
+	return NewDirectoryAuthView(args.Config.State())
+}
+
+// GET /sidecar/limits over this sidecar's own api client.
+func (self *directoryHost) limits(ctx context.Context) (*QuotaLimits, error) {
+	if self.sidecar.sidecarApi == nil {
+		return nil, ErrDirectoryHostUnavailable
+	}
+	return self.sidecar.sidecarApi.Limits(ctx)
+}
+
+// DirectoryEndorser over this sidecar's approval gate.
+func (self *directoryHost) endorse(ctx context.Context, endorsement *DirectoryEndorsement) (*DirectoryEndorsed, error) {
+	action := self.filedAccess(endorsement)
+	outcome, err := self.sidecar.endorseAccessRequest(ctx, action, SidecarRiskNormal, SidecarRiskNormal,
+		endorsement.RunId, endorsement.AgentId, endorsement.Decision)
+	if err != nil {
+		return nil, err
+	}
+	channel, decisionSha256, ok := sidecarEndorsementOf(outcome)
+	if !ok {
+		return nil, fmt.Errorf("%w: the endorsement did not finish", ErrDirectoryRequestUnendorsed)
+	}
+	return &DirectoryEndorsed{Channel: channel, DecisionSha256: decisionSha256, Once: true}, nil
+}
+
+// The action the endorsement is asked with: the one this run and agent already filed for the same access, where its
+// ports are sealed and so differ in their bytes at each ask, else the endorsement's own.
+func (self *directoryHost) filedAccess(endorsement *DirectoryEndorsement) *StoredCanonicalAction {
+	action := endorsement.Action
+	if len(action.Action.GetSealedDetail()) == 0 {
+		return action
+	}
+	gate, err := self.sidecar.ApprovalGate()
+	if err != nil {
+		return action
+	}
+	detail, err := self.sidecar.OpenActionDetail(action)
+	if err != nil {
+		return action
+	}
+	clearOf := func(stored *StoredCanonicalAction) *protocol.CanonicalAction {
+		cleared := proto.Clone(stored.Action).(*protocol.CanonicalAction)
+		cleared.SealedDetail = nil
+		return cleared
+	}
+	asked := clearOf(action)
+	for _, request := range gate.Inbox().filedRequests(SidecarActionAccessRequest, endorsement.RunId, endorsement.AgentId) {
+		if !proto.Equal(clearOf(request.Action), asked) {
+			continue
+		}
+		if filed, err := self.sidecar.OpenActionDetail(request.Action); err == nil && proto.Equal(filed, detail) {
+			return request.Action
+		}
+	}
+	return action
+}
+
+// DirectoryRequestsBinding.Grant: the dial grant of a worker's asked ports, under the requests rule that takes it.
+func (self *directoryHost) grant(ctx context.Context, access *DirectoryAccess) (*StoredCanonicalAction, error) {
+	action, detail, err := DirectoryAccessAction(access)
+	if err != nil || detail == nil {
+		return nil, err
+	}
+	args, err := self.hosted()
+	if err != nil {
+		return nil, err
+	}
+	if args.Grants == nil {
+		return nil, fmt.Errorf("%w: this host files no grant", ErrAclGrantFile)
+	}
+	return args.Grants.Action(ctx, &protocol.CanonicalAction{Kind: uint32(SidecarActionForward)}, &AclGrantRequest{
+		Subject:    access.Subject,
+		GrantDst:   action.GetGrantDst(),
+		GrantAllow: action.GetGrantAllow(),
+		ExpiresMs:  access.ExpiresMillis,
+		Detail:     detail,
+	}, self.client.clock.Now())
+}
+
+// See DirectoryStatements.
+func (self *directoryHost) SignRepoAccess(ctx context.Context, access *DirectoryRepoAccess) ([]byte, error) {
+	act, err := self.sidecar.newAct(SidecarActConfirmed)
+	if err != nil {
+		return nil, err
+	}
+	if access.OwnerBound {
+		err = act.Add(bridge.SignedType_SIGNED_EVS_SHARE, &protocol.EvsShare{
+			RepoId: access.RepoId.Bytes(), Subject: access.Subject.Bytes(), Expires: access.ExpiresMillis,
+		})
+	} else {
+		err = act.Add(bridge.SignedType_SIGNED_REPO_GRANT, &protocol.RepoGrant{
+			RepoId: access.RepoId.Bytes(), Subject: access.Subject.Bytes(), Role: protocol.RepoGrantRole(access.Role), Expires: access.ExpiresMillis,
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	held, err := act.Hold(ctx, directoryDecideCheckOf(ctx))
+	if err != nil {
+		return nil, err
+	}
+	signed := held.Signed()
+	if len(signed) != 1 {
+		return nil, fmt.Errorf("%w: an act of one signed %d", ErrDirectoryStatementsUnbound, len(signed))
+	}
+	return signed[0], nil
+}
+
+// See DirectoryStatements. The statement is kept pending before it is posted, so a post whose answer was lost is made
+// again with the same bytes, by this or by PostPendingStatements, and api answers both with the one entry.
+func (self *directoryHost) FileStatement(ctx context.Context, signed []byte) (uint64, error) {
+	envelope := &bridge.Signed{}
+	if err := proto.Unmarshal(signed, envelope); err != nil {
+		return 0, fmt.Errorf("%w: a statement that does not parse", ErrDirectoryStatementsUnbound)
+	}
+	var header *bridge.StatementHeader
+	switch envelope.GetType() {
+	case uint32(bridge.SignedType_SIGNED_REPO_GRANT):
+		statement := &protocol.RepoGrant{}
+		if err := proto.Unmarshal(envelope.GetBody(), statement); err != nil {
+			return 0, fmt.Errorf("%w: a grant that does not parse", ErrDirectoryStatementsUnbound)
+		}
+		header = statement.GetHeader()
+	case uint32(bridge.SignedType_SIGNED_EVS_SHARE):
+		statement := &protocol.EvsShare{}
+		if err := proto.Unmarshal(envelope.GetBody(), statement); err != nil {
+			return 0, fmt.Errorf("%w: a share that does not parse", ErrDirectoryStatementsUnbound)
+		}
+		header = statement.GetHeader()
+	default:
+		return 0, fmt.Errorf("%w: type %d grants no repo", ErrDirectoryStatementsUnbound, envelope.GetType())
+	}
+	pending := &sidecarPendingStatement{signed: bytes.Clone(signed), notAfterMs: header.GetNotAfterMs()}
+	if err := self.sidecar.keepPendingStatement(pending); err != nil {
+		return 0, err
+	}
+	pin, err := self.sidecar.postPendingInOrder(ctx, pending)
+	if err != nil {
+		return 0, err
+	}
+	return pin.GetVersion(), nil
+}
+
+// See DirectoryStatements: this device's approval of the grant the request carries, on channel device, or presence for
+// a request of its own.
+func (self *directoryHost) SignReachDecision(ctx context.Context, request *StoredApprovalRequest, subject Id, expiresMillis int64) ([]byte, error) {
+	action := request.Action.Action
+	if !bytes.Equal(action.GetSubject(), subject.Bytes()) || action.GetExpiresMillis() != expiresMillis {
+		return nil, ErrDirectoryReachTerms
+	}
+	approver, err := self.sidecar.ApprovalApprover()
+	if err != nil {
+		return nil, err
+	}
+	authority, identity, own, err := approver.standing()
+	if err != nil {
+		return nil, err
+	}
+	channel, _ := approverChannel(ApprovalHostDaemon, request, identity, own)
+	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_UNSPECIFIED {
+		return nil, fmt.Errorf("%w: the request's approvers do not name this device's member", ErrSidecarApprovalNotEligible)
+	}
+	check := directoryDecideCheckOf(ctx)
+	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE && check == nil {
+		return nil, ErrApprovalOwnRequest
+	}
+	uses, err := approvalDecisionUses(request, 0)
+	if err != nil {
+		return nil, err
+	}
+	pin := authority.Pin()
+	if pin == nil {
+		return nil, ErrSidecarActNoAuthority
+	}
+	return approver.signDecision(authority, identity, own, pin, request, &protocol.ApprovalDecision{
+		Decision: uint32(protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE), Uses: uses, Channel: uint32(channel), Version: approvalDecisionVersion1,
+	}, check)
+}
+
+// See DirectoryReceipts: false while the log has not reached position, and for an entry it no longer keeps.
+func (self *directoryHost) StatementHeld(ctx context.Context, statementSha256 []byte, position uint64) (bool, error) {
+	args, err := self.hosted()
+	if err != nil {
+		return false, err
+	}
+	for _, kept := range args.Config.BridgeEntries(position, position) {
+		entry := &bridge.AuthEntry{}
+		if err := proto.Unmarshal(kept.EntryBytes, entry); err != nil {
+			return false, err
+		}
+		digest := sha256.Sum256(entry.GetBody())
+		if entry.GetKind() == uint32(bridge.AuthEntryKindStatement) && bytes.Equal(digest[:], statementSha256) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// See DirectoryReceipts: the grant component's own effect under the approval, whose decisions the log judges at the
+// GrantActivate (§8.8's checks and §16.6's spend).
+func (self *directoryHost) ActivateReach(ctx context.Context, request *StoredApprovalRequest, decisions [][]byte) error {
+	args, err := self.hosted()
+	if err != nil {
+		return err
+	}
+	if args.Grants == nil || SidecarActionKind(request.Action.Action.GetKind()) != SidecarActionForward {
+		return fmt.Errorf("%w: an approval that carries no grant this host files", ErrAclGrantFile)
+	}
+	approvalId := request.ApprovalId()
+	effectKey := ApprovalEffectKey(approvalId, request.Action.ActionId(approvalId))
+	spendCtx := withApprovalSpend(ctx, &ApprovalSpend{ApprovalId: approvalId, Decisions: decisions, Action: request.Action.Bytes})
+	_, err = args.Grants.Effect(request.Action).Run(spendCtx, effectKey[:])
+	return err
+}
+
+// See DirectoryReceipts: a copy of each decision entry in the member's vault, which verifies there without the
+// directory.
+func (self *directoryHost) Record(ctx context.Context, receipt *DirectoryReceipt) error {
+	opened := []*RecordOpened{}
+	for _, entry := range self.client.entriesOfKinds(RecordKindDecision) {
+		if !slices.ContainsFunc(receipt.Decisions, func(decision *DirectoryDecisionView) bool { return decision.EntryId == entry.EntryId }) {
+			continue
+		}
+		body := entry.Body
+		if len(entry.Sealed) != 0 {
+			body = entry.Sealed
+		}
+		opened = append(opened, &RecordOpened{SignedBytes: entry.SignedBytes, Salt: entry.Salt, Body: body, Version: entry.Version})
+	}
+	if len(opened) != len(receipt.Decisions) {
+		return fmt.Errorf("%w: %d of %d decision entries are read here", ErrDirectoryRequestUnknown, len(opened), len(receipt.Decisions))
+	}
+	copyBody, err := NewRecordCopyBody(opened)
+	if err != nil {
+		return err
+	}
+	record, err := self.sidecar.Record()
+	if err != nil {
+		return err
+	}
+	_, err = record.Writer().Append(&RecordDraft{Kind: RecordKindCopy, Source: RecordSourceObserved, NoSession: true, Body: copyBody})
+	return err
+}
+
+// See DirectoryWorkerServices. What passes the item's cap of services is left out, since an item past it is refused
+// whole.
+func (self *directoryHost) WorkerServing(ctx context.Context) (*DirectoryWorkerServing, error) {
+	args, err := self.hosted()
+	if err != nil {
+		return nil, err
+	}
+	serving := &DirectoryWorkerServing{}
+	if args.Harnesses != nil {
+		serving.Harnesses = args.Harnesses()
+	}
+	serve := func(kind DirectoryServiceKind, name string) {
+		if len(serving.Services) < DirectoryServiceCount && directoryServiceNameValid(kind, name) {
+			serving.Services = append(serving.Services, &DirectoryWorkerService{Kind: kind, Name: name})
+		}
+	}
+	if component := self.sidecar.socketComponent(); component != nil {
+		for _, listen := range component.Listens() {
+			if listen.Namespace == SocketNamespaceApplication {
+				serve(DirectoryServiceKindSocket, listen.Name)
+			}
+		}
+	}
+	for _, host := range self.sidecar.TlsPublishedHosts() {
+		serve(DirectoryServiceKindTlsHost, host)
+	}
+	if args.Rules == nil {
+		return serving, nil
+	}
+	rules, err := args.Rules(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, rule := range rules {
+		if rule == nil || rule.Owner != self.client.sidecarId || !rule.Active() || rule.Map.GetProtocol() != bridgeProtocolTcp {
+			continue
+		}
+		for _, ports := range rule.Map.GetPorts() {
+			for port := ports.GetFirst(); port <= max(ports.GetFirst(), ports.GetLast()) && len(serving.Services) < DirectoryServiceCount; port += 1 {
+				serve(DirectoryServiceKindBridgePort, fmt.Sprintf("tcp:%d", port))
+			}
+		}
+	}
+	return serving, nil
+}
+
+// Hosts an app replica's directory while the replica lives: no loop and no worker item, the person's own asks alone.
+func (self *MemberReplica) hostDirectory() {
+	go func() {
+		config, err := self.follower.WaitStanding(self.ctx)
+		if err != nil {
+			return
+		}
+		grants := NewAclGrantFiler(self.running, self.follower.AclEngine())
+		if err := self.running.FollowDirectory(self.ctx, &DirectoryHostArgs{Config: config, Evs: self.evs, Grants: grants}); err != nil && self.ctx.Err() == nil {
+			self.running.log.Warningf("[directory]the app hosts no team directory: %s", err)
+		}
+	}()
+}

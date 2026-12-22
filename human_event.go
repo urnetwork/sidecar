@@ -69,9 +69,10 @@ type HarnessHumanInput struct {
 	Fields      []*HarnessHumanInputField `json:"fields"`
 	Destination HumanDestination          `json:"destination"`
 	Tainted     bool                      `json:"tainted"`
-	// The device whose dialog asks, and the person's own (§37.15).
-	DeviceId Id        `json:"device"`
-	At       time.Time `json:"at"`
+	// The device whose dialog asks, and the person's own (§37.15), with what they called it then where that is known.
+	DeviceId   Id        `json:"device"`
+	DeviceName string    `json:"device_name,omitempty"`
+	At         time.Time `json:"at"`
 	// Set for a declined one alone.
 	Why string `json:"why,omitempty"`
 }
@@ -94,7 +95,7 @@ func (self *HarnessEvent) HumanInput() *HarnessHumanInput {
 func newHarnessHumanInput(state HarnessHumanInputState, callId string, request *HumanInputRequest, at time.Time) *HarnessHumanInput {
 	input := &HarnessHumanInput{
 		State: state, RunId: request.RunId, CallId: callId, ToolName: request.Tool, Fields: []*HarnessHumanInputField{},
-		Destination: request.Destination, Tainted: request.Tainted, DeviceId: request.DeviceId, At: at,
+		Destination: request.Destination, Tainted: request.Tainted, DeviceId: request.DeviceId, DeviceName: request.DeviceName, At: at,
 	}
 	// the dialog's warning can name where another saved value goes, which is the person's alone
 	input.Destination.Warning = ""
@@ -200,7 +201,11 @@ func renderHarnessHumanInput(event *HarnessEvent) ([]string, error) {
 		}
 		return append(lines, fmt.Sprintf("%s waits for your private input: %s, to %s", tool, asked, origin)), nil
 	case HarnessHumanInputAnswered:
-		return []string{fmt.Sprintf("%s was given your private input on device %s at %s: %s, to %s", tool, input.DeviceId,
+		device := HarnessSanitizeLine(input.DeviceName)
+		if device == "" {
+			device = "device " + input.DeviceId.String()
+		}
+		return []string{fmt.Sprintf("%s was given your private input on %s at %s: %s, to %s", tool, device,
 			input.At.Format("15:04"), asked, origin)}, nil
 	case HarnessHumanInputDeclined:
 		return []string{fmt.Sprintf("%s was given no private input (%s): %s", tool, HarnessSanitizeLine(input.Why), asked)}, nil

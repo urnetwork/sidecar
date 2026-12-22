@@ -112,10 +112,26 @@ type harnessUrInvocation struct {
 	model string
 }
 
+// Whether the agent's own calls may name ur: a weak agent's, and those of a run an earlier release moved to a strong
+// harness, which keeps the tools it had (QD-1785). No strong set declares ur itself (HarnessToolSpec.WeakOnly).
+func (self *harnessAgent) servesUr() bool {
+	if self.weakHarness() {
+		return true
+	}
+	self.stateLock.Lock()
+	toolSet := self.toolSet
+	self.stateLock.Unlock()
+	if toolSet == nil {
+		return false
+	}
+	_, spec, declared := toolSet.tool(harnessToolUr)
+	return declared && spec.BuiltIn
+}
+
 // Parse and authorize the route before any tier, tool update or approval is requested. The typed handler
 // retains every access check it already enforces. Refusal text does not echo a secret or arbitrary argv.
 func (self *harnessAgent) urInvocation(ctx context.Context, spec *HarnessToolSpec, args []byte) (*harnessUrInvocation, error) {
-	if spec == nil || !spec.BuiltIn || !self.weakHarness() {
+	if spec == nil || !spec.BuiltIn || !self.servesUr() {
 		return nil, ErrHarnessToolOutsideProfile
 	}
 	var input struct {
