@@ -58,6 +58,8 @@ type harnessDelivery struct {
 	graded *harnessGradedPass
 	// What the delivery's own checks came to. A later item is a prompt of its own, whose checks start empty.
 	checks harnessOutcome
+	// The agent's last words on the later item in hand.
+	report string
 }
 
 // One verdict and the work it read, whose files it holds by digest.
@@ -474,9 +476,8 @@ func (self *harnessAgent) nextLater(ctx context.Context) (*harnessQueued, error)
 				return nil, err
 			}
 			d.laterActive, d.laterStep = d.laterIndex, step
-			d.checks = self.amplifier.checks
 			if d.checkout != nil && harnessPruneItem.MatchString(strings.TrimSpace(step.Title)) {
-				err := self.settleLater(ctx, "", self.pruneFirstPass(ctx), true)
+				err := self.settleLater(ctx, self.pruneFirstPass(ctx), true)
 				self.closeCheckout(ctx)
 				self.closeLaterWorkspace()
 				if err != nil {
@@ -498,6 +499,8 @@ func (self *harnessAgent) nextLater(ctx context.Context) (*harnessQueued, error)
 // A later item is a clean local candidate. No grant, external action or
 // existing effect is copied. An interrupted copy leaves the base unchanged.
 func (self *harnessAgent) openLaterWorkspace(ctx context.Context) error {
+	// the item's own prompt starts with none
+	self.delivery.checks, self.delivery.report = self.amplifier.checks, ""
 	if self.delivery.checkout != nil {
 		return self.openCheckout(ctx)
 	}
@@ -542,6 +545,14 @@ func (self *harnessAgent) openLaterWorkspace(ctx context.Context) error {
 
 // Close the private candidate on every outcome, including abort and deadline.
 func (self *harnessAgent) closeLaterWorkspace() {
+	self.closeSlice()
+	self.leaveLaterReview()
+	self.delivery.laterActive = 0
+}
+
+// End the later item's own files. In an agents' enclave they are the copy's,
+// which goes by itself (closeCheckout).
+func (self *harnessAgent) closeSlice() {
 	state := &self.deadline
 	state.lock.Lock()
 	w := state.slice
@@ -550,8 +561,6 @@ func (self *harnessAgent) closeLaterWorkspace() {
 	if w != nil {
 		w.Remove()
 	}
-	self.leaveLaterReview()
-	self.delivery.laterActive = 0
 }
 
 // Lock the complete observed slice in a stable order. New files may
@@ -646,12 +655,12 @@ func (self *harnessAgent) firstPassWork() [sha256.Size]byte {
 		names = map[string]bool{}
 	}
 	maps.Copy(names, self.delivery.first)
-	digest := sha256.New()
+	workspace, digest := self.checkingWorkspace(), sha256.New()
 	for _, name := range slices.Sorted(maps.Keys(names)) {
-		if self.workspace == nil {
+		if workspace == nil {
 			break
 		}
-		data, _, err := self.workspace.ReadFile(name, self.workspace.CapByteCount())
+		data, _, err := workspace.ReadFile(name, workspace.CapByteCount())
 		fmt.Fprintf(digest, "%q %t %x\n", name, err == nil, sha256.Sum256(data))
 	}
 	return [sha256.Size]byte(digest.Sum(nil))
@@ -684,7 +693,7 @@ func (self *harnessAgent) gradedPass() *harnessOutcome {
 }
 
 // The mentor's consult on a delivery that is no longer the one it read, empty where the cap has none left (§35.7).
-func (self *harnessAgent) reviewChanged(ctx context.Context, report string, outcome harnessOutcome) string {
+func (self *harnessAgent) reviewChanged(ctx context.Context, outcome harnessOutcome) string {
 	if !self.delivery.replaced {
 		return ""
 	}
@@ -701,8 +710,8 @@ func (self *harnessAgent) reviewChanged(ctx context.Context, report string, outc
 		if !consults {
 			return ""
 		}
-		if evidence := self.rubricEvidenceOf(report, graded.work); evidence != "" {
-			review := self.gradePass(ctx, report, evidence, outcome, graded.work)
+		if evidence := self.rubricEvidenceOf(self.delivery.report, graded.work); evidence != "" {
+			review := self.gradePass(ctx, self.delivery.report, evidence, outcome, graded.work)
 			self.delivery.checks = self.amplifier.checks
 			return review
 		}
@@ -735,15 +744,16 @@ func (self *harnessAgent) finishLater(ctx context.Context, report string, interr
 	defer self.closeLaterWorkspace()
 	defer self.closeCheckout(ctx)
 	checks := harnessOutcome{status: "failed", detail: "The item stopped before the checks could finish."}
+	d.report = report
 	if !interrupted {
 		checks = self.deliveryChecks(ctx, report)
 	}
-	return self.settleLater(ctx, report, checks, d.checkout == nil || checks.status == "passed" && self.checkoutSlice(ctx))
+	return self.settleLater(ctx, checks, d.checkout == nil || checks.status == "passed" && self.checkoutSlice(ctx))
 }
 
 // Keep the open candidate where its checks passed and it is one low-risk
 // slice, or keep it aside as tried.
-func (self *harnessAgent) settleLater(ctx context.Context, report string, checks harnessOutcome, slice bool) error {
+func (self *harnessAgent) settleLater(ctx context.Context, checks harnessOutcome, slice bool) error {
 	d := &self.delivery
 	d.replaced = false
 	// the run ends on what it delivers, whose checks an item that isn't kept leaves as they were
@@ -795,7 +805,7 @@ func (self *harnessAgent) settleLater(ctx context.Context, report string, checks
 			if err := self.journalDeadlines(ctx); err != nil {
 				return err
 			}
-			result.Review = self.reviewChanged(ctx, report, checks)
+			result.Review = self.reviewChanged(ctx, checks)
 		} else {
 			result.Detail = keepErr.Error()
 		}

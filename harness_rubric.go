@@ -121,6 +121,7 @@ func (self *harnessAgent) rubricEvidenceOf(report string, work *harnessRubricWor
 	if settings.RubricCriterionCount < len(harnessRubricOrder()) || settings.RubricEvidenceByteCount <= 0 || self.spec.Test != "" || self.repositoryTest != "" {
 		return ""
 	}
+	workspace := self.checkingWorkspace()
 	var sources strings.Builder
 	task := strings.ToLower(work.task)
 	for _, name := range slices.Sorted(maps.Keys(work.files)) {
@@ -128,10 +129,10 @@ func (self *harnessAgent) rubricEvidenceOf(report string, work *harnessRubricWor
 			continue
 		}
 		room := settings.RubricEvidenceByteCount - sources.Len() - len(name)
-		if room <= 0 || self.workspace == nil {
+		if room <= 0 || workspace == nil {
 			break
 		}
-		content, _, err := self.workspace.ReadFile(name, int64(room))
+		content, _, err := workspace.ReadFile(name, int64(room))
 		if err == nil && utf8.Valid(content) {
 			fmt.Fprintf(&sources, "\n%s\n%s", name, content)
 		}
