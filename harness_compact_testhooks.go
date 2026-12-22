@@ -38,3 +38,13 @@ func HarnessAwaitSummaryForTest(ctx context.Context, agent HarnessAgent) (bool, 
 		return true, ctx.Err()
 	}
 }
+
+// The tokens a clearing of agent's older results would free now, whether or not that is enough for one.
+func HarnessClearableTokensForTest(agent HarnessAgent) (int64, error) {
+	running, ok := agent.(*harnessAgent)
+	if !ok {
+		return 0, errors.New("the agent is not a Harness's own")
+	}
+	saved, _ := running.planOlderResults(0)
+	return saved, nil
+}
