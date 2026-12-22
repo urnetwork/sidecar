@@ -54,6 +54,32 @@ func TestSetupRefusesInstallOptions(t *testing.T) {
 	}
 }
 
+// A failed step ends setup with that step's own words and exit code, and ur doctor beside them in one readable line.
+func TestSetupNamesDoctorBesideAStepsOwnWords(t *testing.T) {
+	declined := errors.New("the sign-in was declined")
+	noTerminal := errors.New("No terminal for the checklist: name the harnesses, or use --all --yes.")
+	for _, row := range []struct {
+		step string
+		err  error
+		want string
+	}{
+		{step: "login", err: declined, want: "ur setup: ur login: the sign-in was declined, or run ur doctor\n"},
+		{step: "install", err: noTerminal, want: "ur setup: ur install: No terminal for the checklist: name the harnesses, or use --all --yes. Or run ur doctor.\n"},
+		{step: "install", err: &urExitError{code: urExitInterrupted, err: declined}, want: "ur setup: ur install: the sign-in was declined, or run ur doctor\n"},
+	} {
+		cli, _, _, _, _ := testInstallBatch(t)
+		failed := urSetupStepFailed(row.step, row.err)
+		code := urExitFailed
+		var exit *urExitError
+		if errors.As(row.err, &exit) {
+			code = exit.code
+		}
+		if got := cli.commandExit("setup", failed); got != code || cli.stderr.(*bytes.Buffer).String() != row.want {
+			t.Fatalf("a failed %s: exit %d, %q, not %d and %q", row.step, got, cli.stderr, code, row.want)
+		}
+	}
+}
+
 // An auto-spawned daemon ends when it is idle. An instance that was signed in is still found signed in: setup starts
 // its daemon to ask, and signs in nowhere again. A fresh instance starts none to ask.
 func TestSetupFindsAnIdleInstanceSignedIn(t *testing.T) {

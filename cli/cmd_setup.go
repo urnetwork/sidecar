@@ -83,6 +83,15 @@ func urSetupSignedIn(ctx context.Context, cli *urCli) string {
 	return ""
 }
 
+// A step's own failure, with ur doctor beside it. A reason that is whole sentences, as a checklist with no terminal
+// gives, takes one more sentence.
+func urSetupStepFailed(step string, err error) error {
+	if strings.HasSuffix(err.Error(), ".") {
+		return fmt.Errorf("ur %s: %w Or run ur doctor.", step, err)
+	}
+	return fmt.Errorf("ur %s: %w, or run ur doctor", step, err)
+}
+
 // Preserve the failing command's exit code, including an interrupt during the checklist.
 func runUrSetup(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	cli.printf("ur setup is ur login, then ur install.\n")
@@ -91,12 +100,12 @@ func runUrSetup(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	} else {
 		cli.printf("Step 1 of 2: ur login\n")
 		if err := urCommands["login"].run(ctx, cli, options); err != nil {
-			return fmt.Errorf("ur login: %w, or run ur doctor", err)
+			return urSetupStepFailed("login", err)
 		}
 	}
 	cli.printf("Step 2 of 2: ur install\n")
 	if err := urCommands["install"].run(ctx, cli, docopt.Opts{}); err != nil {
-		return fmt.Errorf("ur install: %w, or run ur doctor", err)
+		return urSetupStepFailed("install", err)
 	}
 	return nil
 }
