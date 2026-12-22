@@ -121,7 +121,7 @@ func TestProgramRefineCopiedProbesAndOneDelivery(t *testing.T) {
 		t.Fatal("incorrect refinement evidence or overlay")
 	}
 	tainted := world.router.tainted()
-	if !agent.Run().Tainted() || len(tainted) != len(requests) || slices.Contains(tainted[2:], false) {
+	if !agent.Run().Tainted() || len(tainted) != len(requests) || slices.Contains(tainted, false) {
 		t.Fatalf("model calls lost taint: %v", tainted)
 	}
 	// The four simulated tool responses had recorded zero cost. The other eight

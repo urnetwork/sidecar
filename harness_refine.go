@@ -338,11 +338,12 @@ func (self *harnessAgent) refineProgramRun(ctx context.Context, task string) err
 	if err != nil {
 		return err
 	}
-	reference, err := self.refinementProbe(ctx, worker, task, "reference", "")
-	if err != nil {
+	// From its second turn on, the reference run reads what its copy holds as untrusted data.
+	if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
 		return err
 	}
-	if err := self.run.Taint(ctx, RunTaintUntrustedData); err != nil {
+	reference, err := self.refinementProbe(ctx, worker, task, "reference", "")
+	if err != nil {
 		return err
 	}
 	evidence := self.spec.Instructions + "\n" + task + "\n" + reference
