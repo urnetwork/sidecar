@@ -257,8 +257,7 @@ func TestOwnEnclaveUntaintedRunTrusted(t *testing.T) {
 	message := &AgentMessage{Id: AgentMessageIdForCall(testConfigId("other run"), "call_1"), Thread: clean.Message.Thread, Seq: 2,
 		Kind: AgentMessageKindReply, From: AgentMessageFrom{MemberId: world.otherMember, Name: "builder", AgentId: agentId, SidecarId: other},
 		To: &AgentAddress{MemberId: world.member, Name: "fix"}, Body: "hi", Created: world.now()}
-	judge := &agentMessageJudge{authority: place.authority, memberId: place.memberId, card: env.laptop.cardLookup(ctx, place),
-		labeled: env.laptop.labeler(ctx, place)}
+	judge := env.laptop.threadJudge(ctx, place, env.laptop.cardReader(ctx, place))
 	provenance := &EvsPushProvenance{State: EvsProvenanceVerified, AgentId: &agentId}
 	if trust := env.laptop.judgeWithEnclaves(place, judge, message, other, provenance); trust.Trusted() {
 		t.Fatalf("another member's enclave reads %s", trust.Class)

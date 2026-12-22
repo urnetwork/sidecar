@@ -169,6 +169,57 @@ func TestAttachedDispatchReceipt(t *testing.T) {
 	}
 }
 
+// The poll of an open session reads each card once, however many tasks wait,
+// and an ended task no more: it read both again for every task the session ever
+// had, each second.
+func TestAttachedInboxReadsOnce(t *testing.T) {
+	d := newTestAttachedDispatch(t)
+	request := *d.sent.Message.Run
+	waiting, err := d.sender.postPerson(t.Context(), "fix", nil, &request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card, ended, waits := 0, 0, 0
+	unwrapped := d.local.agents.args.Repo
+	d.local.agents.args.Repo = func(repoId Id) AgentsRepoAccess {
+		repo := unwrapped(repoId)
+		if repo == nil {
+			return nil
+		}
+		repo = &testCountedHistoryRepo{AgentsRepoAccess: repo, path: AgentCardPath(d.session.session.Agent), count: &card}
+		repo = &testCountedHistoryRepo{AgentsRepoAccess: repo, path: d.sent.Message.Path(), count: &ended}
+		return &testCountedHistoryRepo{AgentsRepoAccess: repo, path: waiting.Message.Path(), count: &waits}
+	}
+	inbox := func() int {
+		t.Helper()
+		card, ended, waits = 0, 0, 0
+		cards, err := d.session.inbox(t.Context(), d.local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(cards)
+	}
+	if held := inbox(); held != 2 || card != 1 || ended != 1 || waits != 1 {
+		t.Fatalf("two waiting tasks: %d held, the agent's card read %d times and the tasks %d and %d", held, card, ended, waits)
+	}
+	task := d.next(t, true)
+	if task == nil {
+		t.Fatal("missing delivery")
+	}
+	if err := d.host.Complete(t.Context(), d.relay, "session", "hook", task.Thread, "checked", "done", ""); err != nil {
+		t.Fatal(err)
+	}
+	inbox()
+	held := inbox()
+	if task.Thread == waiting.Message.Thread {
+		// both were sent at one time of the world's clock, and either may come first
+		ended, waits = waits, ended
+	}
+	if held != 1 || card != 1 || ended != 0 || waits != 1 {
+		t.Fatalf("one ended task: %d held, the agent's card read %d times and the tasks %d and %d", held, card, ended, waits)
+	}
+}
+
 // A hook that gives up while its session is checked loses only its own answer:
 // the session stays open and its next turn takes the task (BOT-6).
 func TestAttachedDispatchAfterDeadline(t *testing.T) {
