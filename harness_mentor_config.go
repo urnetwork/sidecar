@@ -200,8 +200,7 @@ func (self *Sidecar) saveProgramMentor(ctx context.Context, harness *Harness, na
 			}
 		}
 	}
-	_, err = store.Put(ctx, &ProgramPutArgs{Program: program, Replaces: &found.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
-	return err
+	return store.PutLanded(ctx, &ProgramPutArgs{Program: program, Replaces: &found.EntryId, Source: RecordSourceApprover, Confirmed: true, NoPending: true})
 }
 
 // Shared by the SDK and native daemon on their respective host legs.

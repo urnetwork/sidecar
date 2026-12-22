@@ -225,6 +225,9 @@ type ProgramSharesArgs struct {
 	Policy func() (protocol.ProgramsShareMode, error)
 	// Whether this sidecar is tagged and so acts for no person; nil reads untagged.
 	Tagged func() bool
+	// Called once after each share made here, never after a revocation, whose link must first answer 404 from the
+	// listener that serves it (§29.11); nil calls nothing.
+	Made func()
 	// Nil reads real time.
 	Clock Clock
 	// Nil takes each one's defaults.
@@ -258,6 +261,7 @@ type ProgramShares struct {
 	reviewed  func(context.Context, *ProgramShareArgs) (*ProgramShareSource, error)
 	policy    func() (protocol.ProgramsShareMode, error)
 	tagged    func() bool
+	made      func()
 	clock     Clock
 	settings  ProgramShareSettings
 	program   ProgramSettings
@@ -281,6 +285,7 @@ func NewProgramShares(args *ProgramSharesArgs) (*ProgramShares, error) {
 		source:    args.Source,
 		policy:    args.Policy,
 		tagged:    args.Tagged,
+		made:      args.Made,
 		clock:     args.Clock,
 		settings:  *DefaultProgramShareSettings(),
 		program:   *DefaultProgramSettings(),
@@ -290,6 +295,9 @@ func NewProgramShares(args *ProgramSharesArgs) (*ProgramShares, error) {
 	}
 	if shares.tagged == nil {
 		shares.tagged = func() bool { return false }
+	}
+	if shares.made == nil {
+		shares.made = func() {}
 	}
 	shares.clock = clockOrReal(shares.clock)
 	if args.Settings != nil {
@@ -330,6 +338,7 @@ func newSidecarProgramShares(sidecar *Sidecar) (*ProgramShares, error) {
 		Source:    sidecar.programShareSource,
 		Policy:    sidecar.ProgramsShare,
 		Tagged:    func() bool { return listenersSidecarTagged(sidecar) },
+		Made:      sidecar.refreshProgramShares,
 	}
 	if settings := sidecar.settings; settings != nil {
 		args.Program = settings.Program
@@ -343,6 +352,20 @@ func newSidecarProgramShares(sidecar *Sidecar) (*ProgramShares, error) {
 	shares.storeRef = sidecar.headCheckStoreRef
 	shares.unregister = sidecar.RegisterEffectLookup(SidecarActionProgramShare, shares.Lookup)
 	return shares, nil
+}
+
+// Tells this device's share server, where it runs one, that a share was made, so its host registers now and not at the
+// next interval (§29.11). A phone and ur.io's page run none.
+func (self *Sidecar) refreshProgramShares() {
+	leg, ok := self.leg.(*sidecarConnectLeg)
+	if !ok {
+		return
+	}
+	for _, component := range leg.componentList() {
+		if server, ok := component.(interface{ Refresh() }); ok && component.Name() == programSharesComponentName {
+			server.Refresh()
+		}
+	}
 }
 
 // This Sidecar's program shares, or an error wrapping ErrComputeComponentUnavailable that says why there are none.
@@ -403,21 +426,9 @@ func (self *Sidecar) programReviewedShareSource(ctx context.Context, args *Progr
 	if err != nil {
 		return nil, err
 	}
-	labels, err := self.NetworkLabels()
+	zone, err := self.programShareZone(ctx, read.scope.NetworkId())
 	if err != nil {
 		return nil, err
-	}
-	zone := ""
-	for _, row := range labels.Networks() {
-		if row.NetworkId == read.scope.NetworkId() {
-			zone, err = ProgramShareZone(row)
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-	if zone == "" {
-		return nil, ErrProgramShareNoLabel
 	}
 	rows := []*bridge.SidecarRow{}
 	for _, id := range state.SidecarIds() {
@@ -441,6 +452,33 @@ func (self *Sidecar) programReviewedShareSource(ctx context.Context, args *Progr
 			})
 		},
 	}, nil
+}
+
+// The zone a link of networkId's stands under, by this device's label table. Only `ur daemon` keeps that table read
+// (dns_label_refresh.go), so where it holds no label yet, as in a phone's app, api is asked for it once.
+func (self *Sidecar) programShareZone(ctx context.Context, networkId Id) (string, error) {
+	labels, err := self.NetworkLabels()
+	if err != nil {
+		return "", err
+	}
+	held := func() (string, error) {
+		rows := slices.DeleteFunc(labels.Networks(), func(row NetworkLabelRow) bool { return row.NetworkId != networkId })
+		if len(rows) == 0 {
+			return "", ErrProgramShareNoLabel
+		}
+		return ProgramShareZone(rows[len(rows)-1])
+	}
+	zone, err := held()
+	root := self.userRoot()
+	if !errors.Is(err, ErrProgramShareNoLabel) || root == "" || self.sidecarApi == nil {
+		return zone, err
+	}
+	asked, _, end := serviceCallContext(ctx, self.settings.Program.ReviewCheckTimeout, self.settings.ClockOrReal())
+	defer end()
+	if err := self.refreshNetworkLabel(asked, self.sidecarApi, root); err != nil {
+		return "", fmt.Errorf("%w: %w", ErrProgramShareNoLabel, err)
+	}
+	return held()
 }
 
 // writePrivate's write for a share, which renders the same frozen definition each time the share needs its bytes: at
@@ -894,11 +932,14 @@ func (self *ProgramShares) writeShare(ctx context.Context, approvalId Id, canoni
 	if err != nil {
 		return nil, err
 	}
-	if 0 < self.settings.LandTimeout && refs[len(refs)-1].Seq != 0 {
-		// written now: the entries are signed in the journal whatever the wait comes to, so a failed wait answers done
-		landCtx, cancel := context.WithTimeout(ctx, self.settings.LandTimeout)
-		_ = record.Land(landCtx, refs)
-		cancel()
+	if refs[len(refs)-1].Seq != 0 {
+		if 0 < self.settings.LandTimeout {
+			// written now: the entries are signed in the journal whatever the wait comes to, so a failed wait answers done
+			landCtx, cancel := context.WithTimeout(ctx, self.settings.LandTimeout)
+			_ = record.Land(landCtx, refs)
+			cancel()
+		}
+		self.made()
 	}
 	return refs[len(refs)-1].EntryId.Bytes(), nil
 }

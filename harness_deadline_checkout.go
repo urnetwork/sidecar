@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // Owned only by the prompt loop. A failed slice never moves the last
@@ -57,7 +58,9 @@ const harnessCheckoutTests = ` -- ':(glob,icase)**/*_test.go' ':(glob,icase)**/t
 
 // Files that tell a test runner what to run and how, and jest's stand-ins for the packages the tests import. An added one
 // can leave the original tests out, or change what they test.
-var harnessRunnerFile = regexp.MustCompile(`(?i)(?:^|/)(?:\.?pytest\.(?:ini|toml)|tox\.ini|setup\.cfg|pyproject\.toml|go\.(?:mod|work)|(?:gnu)?makefile|\.cargo/config(?:\.toml)?|\.mocharc\..+|(?:ava|cypress|jest|karma|playwright|vitest)\.config\..+|__mocks__/.+)$`)
+var harnessRunnerFile = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?i)(?:^|/)(?:\.?pytest\.(?:ini|toml)|tox\.ini|setup\.cfg|pyproject\.toml|go\.(?:mod|work)|(?:gnu)?makefile|\.cargo/config(?:\.toml)?|\.mocharc\..+|(?:ava|cypress|jest|karma|playwright|vitest)\.config\..+|__mocks__/.+)$`)
+})
 
 // Accept one complete object identifier, never a revision expression.
 func harnessCheckoutOid(raw string) (string, error) {
@@ -294,7 +297,7 @@ func (self *harnessAgent) checkoutSlice(ctx context.Context) bool {
 		return false
 	}
 	// a test the item adds counts beside the originals, so one that could answer for them is offered instead
-	if harnessRunnerFile.MatchString(name) {
+	if harnessRunnerFile().MatchString(name) {
 		return false
 	}
 	if harnessProtectedTest(name) {

@@ -4,7 +4,8 @@
 // Worker's main, sdk's cmd/sidecarwasm on the sidecar_page leg, built once with the full connect client and once with a
 // C17-shaped one, each measured unstripped and stripped and started in Node, and a tool-using turn of the root's
 // Harness on the same leg, its linear memory read once it ends. make page-leg-spike runs it, needing node and the
-// sibling sdk and connect; with SIDECAR_REGENERATE_PAGE_LEG_SPIKE=1 it writes check/testdata/page_leg_spike.json, whose
+// sibling sdk and connect; with SIDECAR_REGENERATE_PAGE_LEG_SPIKE=1, and the reason for a new baseline in
+// SIDECAR_PAGE_LEG_SPIKE_REASON, it writes check/testdata/page_leg_spike.json, whose
 // full build's stripped size plus the margin is the gate check's settings hold (size_page_test.go). Without it, it
 // measures, logs how far each figure moved from the record, and writes nothing.
 //
@@ -40,6 +41,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/sidecartest/pagesize"
 )
 
 // What the page Worker's loader gives sidecar.wasm as go.env (owner decision 492), which Node gives each build here.
@@ -109,6 +112,10 @@ func TestPageLegSpike(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := repository.settings
+	regenerate, reason := os.Getenv("SIDECAR_REGENERATE_PAGE_LEG_SPIKE") == "1", strings.TrimSpace(os.Getenv("SIDECAR_PAGE_LEG_SPIKE_REASON"))
+	if regenerate && reason == "" {
+		t.Fatal("a new baseline needs its reason: say in SIDECAR_PAGE_LEG_SPIKE_REASON what changed since the last one")
+	}
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Fatal("the spike starts each build in Node, which this host lacks")
@@ -145,6 +152,7 @@ func TestPageLegSpike(t *testing.T) {
 		Version:             pageLegSpikeVersion,
 		Date:                time.Now().UTC().Format(time.DateOnly),
 		Go:                  strings.TrimSpace(string(goVersion)),
+		Reason:              reason,
 		Main:                sdkBasePath + "/js/cmd/sidecarwasm",
 		Goos:                "js",
 		Goarch:              "wasm",
@@ -198,19 +206,19 @@ func TestPageLegSpike(t *testing.T) {
 			c.name, build.UnstrippedByteCount, build.StrippedByteCount, build.GvisorPackageCount, build.StartMedianMilliseconds,
 			build.StartMilliseconds, build.BootLinearMemoryByteCount)
 	}
-	if full, c17 := spike.build("full"), spike.build("c17"); full.GvisorPackageCount == 0 || c17.GvisorPackageCount != 0 {
+	if full, c17 := spike.Build("full"), spike.Build("c17"); full.GvisorPackageCount == 0 || c17.GvisorPackageCount != 0 {
 		t.Fatalf("the full build links %d gVisor packages and the C17-shaped %d: the overlay did not take the stack out", full.GvisorPackageCount, c17.GvisorPackageCount)
 	}
 	spike.Turn = repository.pageLegSpikeTurn(t, node, runScript, wasmExecPath, string(goEnvJson))
-	spike.GateByteCount = pageLegGateByteCount(spike.build("full").StrippedByteCount, spike.GateMarginPercent)
+	spike.GateByteCount = pagesize.GateByteCount(spike.Build("full").StrippedByteCount, spike.GateMarginPercent)
 	spike.Choice = "full: ur.io's page Worker builds GOOS=js -tags sidecar_page with the full connect client " +
 		"(compute-plan-page-worker-leg, QD-1410; owner decision 794), since its tools' egress through URnetwork's network is " +
 		"the userspace TCP/IP stack C17 leaves out; the gate is the full build's stripped size plus the margin"
 	t.Logf("turn: %+v", spike.Turn)
-	t.Logf("gate: %d B, the full build's %d B stripped plus %d%%", spike.GateByteCount, spike.build("full").StrippedByteCount, spike.GateMarginPercent)
+	t.Logf("gate: %d B, the full build's %d B stripped plus %d%%", spike.GateByteCount, spike.Build("full").StrippedByteCount, spike.GateMarginPercent)
 
 	recordPath := filepath.Join(repository.moduleDirectory, filepath.FromSlash(settings.sidecarPageSpikePath))
-	if os.Getenv("SIDECAR_REGENERATE_PAGE_LEG_SPIKE") == "1" {
+	if regenerate {
 		encoded, err := json.MarshalIndent(spike, "", "  ")
 		if err != nil {
 			t.Fatal(err)
@@ -226,7 +234,7 @@ func TestPageLegSpike(t *testing.T) {
 		t.Fatalf("no record to compare with: %v", err)
 	}
 	for _, build := range spike.Builds {
-		if was := recorded.build(build.Name); was != nil {
+		if was := recorded.Build(build.Name); was != nil {
 			t.Logf("%s moved %+d B stripped and %+d B unstripped since %s", build.Name, build.StrippedByteCount-was.StrippedByteCount,
 				build.UnstrippedByteCount-was.UnstrippedByteCount, recorded.Date)
 		}

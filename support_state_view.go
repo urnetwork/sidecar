@@ -6,6 +6,8 @@
 
 package sidecar
 
+import "context"
+
 // Which support prerequisite isn't in place.
 type SupportStateReason string
 
@@ -135,7 +137,9 @@ type SupportSettingsView struct {
 
 // The person's switches and the effective agent permissions. Unavailable network policy leaves those permissions closed.
 func (self *SupportClient) PersonSettings() (*SupportSettingsView, error) {
-	key, err := self.PersonKey()
+	// a look: answered from what this device holds while the vault has not moved, and marked again once it has, so a
+	// change on another device shows here and an idle one asks for nothing (evs_look.go)
+	key, err := self.personKey(withEvsSurfaceLook(self.ctx, "support", func(context.Context) { self.markState() }), true)
 	if err != nil {
 		return nil, err
 	}

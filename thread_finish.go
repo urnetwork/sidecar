@@ -39,6 +39,10 @@ type threadWorkHost struct {
 	policy  threadFinishPolicies
 	drops   *threadDrops
 	approve func(ctx context.Context, action *SidecarAction) error
+	// where a request for the person's approval stands, by the clock of those approvals; nil refuses to wait for one
+	approvals HarnessApprovals
+	clock     Clock
+	carries   threadCarries
 	// cancels a request the person withdrew here, by their own signed cancel; nil where this device takes no approval
 	cancel func(ctx context.Context, approvalId Id) error
 }
@@ -113,8 +117,15 @@ func (self *Harness) threadPreviewWork(ctx context.Context, choice *ThreadChoice
 		if !threadFinishable(t) || choice.Repository != "" && threadRepositoryKey(choice.Repository) != threadRepositoryKey(t.Where.Repository) {
 			continue
 		}
-		if v.Forked || v.Pending {
+		if v.Forked {
 			return ErrThreadReviewChanged
+		}
+		if v.Pending {
+			landed, err := d.store.land(ctx, t.Id, v.EntryId)
+			if err != nil {
+				return err
+			}
+			v, t = landed, landed.Thread
 		}
 		if v.Flagged {
 			if choice.Always {
@@ -215,8 +226,8 @@ func (self *threadDecision) personalFinishPlan() *ThreadFinishPlan {
 	return approval
 }
 
-// One person-originated approval for all steps without standing authority.
-func (self *threadDecision) applyWork(ctx context.Context, h *Harness, choice *ThreadChoice) error {
+// One person-originated approval for all steps without standing authority. tell hears that it waits for one.
+func (self *threadDecision) applyWork(ctx context.Context, h *Harness, choice *ThreadChoice, tell func(error)) error {
 	host := &h.threads.work
 	if choice.Verb != ThreadFinish {
 		if err := host.applyDrop(ctx, self, choice); err != nil {
@@ -244,7 +255,7 @@ func (self *threadDecision) applyWork(ctx context.Context, h *Harness, choice *T
 	}
 	action.Summary = stored.Action.DeviceAction.Title
 	action.Effect = &threadFinishEffect{canonical: bytes.Clone(stored.Bytes), decision: self, host: host}
-	if err := host.approve(ctx, action); err != nil {
+	if err := host.authorize(ctx, action, tell); err != nil {
 		return err
 	}
 	if action.Outcome == nil || action.Outcome.State != ApprovalOutcomeDone {
@@ -429,6 +440,10 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 		})
 		return errors.Join(cause, err)
 	}
+	// every device reads the claim before the work's first effect
+	if _, err := self.store.land(ctx, claimed.Thread.Id, claimed.EntryId); err != nil {
+		return fail(err)
+	}
 	// The command hook must also recheck the exact claimed row before each effect.
 	currentClaim := func(ctx context.Context) error {
 		if self.work.standing[step.Thread] {
@@ -519,14 +534,14 @@ func (self *threadDecision) finishOne(ctx context.Context, host *threadWorkHost,
 		// The local append is always pending. Trust only the exact signed
 		// revision read back from the vault after the successful recheck.
 		verified := &threadFinishPredecessor{step: step, version: finished, commit: commit, publication: publication}
-		versions, syncErr, err := self.store.newest(ctx)
-		if err != nil || syncErr != nil {
-			return errors.Join(err, syncErr)
+		landed, err := self.store.land(ctx, finished.Thread.Id, finished.EntryId)
+		if err != nil {
+			return err
 		}
-		if !verified.current(versions) {
+		if !verified.current(map[Id]*ThreadVersion{landed.Thread.Id: landed}) {
 			return ErrThreadReviewChanged
 		}
-		verified.version = versions[finished.Thread.Id]
+		verified.version = landed
 		*last = verified
 	}
 	return nil

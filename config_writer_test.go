@@ -741,3 +741,52 @@ func TestAWriterPublishesNothingNew(t *testing.T) {
 		t.Fatalf("a head saved: %v %v", pin, err)
 	}
 }
+
+// A scope's first binding for a member who joined after the newest base's fold: folded through the tip, the head compiles
+// over rows that hold the member, and the base's readers take the binding (MERGE-14).
+func TestAWriterBindsAMemberJoinedSinceTheFold(t *testing.T) {
+	world := newTestWriterWorld(t)
+	world.started()
+	joined, err := world.admitMember("joined member")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := world.client()
+	if state := world.caughtUp(client); state.Base().GetFoldedThrough() >= joined.GetVersion() {
+		t.Fatalf("the base folds through %d, past the joining at %d", state.Base().GetFoldedThrough(), joined.GetVersion())
+	}
+	writer := world.writer(world.owner, client, nil, 0, sidecartest.NewFakeClock(world.clock.Now()))
+	memberId := testWriterId("joined member")
+	pin, err := writer.SaveHeadFolded(world.ctx, func(head *sidecar.ConfigHead) (*sidecar.ConfigHead, error) {
+		settings, _, err := head.ServiceSettings()
+		if err != nil {
+			return nil, err
+		}
+		if settings == nil {
+			settings = &protocol.ServiceSettings{}
+		}
+		settings = proto.Clone(settings).(*protocol.ServiceSettings)
+		settings.TeamScopes = []*bridge.TeamScopeRow{{Label: "design", MemberId: memberId.Bytes()}}
+		body, err := proto.MarshalOptions{Deterministic: true}.Marshal(settings)
+		if err != nil {
+			return nil, err
+		}
+		purpose, _ := sidecar.ConfigStatementPurpose(bridge.SignedType_SIGNED_SERVICE_SETTINGS)
+		signed, err := world.owner.sign()(purpose, bridge.SignedType_SIGNED_SERVICE_SETTINGS, body)
+		if err != nil {
+			return nil, err
+		}
+		data, err := proto.MarshalOptions{Deterministic: true}.Marshal(signed)
+		if err != nil {
+			return nil, err
+		}
+		return head.WithFile(sidecar.ConfigHeadServiceSettingsPath, data)
+	})
+	if err != nil {
+		t.Fatalf("bind the scope: %v", err)
+	}
+	state := world.caughtUp(client)
+	if scope, found := state.TeamScope("design"); !found || scope.MemberId != memberId || state.Base().GetVersion() != pin.GetVersion() {
+		t.Errorf("the base at %d holds the scope %+v, %t", pin.GetVersion(), scope, found)
+	}
+}

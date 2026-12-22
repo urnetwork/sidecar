@@ -18,6 +18,12 @@ func sidecarDecideAdmission(ctx context.Context, self *Sidecar, authority Sideca
 	return ErrSidecarApprovalAuthority
 }
 
+// The forwarding role admits no device, so it keeps none that waits (sidecar_core_listener.go).
+type sidecarWaitingDevices struct{}
+
+// Nothing here acts on an accepted core answer but the poll that read it.
+func (self *Sidecar) notifySidecarCoreListeners(core *SidecarSyncCore) {}
+
 // A pending mailbox share or owner confirmation cannot be released by the forwarding role.
 func (self *Sidecar) checkBrowserAdmissionDependency(ctx context.Context, dependency *browserAdmissionDependency) error {
 	return ErrSidecarActRefused

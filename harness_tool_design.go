@@ -91,6 +91,10 @@ type harnessDesignNetwork interface {
 	SearchTools() (harnessSearchTools, error)
 	// The credentials no result may carry, read now; an error while locked or unenrolled.
 	SecretMatcher() (func(text []byte) bool, error)
+	// The daemon's own credentials alone, for a result whose token forms the live check marks; as SecretMatcher else.
+	CredentialMatcher() (func(text []byte) bool, error)
+	// The secrets a write to a repo other people read is refused for: every match the person has not kept.
+	ScanSharedWrite(text []byte) ([]RedactMatch, error)
 	// The ingest settings, whose AgentConfigPaths make an evs write outward (§16.5).
 	Ingest() *SidecarIngestSettings
 	// MCP's settings, whose result and resource bounds the DESIGN tools hold to.
@@ -528,6 +532,20 @@ func (self *harnessSidecarNetwork) SecretMatcher() (func(text []byte) bool, erro
 		return nil, err
 	}
 	return matcher.Matches, nil
+}
+
+// Sidecar.SecretMatcher's MatchesCredential.
+func (self *harnessSidecarNetwork) CredentialMatcher() (func(text []byte) bool, error) {
+	matcher, err := self.sidecar.SecretMatcher()
+	if err != nil {
+		return nil, err
+	}
+	return matcher.MatchesCredential, nil
+}
+
+// Sidecar.ScanSharedWrite.
+func (self *harnessSidecarNetwork) ScanSharedWrite(text []byte) ([]RedactMatch, error) {
+	return self.sidecar.ScanSharedWrite(text)
 }
 
 // The Sidecar's ingest settings.

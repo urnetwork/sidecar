@@ -204,7 +204,8 @@ func (self *harnessEnclaveProcess) outcome(completion harnessEnclaveProcessCompl
 // Waits once for the owned command. The finish time decides whether the command passed its limit, including when the
 // owner could only report it after a stop request; at the limit, an applied stop counts as a timeout. Without a
 // reported result, the caller's cancellation wins if already observed. Once stop is requested, cleanupTimeout applies
-// whatever the caller's cancellation. A wait given no time still stops the command, and answers none of its output.
+// whatever the caller's cancellation or its run's limit; a command stopped at that limit counts as timed out too. A
+// wait given no time still stops the command, and answers none of its output.
 func (self *harnessEnclaveProcess) wait(ctx context.Context, clock Clock, timeout, cleanupTimeout time.Duration) (*harnessEnclaveProcessOutcome, error) {
 	if self.stop == nil || self.completed == nil {
 		return nil, errHarnessEnclaveProcessArgs
@@ -241,7 +242,7 @@ func (self *harnessEnclaveProcess) wait(ctx context.Context, clock Clock, timeou
 	close(self.stop)
 	wait.On = "the stopped command and its streams to close"
 	wait.Deadline = cleanupLimit
-	owner.Wait(context.WithoutCancel(ctx), wait, self.completed, nil)
+	owner.Wait(context.WithValue(context.WithoutCancel(ctx), harnessPastRunLimitKey{}, true), wait, self.completed, nil)
 	var completed harnessEnclaveProcessCompletion
 	var received bool
 	select {
@@ -252,6 +253,7 @@ func (self *harnessEnclaveProcess) wait(ctx context.Context, clock Clock, timeou
 	if received && completed.finishedAt.After(cleanupLimit) {
 		return nil, errors.Join(interrupted, errHarnessEnclaveProcessIncomplete, completed.err)
 	}
-	timedOut := completed.finishedAt.After(limit) || (completed.finishedAt.Equal(limit) && completed.stopped)
+	timedOut := completed.finishedAt.After(limit) || (completed.finishedAt.Equal(limit) && completed.stopped) ||
+		(completed.stopped && errors.Is(err, ErrHarnessWaitDeadline))
 	return self.outcome(completed, received, interrupted, timedOut)
 }

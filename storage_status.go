@@ -171,6 +171,8 @@ type sidecarStorageDevice struct {
 	recordLock sync.Mutex
 	// the network the store components were last told is open; the run loop's alone
 	openedFor *Id
+	// a test's app stands in for a phone on a build that is none (storage_phone_testhooks.go)
+	phoneHost bool
 	// Island pairing's engine for the open network, typed in storage_pair.go on the legs that have it.
 	pairingLock       sync.Mutex
 	pairingJournal    sync.Mutex
@@ -230,16 +232,38 @@ func (self *Sidecar) storageBaseState() *SidecarStorageState {
 		}
 	}
 	state.Holder = holderName
+	if holderId != nil {
+		if name := self.storageHolderConfigName(*holderId); name != "" {
+			state.Holder = name
+		}
+	}
 	if record, err := self.storageStateRecord(); err == nil {
 		state.CacheCapBytes = record.cacheByteCount(self.storageSettings())
 	}
-	if mode == StorageModeIsland && sidecarPhoneLeg {
+	if mode == StorageModeIsland && self.storagePhone() {
 		state.Backup = self.storageBackupOn()
+		state.BackupRecovery = state.HolderThis && self.recoveryCodeBound()
 	}
 	if mode == StorageModeIsland && sidecarSettingsLeg == sidecarLegWorker {
 		state.Clearable = true
 	}
 	return state
+}
+
+// The device name the network's config gives the holder, "" while this device does not hold the config's head. The mode
+// names a holder by its id alone, since a route is chosen while the config is still read.
+func (self *Sidecar) storageHolderConfigName(holderId Id) string {
+	if authority, ok := self.authority().(SidecarClientNameAuthority); ok {
+		return authority.ClientNames()[holderId]
+	}
+	return ""
+}
+
+// Whether this host is a phone, whose island may go into its OS backup.
+func (self *Sidecar) storagePhone() bool {
+	self.storage.stateLock.Lock()
+	defer self.storage.stateLock.Unlock()
+	return sidecarPhoneLeg || self.storage.phoneHost
 }
 
 // The interval a queue-only event waits out.

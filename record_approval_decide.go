@@ -129,6 +129,11 @@ type SidecarRequestItem struct {
 	Channel protocol.ApprovalChannel
 	// approve and deny where this device may answer, empty where it may not.
 	Decisions []string
+	// The rule that governs the action counts no approval on Channel, so Decide signs none here; a denial counts. Read
+	// on a daemon's host alone, as Elsewhere is.
+	Uncounted bool
+	// The member's other devices whose approval the rule counts, by name.
+	Elsewhere []string
 	// A calendar write's cards, one per event with its switch, and the link as this device read it (§23.9); nil for
 	// every other kind and a request shown refused.
 	Calendar *CalendarActionCards
@@ -201,6 +206,8 @@ type ApprovalApprover struct {
 	asks ApprovalAutoAskReasons
 	// what an import's model costs, where the device's leg reads the catalog
 	importPrices ApprovalImportPrices
+	// what the config calls the member's other devices, where this build reads its names
+	deviceNames ApprovalDeviceNames
 }
 
 // The reason this device's check journaled for an approval's ask: §27.6's number, false where it journaled none, so the
@@ -235,6 +242,9 @@ func NewApprovalApprover(sidecar *Sidecar, log ApproverLog) *ApprovalApprover {
 		}
 		if prices, ok := any(sidecar).(ApprovalImportPrices); ok {
 			approver.importPrices = prices
+		}
+		if names, ok := any(sidecar).(ApprovalDeviceNames); ok {
+			approver.deviceNames = names
 		}
 	}
 	return approver
@@ -483,6 +493,9 @@ func (self *ApprovalApprover) Pending(ctx context.Context) ([]*SidecarRequestIte
 			// what it could not show or check it may only refuse
 			item.Decisions = []string{SidecarDecisionDeny}
 		}
+		if self.host == ApprovalHostDaemon {
+			self.readWhere(ctx, item, waiting.Request, identity.SidecarId, own.MemberId)
+		}
 		if render.Kind == SidecarActionDeliveryReview && approvalHostApp(self.host) {
 			if counts[item.ApprovalId] == 1 && detailErr == nil && nameErr == nil && len(item.Decisions) != 0 {
 				item.ReviewBinding = self.deliveryBinding(waiting, render, identity, own, item.Channel)
@@ -556,6 +569,11 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE && check == nil {
 		return ErrApprovalOwnRequest
 	}
+	if decision.Decision == SidecarDecisionApprove {
+		if err := self.checkCounted(request, channel); err != nil {
+			return err
+		}
+	}
 
 	delivery := approvalHostApp(self.host) && SidecarActionKind(request.Action.Action.GetKind()) == SidecarActionDeliveryReview
 	if delivery || decision.ReviewBinding != "" {
@@ -601,41 +619,9 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 		// a calendar write's approval names its events (§23.9)
 		version = approvalDecisionVersionSelected
 	}
-	requestSha256 := request.Sha256()
-	payloadSha256 := request.Action.PayloadSha256()
-	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.ApprovalDecision{
-		ApprovalId:         request.Request.GetApprovalId(),
-		RequestSha256:      requestSha256[:],
-		PayloadSha256:      payloadSha256[:],
-		Decision:           uint32(verdict),
-		Uses:               uses,
-		NotAfterMillis:     request.Request.GetNotAfterMillis(),
-		ApproverMemberId:   own.MemberId.Bytes(),
-		Channel:            uint32(channel),
-		RequesterSidecarId: bytes.Clone(request.Request.GetRequesterSidecarId()),
-		AuthPin:            &bridge.AuthPin{Version: pin.GetVersion(), Chain: bytes.Clone(pin.GetChain())},
-		Version:            version,
-		Selected:           selected,
-	})
-	if err != nil {
-		return err
-	}
-	var signed *bridge.Signed
-	if channel == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE {
-		signed, err = self.sidecar.signPresenceCountersigned(
-			ApprovalPurpose,
-			bridge.SignedType_SIGNED_APPROVAL_DECISION,
-			body,
-			check,
-			approverPresenceKey(authority, identity, own),
-		)
-	} else {
-		signed, err = self.sidecar.Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body, nil)
-	}
-	if err != nil {
-		return err
-	}
-	storedSigned, err := proto.Marshal(signed)
+	storedSigned, err := self.signDecision(authority, identity, own, pin, request, &protocol.ApprovalDecision{
+		Decision: uint32(verdict), Uses: uses, Channel: uint32(channel), Version: version, Selected: selected,
+	}, check)
 	if err != nil {
 		return err
 	}
@@ -662,8 +648,50 @@ func (self *ApprovalApprover) Decide(ctx context.Context, approvalId Id, decisio
 			return ErrSidecarApprovalUnknown
 		}
 	}
-	_, err = self.log.FileDecision(ctx, waiting.LogId, storedSigned, nil)
-	return err
+	if _, err := self.log.FileDecision(ctx, waiting.LogId, storedSigned, nil); err != nil {
+		return err
+	}
+	if verdict != protocol.ApprovalVerdict_APPROVAL_VERDICT_APPROVE {
+		return nil
+	}
+	return self.activateGrant(ctx, authority, waiting.LogId, request, storedSigned)
+}
+
+// Signs terms, a decision's verdict, uses, channel, version and selection, as this device's answer to request at pin,
+// and answers its Signed as stored: under the identity key, and on channel presence with the countersignature check
+// gives beside it. Files nothing.
+func (self *ApprovalApprover) signDecision(authority SidecarAuthority, identity *SidecarIdentity, own *AclSidecar, pin *bridge.AuthPin,
+	request *StoredApprovalRequest, terms *protocol.ApprovalDecision, check SidecarPresenceCheck) ([]byte, error) {
+	requestSha256 := request.Sha256()
+	payloadSha256 := request.Action.PayloadSha256()
+	decision := proto.Clone(terms).(*protocol.ApprovalDecision)
+	decision.ApprovalId = request.Request.GetApprovalId()
+	decision.RequestSha256 = requestSha256[:]
+	decision.PayloadSha256 = payloadSha256[:]
+	decision.NotAfterMillis = request.Request.GetNotAfterMillis()
+	decision.ApproverMemberId = own.MemberId.Bytes()
+	decision.RequesterSidecarId = bytes.Clone(request.Request.GetRequesterSidecarId())
+	decision.AuthPin = &bridge.AuthPin{Version: pin.GetVersion(), Chain: bytes.Clone(pin.GetChain())}
+	body, err := proto.MarshalOptions{Deterministic: true}.Marshal(decision)
+	if err != nil {
+		return nil, err
+	}
+	var signed *bridge.Signed
+	if protocol.ApprovalChannel(terms.GetChannel()) == protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE {
+		signed, err = self.sidecar.signPresenceCountersigned(
+			ApprovalPurpose,
+			bridge.SignedType_SIGNED_APPROVAL_DECISION,
+			body,
+			check,
+			approverPresenceKey(authority, identity, own),
+		)
+	} else {
+		signed, err = self.sidecar.Sign(ApprovalPurpose, bridge.SignedType_SIGNED_APPROVAL_DECISION, body, nil)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return proto.Marshal(signed)
 }
 
 // The presence keys a presence decision's countersignature may name: one this device registered for its member, live at

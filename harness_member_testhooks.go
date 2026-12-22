@@ -7,9 +7,3 @@ package sidecar
 func (self *Sidecar) HarnessNetworkForTest() harnessDesignNetwork {
 	return &harnessSidecarNetwork{sidecar: self}
 }
-
-// The run budgets this device's own Harness checks, for the same test (HarnessArgs.RunBudgets): its budget ledger, without
-// which a run with a run budget sends no priced call.
-func (self *Sidecar) HarnessRunBudgetsForTest() HarnessRunBudgets {
-	return &sidecarRunBudgets{sidecar: self}
-}

@@ -48,6 +48,8 @@ type mailReceiverLookups struct {
 	validator DnsWatchStrictValidator
 	// URnetwork's own zones, beside the zone's root, which hold no customer-signed chain
 	platformZones []string
+	// how the operator's name servers are reached, nil for the device's own dialer
+	dialAuthority MailAuthorityDial
 	clock         Clock
 	close         func()
 }
@@ -89,6 +91,7 @@ func newMailReceiverLookups(settings *MailReceiveSettings, clock Clock, inTest b
 		checker:       NewMailAuthChecker(stub, clock, settings.Auth),
 		validator:     NewDnsWatchStrictValidator(resolver.Doh, resolver.Anchors, nil),
 		platformZones: DefaultDnsWatchSettings().UrnetworkZones,
+		dialAuthority: resolver.DialAuthority,
 		clock:         clock,
 		close: func() {
 			if resolver.Close != nil {
@@ -103,6 +106,15 @@ func newMailReceiverLookups(settings *MailReceiveSettings, clock Clock, inTest b
 // host's TLSA with this key, in zones outside URnetwork's (dnsWatchStrictChain).
 func (self *mailReceiverLookups) strictChain(ctx context.Context, root string, sniHost string, recipientDomains []string, spkiSha256 []byte) bool {
 	return dnsWatchStrictChain(ctx, self.validator, self.platformZones, root, self.clock, sniHost, recipientDomains, spkiSha256)
+}
+
+// The receiver's own record as the root's name servers serve it, never as a public resolver holds it.
+func (self *mailReceiverLookups) authority(root string) *mailAuthority {
+	authority := newMailAuthority(root, self.doh, self.clock, DefaultDnsWatchStrictSettings().LookupTimeout)
+	if self.dialAuthority != nil {
+		authority.exchange = mailAuthorityExchange(self.dialAuthority)
+	}
+	return authority
 }
 
 // A receiver factory over sidecar.
@@ -253,7 +265,7 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 			closeParts()
 			return nil, nil, err
 		}
-		receiver.recordLookup = newMailAuthority(root(), lookups.doh, args.Clock, DefaultDnsWatchStrictSettings().LookupTimeout).lookup
+		receiver.recordLookup = lookups.authority(root()).lookup
 		made.Store(receiver)
 		if engine := sidecar.StorageMigrations(); engine != nil {
 			removeHook := engine.RegisterStorageMigrationHook("mail-receiver", receiver.migrationHook(identity.SidecarId))
@@ -287,6 +299,10 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 					sessions.log.Warningf("[mail]direct MX listener settings: %v", err)
 					return
 				}
+				listen := (&net.ListenConfig{}).Listen
+				if receive.Direct != nil && receive.Direct.Listen != nil {
+					listen = receive.Direct.Listen
+				}
 				direct.runAssigned(ctx, sessions.settings.StatusInterval, func(ctx context.Context) []netip.Addr {
 					if !args.DirectMxEligible() {
 						return nil
@@ -296,7 +312,7 @@ func newMailSidecarReceiverFactory(sidecar *Sidecar) mailReceiverFactory {
 						return nil
 					}
 					return status.DirectMxAddresses
-				}, (&net.ListenConfig{}).Listen)
+				}, listen)
 			}
 		}
 		return receiver, closeParts, nil

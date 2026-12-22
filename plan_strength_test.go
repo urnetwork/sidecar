@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 package sidecar
 
@@ -26,6 +26,10 @@ func TestPlanModelStrengthDefinition(t *testing.T) {
 		definition := set.List()[0]
 		if definition.modelStrength("Plain") != (PlanModelStrength{ModelId: "Plain", Frontier: true}) || definition.modelStrength("plain") != (PlanModelStrength{}) {
 			t.Errorf("%s reads %+v", definition.Id, definition.ModelStrengths)
+		}
+		// a release names the model as the company's list would, in small letters
+		if definition.namedModelStrength("plain") != definition.ModelStrengths[0] || definition.namedModelStrength("unlisted") != (PlanModelStrength{}) {
+			t.Errorf("%s names the row plain as %+v", definition.Id, definition.namedModelStrength("plain"))
 		}
 		definition.ModelStrengths[0].Frontier = false
 		if !set.Get(definition.Id).ModelStrengths[0].Frontier {
@@ -95,13 +99,18 @@ func TestPlanModelStrengthDecidesTheHarness(t *testing.T) {
 		func(entry *InferCatalogEntry) { entry.HarnessStrength = HarnessStrengthStrong },
 		func(entry *InferCatalogEntry) { entry.Measured = true },
 		func(entry *InferCatalogEntry) { entry.Family = "maker-1" },
-		func(entry *InferCatalogEntry) { entry.plan = nil },
 	} {
 		entries := list(`[{"model_id":"Plain","frontier":true}]`)
 		change(entries[0])
 		if said := claims(entries[:1]); said[0] != "plain strong frontier=false measured=false " {
 			t.Errorf("a changed copy still claims %s", said[0])
 		}
+	}
+	// a copy with no selection at all is no plan's model
+	unbound := list("[]")[:1]
+	unbound[0].plan = nil
+	if catalog, err := newInferCatalog(unbound, nil, "", settings); err == nil || catalog != nil {
+		t.Errorf("a catalog took a plan's model without its selection: %v", err)
 	}
 }
 

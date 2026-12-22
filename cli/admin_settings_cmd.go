@@ -1,13 +1,15 @@
 // ur admin settings (§7.9's Settings fields; owner decisions 302, 305; QD-204; question
 // service-settings-7-9-admin-settings-command, built on its recommendation):
 //
-//	ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>]
+//	ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--self-admit=<self_admit>]
 //	ur admin settings --feature=<feature>
 //
-// Each value is on or off. With no option it prints the three as this device honors them: mail_strict, §15.4's
+// Each value is on or off. With no option it prints them as this device honors them: mail_strict, §15.4's
 // mail.strict, off unless set; record_cost, whether per-run cost totals go to the team record as well as each
 // member's vault, on unless the Team turns it off; record_required, whether each member's ur install writes
-// fail-closed hooks, off unless set; and DESIGN-COMPUTE §16.6's authorization features, each on or off with whether this
+// fail-closed hooks, off unless set; self_admit, whether each member's own approved device lets in that member's new
+// ones, on unless the network turns it off, when an Owner's or Admin's device lets in every one (owner decision 112);
+// and DESIGN-COMPUTE §16.6's authorization features, each on or off with whether this
 // device may turn it on. Otherwise it signs, only after a yes on /dev/tty, through a Confirm method: the daemon files
 // every option given in one ServiceSettings into the config head, the head's other settings kept, from an Owner's or
 // Admin's device that runs the network's config writer (sidecar.SaveServiceSettings), and refuses any other device
@@ -21,6 +23,9 @@
 // not yet, or only the network's Owners and Admins can, whom it names. Otherwise the question says the feature stays
 // on, since no command turns one off, and which of the network's sidecars would pause until they update; on a yes the
 // Confirm method admin.settings.feature files it (sidecar.TurnOnAuthFeature), which the daemon refuses as the root does.
+//
+// --feature=implicit_tag_owners is a review (DESIGN §7.9, §8.8; QD-1754, QD-1801; admin_settings_tags_cmd.go): it
+// prints the tag inventory of the config head and, on a yes to exactly that, activates it.
 //
 // The show, and a change once filed, also list the config head's carried records (D-TEAM-26; owner decision 699;
 // QD-1207): its ServiceSettings and VersioningRules whose signer no longer stands as one who may sign them, each with
@@ -53,7 +58,7 @@ const (
 var _ = registerUrAdminPart(&urAdminPart{
 	word: "settings",
 	usage: []string{
-		"  ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--network=<network>]",
+		"  ur admin settings [--mail-strict=<mail_strict>] [--record-cost=<record_cost>] [--record-required=<record_required>] [--self-admit=<self_admit>] [--network=<network>]",
 		"  ur admin settings --feature=<feature> [--network=<network>]",
 	},
 	run: runUrAdminSettings,
@@ -70,11 +75,14 @@ type urAdminSettingsParams struct {
 	MailStrict     string `json:"mail_strict,omitempty"`
 	RecordCost     string `json:"record_cost,omitempty"`
 	RecordRequired string `json:"record_required,omitempty"`
+	SelfAdmit      string `json:"self_admit,omitempty"`
 	// admin.settings.feature's alone: the feature's name.
 	Feature string `json:"feature,omitempty"`
+	// admin.settings.tags.activate's alone: the review the person confirmed, as admin.settings.tags answered it.
+	ReviewSha256 string `json:"review_sha256,omitempty"`
 }
 
-// The three as this device honors them, or as a change filed them, each on or off, and the authorization features.
+// The settings as this device honors them, or as a change filed them, each on or off, and the authorization features.
 type urAdminSettingsReply struct {
 	// The network is a Team's: its config names a team record or a directory.
 	Team bool `json:"team,omitempty"`
@@ -83,6 +91,8 @@ type urAdminSettingsReply struct {
 	MailStrict     string `json:"mail_strict,omitempty"`
 	RecordCost     string `json:"record_cost,omitempty"`
 	RecordRequired string `json:"record_required,omitempty"`
+	// Absent from a daemon that could not say, or an older one.
+	SelfAdmit string `json:"self_admit,omitempty"`
 	// Each authorization feature as this device sees it, in bit order; absent where the daemon could not say.
 	Features []*sidecar.AuthFeatureStatus `json:"features,omitempty"`
 	// The head's records whose signer no longer stands, for an Owner or Admin to file anew (QD-1207); empty while every
@@ -159,6 +169,13 @@ func urAdminSettingsReplyOf(honored *sidecar.ConfigTeamSettings) *urAdminSetting
 	}
 }
 
+// Adds self_admit to reply as running's verified rows say it; a daemon with none leaves it out.
+func urAdminSettingsSelfAdmit(running *sidecar.Sidecar, reply *urAdminSettingsReply) {
+	if on, err := running.SelfAdmit(); err == nil && !reply.Unknown {
+		reply.SelfAdmit = urAdminSettingsWord(on)
+	}
+}
+
 // The change the params ask for.
 func urAdminSettingsChangeOf(params *urAdminSettingsParams) (*sidecar.ServiceSettingsChange, error) {
 	change := &sidecar.ServiceSettingsChange{}
@@ -172,14 +189,17 @@ func urAdminSettingsChangeOf(params *urAdminSettingsParams) (*sidecar.ServiceSet
 	if change.RecordRequired, err = urAdminSettingsValue("--record-required", params.RecordRequired); err != nil {
 		return nil, err
 	}
+	if change.SelfAdmit, err = urAdminSettingsValue("--self-admit", params.SelfAdmit); err != nil {
+		return nil, err
+	}
 	return change, nil
 }
 
-// The feature --feature names, one of the four.
+// The feature --feature names, one of the five.
 func urAdminSettingsFeatureOf(name string) (sidecar.AuthFeature, error) {
 	feature, err := sidecar.ParseAuthFeature(name)
 	if err != nil {
-		return 0, fmt.Errorf("--feature is agent_repos, compute_policy, listeners or enclaves, not %q", name)
+		return 0, fmt.Errorf("--feature is agent_repos, compute_policy, listeners, enclaves or implicit_tag_owners, not %q", name)
 	}
 	return feature, nil
 }
@@ -199,6 +219,7 @@ func urAdminSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 					return nil, err
 				}
 				reply := urAdminSettingsReplyOf(honored)
+				urAdminSettingsSelfAdmit(call.Sidecar, reply)
 				// the features read the same verified state; a failure leaves them out rather than failing the settings
 				if statuses, err := call.Sidecar.AuthFeatureStatuses(); err == nil {
 					reply.Features = statuses
@@ -230,6 +251,7 @@ func urAdminSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 				}
 				// the save returns once this device took the base naming the head, so the listing is that head's
 				reply := urAdminSettingsReplyOf(filed)
+				urAdminSettingsSelfAdmit(call.Sidecar, reply)
 				urAdminSettingsListCarried(ctx, call.Sidecar, reply)
 				return reply, nil
 			},
@@ -259,7 +281,7 @@ func urAdminSettingsMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}
 }
 
-// The params the options ask for: a value other than on or off, or a feature that is none of the four, refuses here,
+// The params the options ask for: a value other than on or off, or a feature that is none of the five, refuses here,
 // before anything is asked or signed.
 func urAdminSettingsParamsOf(options docopt.Opts) (*urAdminSettingsParams, error) {
 	params := &urAdminSettingsParams{
@@ -267,6 +289,7 @@ func urAdminSettingsParamsOf(options docopt.Opts) (*urAdminSettingsParams, error
 		MailStrict:     urOptionString(options, "--mail-strict"),
 		RecordCost:     urOptionString(options, "--record-cost"),
 		RecordRequired: urOptionString(options, "--record-required"),
+		SelfAdmit:      urOptionString(options, "--self-admit"),
 		Feature:        urOptionString(options, "--feature"),
 	}
 	if _, err := urAdminSettingsChangeOf(params); err != nil {
@@ -293,7 +316,7 @@ func urAdminSettingsFeatureNote(status *sidecar.AuthFeatureStatus) string {
 		return "not offered: the services serving this network do not implement it yet"
 	case status.Name == sidecar.AuthFeatureImplicitTagOwners.String():
 		// never by --feature: an Owner's or Admin's activation of the tag inventory they reviewed (QD-1754, QD-1801)
-		return "turns on only when an Owner or Admin activates the tag inventory they reviewed"
+		return "turns on only when an Owner or Admin activates the tag inventory they reviewed: ur admin settings --feature implicit_tag_owners shows it"
 	case !status.MayTurnOn:
 		memberIds := []string{}
 		for _, memberId := range status.AdminMemberIds {
@@ -337,6 +360,12 @@ func printUrAdminSettings(cli *urCli, reply *urAdminSettingsReply) {
 	}
 	cli.printf("record_cost:     %s: per-run cost totals go to %s\n", reply.RecordCost, where)
 	cli.printf("record_required: %s\n", reply.RecordRequired)
+	switch reply.SelfAdmit {
+	case "on":
+		cli.printf("self_admit:      on: each member's approved device lets in that member's new ones\n")
+	case "off":
+		cli.printf("self_admit:      off: only an Owner's or Admin's device lets in a new one\n")
+	}
 	if !reply.Team {
 		cli.printf("this network names no team record or directory: record_cost changes nothing until it does\n")
 	}
@@ -418,7 +447,7 @@ func runUrAdminSettings(ctx context.Context, cli *urCli, options docopt.Opts) er
 	if params.Feature != "" {
 		return runUrAdminSettingsFeature(ctx, cli, params)
 	}
-	if params.MailStrict == "" && params.RecordCost == "" && params.RecordRequired == "" {
+	if params.MailStrict == "" && params.RecordCost == "" && params.RecordRequired == "" && params.SelfAdmit == "" {
 		reply := &urAdminSettingsReply{}
 		if err := cli.callDaemon(ctx, urMethodAdminSettingsShow, params, false, reply); err != nil {
 			return err
@@ -435,6 +464,9 @@ func runUrAdminSettings(ctx context.Context, cli *urCli, options docopt.Opts) er
 	}
 	if params.RecordRequired != "" {
 		changes = append(changes, "record_required "+params.RecordRequired)
+	}
+	if params.SelfAdmit != "" {
+		changes = append(changes, "self_admit "+params.SelfAdmit)
 	}
 	confirmed, err := confirmOnTty(cli, fmt.Sprintf("Sign the network's ServiceSettings with %s?", strings.Join(changes, ", ")))
 	if err != nil {
@@ -461,6 +493,9 @@ func runUrAdminSettingsFeature(ctx context.Context, cli *urCli, params *urAdminS
 	status := shown.feature(params.Feature)
 	if status == nil {
 		return fmt.Errorf("the daemon could not say whether %s may be turned on here: nothing was signed", params.Feature)
+	}
+	if status.Name == sidecar.AuthFeatureImplicitTagOwners.String() {
+		return runUrAdminSettingsTags(ctx, cli, params.Network, status)
 	}
 	if status.On {
 		cli.printf("%s is on for this network already\n", status.Name)

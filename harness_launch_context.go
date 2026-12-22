@@ -15,6 +15,10 @@ import (
 	"strings"
 )
 
+// Parts a launched child's instructions from the launch's own context in its first prompt, which a program's export
+// leaves out (program_launched.go).
+const harnessLaunchContextHeading = "\n\nLaunch context\n"
+
 // Only the intent, declared paths and sibling names cross the launch boundary.
 type harnessLaunchContext struct {
 	Intent   *agentWorkIntent `json:"intent,omitempty"`
@@ -108,7 +112,7 @@ func (self *harnessAgent) startChildPrompt(ctx context.Context, spec *HarnessLau
 			if err != nil {
 				return err
 			}
-			text += "\n\nLaunch context\n" + string(details)
+			text += harnessLaunchContextHeading + string(details)
 		}
 		if err := child.PromptAs(ctx, origin, text, nil); err != nil {
 			return err

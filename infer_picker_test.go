@@ -380,6 +380,34 @@ func TestInferPickerPricesAndRanks(t *testing.T) {
 	}
 }
 
+// Rows without a tag come last in their group and by the name the person reads. A session's id is a digest, which says
+// nothing to them.
+func TestInferPickerUntaggedByName(t *testing.T) {
+	const group = "In your harnesses"
+	desk, laptop := &InferPickerRow{Id: "attached+f0", Name: "Opus 5.5 · Claude Code · sidecar on desk", Group: group}, &InferPickerRow{Id: "attached+0f", Name: "Opus 5.5 · Claude Code · sidecar on laptop", Group: group}
+	tagged := &InferPickerRow{Id: "z", Name: "z", Group: group, Tag: PickerTag{Display: "0.46× · projected"}}
+	twin := &InferPickerRow{Id: "attached+ff", Name: laptop.Name, Group: group}
+	rows := []*InferPickerRow{twin, laptop, desk, tagged}
+	slices.SortFunc(rows, inferPickerCompare)
+	if !slices.Equal(rows, []*InferPickerRow{tagged, desk, laptop, twin}) {
+		t.Fatalf("ordered %q, %q, %q, %q", rows[0].Id, rows[1].Id, rows[2].Id, rows[3].Id)
+	}
+}
+
+// The line of why under On your plans names the plan, whether its model does the work or mentors it.
+func TestInferPickerPlanName(t *testing.T) {
+	private := &InferModelsEntry{Kind: InferCatalogKindTee, Provider: "chutes"}
+	chatGpt, grok := &InferModelsEntry{Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt}, &InferModelsEntry{Kind: InferCatalogKindPlan, Provider: PlanIdGrok}
+	for _, row := range []struct {
+		worker, mentor *InferModelsEntry
+		want           string
+	}{{worker: chatGpt, want: "ChatGPT"}, {worker: private, mentor: grok, want: "Grok"}, {worker: private}, {}} {
+		if got := (&InferPickerRow{Worker: row.worker, Mentor: row.mentor}).planName(); got != row.want {
+			t.Errorf("%+v beside %+v uses the plan %q, want %q", row.worker, row.mentor, got, row.want)
+		}
+	}
+}
+
 // A measured recommendation may describe both arms. A projection,
 // fallback or stale observation cannot be called a test result.
 func TestInferPickerMentorSuggestion(t *testing.T) {
@@ -489,6 +517,10 @@ func TestInferPickerRefusals(t *testing.T) {
 				Unavailable: "its label is below the network's assurance floor AP", RefusedBy: ComputeModelRuleFloor},
 			{Name: "chatgpt-gpt-6.2-sol-high", Kind: InferCatalogKindPlan, Provider: PlanIdChatGpt, Label: ComputeLabelNone,
 				Unavailable: "tee_only keeps to TEE models", RefusedBy: ComputeModelRuleTeeOnly},
+			{Name: "saygm-deepseek-v4.1-flash-off", Kind: InferCatalogKindDirect, Provider: "saygm", Label: ComputeLabelNone, Signed: true,
+				Unavailable: "your network stopped using SayGM", RefusedBy: ComputeModelRuleProviderStopped},
+			{Name: "engy-deepseek-r2-off", Kind: InferCatalogKindDirect, Provider: "engy", Label: ComputeLabelNone, Signed: true,
+				Unavailable: "engy is paused for your network", RefusedBy: ComputeModelRuleProviderPaused},
 		},
 	}
 	hidden, err := BuildInferPicker(listing, nil, PickerFiles, false, "")
@@ -500,12 +532,14 @@ func TestInferPickerRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	for id, want := range map[string]string{
-		"local-gemma-4-26b-a4b-off":   "Needs 48 GiB of memory; this phone has 8",
-		"engy-glm-5.2-high":           "Your team doesn't allow engy",
-		"chatgpt-gpt-6-luna-high":     "Your team allows models in a TEE or on your device",
-		"chatgpt-gpt-6.2-sol-high":    "TEE only is on",
-		"grok-grok-4.7-high":          "Your team doesn't allow Grok",
-		"chutes-qwen3.8-27b-tee-high": "no glob of allow matches it",
+		"saygm-deepseek-v4.1-flash-off": "Your network stopped using SayGM",
+		"engy-deepseek-r2-off":          "Engy is paused for your network",
+		"local-gemma-4-26b-a4b-off":     "Needs 48 GiB of memory; this phone has 8",
+		"engy-glm-5.2-high":             "Your team doesn't allow engy",
+		"chatgpt-gpt-6-luna-high":       "Your team allows models in a TEE or on your device",
+		"chatgpt-gpt-6.2-sol-high":      "TEE only is on",
+		"grok-grok-4.7-high":            "Your team doesn't allow Grok",
+		"chutes-qwen3.8-27b-tee-high":   "no glob of allow matches it",
 	} {
 		if row := view.Entry(id); row == nil || row.Disabled != want || row.Connect != "" {
 			t.Errorf("%s reads %+v, want %q", id, row, want)

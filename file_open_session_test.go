@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !ios_extension && !sidecar_http && !js
 
 // What a session holds and says of a file its person opened from it.
 package sidecar
@@ -135,6 +135,59 @@ func TestFileSaveJournaledInItsSession(t *testing.T) {
 	defer agent.stateLock.Unlock()
 	if agent.leafNodeId != leaf {
 		t.Error("the person's save moved the agent's own path")
+	}
+}
+
+// An agent whose own edit waited for the person's editor is still told of the save it then wrote over, once.
+func TestFileSaveToldAfterTheAgentsOwnWrite(t *testing.T) {
+	core, workspace, agentId := testFileEditorHost(t)
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	world.router.script(harnessTextCall("Ready."))
+	opened := world.agent(t, nil)
+	harnessPromptIdle(t, opened, "Wait for me.")
+	world.harness.stateLock.Lock()
+	agent := world.harness.agents[opened.Id()]
+	world.harness.stateLock.Unlock()
+	harness, err := core.Harness()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the agent works in the device's workspace
+	harness.agents[agent.id] = harness.agents[agentId]
+	target, err := core.fileTarget(agent.id.String(), "notes.md", DefaultFileEditorSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := target.read(t.Context(), "notes.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, _ := fileLinkIdentity(saved.link)
+	notice := &fileAgentNotice{owner: core, path: saved.path, token: saved.token, link: saved.link, text: "[sidecar] The person saved notes.md"}
+	agent.stateLock.Lock()
+	agent.fileNotices = map[fileIdentity]*fileAgentNotice{key: notice}
+	agent.stateLock.Unlock()
+	if _, err := workspace.WriteFile("notes.md", []byte("before, and the agent's own")); err != nil {
+		t.Fatal(err)
+	}
+	told := func() int {
+		agent.stateLock.Lock()
+		defer agent.stateLock.Unlock()
+		count := 0
+		for _, node := range agent.contextNodes {
+			if line, err := node.entry.Json(); err == nil && bytes.Contains(line, []byte(notice.text)) {
+				count += 1
+			}
+		}
+		return count
+	}
+	for range 2 {
+		if err := agent.deliverFileNotices(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if count := told(); count != 1 {
+			t.Fatalf("the agent was told of the save %d times", count)
+		}
 	}
 }
 

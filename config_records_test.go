@@ -866,6 +866,7 @@ type testForwardingField struct {
 	number   int32
 	kind     protoreflect.Kind
 	typeName string
+	repeated bool
 }
 
 // Every field TEAM-M2-20 adds before M2's freeze, each with 4.2.2's number and type.
@@ -898,11 +899,12 @@ func testForwardingFields() []testForwardingField {
 		{message: (*bridge.ForwardingHandOff)(nil), name: "config_group_id", number: 7, kind: protoreflect.BytesKind},
 		{message: (*bridge.ForwardingHandOff)(nil), name: "signed_delegation", number: 8, kind: protoreflect.BytesKind},
 		{message: (*bridge.ForwardingHandOff)(nil), name: "delegation_at", number: 9, kind: protoreflect.MessageKind, typeName: "AuthPin"},
+		{message: (*bridge.ForwardingHandOff)(nil), name: "name_zones", number: 10, kind: protoreflect.StringKind, repeated: true},
 	}
 }
 
 // DESIGN-DETAILS 4.2.2's formats, field by field: each new field has the number and type its proto block writes,
-// none is repeated, the two setup messages hold nothing else, and each message that gained fields kept the ones it
+// none is repeated but the hand-off's zones, the two setup messages hold nothing else, and each message that gained fields kept the ones it
 // had at their numbers.
 func TestForwardingFieldsAreDesignDetailsNumbers(t *testing.T) {
 	for _, c := range testForwardingFields() {
@@ -912,7 +914,7 @@ func TestForwardingFieldsAreDesignDetailsNumbers(t *testing.T) {
 			t.Errorf("%s has no %s", descriptor.Name(), c.name)
 			continue
 		}
-		if int32(field.Number()) != c.number || field.Kind() != c.kind || field.IsList() || field.IsMap() {
+		if int32(field.Number()) != c.number || field.Kind() != c.kind || field.IsList() != c.repeated || field.IsMap() {
 			t.Errorf("%s.%s is %d, %s", descriptor.Name(), c.name, field.Number(), field.Kind())
 		}
 		if c.typeName != "" && (field.Message() == nil || string(field.Message().Name()) != c.typeName) {
@@ -929,7 +931,7 @@ func TestForwardingFieldsAreDesignDetailsNumbers(t *testing.T) {
 		{message: (*bridge.BridgeIdentity)(nil), count: 7},
 		{message: (*bridge.Pending)(nil), count: 5},
 		{message: (*bridge.ForwardingKeys)(nil), count: 6},
-		{message: (*bridge.ForwardingHandOff)(nil), count: 9},
+		{message: (*bridge.ForwardingHandOff)(nil), count: 10},
 	}
 	for _, c := range fieldCounts {
 		descriptor := c.message.ProtoReflect().Descriptor()
