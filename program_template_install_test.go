@@ -171,6 +171,13 @@ func (self *templateFixture) Close() error { return nil }
 func templateService(t *testing.T) (*testStandingWorld, *sidecar.ProgramStanding, *templateFixture, *sidecar.ProgramTemplateRequest) {
 	t.Helper()
 	world := newTestStandingWorld(t)
+	standing, host, request := templateServiceOn(t, world)
+	return world, standing, host, request
+}
+
+// The same service on a world that already stands.
+func templateServiceOn(t *testing.T, world *testStandingWorld) (*sidecar.ProgramStanding, *templateFixture, *sidecar.ProgramTemplateRequest) {
+	t.Helper()
 	host := &templateFixture{gate: world.gate, receipts: map[sidecar.Id]sidecar.ProgramTemplateResult{}, snapshot: sidecar.ProgramTemplateRepository{
 		ReleaseTool: func(tool, version string) (sidecar.ProgramSha256, bool) {
 			return sha256.Sum256([]byte(tool + " " + version)), true
@@ -185,7 +192,7 @@ func templateService(t *testing.T) (*testStandingWorld, *sidecar.ProgramStanding
 		t.Fatal(err)
 	}
 	sidecar.StandingReviewersForTest(standing)
-	return world, standing, host, &sidecar.ProgramTemplateRequest{Template: "guardrails", Repository: "acme/service"}
+	return standing, host, &sidecar.ProgramTemplateRequest{Template: "guardrails", Repository: "acme/service"}
 }
 
 // A preview is a pure read. Repeating an install after the tap must present identical bytes.
