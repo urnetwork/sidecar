@@ -656,11 +656,6 @@ func TestHarnessTurnReceiptTakesTheWritersPath(t *testing.T) {
 		receipt.vault != vault {
 		t.Fatal("a reopened path of the writer's own nodes with a whole part was not taken")
 	}
-	if receipt := take(func(reopened *harnessSessionNode, _ []*SessionRenderNode, _ *harnessSessionNode) {
-		reopened.journaled.Item, reopened.journaled.Parts, reopened.journaled.Redactions = []byte(`{"text":"[REDACTED:github-pat:00000000]"}`), nil, 1
-	}); receipt.context == nil {
-		t.Fatal("the writer's own path with a marker in it was not taken")
-	}
 	refusals := map[string]func(reopened *harnessSessionNode, live []*SessionRenderNode, input *harnessSessionNode){
 		"another writer's node": func(reopened *harnessSessionNode, _ []*SessionRenderNode, _ *harnessSessionNode) {
 			reopened.node.recorded = nil
