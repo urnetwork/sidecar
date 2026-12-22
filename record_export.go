@@ -422,6 +422,17 @@ func recordExportLine(entry *RecordReadEntry, bodies bool, agentLabel string) (m
 	if entry.BodySource() == nil || entry.State == RecordEntryErased {
 		return line, nil
 	}
+	if entry.State == RecordEntryRedacted {
+		// its replacement's words, with no salt or body: nothing here opens its header's commitment
+		fields := recordExportBodyFields(kind, entry.BodyBytes())
+		if bodies && fields != nil {
+			line["fields"] = fields
+		}
+		if bodies && agentLabel != "" {
+			line["agent_label"] = agentLabel
+		}
+		return line, fields
+	}
 	var fields map[string]any
 	if entry.Body != nil {
 		// a body in its blob past ReadBodyByteCount, a blob's content, gives no fields: they would hold it whole

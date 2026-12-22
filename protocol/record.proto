@@ -1120,6 +1120,7 @@ message RedactedBody {                      // redacted: replacement for one sig
   uint32 original_kind = 2;
   bytes body = 3;                           // rewritten body of original_kind
   bytes erasure_id = 4;                     // the following reason-5 erasure
+  ContentRef first = 5;                     // the first entry, where original is itself a replacement
 }
 message RedactionConfirmBody {              // redaction_confirm: one holder's word on a redaction, or its rewriter's
   repeated bytes decision_ids = 1;          // <= 256 redaction entries this holder applies to all it writes after this

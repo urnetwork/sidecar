@@ -10126,6 +10126,7 @@ type RedactedBody struct {
 	OriginalKind  uint32                 `protobuf:"varint,2,opt,name=original_kind,json=originalKind,proto3" json:"original_kind,omitempty"`
 	Body          []byte                 `protobuf:"bytes,3,opt,name=body,proto3" json:"body,omitempty"`                            // rewritten body of original_kind
 	ErasureId     []byte                 `protobuf:"bytes,4,opt,name=erasure_id,json=erasureId,proto3" json:"erasure_id,omitempty"` // the following reason-5 erasure
+	First         *ContentRef            `protobuf:"bytes,5,opt,name=first,proto3" json:"first,omitempty"`                          // the first entry, where original is itself a replacement
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -10184,6 +10185,13 @@ func (x *RedactedBody) GetBody() []byte {
 func (x *RedactedBody) GetErasureId() []byte {
 	if x != nil {
 		return x.ErasureId
+	}
+	return nil
+}
+
+func (x *RedactedBody) GetFirst() *ContentRef {
+	if x != nil {
+		return x.First
 	}
 	return nil
 }
@@ -11313,13 +11321,14 @@ const file_protocol_record_proto_rawDesc = "" +
 	"\bpostings\x18\x10 \x03(\v2#.urnetwork.sidecar.RedactionPostingR\bpostings\"C\n" +
 	"\x10RedactionPosting\x12\x19\n" +
 	"\bentry_id\x18\x01 \x01(\fR\aentryId\x12\x14\n" +
-	"\x05field\x18\x02 \x01(\tR\x05field\"\xa1\x01\n" +
+	"\x05field\x18\x02 \x01(\tR\x05field\"\xd6\x01\n" +
 	"\fRedactedBody\x129\n" +
 	"\boriginal\x18\x01 \x01(\v2\x1d.urnetwork.sidecar.ContentRefR\boriginal\x12#\n" +
 	"\roriginal_kind\x18\x02 \x01(\rR\foriginalKind\x12\x12\n" +
 	"\x04body\x18\x03 \x01(\fR\x04body\x12\x1d\n" +
 	"\n" +
-	"erasure_id\x18\x04 \x01(\fR\terasureId\"\x95\x01\n" +
+	"erasure_id\x18\x04 \x01(\fR\terasureId\x123\n" +
+	"\x05first\x18\x05 \x01(\v2\x1d.urnetwork.sidecar.ContentRefR\x05first\"\x95\x01\n" +
 	"\x14RedactionConfirmBody\x12!\n" +
 	"\fdecision_ids\x18\x01 \x03(\fR\vdecisionIds\x12\x1f\n" +
 	"\verasure_ids\x18\x02 \x03(\fR\n" +
@@ -11610,12 +11619,13 @@ var file_protocol_record_proto_depIdxs = []int32{
 	7,   // 63: urnetwork.sidecar.RedactionBody.replaces:type_name -> urnetwork.sidecar.ContentRef
 	99,  // 64: urnetwork.sidecar.RedactionBody.postings:type_name -> urnetwork.sidecar.RedactionPosting
 	7,   // 65: urnetwork.sidecar.RedactedBody.original:type_name -> urnetwork.sidecar.ContentRef
-	102, // 66: urnetwork.sidecar.RedactionConfirmBody.sweeps:type_name -> urnetwork.sidecar.RedactionSweep
-	67,  // [67:67] is the sub-list for method output_type
-	67,  // [67:67] is the sub-list for method input_type
-	67,  // [67:67] is the sub-list for extension type_name
-	67,  // [67:67] is the sub-list for extension extendee
-	0,   // [0:67] is the sub-list for field type_name
+	7,   // 66: urnetwork.sidecar.RedactedBody.first:type_name -> urnetwork.sidecar.ContentRef
+	102, // 67: urnetwork.sidecar.RedactionConfirmBody.sweeps:type_name -> urnetwork.sidecar.RedactionSweep
+	68,  // [68:68] is the sub-list for method output_type
+	68,  // [68:68] is the sub-list for method input_type
+	68,  // [68:68] is the sub-list for extension type_name
+	68,  // [68:68] is the sub-list for extension extendee
+	0,   // [0:68] is the sub-list for field type_name
 }
 
 func init() { file_protocol_record_proto_init() }

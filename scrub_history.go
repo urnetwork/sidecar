@@ -1,7 +1,8 @@
 // A read-only projection for an export while history still holds an earlier
 // value. The original commitment cannot verify changed bytes. As for the PII
 // export, a changed line carries masked fields without the opening or salt.
-// This never claims the vault copy or a disconnected device has been purged.
+// This never claims the vault copy or a disconnected device has been purged:
+// scrub_confirm.go says that, once every device did.
 package sidecar
 
 import (
@@ -63,6 +64,14 @@ type scrubHistory struct {
 	// without materializing or exporting changed openings.
 	inspect func(string, []byte) error
 	field   string
+	// Leaves opaque reasoning where it stands: a rewrite drops it only from what followed the value in its run (§37.9).
+	keepReasoning bool
+	// The parts of a session node whose pieces are rewritten beside it, by pointer, with their new hash and size; and the
+	// new hash of the node another repeats.
+	parts        map[string]*protocol.SessionPart
+	sameAsSha256 []byte
+	// Counts the matches of each entry of the list by its id, and under "" those a rule redacts with none.
+	hits map[string]int
 }
 
 // Applies the list to an earlier body without opening questions, adding
@@ -100,8 +109,12 @@ func (self scrubHistory) projectHistoryWithLock(text []byte) ([]byte, int) {
 			continue
 		}
 		rule := candidate.rule
+		id := ""
 		if entry != nil {
-			rule = entry.Rule
+			rule, id = entry.Rule, entry.Id
+		}
+		if self.hits != nil {
+			self.hits[id] += 1
 		}
 		spans = append(spans, scrubSpan{start: candidate.start, end: candidate.end, rule: rule, class: candidate.class, marker: self.markerWithLock(rule, candidate.value)})
 	}
@@ -192,6 +205,10 @@ func (self scrubHistory) projectHistoryJson(data []byte) ([]byte, int, error) {
 					var opaque json.RawMessage
 					if decoder.Decode(&opaque) != nil {
 						return nil, errScrubHistoryUnreadable
+					}
+					if self.keepReasoning {
+						out[key] = opaque
+						continue
 					}
 					if !self.preview {
 						count++
@@ -311,7 +328,7 @@ func (self scrubHistory) projectHistoryMessage(message protoreflect.Message) (in
 		return 0, errScrubHistoryUnreadable
 	}
 	total := 0
-	if node, ok := message.Interface().(*protocol.SessionEntryBody); ok && !self.preview && self.inspect == nil {
+	if node, ok := message.Interface().(*protocol.SessionEntryBody); ok && !self.preview && self.inspect == nil && !self.keepReasoning {
 		parts := node.Parts[:0]
 		for _, part := range node.Parts {
 			if scrubReasoningPointer(part.GetPointer()) {
