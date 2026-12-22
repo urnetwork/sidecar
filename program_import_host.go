@@ -201,6 +201,32 @@ func (self *ProgramSettings) InstalledPacks(ctx context.Context, name string) ([
 	return items, nil
 }
 
+// The signed record of an import its person removed. Only the personal service holds one.
+type programImportRemovedHost interface {
+	removedImport(ctx context.Context, name string) (*ProgramImportReference, error)
+}
+
+// What the person reads by name: the installation, or once it is removed, the record that says so (§43.16). The
+// unnamed list stays the installed ones, and every act keeps reading InstalledPacks, so a removed row has no controls.
+func (self *ProgramSettings) ShownPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
+	rows, err := self.InstalledPacks(ctx, name)
+	if name == "" || !errors.Is(err, ErrProgramNotFound) {
+		return rows, err
+	}
+	host, ok := self.ImportHost.(programImportRemovedHost)
+	if !ok {
+		return nil, err
+	}
+	reference, lookupErr := host.removedImport(ctx, name)
+	if lookupErr != nil {
+		return nil, lookupErr
+	}
+	if reference == nil {
+		return nil, err
+	}
+	return []*ProgramImportProgress{{Phase: "removed", Reference: reference}}, nil
+}
+
 // Look up at most one installation when the person names a pack.
 func (self *ProgramSettings) savedPacks(ctx context.Context, name string) ([]*ProgramImportProgress, error) {
 	if self == nil || self.ImportHost == nil {

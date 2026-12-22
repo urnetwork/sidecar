@@ -123,7 +123,8 @@ func FakeTlsServiceOauth(issuer string) FakeTlsService {
 // reads that file, which Go does once for the process, so it needs them before, and apart from, any one fake.
 func FakeTlsRootPem(seed string, service FakeTlsService) ([]byte, error) {
 	newAuthority := newFakeTlsAuthority
-	if service == FakeTlsServiceGitHost || service == FakeTlsServiceFileSite {
+	switch service {
+	case FakeTlsServiceProvider, FakeTlsServiceGitHost, FakeTlsServiceFileSite:
 		newAuthority = newFakeTlsAuthorityP384
 	}
 	authority, err := newAuthority(seed + " " + string(service))
