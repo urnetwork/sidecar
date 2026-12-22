@@ -7,8 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Exercise the encrypted store on an actual enrolled test instance.
@@ -254,6 +257,64 @@ func TestProgramImportShownAfterRemoval(t *testing.T) {
 	host.versions[0].Source = RecordSourceUnknown
 	if _, err := settings.ShownPacks(t.Context(), name); !errors.Is(err, ErrProgramImportChanged) {
 		t.Fatalf("an unapproved removal: %v", err)
+	}
+}
+
+// A published update ends the enclave it replaced: a running machine is stopped before its snapshot goes, a stopped one
+// loses its snapshot alone, and neither outlives a refusal unsaid (§43.16; IMP-12).
+func TestProgramImportOwnerRetiresReplaced(t *testing.T) {
+	errErase := errors.New("the archive is still there")
+	for _, c := range []struct {
+		state  protocol.EnclaveState
+		other  bool
+		erase  error
+		events []string
+		err    error
+	}{
+		{state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, events: []string{"record", "stop", "erase"}},
+		{state: protocol.EnclaveState_ENCLAVE_STATE_STOPPED, events: []string{"erase"}},
+		{state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, erase: errErase, events: []string{"record", "stop", "erase"}, err: errErase},
+		{state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, other: true, err: ErrProgramImportChanged},
+	} {
+		world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
+		world.facts.View.State = c.state
+		card, err := world.keeper.Card(t.Context(), world.enclaveId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot := ProgramSha256{7}
+		var events []string
+		lifecycle := &EnclaveLifecycle{
+			Store: world.keeper.Store, Keeper: world.keeper,
+			RecordStop: func(ctx context.Context, target EnclaveLifecycleTarget, stop EnclaveStopRecord) error {
+				if target != card.Target || stop != (EnclaveStopRecord{Cause: EnclaveStopPerson}) {
+					t.Fatalf("recorded %+v of %+v", stop, target)
+				}
+				events = append(events, "record")
+				return nil
+			},
+			RequestStop: func(ctx context.Context, target EnclaveLifecycleTarget) error {
+				if target != card.Target {
+					t.Fatalf("stopped %+v", target)
+				}
+				events = append(events, "stop")
+				return nil
+			},
+		}
+		facts := &programImportFacts{target: card.Target, lifecycle: lifecycle, observation: &programImportObservation{snapshot: snapshot}}
+		if c.other {
+			facts.target.SidecarId = NewId()
+		}
+		err = facts.retire(t.Context(), func(ctx context.Context, target EnclaveLifecycleTarget, erased ProgramSha256) error {
+			if target != card.Target || erased != snapshot {
+				t.Fatalf("erased %x of %+v", erased, target)
+			}
+			events = append(events, "erase")
+			return c.erase
+		})
+		if !errors.Is(err, c.err) || (c.err == nil) != (err == nil) || !slices.Equal(events, c.events) {
+			t.Fatalf("%s: %v, %v", c.state, events, err)
+		}
 	}
 }
 

@@ -133,6 +133,7 @@ func ServiceWriteAction(args *ServiceWriteActionArgs) (*StoredCanonicalAction, e
 		OwnDefinition: call.OwnDefinition,
 		Text:          call.leaving(),
 		Secrets:       args.Secrets,
+		HumanInput:    strings.Contains(call.Body, humanOpen),
 	}, args.Safety)
 	return NewCanonicalAction(action)
 }

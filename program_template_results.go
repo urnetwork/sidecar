@@ -6,6 +6,7 @@ package sidecar
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -232,11 +233,13 @@ func (self *templateMachineReport) suite(reader string, data []byte) error {
 
 // Missing evidence is a broken check even if the process exited successfully.
 func templateRunnerReport(reader string, data []byte, exit int) (*templateMachineReport, error) {
-	if findings, known, err := templateToolFindings(reader, data, exit); known {
-		if err != nil {
-			return nil, err
+	for _, read := range []func(string, []byte, int) ([]string, bool, error){templateLintFindings, templateToolFindings} {
+		if findings, known, err := read(reader, data, exit); known {
+			if err != nil {
+				return nil, err
+			}
+			return &templateMachineReport{findings: findings}, nil
 		}
-		return &templateMachineReport{findings: findings}, nil
 	}
 	reader, exit = templateNextest(reader, exit)
 	if exit < 0 || exit > 1 {
@@ -245,8 +248,6 @@ func templateRunnerReport(reader string, data []byte, exit int) (*templateMachin
 	result := &templateMachineReport{}
 	var err error
 	switch reader {
-	case "sarif":
-		result.findings, err = templateSarifFindings(data)
 	case "bazel":
 		err = result.bazel(data)
 	case "junit", "vitest", "test2json":
@@ -283,15 +284,12 @@ func templateFailedChecks(checks []ProgramTemplateCheck, reports []*templateMach
 	var names []string
 	counts := map[string]int{}
 	for i, report := range reports {
-		if i >= len(checks) || report == nil || paused[templateCheckName(checks[i])] {
+		if i >= len(checks) || report == nil {
 			continue
 		}
-		for _, finding := range report.findings {
-			name := checks[i].Tool
-			var issue struct{ FromLinter string }
-			if checks[i].Reader == "golangci" && json.Unmarshal([]byte(finding), &issue) == nil && templateLinterName.MatchString(issue.FromLinter) {
-				name = issue.FromLinter
-			}
+		active, _ := report.withoutPaused(checks[i], paused)
+		for _, finding := range active.findings {
+			name := cmp.Or(templateCheckLinter(checks[i], templateFindingCheck(checks[i], finding)), checks[i].Tool)
 			if counts[name] == 0 {
 				names = append(names, name)
 			}

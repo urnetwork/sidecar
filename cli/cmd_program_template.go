@@ -35,6 +35,9 @@ func runUrProgramTemplates(ctx context.Context, cli *urCli, options docopt.Opts)
 	}
 	for _, row := range rows {
 		cli.printf("%s %s  %s  %s\n  %s\n  %s\n  %s\n", row.Id, row.Version, row.Name, row.Trigger, row.Summary, strings.Join(row.Languages, ", "), strings.Join(row.Installs, ", "))
+		for _, tests := range row.Tests {
+			cli.printf("  %s\n", sidecar.HarnessSanitizeLine(tests.Summary))
+		}
 	}
 	return nil
 }
@@ -78,11 +81,17 @@ func urProgramTemplateText(preview *sidecar.ProgramTemplatePreview) string {
 	}
 	fmt.Fprintf(&text, "Baselines recorded on the first run in %s\n", preview.Baseline)
 	if preview.RunnerId == (sidecar.Id{}) {
-		fmt.Fprintf(&text, "No agents' enclave yet. Create a remote harness for %s an hour.\n", urProgramUsd(int64(preview.CreatePriceNanoUsd)))
+		fmt.Fprintf(&text, "Runs in your agents' enclave, and you don't have one yet. Create remote harness, %s an hour.\n", urProgramUsd(int64(preview.CreatePriceNanoUsd)))
 	} else {
 		fmt.Fprintf(&text, "Runs in %s\n", preview.Runner)
 	}
 	fmt.Fprintf(&text, "%s (%s), %s for %s, %s a run and %s a month\n", preview.Trigger, preview.Zone, preview.Model, preview.Task, urProgramUsd(int64(preview.RunNanoUsd)), urProgramUsd(int64(preview.MonthNanoUsd)))
+	if preview.Tests != nil {
+		fmt.Fprintln(&text, preview.Tests.Summary)
+	}
+	if preview.Line != nil {
+		fmt.Fprintf(&text, "Adds to %s: %s\n%s\n", preview.Line.Path, preview.Line.Text, preview.Line.Summary)
+	}
 	for _, line := range preview.ReviewLines() {
 		fmt.Fprintln(&text, line)
 	}

@@ -148,7 +148,7 @@ func TestHarnessDeadlineMoveBackKeepsThePersonsPick(t *testing.T) {
 	now := world.clock.Now()
 	agent.startDeadline(&harnessInput{requested: now, text: "in 20 minutes", origin: HarnessPersonOrigin()})
 	step := func(id string, pass AgentWorkPass) agentWorkStepState {
-		return agentWorkStepState{step: AgentWorkStep{Id: id, Title: id, State: AgentWorkTodo, Pass: pass, Estimate: 6}}
+		return agentWorkStepState{step: AgentWorkStep{Id: id, Title: id, State: AgentWorkTodo, Pass: pass, Estimate: 30}}
 	}
 	cut := step("index", AgentWorkLater)
 	cut.cut = &HarnessPlanCut{Step: "index", Why: "Least used", At: now}
