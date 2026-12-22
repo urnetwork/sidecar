@@ -573,8 +573,11 @@ func waitHarnessTurnStop(t *testing.T, agent HarnessAgent, log *harnessEventLog,
 	if err := agent.WaitForIdle(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if reason := harnessStopReason(events[len(events)-1]); reason != expected {
-		t.Fatalf("stop reason %q, want %q", reason, expected)
+	settled := events[len(events)-1]
+	if reason := harnessStopReason(settled); reason != expected {
+		var message string
+		settled.Decode("errorMessage", &message)
+		t.Fatalf("stop reason %q %q, want %q", reason, message, expected)
 	}
 	return events
 }
