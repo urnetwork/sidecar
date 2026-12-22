@@ -96,13 +96,34 @@ func TestEnclaveContainerExecPrivate(t *testing.T) {
 	}
 }
 
-// The private commands' user is one of the container's own and never its root.
+// The private commands' user is one of the container's own and never its root. A container without that user starts and
+// runs its agents' commands, and takes no private one.
 func TestEnclaveContainerPrivateUser(t *testing.T) {
-	for uid, allowed := range map[uint32]bool{0: false, 1: true, 60800: true, 0xffff: true, 0x10000: false} {
+	ctx := t.Context()
+	settings := DefaultEnclaveContainerSettings()
+	settings.PrivateUid = 0
+	if err := settings.check(); err == nil {
+		t.Error("the settings let a private command run as the container's root")
+	}
+	for uid, allowed := range map[uint32]bool{1: true, 60800: true, 0xffff: true, 0x10000: false} {
+		_, plain, firewall := newEnclaveContainerTest(t)
+		system := &enclaveContainerPrivateTestSystem{enclaveContainerTestSystem: plain}
 		settings := DefaultEnclaveContainerSettings()
 		settings.PrivateUid = uid
-		if err := settings.check(); (err == nil) != allowed {
-			t.Errorf("the user %d: %v", uid, err)
+		container, err := NewEnclaveContainer(&EnclaveContainerArgs{Settings: settings, Role: EnclaveContainerRoleAgents, System: system, Firewall: firewall})
+		if err != nil {
+			t.Fatalf("a container whose private user is %d: %v", uid, err)
+		}
+		if err := container.Start(ctx); err != nil {
+			t.Fatalf("start the container whose private user is %d: %v", uid, err)
+		}
+		var output bytes.Buffer
+		_, err = container.ExecPrivate(ctx, &EnclaveContainerPrivate{Argv: []string{"/bin/true"}, Stdout: &output, Stderr: &output})
+		if allowed && (err != nil || len(system.private) != 1 || system.private[0].Uid != uid) {
+			t.Errorf("the user %d: %v, ran %d", uid, err, len(system.private))
+		}
+		if !allowed && (!errors.Is(err, ErrEnclaveContainerUnsupported) || len(system.private) != 0) {
+			t.Errorf("the user %d, which the container has not: %v, ran %d", uid, err, len(system.private))
 		}
 	}
 }

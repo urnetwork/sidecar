@@ -410,8 +410,8 @@ func (self *EnclaveContainerSettings) check() error {
 			}
 		}
 	}
-	if !enclavePrivateUidOk(self.PrivateUid, self.Agents) {
-		return fail("the private commands' user %d", self.PrivateUid)
+	if self.PrivateUid == 0 {
+		return fail("private commands as the container's root")
 	}
 	if !self.SetupResolverAddress.Is4() || !self.SetupResolverAddress.IsLoopback() {
 		return fail("a setup's resolver is not on the loopback")

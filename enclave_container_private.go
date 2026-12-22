@@ -21,9 +21,9 @@ import (
 	"path"
 )
 
-// Whether uid is one of the container's own that is not its root.
-func enclavePrivateUidOk(uid uint32, role *EnclaveContainerRoleSettings) bool {
-	return 0 < uid && uid < role.UidCount
+// Whether uid is one of a container's own users, of which it has count, and not its root.
+func enclavePrivateUidOk(uid uint32, count uint32) bool {
+	return 0 < uid && uid < count
 }
 
 // One private command. It takes no terminal and no standard input.
@@ -56,14 +56,15 @@ type EnclaveContainerPrivateSystem interface {
 	RunPrivate(ctx context.Context, plan *EnclaveContainerPlan, command *EnclaveContainerPrivateCommand) (EnclaveContainerProcess, error)
 }
 
-// Whether this container can take a private command at all: the agents', under nspawn, on a system that isolates one.
+// Whether this container can take a private command at all: the agents', under nspawn, on a system that isolates one,
+// with the private commands' user among its own. One that has fewer users runs as before and refuses the command.
 func (self *EnclaveContainer) takesPrivate() bool {
 	if self == nil || self.plan == nil || self.plan.Role != EnclaveContainerRoleAgents || self.plan.ExecCgroupPath == "" {
 		return false
 	}
 	_, nspawn := self.runtime.(*enclaveNspawnRuntime)
 	_, isolates := self.system.(EnclaveContainerPrivateSystem)
-	return nspawn && isolates
+	return nspawn && isolates && enclavePrivateUidOk(self.settings.PrivateUid, self.plan.UidCount)
 }
 
 // Starts a private command beside the running container. The caller waits for it, or kills it and waits.
