@@ -480,6 +480,11 @@ func (self *HookTaskReply) Answer(event *HookEvent, limit int64) []byte {
 		case "agy":
 			answer = map[string]any{"decision": "continue", "reason": self.Text}
 		}
+	case "context":
+		if self.Text == "" || self.Decision != "" || !HookTakesContext(event) {
+			return nil
+		}
+		answer = map[string]any{"hookSpecificOutput": map[string]string{"hookEventName": event.HarnessEvent, "additionalContext": self.Text}}
 	case "waiting":
 		if event.Kind != HookEventUserPrompt || self.Text != "" || self.Decision != "" {
 			return nil

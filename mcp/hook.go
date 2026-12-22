@@ -483,7 +483,11 @@ func (self *McpServer) handleHook(ctx context.Context, hello *sidecar.DaemonHell
 	self.noteAttached(ctx, networkId, hello, caller, event, params.Payload, attachedWait)
 	self.resumedAtHook(ctx, hello, networkId, caller, event)
 	if params.Attached != nil && params.validTask() && !params.Attached.Wait && !params.Attached.Sidecar {
-		params.reply = self.taskAtHook(ctx, hello, networkId, caller, event, params.Payload)
+		if HookTakesContext(event) {
+			params.reply = self.contextAtHook(ctx, network, networkId, event)
+		} else {
+			params.reply = self.taskAtHook(ctx, hello, networkId, caller, event, params.Payload)
+		}
 	} else if ended != (sidecar.AgentThreadId{}) {
 		self.endedAtHook(ctx, hello, networkId, caller, event, ended)
 	}

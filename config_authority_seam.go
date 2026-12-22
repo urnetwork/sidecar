@@ -71,6 +71,8 @@ var (
 	_ SidecarAuthorityProposals = (*ConfigAuthority)(nil)
 	_ SidecarAuthorityRecovery  = (*ConfigAuthority)(nil)
 	_ SidecarAdmissionAuthority = (*ConfigAuthority)(nil)
+
+	_ SidecarClientNameAuthority = (*ConfigAuthority)(nil)
 )
 
 // The authority over this client's verified state, which a host installs with Sidecar.InstallAuthority.

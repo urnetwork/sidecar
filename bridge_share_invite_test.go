@@ -330,6 +330,61 @@ func TestAcceptReportsActiveOnlyWhenItsLedgerDoes(t *testing.T) {
 	}
 }
 
+// On ur daemon, which runs no general config writer, a person accepts and activates a share through the writer for
+// confirmed saves alone (QD-1205), and the accepting device renews the share's signer through it.
+func TestShareSavesThroughTheConfirmedWriter(t *testing.T) {
+	ctx := context.Background()
+	accepting := newTestBridgeShareWorld(t, true)
+	accepting.filer.args.HeadWriter = func() BridgeHeadWriter { return nil }
+	code, _, shareId := accepting.invited(testBridgeShareTargets(32))
+	if _, err := accepting.filer.AcceptInvite(ctx, accepting.confirmed(), code); !errors.Is(err, ErrBridgeFileRefused) || accepting.api.postCount() != 0 {
+		t.Fatalf("an accept with no writer: %v", err)
+	}
+	accepting.filer.args.ConfirmedHeadWriter = func() BridgeHeadWriter { return accepting.heads }
+	if _, err := accepting.filer.AcceptInvite(ctx, accepting.confirmed(), code); err != nil {
+		t.Fatal(err)
+	}
+	head, _ := accepting.heads.savedHead()
+	first, err := ReadBridgeShareSigner(head, shareId)
+	if err != nil || first == nil {
+		t.Fatalf("the share's first signer: %v, %v", first, err)
+	}
+	renewer, err := accepting.filer.ShareSignerRenewer(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if renewer.args.HeadWriter() != BridgeHeadWriter(accepting.heads) {
+		t.Fatal("the renewer writes through another writer than the accept")
+	}
+	if shares, err := renewer.args.Keyring.Shares(ctx); err != nil || len(shares) != 1 || shares[0] != shareId {
+		t.Fatalf("the renewer holds the keys of %v: %v", shares, err)
+	}
+	if generation, err := renewer.args.Generation(ctx); err != nil || generation != first.Generation {
+		t.Fatalf("the renewer certifies for generation %d, the accept for %d: %v", generation, first.Generation, err)
+	}
+
+	sharing := newTestBridgeShareWorld(t, true)
+	sharing.withSharesRule()
+	sharing.filer.args.HeadWriter, sharing.filer.args.ConfirmedHeadWriter = nil, func() BridgeHeadWriter { return sharing.heads }
+	invite, err := sharing.filer.Invite(ctx, sharing.confirmed(), &BridgeShareInviteRequest{Targets: []*BridgeShareTargetRequest{
+		{Host: sharing.hostId, Prefix: netip.MustParsePrefix("192.168.7.0/24")},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sharing.completed(invite, 0x8100)
+	preview, err := sharing.filer.PreviewShare(ctx, sharing.confirmed(), invite.ShareId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sharing.filer.ActivateShare(ctx, sharing.confirmed(), preview, 0); err != nil {
+		t.Fatal(err)
+	}
+	if head, _ := sharing.heads.savedHead(); len(ReadBridgeShareGrants(head)) != 1 {
+		t.Fatal("the activation left no pin file")
+	}
+}
+
 // An accept is a person's confirmed command on an admin's device with the invite's code: an agent's, a member's, one
 // with another code, or one on a device that could not write the share's signer claims and files nothing.
 func TestAcceptRefusesWhoMayNotAccept(t *testing.T) {
