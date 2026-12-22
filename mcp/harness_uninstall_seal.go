@@ -31,6 +31,8 @@ type HarnessRemoval struct {
 	files                        *HarnessInstallPlan
 	edits                        *harnessInstallEdits
 	inventory                    []byte
+	// The skills no other install shares, whose folders go once they are empty, and those empty before the removal.
+	skillFiles, emptySkills []*harnessFile
 }
 
 // Release pinned project directories after the preview, including on cancellation.
@@ -272,6 +274,9 @@ func (self *HarnessRemoval) skills(adapter harnessInstallAdapter, earlier []stri
 			}
 		}
 		for _, file := range harnessUninstallSkillFiles(dir) {
+			if !shared {
+				self.skillFiles = append(self.skillFiles, file)
+			}
 			digest := self.edits.Skills[file.path]
 			if index == 0 && inventory != nil {
 				if entry, ok := inventory.find(file.kind.(*harnessSkillFile).skill); ok {
@@ -299,7 +304,8 @@ func (self *HarnessRemoval) skills(adapter harnessInstallAdapter, earlier []stri
 			plan.Files = append(plan.Files, &HarnessFilePlan{Path: file.path, Existed: true, Before: before, Mode: mode, Remove: true, file: file})
 		}
 	}
-	return nil
+	self.emptySkills, err = self.emptySkillDirectories(self.skillFiles)
+	return err
 }
 
 // Show the gateway restoration before the plain edits, redacting exporter tokens from both.
@@ -313,6 +319,9 @@ func (self *HarnessRemoval) Diff() string {
 	}
 	if self.files != nil && !self.MissingProject {
 		diff.WriteString(self.files.Diff())
+	}
+	for _, file := range self.emptySkills {
+		fmt.Fprintf(&diff, "remove empty skill directory %q\n", filepath.Dir(file.path))
 	}
 	return diff.String()
 }
@@ -381,6 +390,10 @@ func (self *HarnessRemoval) Write() error {
 		if err := self.apply(file); err != nil {
 			return fmt.Errorf("%s: %w", file.Path, err)
 		}
+	}
+	// before the record goes, which alone proves the folders
+	if err := self.removeSkillDirectories(); err != nil {
+		return err
 	}
 	state := self.args.StateDirectory
 	for _, path := range []string{harnessSkillRecordPath(self.seal, state), self.seal.path(state), harnessInstallEditsPath(self.seal, state)} {

@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	mathrand "math/rand/v2"
 	"slices"
 	"strings"
@@ -134,6 +135,84 @@ func TestScrubDecodedFormsAreFound(t *testing.T) {
 	layered := base64.StdEncoding.EncodeToString([]byte(hex.EncodeToString([]byte(token))))
 	if redacted, _ := redactor.Redact([]byte("x " + layered + " y")); bytes.Contains(redacted, []byte(layered)) {
 		t.Errorf("layered: %q", redacted)
+	}
+}
+
+// SCRUB-1: values a text gave the list are the same values in the JSON a harness reports of that text, and in the JSON
+// of a transcript that quotes the report. What JSON writes after a value, a line break before the next word or an
+// escaped quote, is no part of it, so the list grows by nothing and asks nothing again.
+func TestScrubJsonGivesNoNewValue(t *testing.T) {
+	token := testScrubToken("ghp_", testScrubAlnum, 36, 21)
+	jwt := testScrubToken("eyJhbGciOiJIUzI1NiI", testScrubAlnum, 12, 22) + "." + testScrubToken("eyJzdWIiOi", testScrubAlnum, 40, 23) + "." +
+		testScrubToken("", testScrubAlnum, 43, 24)
+	values := map[string]string{
+		"github-pat":           token,
+		"jwt":                  jwt,
+		"cookie":               testScrubToken("", testScrubAlnum, 32, 25),
+		"query-secret":         testScrubToken("", testScrubAlnum, 32, 26),
+		"authorization-header": testScrubToken("", testScrubAlnum, 48, 27),
+		"high-entropy":         testScrubToken("", testScrubAlnum, 48, 28),
+	}
+	written := strings.Join([]string{
+		"token " + values["github-pat"],
+		"session " + values["jwt"],
+		"dsn follows",
+		"Cookie: orbit_session=" + values["cookie"],
+		"theme dark",
+		"report https://files.orbit.example/report?pwd=" + values["query-secret"],
+		"again https://files.orbit.example/report?pwd=" + values["query-secret"] + "&page=2",
+		"Authorization: Bearer " + values["authorization-header"],
+		`build_secret = "` + values["high-entropy"] + `"`,
+		"",
+	}, "\n")
+	reported, err := json.Marshal(map[string]string{"stdout": written})
+	if err != nil {
+		t.Fatal(err)
+	}
+	quoted, err := json.Marshal(map[string]string{"content": string(reported)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := newTestRedactionList(t, &testRedactionListStore{}, 29)
+	redactor := newTestRedactor(t)
+	redactor.SetList(list, func() bool { return true })
+	first := NewId()
+	redactor.RedactAt(&RedactWhere{RunId: &first, Place: "model_input"}, []byte(written))
+	view, err := list.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := []string{}
+	for _, entry := range view.Entries {
+		rules = append(rules, entry.Rule)
+	}
+	slices.Sort(rules)
+	if want := slices.Sorted(maps.Keys(values)); !slices.Equal(rules, want) {
+		t.Fatalf("the text gave the list %v, want %v", rules, want)
+	}
+	for _, form := range []struct {
+		name string
+		text []byte
+	}{{name: "a harness's report", text: reported}, {name: "a transcript of the report", text: quoted}} {
+		again := NewId()
+		redacted, _ := redactor.RedactAt(&RedactWhere{RunId: &again, Place: "attached_harness"}, form.text)
+		for rule, value := range values {
+			if bytes.Contains(redacted, []byte(value)) {
+				t.Errorf("%s keeps the %s", form.name, rule)
+			}
+		}
+		view, err = list.List()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(view.Entries) != len(values) || len(view.Asks) != 1 {
+			t.Errorf("%s left %d values and %d questions, want %d and 1", form.name, len(view.Entries), len(view.Asks), len(values))
+		}
+		for _, entry := range view.Entries {
+			if !slices.Contains(entry.SeenAgainRunIds, again) {
+				t.Errorf("%s was not the %s seen again: %+v", form.name, entry.Rule, entry)
+			}
+		}
 	}
 }
 
