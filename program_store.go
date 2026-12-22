@@ -140,6 +140,16 @@ func (self *ProgramStore) Put(ctx context.Context, args *ProgramPutArgs) (*Recor
 	return self.putProgramVersion(ctx, args)
 }
 
+// Puts a version and answers once every reader has it (SidecarRecord.Land). A setting of a program's answers after this:
+// a run reads published versions alone, so one started right after the answer would still take what the person replaced.
+func (self *ProgramStore) PutLanded(ctx context.Context, args *ProgramPutArgs) error {
+	ref, err := self.Put(ctx, args)
+	if err != nil {
+		return err
+	}
+	return self.record.Land(ctx, []*RecordEntryRef{ref})
+}
+
 // Shared storage checks for graph changes and verified import results.
 func (self *ProgramStore) putProgramVersion(ctx context.Context, args *ProgramPutArgs) (*RecordEntryRef, error) {
 	return self.put(ctx, args, nil)
