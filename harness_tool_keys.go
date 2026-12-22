@@ -15,6 +15,7 @@
 //	          keys and reads its workspace. A leading "cd <dir> &&" makes that directory the command's workspace, where
 //	          the rest names nothing outside it (harness_host_command.go)
 //	none      result_read, skill_read, web_search, web_fetch, compute_balance: nothing the run shares
+//	ur        a weak harness's ur command that only reads touches what its tool does (commandKeys)
 //	unknown   any other tool, unless it names its keys (HarnessToolKeyed), writes every key
 //
 // Keys nest: a workspace:<dir> or repo:<root> holds every file: and repo: key beneath it. Two keys conflict where one
