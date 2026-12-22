@@ -96,6 +96,11 @@ func (self *programEnclaveBinding) store() (*ProgramStore, error) {
 // Neither service exposes a program method to the container. The daemon
 // cancels the binding as soon as this Harness ends.
 func (self *Sidecar) HostEnclavePrograms(ctx context.Context, enclaveId Id) (func(), error) {
+	return self.hostEnclavePrograms(ctx, enclaveId, nil)
+}
+
+// report, if any, also gets each notice of the hosted schedules.
+func (self *Sidecar) hostEnclavePrograms(ctx context.Context, enclaveId Id, report func(ProgramScheduleNotice)) (func(), error) {
 	if self == nil || ctx.Err() != nil || self.ConfigFollower() == nil {
 		return nil, ErrProgramVaultUnavailable
 	}
@@ -112,8 +117,16 @@ func (self *Sidecar) HostEnclavePrograms(ctx context.Context, enclaveId Id) (fun
 	if _, err := binding.store(); err != nil {
 		return nil, err
 	}
+	host := self.localProgramScheduleHost()
+	if report != nil {
+		shown := host.Report
+		host.Report = func(notice ProgramScheduleNotice) {
+			shown(notice)
+			report(notice)
+		}
+	}
 	scheduler := &programScheduleComponent{
-		lifetime: ctx, network: identity.NetworkId, local: self, host: *self.localProgramScheduleHost(),
+		lifetime: ctx, network: identity.NetworkId, local: self, host: *host,
 		hosted: func() bool {
 			current, err := self.Harness()
 			if err != nil || current != harness {

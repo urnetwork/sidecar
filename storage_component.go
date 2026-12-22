@@ -117,6 +117,9 @@ func sidecarStorageComponentFor(sidecar *Sidecar, settings *SidecarSettings) Sid
 	if settings == nil || settings.Connect == nil {
 		return nil
 	}
+	if sidecar != nil {
+		sidecar.expectStorageLimits()
+	}
 	component := &storageComponent{
 		sidecar: sidecar,
 		engines: settings.Connect.StorageEngines,

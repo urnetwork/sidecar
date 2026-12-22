@@ -70,7 +70,7 @@ func readProgramImportPublic(ctx context.Context, session FetchSession, target *
 	host := target.Host
 	addresses, err := session.Resolve(ctx, host)
 	if err != nil || len(addresses) == 0 {
-		return nil, ErrProgramImportTree
+		return nil, programImportReadError(err)
 	}
 	transport := &http.Transport{
 		DialContext: func(dialCtx context.Context, network, address string) (net.Conn, error) {
@@ -93,11 +93,21 @@ func readProgramImportPublic(ctx context.Context, session FetchSession, target *
 	return programImportResponse(transport, request, limit)
 }
 
+// Why a lookup or a dial of a source failed: the egress's own refusal where the exit it left by did not carry it, which
+// is no word on the source, and else ErrProgramImportTree, a name or an address the egress refuses included.
+func programImportReadError(err error) error {
+	switch SidecarEgressCodeOf(err) {
+	case "", SidecarEgressCodeAddressRefused, SidecarEgressCodePortRefused, SidecarEgressCodeNameRefused, SidecarEgressCodeNoSuchHost:
+		return ErrProgramImportTree
+	}
+	return importUnreached(err)
+}
+
 // Responses, URLs and Git server messages never enter an error.
 func programImportResponse(transport http.RoundTripper, request *http.Request, limit int64) ([]byte, error) {
 	response, err := transport.RoundTrip(request)
 	if err != nil {
-		return nil, ErrProgramImportTree
+		return nil, programImportReadError(err)
 	}
 	defer response.Body.Close()
 	switch response.StatusCode {

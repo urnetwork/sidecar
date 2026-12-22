@@ -10,7 +10,8 @@
 //	missing     no vault, no file, or the newest version taken a removal: defaults
 //	unreadable  not UTF-8, not one object, a key twice in one object, no "version": 1 or past the cap: defaults and a
 //	            config_unreadable gap; a write refuses such a file, since it never writes over bytes it cannot keep
-//	no vault    a tagged sidecar, a cloud one among them, reads no vault: defaults, never a stale copy
+//	no vault    a tagged sidecar, a cloud one among them, reads no vault: defaults, never a stale copy. A member who
+//	            holds none yet gets theirs at the first change they confirm, which files it (RecordVault.Ensure)
 //	writers     a version is taken only where its push's writer is consented for the member at the newest verified
 //	            state, untagged and no enclave (capability bit 3); any other writer's version is passed over and alarmed
 //	            (record_alarm path_rule, once a version), and the newest version the read takes is read instead, so
@@ -170,6 +171,9 @@ type MemberHarnessConfigArgs struct {
 	Authority func() (MemberHarnessConfigAuthority, error)
 	// The vault's calls by its repo id: EvsClient.Repo's. Nil, or nil for a vault, reads and writes nothing.
 	Vault func(repoId Id) MemberHarnessConfigVault
+	// Files the member's vault where they hold none, for the first change they confirm (RecordVault.Ensure). Nil
+	// refuses that change with ErrHarnessConfigNoVault.
+	FileVault func(ctx context.Context) error
 	// record_alarm's one sink (RecordAlarm): a version passed over. Nil drops it.
 	Alarm func(alarm *RecordAlarm)
 	// Nil is DefaultModelsKeySettings.
@@ -435,6 +439,13 @@ func (self *MemberHarnessConfig) Update(ctx context.Context, args *MemberHarness
 		return nil, fmt.Errorf("%w: this device is not approval-capable", ErrHarnessConfigRefused)
 	}
 	place, defaults, err := self.place()
+	if err == nil && defaults != nil && defaults.Source == MemberHarnessConfigSourceMissing && self.args.FileVault != nil {
+		// a new member's first change: their vault is filed for it
+		if err := self.args.FileVault(ctx); err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrHarnessConfigNoVault, err)
+		}
+		place, defaults, err = self.place()
+	}
 	if err != nil {
 		return nil, err
 	}
