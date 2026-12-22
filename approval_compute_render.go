@@ -189,6 +189,7 @@ var approvalComputeValueNames = map[string]map[uint64]string{
 	"AutoFields.basis":              {1: "taint", 2: "always"},
 	"CanonicalActionDetail5.role":   {1: "agents", 2: "indexer"},
 	"SupportFields.kind":            {1: "bug", 2: "feature", 3: "question", 4: "praise", 5: "security", 6: "other", 7: "review", 8: "fix_check"},
+	"SupportFields.worked":          {uint64(supportWorkedNumberYes): "yes", uint64(supportWorkedNumberNo): "no"},
 	"SupportFields.readers":         {supportReaderPerson: "a person", supportReaderTriage: "a person and authorized AI triage"},
 	"FileFields.type":               {1: "text", 2: "png", 3: "jpeg"},
 }

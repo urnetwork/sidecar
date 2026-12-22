@@ -311,7 +311,12 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 			return nil
 		}
 		next, err := host.Next(ctx, relay, route.Session, route.Path, true)
-		if err != nil || next == nil {
+		if err != nil {
+			// the hook has nowhere to say it, and the asking device reads only that the task was refused
+			self.log.Warningf("[mcp]a waiting task was not handed over at its session's turn end: %s", err)
+			return nil
+		}
+		if next == nil {
 			return nil
 		}
 		reply.Kind, reply.Text = "task", next.Text

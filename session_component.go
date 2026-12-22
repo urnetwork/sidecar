@@ -152,6 +152,14 @@ func (self *sidecarSession) buildWithLock() error {
 				}
 				return quotaLocalLimit(limits, sessionStorageLimitKey), nil
 			},
+			// api leaves the count out until the network has one (QD-1240)
+			NetworkStored: func(ctx context.Context) (int64, bool, error) {
+				limits, err := sidecar.sidecarApi.Limits(ctx)
+				if err != nil {
+					return 0, false, err
+				}
+				return limits.StoredByteCount, 0 < limits.StoredByteCount, nil
+			},
 			MemberCount: func() (int, error) {
 				state, err := sidecar.configState()
 				if err != nil {

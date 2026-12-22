@@ -115,3 +115,19 @@ func TestMemberReplicaIslandSignsOnlyOnItsOwnIsland(t *testing.T) {
 	}
 	requireWriter("after the admin's revocation")
 }
+
+// A member device keeps as much of the log as its host class has it keep, so a desktop's restart needs no store (§7.9's
+// retain row).
+func TestMemberReplicaKeepsTheLogAsItsHostDoes(t *testing.T) {
+	for _, retain := range []bool{false, true} {
+		settings := DefaultSidecarSettings()
+		if settings.RetainFullAuthLog {
+			t.Fatal("a phone's default keeps the whole log")
+		}
+		settings.RetainFullAuthLog = retain
+		replica := &MemberReplica{running: &Sidecar{settings: settings}, trustFirstUse: true}
+		if kept := replica.followerSettings(); kept.ConfigClient.RetainFullTail != retain || !kept.TrustFirstUse {
+			t.Fatalf("a host that keeps the whole log %t follows with %+v", retain, kept.ConfigClient)
+		}
+	}
+}

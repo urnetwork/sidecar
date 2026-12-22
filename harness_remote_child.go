@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -295,15 +296,15 @@ func (self *Harness) childOffer(ctx context.Context, parent *harnessAgent, spec 
 // The connection is pinned to the local harness, current component,
 // caller and target. The grant still needs rechecking after the reply.
 func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, target RemoteHarnessTarget, spec *HarnessLaunchSpec) (launched *HarnessRemoteChild, refused error) {
-	// The agent reads the answer. What only this device may know of a refusal goes to its log alone, as cause.
+	// The agent learns only that it was refused, and this device's log why.
 	step := "the host is no longer the one it was offered"
-	var cause error
 	defer func() {
 		if refused != nil && ctx.Err() == nil && self.log != nil {
-			if cause == nil {
-				cause = refused
-			}
-			self.log.Warningf("[harness]an agent for another device did not start: %s: %v", step, cause)
+			self.log.Warningf("[harness]an agent for another device did not start: %s: %v", step, refused)
+		}
+		if errors.Is(refused, ErrHarnessRpcRefused) {
+			// the reason stays in the log
+			refused = ErrHarnessRpcRefused
 		}
 	}()
 	network, ok := self.network.(*harnessSidecarNetwork)
@@ -332,12 +333,12 @@ func (self *Harness) launchRemote(ctx context.Context, parent *harnessAgent, tar
 	}
 	origin := HarnessRunOrigin(parent.run.Id(), parent.id, parent.run.Tainted())
 	step = "its parent's card and status"
-	if cause = self.childAncestryRefusal(ctx, offer, origin, target.CallerId); cause != nil {
-		return nil, ErrHarnessRpcRefused
+	if err := self.childAncestryRefusal(ctx, offer, origin, target.CallerId); err != nil {
+		return nil, err
 	}
 	step = "its parent's program"
-	if !self.childGroupCurrent(ctx, offer, origin, target.CallerId, parent.spec.Program) {
-		return nil, ErrHarnessRpcRefused
+	if err := self.childGroupRefusal(ctx, offer, origin, target.CallerId, parent.spec.Program); err != nil {
+		return nil, err
 	}
 	step = "its reach"
 	grant := &harnessChildGrant{owner: network.sidecar, target: target, parent: parent, offer: offer}
