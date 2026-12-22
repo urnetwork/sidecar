@@ -99,6 +99,12 @@ func (self *HarnessRpcServer) ServeManage(ctx context.Context, link HarnessAttac
 			}
 			continue
 		}
+		if command.Type == HarnessRpcAnswerQuestion {
+			if err := sender.answerQuestion(ctx, command); err != nil {
+				return err
+			}
+			continue
+		}
 		if command.Type == HarnessRpcManageSubscribe {
 			if err := sender.subscribe(ctx, command); err != nil {
 				return err
@@ -246,7 +252,7 @@ func (self *HarnessRpcServer) serveHosts(ctx context.Context, codec *HarnessRpcC
 		command.Origin.Kind != HarnessOriginPerson && !sshDeviceRunHosts(codec.link, command.Origin) || !self.mayReadHosts(ctx, codec, peer) {
 		return refuse()
 	}
-	sample, err := self.harness.hosts.localSample(ctx)
+	sample, err := self.harness.hostPool().localSample(ctx)
 	if err != nil {
 		return refuse()
 	}

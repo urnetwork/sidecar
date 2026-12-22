@@ -17,6 +17,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"slices"
 
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -44,6 +45,31 @@ func storageOwnStoreHandle(sidecar *Sidecar, ref StorageStoreRef) *StorageStoreH
 	return NewStorageInProcessStoreHandle(ref, service, &StoragePeer{
 		NetworkId: *networkId, ClientId: identity.ClientId, SidecarId: identity.SidecarId, InProcess: true,
 	})
+}
+
+// Tells the store listeners that the store this device's clients use is its own and is served now. The move to it was
+// told before the service opened, by the limits that named it, with a handle that reached nothing, so a client built
+// before the limits had stayed at hosted's endpoints: an app's first use asked hosted's gkm for the island's group.
+func (self *Sidecar) ownStoreOpened() {
+	inUse := self.RefreshCurrentStore()
+	tracker := self.storeTracker()
+	tracker.notifyLock.Lock()
+	defer tracker.notifyLock.Unlock()
+	tracker.stateLock.Lock()
+	isInUse := tracker.initialized && tracker.inUse.Equal(inUse)
+	listeners := slices.Clone(tracker.listeners)
+	tracker.stateLock.Unlock()
+	identity := self.currentIdentity()
+	if !isInUse || inUse.Mode == StorageModeHosted || identity == nil || inUse.HolderId == nil || *inUse.HolderId != identity.SidecarId {
+		return
+	}
+	handle := self.activeStoreHandle(inUse)
+	if handle.Err() != nil {
+		return
+	}
+	for _, entry := range listeners {
+		entry.listener(handle)
+	}
 }
 
 // A handle whose every endpoint is service's, in process as peer: no token, peer-authenticated. The island's own

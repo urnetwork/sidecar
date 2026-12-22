@@ -6,7 +6,8 @@
 //	desktop, iPhone  the person's act, in the Connected services screen or ur connect <label> --here on /dev/tty: §25.5's
 //	                 flow with login_hint set to the record's account (ConnectPurposeUseHere, oauth_flow.go), its token
 //	                 written as this platform's entry only once the new ID token's iss and sub equal the record's, else
-//	                 account_mismatch with nothing written
+//	                 account_mismatch with nothing written. A connection its provider rejected is connected again by the
+//	                 same act and the same checks (ConnectPurposeReconnect), whatever token of it stands here
 //	Android, Google  no flow: AuthorizationClient, through the host, asked for the record's account and the features'
 //	                 scopes at the connection's first use, taking a token without the person where Google grants one;
 //	                 where Google would show its consent, or the phone holds no such account, the person's act is

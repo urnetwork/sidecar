@@ -51,6 +51,7 @@ func harnessAgentWaitSet(ctx context.Context, tool *harnessAgentTool, call *Harn
 		return nil, ctx.Err()
 	}
 	result := &harnessAgentWaitResult{Settled: []*harnessAgentOut{}, Working: []string{}}
+	returned := []harnessAgentWaitTarget{}
 	trust := HarnessToolTrusted
 	for _, target := range targets {
 		select {
@@ -63,11 +64,17 @@ func harnessAgentWaitSet(ctx context.Context, tool *harnessAgentTool, call *Harn
 				trust = answerTrust
 			}
 			result.Settled = append(result.Settled, answer)
+			returned = append(returned, target)
 		default:
 			result.Working = append(result.Working, target.agent.id.String())
 		}
 	}
-	return harnessAgentResult(result, trust)
+	answered, err := harnessAgentResult(result, trust)
+	if err != nil {
+		return nil, err
+	}
+	caller.takeBackAnswers(returned)
+	return answered, nil
 }
 
 // Exactly the captured runs can satisfy this wait. A prompt started on a
@@ -125,6 +132,7 @@ func harnessWaitAnswerForRun(ctx context.Context, run *HarnessRun, caller *harne
 	out := &harnessAgentOut{Agent: target.id.String(), Name: target.name, Status: "settled"}
 	target.stateLock.Lock()
 	message, stopReason := target.lastMessage, target.lastStopReason
+	out.StopMessage = target.lastDisclosureStop
 	out.Branches = target.lastBranches
 	out.LeftOpen = target.lastLeftOpen
 	target.stateLock.Unlock()

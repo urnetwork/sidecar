@@ -59,3 +59,29 @@ func (self *PlanDeviceForTest) RouterForTest(t *testing.T, version uint64, signi
 	}
 	return router
 }
+
+// A device's tokens, with another device's act after each read.
+type planTokensForTest struct {
+	PlanTokenSource
+	then func()
+}
+
+// See PlanTokenSource.
+func (self *planTokensForTest) PlanToken(ctx context.Context, planId string) (*PlanAccess, error) {
+	access, err := self.PlanTokenSource.PlanToken(ctx, planId)
+	self.then()
+	return access, err
+}
+
+// Runs then between each token's read and the call that uses it.
+func (self *PlanRouterForTest) AfterEachToken(then func()) {
+	path := self.world.router.remotePaths.paths[InferCatalogKindPlan].(*planPath)
+	tokens := path.tokens
+	path.tokens = func() (PlanTokenSource, error) {
+		source, err := tokens()
+		if err != nil {
+			return nil, err
+		}
+		return &planTokensForTest{PlanTokenSource: source, then: then}, nil
+	}
+}

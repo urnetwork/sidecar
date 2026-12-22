@@ -82,11 +82,17 @@ func attachedTaskName(name string) bool {
 // The landed message's path is authoritative on an already completed use.
 // The replay's newly prepared thread is not the run that was sent.
 func attachedSent(sent *AgentSendResult) *AgentsToolAnswer {
+	id := attachedSentRun(sent)
+	return &AgentsToolAnswer{Text: "run " + id, Data: &attachedStartResult{Run: id}}
+}
+
+// The run a landed message belongs to.
+func attachedSentRun(sent *AgentSendResult) string {
 	id := sent.Message.Thread
 	if prior, _, ok := ParseAgentMessagePath(sent.Path); ok {
 		id = prior
 	}
-	return &AgentsToolAnswer{Text: "run " + id.String(), Data: &attachedStartResult{Run: id.String()}}
+	return id.String()
 }
 
 // Fence the complete result on both surfaces. A failure to record the
@@ -124,16 +130,24 @@ func (self *AgentsTools) taskModels(ctx context.Context, vault *attachedVault, i
 	return result, nil
 }
 
-// A read is limited to the original agent's own signed request. A caller
-// can observe that permission is pending but never receives an answer handle.
+// The native tool's wait, its timeout in whole seconds.
 func (self *AgentsTools) taskWait(ctx context.Context, vault *attachedVault, from AgentName, request *AttachedTaskWait) (*attachedCard, error) {
-	id, err := ParseAgentThreadId(request.Run)
-	settings := vault.agents.settings
-	if err != nil || request.Timeout < 0 || request.Timeout > int(settings.Attached.WatchTimeout/time.Second) {
+	if request.Timeout < 0 || request.Timeout > int(vault.agents.settings.Attached.WatchTimeout/time.Second) {
 		return nil, errAttachedInput
 	}
+	return self.taskProgress(ctx, vault, from, request.Run, time.Duration(request.Timeout)*time.Second)
+}
+
+// A read is limited to the original agent's own signed request. A caller
+// can observe that permission is pending but never receives an answer handle.
+func (self *AgentsTools) taskProgress(ctx context.Context, vault *attachedVault, from AgentName, run string, timeout time.Duration) (*attachedCard, error) {
+	id, err := ParseAgentThreadId(run)
+	if err != nil {
+		return nil, errAttachedInput
+	}
+	settings := vault.agents.settings
 	clock := vault.agents.clock
-	deadline := clock.Now().Add(time.Duration(request.Timeout) * time.Second)
+	deadline := clock.Now().Add(timeout)
 	wait := &HarnessWait{Row: "K-40", Cause: HarnessWaitSession, Holds: HarnessWaitHoldsAgent,
 		On: "the attached task's progress", Deadline: deadline}
 	var progress *attachedCard
@@ -143,10 +157,16 @@ func (self *AgentsTools) taskWait(ctx context.Context, vault *attachedVault, fro
 			return 0, err
 		}
 		card, err := vault.card(ctx, thread, nil)
-		if err != nil || card.opening.SignerSidecarId != vault.place.sidecarId || card.opening.Message.From.Person || card.opening.Message.From.Name != from {
+		if err != nil {
 			return 0, errAttachedStale
 		}
-		card.Prompt = nil
+		if err := vault.askedBy(card, from); err != nil {
+			return 0, err
+		}
+		if card.Prompt != nil {
+			card.relayed = card.Prompt.Relayed
+			card.Prompt = nil
+		}
 		progress = card
 		if card.finished() || card.State == "waiting" || !clock.Now().Before(deadline) {
 			return 0, ctx.Err()
@@ -165,9 +185,9 @@ func (self *AgentsTools) taskWait(ctx context.Context, vault *attachedVault, fro
 	return progress, nil
 }
 
-// MCP supplies a gate callback, whereas a native tainted write has already
-// spent its authorization in the loop. An ungated outward call is refused.
-func (self *AgentsTools) AttachedTask(ctx context.Context, caller *AgentsToolCaller, name string, data []byte, fence func(string, string) string) (*AgentsToolAnswer, error) {
+// Every task operation starts here, on both surfaces. A limited_use run may
+// follow or stop what it sent, never read an offer or send again.
+func (self *AgentsTools) taskVault(caller *AgentsToolCaller, name string) (*attachedVault, error) {
 	if self == nil || self.args == nil || self.args.attached == nil || caller == nil || !attachedTaskName(name) {
 		return nil, ErrAgentToolsUnavailable
 	}
@@ -176,7 +196,52 @@ func (self *AgentsTools) AttachedTask(ctx context.Context, caller *AgentsToolCal
 			return nil, err
 		}
 	}
-	vault, err := self.args.attached.attachedVault()
+	return self.args.attached.attachedVault()
+}
+
+// The name the caller's own tasks were signed with. Another device's agent
+// may hold the caller's label, and then this device's holds it with a suffix
+// (§20.5), which agent registers and a read must find without registering.
+// The first name in the claim's order with a card of this device's decides.
+func (self *AgentsTools) taskAsker(ctx context.Context, client *AgentsClient, caller *AgentsToolCaller) (AgentName, error) {
+	if strings.TrimSpace(caller.Agent) == "" {
+		return "", ErrAgentsNotWriter
+	}
+	base, err := ParseAgentName(caller.Agent, client.settings)
+	if err != nil {
+		return "", err
+	}
+	sidecarId, err := client.args.Self()
+	if err != nil {
+		return "", err
+	}
+	for suffix := 1; suffix <= max(client.settings.NameSuffixMax, 1); suffix += 1 {
+		name := base
+		if 1 < suffix {
+			name = AgentNameWithSuffix(base, suffix, client.settings)
+		}
+		view, err := client.Card(ctx, name)
+		if errors.Is(err, ErrAgentCardAbsent) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		agentId, err := client.args.AgentId(string(name))
+		if err != nil {
+			return "", err
+		}
+		if card := view.Card; !card.Person() && card.SidecarId == sidecarId && card.AgentId == agentId {
+			return name, nil
+		}
+	}
+	return base, nil
+}
+
+// MCP supplies a gate callback, whereas a native tainted write has already
+// spent its authorization in the loop. An ungated outward call is refused.
+func (self *AgentsTools) AttachedTask(ctx context.Context, caller *AgentsToolCaller, name string, data []byte, fence func(string, string) string) (*AgentsToolAnswer, error) {
+	vault, err := self.taskVault(caller, name)
 	if err != nil {
 		return nil, err
 	}
@@ -199,10 +264,7 @@ func (self *AgentsTools) AttachedTask(ctx context.Context, caller *AgentsToolCal
 		if err := vault.decode(data, in); err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(caller.Agent) == "" {
-			return nil, ErrAgentsNotWriter
-		}
-		from, err := ParseAgentName(caller.Agent, vault.agents.settings)
+		from, err := self.taskAsker(ctx, vault.agents, caller)
 		if err != nil {
 			return nil, err
 		}
@@ -212,16 +274,35 @@ func (self *AgentsTools) AttachedTask(ctx context.Context, caller *AgentsToolCal
 		}
 		return attachedUntrusted(ctx, caller, card, fence)
 	}
-	action, matches, err := self.attachedWrite(ctx, caller, name, data)
+	sent, matches, err := self.taskWrite(ctx, caller, name, data)
 	if err != nil {
 		return nil, err
+	}
+	if len(matches) > 0 {
+		return attachedUntrusted(ctx, caller, matches, fence)
+	}
+	return attachedSent(sent), nil
+}
+
+// Send one request, steer or stop, or answer the several sessions a request
+// matched and send nothing.
+func (self *AgentsTools) taskWrite(ctx context.Context, caller *AgentsToolCaller, name string, data []byte) (*AgentSendResult, []*AttachedModelChoice, error) {
+	action, matches, err := self.attachedWrite(ctx, caller, name, data)
+	if err != nil {
+		return nil, nil, err
 	}
 	if len(matches) > 0 {
 		for _, choice := range matches {
 			choice.Disclosure = nil
 		}
-		return attachedUntrusted(ctx, caller, matches, fence)
+		return nil, matches, nil
 	}
+	sent, err := self.taskSend(ctx, caller, name, action)
+	return sent, nil, err
+}
+
+// Land one reviewed action, through kind 24 where the caller is tainted.
+func (self *AgentsTools) taskSend(ctx context.Context, caller *AgentsToolCaller, name string, action *attachedAction) (*AgentSendResult, error) {
 	if name != "harness_run_stop" && action.args.Tainted {
 		if caller.Authorize == nil {
 			return nil, ErrAgentSendOutward
@@ -234,11 +315,7 @@ func (self *AgentsTools) AttachedTask(ctx context.Context, caller *AgentsToolCal
 		if err != nil {
 			return nil, err
 		}
-		sent, err := tainted.Outcome(outcome)
-		if err != nil {
-			return nil, err
-		}
-		return attachedSent(sent), nil
+		return tainted.Outcome(outcome)
 	}
 	id, err := agentSendMessageId(action.args)
 	if err != nil {
@@ -250,9 +327,5 @@ func (self *AgentsTools) AttachedTask(ctx context.Context, caller *AgentsToolCal
 	if name != "harness_run_stop" && caller.tainted() {
 		return nil, ErrAgentSendOutward
 	}
-	sent, err := action.vault.agents.landPrepared(ctx, action.prepared, id)
-	if err != nil {
-		return nil, err
-	}
-	return attachedSent(sent), nil
+	return action.vault.agents.landPrepared(ctx, action.prepared, id)
 }

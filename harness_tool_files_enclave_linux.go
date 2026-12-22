@@ -1,4 +1,4 @@
-//go:build linux && ur_enclave && !ios_extension && !sidecar_http && !android && !sdk_mobile_bind
+//go:build linux && (ur_enclave || sidecar_testhooks) && !ios_extension && !sidecar_http && !android && !sdk_mobile_bind
 
 // The measured daemon alone holds the container root. Every lookup is
 // relative to a pinned descriptor. Refuse magic links, crossing a mount,

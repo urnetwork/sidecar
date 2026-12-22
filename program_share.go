@@ -943,6 +943,7 @@ func (self *ProgramShares) writePieces(record *SidecarRecord, vaultId Id, head R
 		ShareId: bytes.Clone(held.shareId), ProgramId: program.Id.Bytes(), Host: held.source.Host,
 		Piece: held.approval.Piece, History: held.approval.History, AgentxSha256: bytes.Clone(digest[:]), AgentxSize: uint64(len(file)),
 		BlobEntryIds: blobIds, Description: program.Description, CreatedMillis: self.clock.Now().UnixMilli(),
+		Audience: held.approval.Audience,
 	}
 	err := sealed(record.writer.appendDraft(&RecordDraft{
 		Kind: RecordKindProgramShare, Source: RecordSourceApprover, NoSession: true, Body: body, LogId: &vaultId,

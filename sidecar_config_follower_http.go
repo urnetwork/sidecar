@@ -27,6 +27,11 @@ func (self *MemberReplica) setStatementPoster(args *EvsClientArgs) {}
 // Browser enrollment is through the owner's signed-in handoff.
 func (self *MemberReplica) installRecovery(group *GkmGroupClient) {}
 
+// This leg holds no island, so a child never makes a Genesis here.
+func (self *Sidecar) firstUseMakesGenesis() bool {
+	return !self.Paired()
+}
+
 // Browser children read the signed genesis their network serves. Only the native
 // standalone owner's follower can publish a candidate when the log is empty.
 func (self *SidecarConfigFollower) trustFirstOwnerGenesis(_ context.Context, source *storageFirstUse, served []byte, readErr error) error {

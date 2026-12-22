@@ -1,0 +1,153 @@
+//go:build sidecar_testhooks && (darwin || linux) && !ios_extension && !sidecar_http
+
+// A stand-in for the agents' container, for tests of what a Harness does in an
+// enclave: each command is a real process of this host's, and the container's
+// own /workspace and later checkouts are folders under a root the test owns.
+// The tools, the gates, the checkout and its commits are the product's. The
+// container's namespaces, limits and measured boot are not here.
+package sidecar
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// Runs an enclave's commands on this host.
+type HarnessProcessContainerForTest struct {
+	root string
+	into *strings.Replacer
+	out  *strings.Replacer
+}
+
+// A container whose /workspace is a folder under root. The search path is this
+// host's, after any directories the test puts first.
+func NewHarnessProcessContainerForTest(t testing.TB, root string) *HarnessProcessContainerForTest {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"workspace", "tmp", "home"} {
+		if err := os.MkdirAll(filepath.Join(root, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later := "/tmp/ur-later-"
+	return &HarnessProcessContainerForTest{
+		root: root,
+		into: strings.NewReplacer(harnessAttemptSource, filepath.Join(root, "workspace"), later, root+later),
+		out:  strings.NewReplacer(filepath.Join(root, "workspace"), harnessAttemptSource, root+later, later),
+	}
+}
+
+// Gives a Harness this container, and with it the enclave's profile, before its device opens.
+func (self *HarnessProcessContainerForTest) Serve(t testing.TB, settings *HarnessSettings) {
+	t.Helper()
+	if settings == nil || settings.container != nil {
+		t.Fatal("give the container to a new device's own Harness settings")
+	}
+	settings.container = self
+}
+
+// Where the container's /workspace is on this host.
+func (self *HarnessProcessContainerForTest) Workspace() string {
+	return filepath.Join(self.root, "workspace")
+}
+
+// Says the container holds a repository, as the agents' role does.
+func (self *HarnessProcessContainerForTest) Plan() *EnclaveContainerPlan {
+	return &EnclaveContainerPlan{Role: EnclaveContainerRoleAgents}
+}
+
+// Runs one command in a process group of its own. Its output is written once
+// it has ended, with the container's own paths back in place.
+func (self *HarnessProcessContainerForTest) Exec(ctx context.Context, spec *EnclaveContainerExec) (EnclaveContainerProcess, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(spec.Argv) == 0 {
+		return nil, ErrEnclaveContainerRefused
+	}
+	argv := make([]string, 0, len(spec.Argv))
+	for _, argument := range spec.Argv {
+		argv = append(argv, self.into.Replace(argument))
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = "/"
+	if spec.Dir != "" {
+		cmd.Dir = self.into.Replace(spec.Dir)
+	}
+	cmd.Env = append(slices.Clone(spec.Env), "HOME="+filepath.Join(self.root, "home"), "TMPDIR="+filepath.Join(self.root, "tmp"), "PATH="+os.Getenv("PATH"))
+	cmd.Stdin = spec.Stdin
+	process := &harnessTestProcess{cmd: cmd, container: self, spec: spec}
+	cmd.Stdout, cmd.Stderr = &process.stdout, &process.stderr
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	return process, nil
+}
+
+// One command, ended as the container's cgroup ends one: with everything it started.
+type harnessTestProcess struct {
+	cmd            *exec.Cmd
+	container      *HarnessProcessContainerForTest
+	spec           *EnclaveContainerExec
+	stdout, stderr bytes.Buffer
+}
+
+// Its pid on this host.
+func (self *harnessTestProcess) Pid() int {
+	return self.cmd.Process.Pid
+}
+
+// Its exit code, -1 for a signal, once its output has been handed over whole.
+func (self *harnessTestProcess) Wait() (int, error) {
+	err := self.cmd.Wait()
+	for _, stream := range []struct {
+		from *bytes.Buffer
+		to   io.Writer
+	}{{&self.stdout, self.spec.Stdout}, {&self.stderr, self.spec.Stderr}} {
+		if stream.to != nil {
+			if _, writeErr := io.WriteString(stream.to, self.container.out.Replace(stream.from.String())); writeErr != nil {
+				return -1, writeErr
+			}
+		}
+	}
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		return -1, err
+	}
+	return self.cmd.ProcessState.ExitCode(), nil
+}
+
+// Sends the signal to its whole group.
+func (self *harnessTestProcess) Signal(signal os.Signal) error {
+	number, ok := signal.(syscall.Signal)
+	if !ok {
+		return ErrEnclaveContainerRefused
+	}
+	if err := syscall.Kill(-self.cmd.Process.Pid, number); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	return nil
+}
+
+// Asks it to end.
+func (self *harnessTestProcess) Terminate() error {
+	return self.Signal(syscall.SIGTERM)
+}
+
+// Ends it and everything it started.
+func (self *harnessTestProcess) Kill() error {
+	return self.Signal(syscall.SIGKILL)
+}

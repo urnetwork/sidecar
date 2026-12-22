@@ -35,7 +35,9 @@
 //
 // A failure once the stream is open ends it with no ur_usage: invoke has released the call where nothing was sent, or
 // left its operation for reconciliation (§9.7), and the device's sealed answer decides what the person sees, with no
-// charge shown. No failure sends the call to another instance, route, model or provider (R-INFER-3).
+// charge shown. Where the provider refused the call, one ur_provider_status event gives the device its status in decimal
+// digits (QD-1831), the stream's only event, since a 429 moves the device to its run's second instance (§6.6.1). The
+// broker sends no call to another instance, route, model or provider (R-INFER-3).
 //
 // A deployment without a TEE installation answers 503 not_built on both routes. An incomplete
 // installation refuses before any provider send. The service log line carries the call's operation key once invoke booked one, and nothing the

@@ -241,6 +241,10 @@ func (self *FakeDnsHost) AddZone(origin string, settings FakeDnsHostZoneSettings
 	records := []dns.RR{}
 	for _, server := range self.servers {
 		records = append(records, &dns.NS{Hdr: dns.RR_Header{Name: origin, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: ttl}, Ns: server.settings.Name})
+		if name := dns.CanonicalName(server.settings.Name); dns.IsSubDomain(origin, name) {
+			// a server named in its own zone has its address here, not only as glue above
+			records = append(records, fakeDnsAddressRecord(name, server.settings.Address, ttl))
+		}
 	}
 	if self.settings.Connect != nil && !settings.NoConnect {
 		records = append(records, &dns.TXT{Hdr: dns.RR_Header{Name: fakeDnsUnder("_domainconnect", origin), Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: ttl}, Txt: []string{self.settings.WebHost}})
@@ -363,6 +367,17 @@ func (self *FakeDnsHost) zoneAboveWithLock(name string) *fakeDnsZone {
 		return self.originZones["."]
 	}
 	return self.zoneOfWithLock(name[offset:])
+}
+
+// The deepest of the host's zones at or above name, or empty.
+func (self *FakeDnsHost) zoneOrigin(name string) string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	zone := self.zoneOfWithLock(dns.CanonicalName(name))
+	if zone == nil {
+		return ""
+	}
+	return zone.origin
 }
 
 // Puts a fault in place on one of the host's servers, or on all.

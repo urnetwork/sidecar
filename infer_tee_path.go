@@ -43,10 +43,11 @@
 //
 // Errors map onto §6.6's: tee_unverified for any failure of §5's checks, the signed transport or the envelope;
 // capacity, held and insufficient_quota from the broker's refusals and the provider's status; context_length for a body
-// past its bound. An instance that answers 429 moves the call to the next instance of the same selection, in the call's
-// verified pairs, up to CapacityMoveCount further tries, each sealed afresh to its own verified key and one-use nonce,
-// and then the call ends capacity (§6.6). No failure moves the call to an instance the selection did not verify,
-// another route, model or provider, or another path (R-INFER-3, D-TEEP-4).
+// past its bound. An instance that answers 429 moves the call to the other of its verified pair, then to a fresh pair of
+// those not tried, up to CapacityMoveCount further tries, and then the call ends capacity (§6.6, §6.6.1). Each try takes
+// an admission of its own, under a request id of its own, since the broker spends a call's request id with its first send
+// (§9.7), and is sealed afresh to its own verified key and one-use nonce. No failure moves the call to an instance its
+// admission did not verify, another route, model or provider, or another path (R-INFER-3, D-TEEP-4).
 //
 // The path writes its codes to the support log (DESIGN-COMPUTE §28.7; support/registry/infer.yml): each refusal as
 // tee_refused with the class of the step that refused it, each move at capacity, a call that ended at capacity, an answer
@@ -84,7 +85,7 @@ type InferTeeSettings struct {
 	// The most plaintext read past the half's end of stream on the way to the envelope's authenticated end; an answer
 	// that goes on further fails engine_failed.
 	AnswerTrailMaxByteCount int64
-	// The most other instances of its selection a call moves to when the instance it sent to answers at capacity
+	// The most other verified instances a call moves to when the instance it sent to answers at capacity
 	// (§6.6's 429), before it ends capacity.
 	CapacityMoveCount int
 	// Same-task score margin below the picked model, in percentage points.
@@ -388,31 +389,16 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 			return err
 		}
 	}
-	remaining := append([]*inferTeeVerifiedInvocation{invocation}, invocation.alternates...)
-	// A warm pin cannot substitute for the current private mark. Filter
-	// before drawing, then check again at each actual send.
-	current, err := call.placementNow(ctx)
+	remaining, err := self.placeable(ctx, call, plan, invocation)
 	if err != nil {
-		return inferTeeRefuse(SupportLogTeeRefusalSelection, err)
-	}
-	var refusal error
-	remaining = slices.DeleteFunc(remaining, func(inv *inferTeeVerifiedInvocation) bool {
-		if err := call.allowsVerifiedPlacement(current, inv, plan.verifier.clock.Now()); err != nil {
-			refusal = err
-			return true
-		}
-		return false
-	})
-	if len(remaining) == 0 {
-		return inferTeeRefuse(SupportLogTeeRefusalSelection, refusal)
-	}
-	for _, candidate := range remaining {
-		candidate.firstToken = call.Request.teeFirstToken
+		return err
 	}
 	timing := self.pins.timing(call)
 	sent := 0
-	limit := min(len(remaining), 1+max(self.teeSettings.CapacityMoveCount, 0))
-	for sent < limit {
+	limit := 1 + max(self.teeSettings.CapacityMoveCount, 0)
+	// the instances that answered this call at capacity, which it does not try again
+	tried := []inferTeeTarget{}
+	for sent < limit && 0 < len(remaining) {
 		var pair inferTeePair
 		if hedge := call.Request.teeHedge; hedge != nil {
 			if !pinned || call.Request.teeRace != nil {
@@ -429,10 +415,7 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 		if err != nil {
 			return inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorTeeUnverified, "the device could not choose a verified TEE instance"))
 		}
-		for _, attempt := range []*inferTeeVerifiedInvocation{pair.first, pair.second} {
-			if attempt == nil || sent >= limit {
-				break
-			}
+		for attempt := pair.first; attempt != nil && sent < limit; {
 			if !call.Request.teeRace.sending(pinKey, pair, attempt) {
 				return newInferError(InferErrorCapacity, "the other instance already has this turn's hedge")
 			}
@@ -455,27 +438,86 @@ func (self *inferTeePath) infer(ctx context.Context, call *InferCall, emit Infer
 				}
 				return err
 			}
+			tried = append(tried, attempt.target())
 			remaining = slices.DeleteFunc(remaining, func(candidate *inferTeeVerifiedInvocation) bool { return candidate == attempt })
+			moves := sent < limit && 0 < len(remaining)
+			var next *inferTeeVerifiedInvocation
+			if pair.first == attempt && (moves || claimed) {
+				next = pair.second
+			}
 			if pinned {
-				var next *inferTeeVerifiedInvocation
-				if pair.first == attempt && sent < limit {
-					next = pair.second
-				}
-				if claimed && pair.first == attempt {
-					next = pair.second
-				}
 				self.pins.refused(pinKey, attempt, next)
 			}
 			if claimed {
 				return newInferError(InferErrorCapacity, "the other instance already has this turn's hedge")
 			}
-			if sent < limit {
-				self.supportLog.Event(SupportLogCodeInferTeeInstanceBusy)
+			if !moves {
+				break
 			}
+			self.supportLog.Event(SupportLogCodeInferTeeInstanceBusy)
+			remaining, err = self.readmit(ctx, call, plan, tried)
+			if err != nil {
+				return err
+			}
+			// the run's second under the fresh admission; none where that did not verify it, which draws a fresh pair
+			if next != nil {
+				next = next.target().resolve(remaining)
+			}
+			attempt, pair.second = next, next
 		}
 	}
 	self.supportLog.Event(SupportLogCodeInferTeeCapacity, SupportLogFieldCount(int64(sent)))
 	return newInferError(InferErrorCapacity, "every verified instance the call was sent to answered at capacity")
+}
+
+// Every instance of invocation's selection the call may go to as the vault and the policy stand now, invocation's own
+// first. A warm pin cannot substitute for the current private mark: this filters before the draw, and each send checks
+// again. The last refusal where the call may go to none.
+func (self *inferTeePath) placeable(ctx context.Context, call *InferCall, plan *inferTeePlan, invocation *inferTeeVerifiedInvocation) ([]*inferTeeVerifiedInvocation, error) {
+	current, err := call.placementNow(ctx)
+	if err != nil {
+		return nil, inferTeeRefuse(SupportLogTeeRefusalSelection, err)
+	}
+	verified := append([]*inferTeeVerifiedInvocation{invocation}, invocation.alternates...)
+	var refusal error
+	verified = slices.DeleteFunc(verified, func(inv *inferTeeVerifiedInvocation) bool {
+		if err := call.allowsVerifiedPlacement(current, inv, plan.verifier.clock.Now()); err != nil {
+			refusal = err
+			return true
+		}
+		return false
+	})
+	if len(verified) == 0 {
+		return nil, inferTeeRefuse(SupportLogTeeRefusalSelection, refusal)
+	}
+	for _, candidate := range verified {
+		candidate.firstToken = call.Request.teeFirstToken
+	}
+	return verified, nil
+}
+
+// A moved call's own admission: the gate, a fresh request id, since the broker spent the last with its send, then the
+// device's evidence read, prepare and verification again. The instances it may go to, without those tried.
+func (self *inferTeePath) readmit(ctx context.Context, call *InferCall, plan *inferTeePlan, tried []inferTeeTarget) ([]*inferTeeVerifiedInvocation, error) {
+	if err := self.gate.RemoteWork(ctx, ComputeRemoteModelCallTee); err != nil {
+		return nil, inferTeeRefuse(SupportLogTeeRefusalTicket, inferRefused(call, InferRefusedRulePolicy, "%s", err))
+	}
+	requestId, err := self.newRequestId()
+	if err != nil {
+		return nil, inferTeeRefuse(SupportLogTeeRefusalDeviceFailed, newInferError(InferErrorEngineFailed, "%s", err))
+	}
+	plan.requestId = requestId
+	invocation, err := self.admit(ctx, call, plan)
+	if err != nil {
+		return nil, err
+	}
+	verified, err := self.placeable(ctx, call, plan, invocation)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(verified, func(inv *inferTeeVerifiedInvocation) bool {
+		return slices.Contains(tried, inv.target())
+	}), nil
 }
 
 // A refusal of the path's, with its class for the support log (support/registry/infer.yml's tee_refusal), which Infer

@@ -28,6 +28,9 @@ type HarnessWorkItemPage = agentWorkItemPage
 
 // An accepted report's content-free receipt in the existing tool result node.
 type harnessWorkReceipt struct {
+	// How many minutes the forecast missed the deadline by when this report
+	// cut steps from the first pass.
+	Behind     int                   `json:"behind,omitempty"`
 	ItemClocks []HarnessItemDeadline `json:"item_clocks,omitempty"`
 	Revision   uint64                `json:"revision"`
 	Reported   time.Time             `json:"reported,omitzero"`
@@ -119,6 +122,7 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 	var result *harnessCallResult
 	var changed bool
 	var previous *AgentWorkPlan
+	var behind int
 	items, checked := self.checkItemUpdate(ctx, call, settings)
 	message, err := func() (*HarnessPiMessage, error) {
 		work.writeLock.Lock()
@@ -129,6 +133,10 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 			previous, _ = work.deadlinePlan()
 			if err := self.checkDeadlinePlan(&staged.work); err != nil {
 				result.text, result.isError, result.details = err.Error(), true, nil
+			} else if len(staged.work.newCuts(previous)) > 0 {
+				// The committed plan still holds the steps this report cuts.
+				behind = self.deadlineFit(self.harness.clock.Now()).BehindMinutes
+				staged.work.markCuts(behind)
 			}
 		}
 		var clocks []HarnessItemDeadline
@@ -149,6 +157,7 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 			if receipt.Revision == staged.work.revision {
 				receipt.Reported = staged.work.observedAt
 				receipt.ItemClocks = clocks
+				receipt.Behind = behind
 			}
 			encoded, err := json.Marshal(receipt)
 			if err != nil {
@@ -179,8 +188,7 @@ func (self *harnessAgent) runWorkCall(ctx context.Context, call *HarnessPiToolCa
 	self.emitToolResult(message)
 	if changed {
 		if call.Name == AgentToolWorkPlan {
-			current, _ := work.deadlinePlan()
-			self.planCuts(previous, current, self.harness.clock.Now())
+			self.planCuts(previous)
 			if err := self.observeDeadlineSteps(ctx); err != nil {
 				return nil, err
 			}
@@ -441,6 +449,12 @@ func (self *HarnessRun) replayWork(ctx context.Context, nodes []*HarnessJournalN
 			}
 			continue
 		}
+		if entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessProgramWorkEntry {
+			if err := self.replayProgramWork(ctx, entry, settings); err != nil {
+				return time.Time{}, err
+			}
+			continue
+		}
 		if entry.Type() == HarnessPiEntryCustom && entry.object.str("customType") == harnessStepEntry {
 			receipt := &harnessStepReceipt{}
 			if !entry.object.decode("data", receipt) || self.work.applyStep(receipt, entry.Timestamp()) != nil {
@@ -502,6 +516,7 @@ func (self *HarnessRun) replayWork(ctx context.Context, nodes []*HarnessJournalN
 				}
 				return time.Time{}, ErrHarnessWorkHistory
 			}
+			work.markCuts(receipt.Behind)
 		}
 	}
 	if goalRevision != 0 && (self.work.current == nil || self.work.current.revision != goalRevision) {

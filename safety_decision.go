@@ -116,6 +116,7 @@ func (self *Sidecar) SafetyAutoApprover() (*SafetyAutoApprover, error) {
 			}
 			return approvals, nil
 		},
+		Calendar: self.safetyCalendarFacts,
 		Settings: component.settings,
 		Log:      self.log,
 	})
