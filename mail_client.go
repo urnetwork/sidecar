@@ -418,6 +418,10 @@ func (self *Sidecar) MailWith(settings *MailSettings) (*MailClient, error) {
 		return nil, ErrSidecarStoreLocked
 	}
 	identity := self.Identity()
+	if identity == nil && !self.instance.networkRestored(networkId) {
+		// a host starts mail as an enrollment returns, before the run loop has moved to the identity it wrote
+		identity = self.boundIdentity()
+	}
 	if identity == nil {
 		return nil, ErrSidecarNoIdentity
 	}
@@ -517,6 +521,50 @@ func (self *MailClient) bound() (*MailBinding, mailClientParts, error) {
 		parts = &mailEvsClientParts{evs: self.binding.Evs, settings: self.settings}
 	}
 	return self.binding, parts, nil
+}
+
+// Waits up to EnableBindTimeout for the component's first binding with a verified state: a person turns mail on as soon
+// as she is signed in, before her network's configuration stands on the device. ErrMailUnbound past it, and at once for
+// a client no component binds.
+func (self *MailClient) awaitBound(ctx context.Context) error {
+	var timeout <-chan time.Time
+	for {
+		changed := func() chan struct{} {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			return self.changed
+		}()
+		configMoved := self.configMoved()
+		_, _, _, err := self.state()
+		if !errors.Is(err, ErrMailUnbound) || self.sidecar == nil || self.settings.EnableBindTimeout <= 0 {
+			return err
+		}
+		if timeout == nil {
+			timeout = self.clock.After(self.settings.EnableBindTimeout)
+		}
+		select {
+		case <-changed:
+		case <-configMoved:
+		case <-timeout:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+// Closed when the network's config follower moves to another state, which is what an unbound client waits for: a person
+// turns mail on as soon as she is signed in, not a check interval later. Nil while no follower runs.
+func (self *MailClient) configMoved() <-chan struct{} {
+	if self.sidecar == nil {
+		return nil
+	}
+	follower := self.sidecar.ConfigFollower()
+	if follower == nil {
+		return nil
+	}
+	_, moved := follower.state.Get()
+	return moved
 }
 
 // The newest verified state, or ErrMailUnbound.
@@ -823,6 +871,9 @@ func (self *MailClient) EnableFiledBy(ctx context.Context, fileStatement EvsFile
 // Enable, chosen where the person chose this device as the receiver (ChooseReceiverHere), which makes the mail repos
 // here on Community whatever GET /mail/status reads.
 func (self *MailClient) enable(ctx context.Context, chosen bool, fileStatement EvsFileStatementFunction) (*MailEnabled, error) {
+	if err := self.awaitBound(ctx); err != nil {
+		return nil, err
+	}
 	binding, _, err := self.bound()
 	if err != nil {
 		return nil, err
