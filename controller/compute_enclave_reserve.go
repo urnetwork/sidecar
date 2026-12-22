@@ -706,6 +706,7 @@ func computeEnclaveReserveWarn(env operator.Env, ctx context.Context, settings *
 			BalanceNanoUsd:   available,
 			RetryTime:        &month.PeriodEnd,
 			AtRiskEnclaveIds: []operator.Id{*reserve.EnclaveId},
+			Indexer:          month.Indexer,
 		}); err != nil {
 			return err
 		}
