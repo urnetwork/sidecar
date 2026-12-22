@@ -253,6 +253,49 @@ func TestAttachedOfferUnderFloor(t *testing.T) {
 	}
 }
 
+// Each hook event of a session asks for its route. A policy that refuses the
+// session changes nothing in its offer, so asking writes the offer only when a
+// waiting task was refused with it (FL-1).
+func TestAttachedRouteUnderFloorKeepsOffer(t *testing.T) {
+	ctx := t.Context()
+	_, a, b := testAttachedClaimPair(t)
+	var blocked atomic.Bool
+	a.host.eligible = func(_ context.Context, _ *attachedVault, relay *AttachedHarnessRelay) error {
+		key := &HarnessModelsKeyRead{Key: &HarnessModelsKey{TeeOnly: blocked.Load()}}
+		return NewComputeModelGate(nil, key, nil).allowsAttached(relay.Binary)
+	}
+	if err := a.host.BindQueue(NewHarnessSessionQueue(nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.host.Observe(ctx, a.relay, a.hook); err != nil {
+		t.Fatal(err)
+	}
+	choice := a.host.sessions["session"].session.Models[0]
+	if _, err := b.vault.postPerson(ctx, "fix", nil, &AgentAttachedRun{Op: "request", Offer: agentCardIdText(a.vault.place.sidecarId) + "/session",
+		Model: "harness/claude/" + choice.Id, Effort: choice.Efforts[0], Task: "read the project", WhenBusy: "queue"}); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := a.host.Next(ctx, a.relay, "session", "hook", false); task != nil || err != nil {
+		t.Fatalf("the busy session did not queue the task: %+v, %v", task, err)
+	}
+	blocked.Store(true)
+	repo := a.vault.repo.(*testAttachedVaultRepo)
+	before := repo.writeCount
+	for i := range 3 {
+		if _, err := a.host.Route(ctx, a.relay, "session"); !attachedPolicyRefusal("claude", err) {
+			t.Fatalf("the refused session's route: %v", err)
+		}
+		// the first refuses the waiting task, which the offer counts
+		if repo.writeCount != before+1 {
+			t.Fatalf("%d asks wrote the offer %d times", i+1, repo.writeCount-before)
+		}
+	}
+	offers, err := a.vault.offers(ctx)
+	if err != nil || len(offers) != 1 || offers[0].session.Queued != 0 {
+		t.Fatalf("the refused session's offer: %+v, %v", offers, err)
+	}
+}
+
 // Losing the binding itself, here to a gateway grant, still ends the offer.
 func TestAttachedOfferEndsWithBinding(t *testing.T) {
 	ctx := t.Context()
