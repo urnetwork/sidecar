@@ -203,6 +203,11 @@ func printUrHarnessRuns(cli *urCli, sizes *sidecar.SessionSizes) {
 		for _, run := range sizes.Largest {
 			cli.printf("  %s  %s\n", run.RunId, urHarnessRunsBytes(run.ByteCount()))
 		}
+		if caps.ExpiryNeed <= 0 {
+			// a hosted network's count holds more than history, and erased bytes until its store compacts
+			cli.printf("history itself is under what ur harness runs --expire leaves, so expiring blobs frees nothing: the network's other bytes fill the cap\n")
+			return
+		}
 		cli.printf("ur harness runs --expire frees %s by expiring the oldest blobs; every node stays\n", urHarnessRunsBytes(caps.ExpiryNeed))
 	}
 }

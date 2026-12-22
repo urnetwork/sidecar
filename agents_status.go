@@ -19,6 +19,9 @@
 //	          from the Harness's turn hooks (a turn's start and end, ordinary settlement, and tool execution including approval waits)
 //	          and from ur hook (mcp/hook.go: SessionStart, PreToolUse, Stop), and return at once: no hook waits on a
 //	          write
+//	again     a note whose write fails is written a StatusMinInterval later unless a newer one came, since an agent that
+//	          waits sends no other. One that lost a versionless race is, only where the Harness measures its run's
+//	          state anew for the write. Neither is once it is OfflineAfter old, when it would read offline anyway
 //	read      held to the card's own sidecar as cards are (agentsReaderCheck): the newest version that sidecar
 //	          pushed, every other passed over and alarmed once a push; a status older than SkillSettings.OfflineAfter
 //	          reads offline, the clearly intended reading of "whose sidecar holds no live client", since no reader sees
@@ -987,7 +990,34 @@ func (self *AgentStatusWriter) settle(job *agentStatusJob, err error) {
 		line.pending, line.pendingToolRun, line.pendingSummary = nil, nil, nil
 		line.waitingToolCalls = nil
 		line.work = nil
+	case self.writesAgainWithLock(line, job, err):
+		line.pending, line.pendingTainted, line.pendingToolRun = job.status, job.tainted, job.toolRun
+		if line.pendingSummary == nil {
+			line.pendingSummary = job.summary
+		}
+		if line.register == nil {
+			line.register = job.register
+		}
+		if line.work == nil {
+			line.work = job.work
+		}
 	}
+}
+
+// Whether a note whose write failed goes back on its line (see the file header).
+func (self *AgentStatusWriter) writesAgainWithLock(line *agentStatusLine, job *agentStatusJob, err error) bool {
+	switch {
+	case err == nil, job.refresh, line.pending != nil:
+		return false
+	case errors.Is(err, ErrAgentReposOff), errors.Is(err, ErrAgentsRepoAbsent):
+		// nowhere to write yet: the next note tries
+		return false
+	case errors.Is(err, ErrEvsVersionlessConflict) && job.work == nil:
+		return false
+	case job.work != nil && line.cardId != job.work.agentId:
+		return false
+	}
+	return self.clock.Now().Sub(job.status.Updated) < self.settings.OfflineAfter
 }
 
 // One job: the registration first where the agent has no card, then the status, then a mechanical summary.
@@ -1039,7 +1069,9 @@ func (self *AgentStatusWriter) write(job *agentStatusJob) error {
 			job.statusReturnedAt = self.clock.Now()
 		}
 		job.statusPublished = attempted && err == nil
-		job.status, job.tainted = write.Status, write.Tainted
+		if job.statusPublished {
+			job.status, job.tainted = write.Status, write.Tainted
+		}
 		return err
 	}
 	err = putStatus()
@@ -1122,7 +1154,9 @@ type agentsTurnHook struct {
 // One agent's summary clock and where its end is heard.
 type agentsTurnClock struct {
 	clock *AgentSummaryClock
-	done  <-chan struct{}
+	// the id its card carries, which the sidecar keeps for the agent's name; zero for an agent with no card
+	cardId Id
+	done   <-chan struct{}
 }
 
 // The turn hook, including the per-agent summary clocks.
@@ -1313,6 +1347,9 @@ func (self *agentsTurnHook) summaryClock(agent HarnessAgent, writers []*AgentSta
 		settings = writers[0].settings
 	}
 	entry := &agentsTurnClock{clock: NewAgentSummaryClock(settings, settings.SummaryMinutes), done: harnessAgentDone(agent)}
+	if native, ok := agent.(*harnessAgent); ok {
+		entry.cardId = native.statusCardId
+	}
 	self.agentIdClocks[agent.Id()] = entry
 	return entry.clock
 }

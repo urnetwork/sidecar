@@ -4,14 +4,15 @@
 // the `ur` of any test release in a moment and with no Go toolchain, inside the test worker too.
 //
 // What a release's `ur` believes about itself is written into its source by the release and the key ceremony: its
-// version, the key pair it pins and the pair's number, and its signed list of featured skills. A build from this tree
-// has none of them, so it refuses every update. BuildFakeReleaseUr builds the same source with those declarations alone
-// read from one region of the binary (go build -overlay, so no file of the tree changes, and it fails with
-// ErrFakeReleaseUrSource when a declaration is not where it was); Program writes the region:
+// version, the key pair it pins and the pair's number, its signed list of featured skills and its local models. A build
+// from this tree has none of them, so it refuses every update. BuildFakeReleaseUr builds the same source with those
+// declarations alone read from one region of the binary (go build -overlay, so no file of the tree changes, and it fails
+// with ErrFakeReleaseUrSource when a declaration is not where it was); Program writes the region:
 //
 //	Version    sidecar.Version, spelled as a binary carries it, 0.4.2+1
 //	Pair       attest_policy_root.go's RSA line, cmd_release_verify.go's ML-DSA-87 line and cmd_update_keys.go's number
 //	Featured   program_import_featured.go's embedded list and its reserved names (featured.go)
+//	Models     infer_manifest.json, the engines and local models the release offers
 //	Goos       the system it takes itself to be on where it finds its state, its socket and its unit, for a computer laid
 //	           out as another system's (package computer's Macos)
 //	Harnesses  settings_mcp.go's InstallHarnesses, the harnesses ur install offers
@@ -69,6 +70,7 @@ type fakeReleaseRegion struct {
 	Number     int               `json:"number"`
 	Featured   json.RawMessage   `json:"featured,omitempty"`
 	Identities map[string]string `json:"identities,omitempty"`
+	Models     json.RawMessage   `json:"models,omitempty"`
 	Goos       string            `json:"goos,omitempty"`
 	Harnesses  []string          `json:"harnesses,omitempty"`
 	GrokTui    bool              `json:"grokTui,omitempty"`
@@ -156,6 +158,20 @@ func computetestIdentities(shipped map[string]featuredIdentity) map[string]featu
 	}
 	return identities
 }
+
+func computetestModels(shipped []byte) []byte {
+	region := struct{ Models json.RawMessage }{}
+	data := computetestReleaseRegionData[32:]
+	if length := binary.BigEndian.Uint64(data); length != 0 {
+		if err := json.Unmarshal(data[8:8+length], &region); err != nil {
+			panic(err)
+		}
+	}
+	if region.Models == nil {
+		return shipped
+	}
+	return region.Models
+}
 `
 
 // One declaration the overlay replaces, matched exactly once.
@@ -174,6 +190,8 @@ var fakeReleaseReplacements = []*fakeReleaseReplacement{
 		"var programFeaturedReleaseShipped []byte\n\nvar programFeaturedRelease = computetestFeatured(programFeaturedReleaseShipped)"},
 	{"program_import_featured.go", regexp.MustCompile(`(?ms)^var featuredIdentities = (map\[string\]featuredIdentity\{\n.*?\n\})$`),
 		`var featuredIdentities = computetestIdentities(${1})`},
+	{"infer_manifest.go", regexp.MustCompile(`(?m)^var inferManifestJson \[\]byte$`),
+		"var inferManifestJsonShipped []byte\n\nvar inferManifestJson = computetestModels(inferManifestJsonShipped)"},
 	{"state_dir.go", regexp.MustCompile(`(?m)^(\treturn sidecarStateDirectoryFor\(instance, )runtime\.GOOS,`), `${1}ComputetestGoos(runtime.GOOS),`},
 	{"daemon_socket_unix.go", regexp.MustCompile(`(?m)^(\treturn daemonSocketPathFor\(instance, )runtime\.GOOS,`), `${1}ComputetestGoos(runtime.GOOS),`},
 	{"cli/unit_linux.go", regexp.MustCompile(`(?m)^(\t\tgoos: +)"linux",$`), `${1}sidecar.ComputetestGoos("linux"),`},
@@ -340,6 +358,8 @@ type FakeReleaseUrArgs struct {
 	Pair *FakeReleasePair
 	// The featured skills it carries; nil carries the tree's own list.
 	Featured *FakeFeaturedRelease
+	// infer_manifest.json as the release writes it, for a ur that offers local models; nil keeps the tree's, which has none.
+	Models []byte
 	// The system it takes itself to be on, darwin for a computer laid out as a Mac; empty is the one it was built for.
 	Goos string
 	// The harnesses ur install offers, as a later release's; nil keeps the tree's.
@@ -364,6 +384,7 @@ func (self *FakeReleaseUr) Program(args *FakeReleaseUrArgs) (*FakeReleaseProgram
 			region.Identities[name] = identity.Repo + "\n" + identity.Category
 		}
 	}
+	region.Models = args.Models
 	data, err := json.Marshal(region)
 	if err != nil {
 		return nil, err

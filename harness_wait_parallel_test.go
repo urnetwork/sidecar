@@ -761,6 +761,13 @@ func TestHarnessParallelNestedKeys(t *testing.T) {
 		{toolA: harnessToolBash, argsA: `{"command":"cd shards/01 && make test"}`, toolB: "write", argsB: `{"path":"shards/01/case.go"}`, conflict: true},
 		{toolA: harnessToolBash, argsA: `{"command":"cd shards/01 && make test"}`, toolB: harnessToolBash, argsB: `{"command":"make build"}`, conflict: true},
 		{toolA: harnessToolBash, argsA: `{"command":"cd shards/01 && cat out > ../02/in"}`, toolB: "read", argsB: `{"path":"shards/02/in"}`, conflict: true},
+		// git writes the whole repository's index and branch from any directory of it
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && git checkout main"}`, toolB: "write", argsB: `{"path":"api/x.go"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && git add . && git commit -m a"}`, toolB: harnessToolBash, argsB: `{"command":"cd api && git add . && git commit -m b"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && bash -c 'git stash'"}`, toolB: "write", argsB: `{"path":"api/x.go"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && make test; git stash"}`, toolB: harnessToolBash, argsB: `{"command":"cd api && make test"}`, conflict: true},
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && git status"}`, toolB: "write", argsB: `{"path":"api/x.go"}`},
+		{toolA: harnessToolBash, argsA: `{"command":"cd web && git diff | head"}`, toolB: "write", argsB: `{"path":"web/x.go"}`, conflict: true},
 		{toolA: "calendar_list", argsA: `{"calendar":"a"}`, toolB: "calendar_add", argsB: `{"calendar":"b"}`},
 		{toolA: "calendar_list", argsA: `{}`, toolB: "calendar_add", argsB: `{"calendar":"b"}`, conflict: true},
 		{toolA: "service_call", argsA: `{"connection":"a","method":"GET"}`, toolB: "service_call", argsB: `{"connection":"a","method":"POST"}`, conflict: true},

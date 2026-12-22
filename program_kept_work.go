@@ -22,6 +22,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 )
 
@@ -111,6 +112,17 @@ func (self *ProgramSession) keepWork(ctx context.Context, store *ProgramStore, p
 	replaces := version.EntryId
 	_, err = store.Put(ctx, &ProgramPutArgs{Program: &program, Replaces: &replaces, Source: RecordSourceApprover, Confirmed: true})
 	return err
+}
+
+// Whether the version is previous with nothing changed but its plan, one a Go can have kept. An edit of the graph that
+// changes the name, an agent or a preference beside it is not.
+func (self *ProgramVersion) keepsPlanOver(previous *ProgramVersion) bool {
+	if programStartingWork(self.Program.DeclaredWork) == nil {
+		return false
+	}
+	kept, held := *self.Program, *previous.Program
+	kept.DeclaredWork, held.DeclaredWork = nil, nil
+	return reflect.DeepEqual(kept, held)
 }
 
 // Holds the plan the person just approved until the run settles, when the record's write meets none of the run's own.

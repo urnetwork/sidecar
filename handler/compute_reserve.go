@@ -8,9 +8,10 @@
 //	          whether it renews and whether it is open
 //	POST      {"enclave_id", "on"}: on reserves the enclave's next 30 days at its pinned price where available covers
 //	          them, renewing at the period's end; off ends its open month and returns what it hasn't paid for to the
-//	          balance. Only the enclave's sponsor's device, or for the network's indexer enclave an Owner's or an
-//	          Admin's, may change it. An agent turns a reserve on only through its start's approval (kind 19), whose
-//	          caller reserves it (controller.ComputeEnclaveReserveMonth), never through this route
+//	          balance, and with none open is kept all the same, so no renewal reserves one. Only the enclave's
+//	          sponsor's device, or for the network's indexer enclave an Owner's or an Admin's, may change it. An agent
+//	          turns a reserve on only through its start's approval (kind 19), whose caller reserves it
+//	          (controller.ComputeEnclaveReserveMonth), never through this route
 //	answer    the enclave's month as it stands, null where it has none open; where available can't cover the month,
 //	          nothing moves and the answer says so, "unfunded" with what the month needs and what available had, which
 //	          the device turns into the upsell sheet (§48.15)
@@ -192,7 +193,7 @@ func NewComputeSetReserveHandler(settings *model.ComputeLedgerSettings) ComputeA
 			return nil, computeApiRefusal(http.StatusForbidden, ComputeApiRefusalRoleRequired)
 		}
 		if !*change.On {
-			ended, err := controller.ComputeEnclaveReserveEnd(env, ctx, settings, caller.NetworkId, *change.EnclaveId)
+			ended, err := controller.ComputeEnclaveReserveOff(env, ctx, settings, caller.NetworkId, *change.EnclaveId)
 			if err != nil {
 				return nil, err
 			}

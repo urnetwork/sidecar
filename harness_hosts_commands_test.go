@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // Two commands share a measured peak only where they run the same work.
@@ -471,5 +473,105 @@ func TestHarnessWriterCopyRunEnd(t *testing.T) {
 	}
 	if _, err := os.Stat(failed.workspace.hostPath); failed.isClosed() || err != nil {
 		t.Fatalf("work that was never pushed went with its run: %v", err)
+	}
+}
+
+// Stands in for EVS, which takes every branch as a writer's turn ends.
+type testHarnessPushedWriters struct{}
+
+func (self testHarnessPushedWriters) TurnStart(agent HarnessAgent) {}
+
+func (self testHarnessPushedWriters) TurnEnd(agent HarnessAgent) {}
+
+func (self testHarnessPushedWriters) ToolCallSlow(agent HarnessAgent, toolCallId string, toolName string) {
+}
+
+func (self testHarnessPushedWriters) runSettled(agent HarnessAgent) {
+	writer := agent.(*harnessAgent)
+	writer.stateLock.Lock()
+	defer writer.stateLock.Unlock()
+	writer.lastBranches = nil
+	for _, branch := range writer.branches {
+		writer.lastBranches = append(writer.lastBranches, harnessChildReport{Directory: branch.directory, Branch: branch.name, Status: "pushed"})
+	}
+}
+
+// A writer that ended its turn on a call or a question of the person's is
+// still at work (Q-PAR-8). Merging its branch, or closing its parent's run,
+// closed it all the same: the parked call was dropped, and an approval that
+// came later ran nothing. The answer reaches it now, and its copy goes once
+// that has been worked off.
+func TestHarnessWriterCopyWaitsForPerson(t *testing.T) {
+	for _, asks := range []bool{false, true} {
+		approval := newHarnessApprovalWorld(t, nil)
+		request := approval.request(t)
+		held := harnessTestSpec(&harnessTestOutwardTool{harnessTestTool: &harnessTestTool{name: "held", tier: HarnessToolTierOutward,
+			outward: func(*HarnessCall, []byte) (*HarnessAuthorizeRequest, error) { return request, nil }}}, false, HarnessProfileLocal)
+		specs := testHarnessAskTools()
+		specs[held.Name] = held
+		settings := DefaultHarnessSettings()
+		settings.PushChildAnswers = false
+		world := newHarnessTestWorld(t, nil, specs, &HarnessArgs{Settings: settings, Gate: approval.gate, Approvals: approval.approvals,
+			TurnHooks: map[string]HarnessTurnHook{"pushed": testHarnessPushedWriters{}}})
+		approval.gate.runs = world.runs
+		parent := world.agent(t, &HarnessAgentSpec{Name: "lead"}).(*harnessAgent)
+		launched, err := world.harness.Launch(t.Context(), parent.Id(), &HarnessLaunchSpec{Name: "writer", Model: harnessTestModel})
+		if err != nil {
+			t.Fatal(err)
+		}
+		child := launched.(*harnessAgent)
+		branch := harnessChildBranch{directory: "repo", name: harnessChildBranchName(parent.run.Id(), child.run.Id()), remote: "ur://network/repo"}
+		child.branches = []harnessChildBranch{branch}
+		log := harnessCollect(t, child)
+		call, waits := [3]string{"send", held.Name, "{}"}, HarnessEventCallParked
+		if asks {
+			call, waits = [3]string{"ask", HarnessToolAskPerson, testHarnessAskArguments}, HarnessEventQuestion
+			t.Cleanup(world.harness.UiBroker().AttachPerson(child.run.Id()))
+		}
+		world.router.script(harnessToolsCall(call), harnessTextCall("waiting"), harnessTextCall("complete"))
+		harnessPromptIdle(t, child, "write the page and send it")
+		started := log.until(t, waits)
+		log.until(t, HarnessEventAgentSettled)
+		if err := child.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		gone := make(chan struct{}, 8)
+		child.followWork(func() {
+			if child.isClosed() {
+				gone <- struct{}{}
+			}
+		})
+		if asks {
+			parent.Close()
+		} else {
+			parent.closeMergedChildren([]harnessChildBranch{branch})
+		}
+		if _, err := os.Stat(child.workspace.hostPath); child.isClosed() || err != nil {
+			t.Fatalf("a writer that waits for the person was closed, asks %t: %v", asks, err)
+		}
+		if asks {
+			question := started[len(started)-1].Question()
+			if err := world.harness.AnswerQuestion(child.Id(), child.run.Id(), &HarnessQuestionResponse{Id: question.Id,
+				Answers: []HarnessQuestionAnswer{{Question: 0, Choices: []int{1}}}}); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			approval.approvals.decide(approval.gate.approvalId, protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE, ApprovalStatusApproved)
+			resumed := log.until(t, HarnessEventCallResumed)
+			if parked := resumed[len(resumed)-1].ParkedCall(); parked == nil || parked.Outcome != HarnessParkedRan || approval.effect.count() != 1 {
+				t.Fatalf("the approved call came to %+v, with %d effects", parked, approval.effect.count())
+			}
+		}
+		select {
+		case <-gone:
+		case <-time.After(testScaled(60 * time.Second)):
+			t.Fatalf("the copy of a writer with nothing left stayed, asks %t", asks)
+		}
+		if _, err := os.Stat(child.workspace.hostPath); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the copy still holds its storage, asks %t: %v", asks, err)
+		}
+		if calls := len(world.router.made()); calls != 3 {
+			t.Fatalf("the answer did not reach the writer: %d calls, asks %t", calls, asks)
+		}
 	}
 }

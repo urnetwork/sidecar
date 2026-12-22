@@ -95,11 +95,8 @@ func urPickerDetail(row *sidecar.InferPickerRow) []string {
 	if tag.Detail != "" {
 		lines = append(lines, sidecar.HarnessSanitizeLine(tag.Detail))
 	}
-	if tag.Measured != "" {
-		lines = append(lines, fmt.Sprintf("Measured %s · %d tasks, %d rounds each", sidecar.HarnessSanitizeLine(tag.Measured), sidecar.DefaultPickerSettings().TaskCount, sidecar.DefaultPickerSettings().RoundCount))
-		if tag.Stale {
-			lines = append(lines, "Measured before a serving or task change. Measuring again.")
-		}
+	if tag.Evidence != "" {
+		lines = append(lines, sidecar.HarnessSanitizeLine(tag.Evidence))
 	} else if tag.Projected {
 		lines = append(lines, fmt.Sprintf("Projected · %s to %s", sidecar.PickerMultiple(tag.Low), sidecar.PickerMultiple(tag.High)))
 	}
