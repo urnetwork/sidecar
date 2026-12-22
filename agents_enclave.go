@@ -27,7 +27,8 @@
 //	reach     a send into an enclave whose egress is not none, or one a rule lets dial another device's services, is
 //	          kind 24 from a tainted run (§7.8): its egress and field 42 come from ENC's settings through
 //	          AgentsToolsArgs.EnclaveReach; where none is wired the enclave reads as reaching out and field 42 is left
-//	          out, the action naming the receiving incarnation in field 29 alone
+//	          out, the action naming the receiving incarnation in field 29 alone. Sidecar.AgentsTools and the daemon's
+//	          sends wire the member's own settings (Sidecar.agentsEnclaveReach), which only its consented devices read
 //	managed   a prompt over a management link is a thread message (HARN writes it through AgentsClient.Send, its
 //	          reply_to the person's me for work the person asked for); the receiver answers in that thread to its
 //	          reply_to, else to the asker (agentsReplyRecipient), and a report with no thread goes to the agent's parent,

@@ -275,6 +275,24 @@ func (self *harnessSidecarRuns) Marks(runId Id) ([]string, error) {
 	return runs.Marks(runId)
 }
 
+// FlagAuto, on the network's store.
+func (self *harnessSidecarRuns) FlagAuto(ctx context.Context, runId Id) error {
+	runs, err := self.store()
+	if err != nil {
+		return err
+	}
+	return runs.FlagAuto(ctx, runId)
+}
+
+// AutoFlagged, true where there is no store.
+func (self *harnessSidecarRuns) AutoFlagged(runId Id) (bool, error) {
+	runs, err := self.store()
+	if err != nil {
+		return true, err
+	}
+	return runs.AutoFlagged(runId)
+}
+
 // The approvals as the Harness reaches them on a Sidecar: the installed gate's, read at use.
 type harnessSidecarApprovals struct {
 	sidecar *Sidecar
@@ -391,7 +409,7 @@ func newSidecarHarness(sidecar *Sidecar) (*sidecarHarness, error) {
 	if err != nil {
 		return nil, err
 	}
-	harness.hosts = sidecar.nativeHarnessHosts(harness)
+	harness.openHosts = sidecar.harnessHostsOpener(harness)
 	harness.sessionClaims = &harnessSessionClaims{open: sidecar.sessionClaimVault, clock: harness.clock, settings: settings, owner: sidecar.ctx}
 	if hasObserver {
 		observed.bind(harness)

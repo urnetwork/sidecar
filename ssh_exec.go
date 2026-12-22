@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -71,6 +72,10 @@ func (self SshExecInput) operation(settings *HarnessSettings) (*sshOperation, er
 	return &sshOperation{operation: "exec", user: "agent", exec: sshExecFields{Command: self.Command, Cwd: self.Cwd, Stdin: []byte(self.Stdin)}, timeout: uint32(d / time.Second)}, nil
 }
 
+// The guest never confirmed the command: it was away, it refused the session, or its answer was lost. The command may
+// have run in the last case, so this doesn't say that it did not.
+var errSshCommandUnconfirmed = fmt.Errorf("%w: it can't be reached now, or it did not confirm the command", ErrSshCommandRefused)
+
 // An effect and its ephemeral result are private to this invocation.
 // A stored outcome has no output and never reconstructs an invocation.
 type SshExecTool struct {
@@ -83,11 +88,13 @@ type SshExecTool struct {
 	disclosure uint32
 	request    *StoredCanonicalAction
 	tool       string
-	progress   func()
-	lock       sync.Mutex
-	started    atomic.Bool
-	read       atomic.Bool
-	result     *SshExecResult
+	// The name the Harness's call gave, for its failures. Empty at the other entry points.
+	host     string
+	progress func()
+	lock     sync.Mutex
+	started  atomic.Bool
+	read     atomic.Bool
+	result   *SshExecResult
 }
 
 // File and admission state must refer to precisely the same boot.
@@ -346,13 +353,20 @@ func (self *SshExecTool) invoke(ctx context.Context, key []byte) error {
 		}
 	}
 	output := &sshExecOutput{limit: settings.ExecStreamMaxByteCount, progress: progress}
-	client.onStart = progress
+	var begun atomic.Bool
+	client.onStart = func() {
+		begun.Store(true)
+		progress()
+	}
 	client.onOutput = output.append
 	done := make(chan struct{})
 	var invokeErr error
 	go func() { defer close(done); invokeErr = self.route.invoke(life, client) }()
 	if err := owner.Wait(ctx, wait, done, nil); err != nil {
 		return err
+	}
+	if invokeErr != nil && !begun.Load() {
+		return errSshCommandUnconfirmed
 	}
 	if invokeErr != nil || !client.current() {
 		return ErrSshCommandRefused

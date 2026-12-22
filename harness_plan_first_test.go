@@ -60,3 +60,49 @@ func TestHarnessPlanFirstWaitsForPerson(t *testing.T) {
 		}
 	}
 }
+
+// DUE-15. With a deadline the person set, the first pass's reads go on while
+// the plan's card waits, and nothing is written before Go (K-96).
+func TestHarnessPlanFirstReadsOnUntilGo(t *testing.T) {
+	router := newHarnessScriptedRouter(t)
+	world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{
+		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], "write": harnessToolSpecs["write"], "read": harnessToolSpecs["read"],
+	}, nil)
+	t.Cleanup(func() { world.clock.Advance(time.Second) })
+	agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
+	t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
+	workspace := agent.(*harnessAgent).workspace
+	if _, err := workspace.WriteFile("notes.txt", []byte("synthetic notes")); err != nil {
+		t.Fatal(err)
+	}
+	log := harnessCollect(t, agent)
+	router.script(harnessToolsCall([3]string{"plan", AgentToolWorkPlan, `{"goal":"Report","done":"Report saved","deadline":"in 20 minutes","first_pass":["files"],"steps":[{"id":"files","title":"Create the report","state":"doing","estimate":4,"makes":["report.txt"]}]}`}),
+		harnessToolsCall([3]string{"notes", "read", `{"path":"notes.txt"}`}),
+		harnessToolsCall([3]string{"early", "write", `{"path":"report.txt","content":"early"}`}),
+		harnessTextCall("Ready."),
+		harnessToolsCall([3]string{"late", "write", `{"path":"report.txt","content":"approved"}`}), harnessTextCall("Created report.txt"),
+		harnessTextCall(`[{"criterion":"approved contents","met":true,"evidence":"approved"}]`))
+	if err := agent.Prompt(t.Context(), "/plan Make a report in 20 minutes", nil); err != nil {
+		t.Fatal(err)
+	}
+	events := log.until(t, HarnessEventUiRequest)
+	request := events[len(events)-1].UiRequest()
+	for range 4 {
+		<-router.called
+	}
+	seen, err := json.Marshal(router.made()[3])
+	if err != nil || !strings.Contains(string(seen), "synthetic notes") || !strings.Contains(string(seen), "planning is read-only") {
+		t.Fatalf("the run did not read on alone before Go: %s, %v", seen, err)
+	}
+	if _, _, err := workspace.ReadFile("report.txt", 128); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("early write, %v", err)
+	}
+	choice := "Go"
+	if err := world.harness.UiBroker().Respond(&HarnessUiResponse{Id: request.Id, Value: &choice}); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	if data, _, err := workspace.ReadFile("report.txt", 128); err != nil || string(data) != "approved" {
+		t.Fatalf("after Go %q, %v", data, err)
+	}
+}

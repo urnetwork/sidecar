@@ -116,12 +116,14 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 			return
 		}
 	}
+	self.pinReviewCheckout(ctx)
 	plan := (!input.wake && self.spec.PlanFirst) || self.planning.required
 	if body, ok := strings.CutPrefix(input.text, "/plan "); !input.wake && ok {
 		plan = true
 		input.text = body
 	}
 	message := self.userMessage(input)
+	message.decisions = input.decisions
 	harnessStampPerson(message, input.origin)
 	message.object.set(harnessQuestionStartsPrompt, true)
 	// text from an origin that is not trusted tainted the run before it started, and the model reads it fenced
@@ -161,13 +163,30 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	self.recordOutcome(self.jobs.consume(input.job))
 	seq := self.emitDeliveredMessage(message, &newMessages)
 	input.calendar.publish(ctx, self, input.origin, message, seq)
-	if plan {
+	approved := self.programWorkApproved
+	declared, err := self.startProgramWork(ctx, &newMessages)
+	if err != nil {
+		self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
+		return
+	}
+	if declared && approved && !self.spec.PlanFirst {
+		// /plan is a choice for one prompt, and the person's Go to this graph is how the program came to keep it
+		plan = false
+	}
+	if plan && declared {
+		// the program's declared plan is the one to review, before the first model call
+		self.setPlanning(harnessPlanning{required: true})
+		if end := self.reviewPlan(ctx, false, &newMessages); end != nil {
+			self.settle(ctx, newMessages, end)
+			return
+		}
+	} else if plan {
 		if err := self.beginPlan(ctx, &newMessages); err != nil {
 			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 			return
 		}
 	}
-	if !input.wake && !plan && len(input.images) == 0 {
+	if !input.wake && !plan && (!declared || self.refinement != nil) && len(input.images) == 0 {
 		if err := self.programAttempts(ctx, input.text, &newMessages); err != nil {
 			self.settle(ctx, newMessages, &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()})
 			return
@@ -252,7 +271,10 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.lastTypedPassed = typed
-		self.lastStopReason = end.stopReason
+		self.lastStopReason, self.lastDisclosureStop = end.stopReason, ""
+		if end.stopReason == HarnessStopDisclosureRequired {
+			self.lastDisclosureStop = end.errorMessage
+		}
 		self.meter.completed = time.Time{}
 		if end.stopReason == HarnessStopEnded {
 			self.meter.completed = self.harness.clock.Now()
@@ -332,6 +354,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	if err := self.harness.journal.TurnEnd(context.Background(), self.run.Id()); err != nil {
 		self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 	}
+	self.keepProgramWork(ctx)
 	if self.parent != nil && (end.stopReason == HarnessStopEnded || self.step != nil && end.stopReason != HarnessStopBackgrounded) {
 		if err := self.tellParent(); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
 			self.harness.log.Warningf("[harness]child answer withheld: %v", err)
@@ -360,6 +383,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 func (self *harnessAgent) deliver(ctx context.Context, queued []*harnessQueued, newMessages *[]*HarnessPiMessage, followUp bool) error {
 	for i, item := range queued {
 		message := NewHarnessPiUserMessage(item.text, nil, self.harness.clock.Now().UnixMilli())
+		message.decisions = item.decisions
 		harnessStampPerson(message, item.origin)
 		startsPrompt := followUp && i == 0
 		if startsPrompt {
@@ -435,6 +459,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 	}
 	reviews := newHarnessStepReviews(ctx, self.harness.settings.MentorConsultCount)
 	defer func() { reviews.close() }()
+	defer self.closePlanCard()
 	first := paused == nil
 	if first {
 		self.progress = harnessProgress{}
@@ -664,6 +689,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			if err := self.beginDeliveryReview(ctx, first.text); err != nil {
 				return &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
 			}
+			self.pinReviewCheckout(ctx)
 		}
 		self.progress = harnessProgress{}
 		self.threadCheck = harnessThreadCheck{}
@@ -1005,7 +1031,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	self.clearCacheHeadWithLock()
 	self.stateLock.Unlock()
 	var engine *harnessHostLease
-	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hosts != nil {
+	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hostPool() != nil {
 		var err error
 		engine, err = self.localLease(ctx, harnessHostWork{kind: "model/" + resolution.Name, model: true, localEngine: true, waiting: self.parent == nil,
 			on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "local model host"}})
@@ -1013,6 +1039,9 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 			return nil, nil, err
 		}
 		defer engine.completed(false)
+		if harnessHostLater <= engine.request.work.rank {
+			ctx = withInferLaterCall(ctx)
+		}
 	}
 	var lastToken time.Time
 	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)

@@ -304,7 +304,7 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventPlanCut:
 		var cut HarnessPlanCut
 		if event.Decode("cut", &cut) {
-			self.noteWithLock(prefix, "Cut "+HarnessSanitizeLine(cut.Step)+" → later · "+HarnessSanitizeLine(cut.Why))
+			self.noteWithLock(prefix, cut.Line())
 		}
 	case HarnessEventSkeleton:
 		if event.Field("withheld") == nil {
@@ -410,7 +410,7 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 			self.status.model = model
 		}
 		if meter := event.TurnMeter(); meter != nil {
-			self.noteWithLock(prefix, meter.Text())
+			self.noteWithLock(prefix, meter.PersonText())
 		}
 		// the call's cache miss as the device labeled it, the latest the run's usage shows (entry 25 §50.5)
 		if miss := event.CacheMiss(); miss != nil {
@@ -893,7 +893,15 @@ func (self *HarnessTerminalRenderer) uiRequestWithLock(ctx context.Context, pref
 	question := self.style(harnessTerminalYellow, "? ")
 	switch request.Method {
 	case HarnessUiSelect:
-		self.writeLine(prefix + question + HarnessSanitizeLine(request.Title))
+		// a plan's card is several lines, those under the first set in so none reads as the view's own
+		for i, line := range strings.Split(HarnessSanitize(request.Title), "\n") {
+			if i == 0 {
+				line = question + line
+			} else {
+				line = "  " + line
+			}
+			self.writeLine(prefix + line)
+		}
 		for i, option := range request.Options {
 			self.writeLine(prefix + fmt.Sprintf("  %d. %s", i+1, HarnessSanitizeLine(option)))
 		}

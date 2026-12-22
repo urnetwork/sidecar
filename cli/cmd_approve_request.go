@@ -37,7 +37,6 @@ import (
 	"github.com/docopt/docopt-go"
 
 	"github.com/urnetwork/sidecar"
-	"github.com/urnetwork/sidecar/protocol"
 )
 
 // The kind ur approve --events takes: a calendar write's.
@@ -45,9 +44,9 @@ const urApproveEventsKind = "calendar_write"
 
 // The control methods ur approve calls for requests.
 const (
-	urMethodApprovalsRequests = "approvals.requests"
-	urMethodApprovalsRequest  = "approvals.request"
-	urMethodApprovalsCancel   = "approvals.cancel"
+	urMethodApprovalsRequests = sidecar.DaemonMethodApprovalsRequests
+	urMethodApprovalsRequest  = sidecar.DaemonMethodApprovalsRequest
+	urMethodApprovalsCancel   = sidecar.DaemonMethodApprovalsCancel
 )
 
 func init() {
@@ -108,55 +107,13 @@ func (self *urDaemonNetwork) cancelApproval(ctx context.Context, approvalId side
 	return approver.Cancel(ctx, approvalId, sidecar.SidecarActConfirmed)
 }
 
-// One request as approvals.requests answers it: ids, the render's printable text and what this device may answer.
-type urRequestItem struct {
-	// nil for a request shown refused
-	ApprovalId *sidecar.Id `json:"approval_id,omitempty"`
-	EntryId    sidecar.Id  `json:"entry_id"`
-	Kind       string      `json:"kind,omitempty"`
-	Template   bool        `json:"template,omitempty"`
-	// The uses the request names, which an approval with no --uses signs (QD-1010): 1 for any action but a template;
-	// 0, left out, for a version-1 template, whose request names none, and a request shown refused.
-	Uses    uint32 `json:"uses,omitempty"`
-	Text    string `json:"text,omitempty"`
-	Refused string `json:"refused,omitempty"`
-	// device or presence, empty where this device signs none
-	Channel   string   `json:"channel,omitempty"`
-	Decisions []string `json:"decisions"`
-	// A calendar write's event count, the indexes its cards number from 0; 0 for every other kind.
-	EventCount int `json:"event_count,omitempty"`
-}
-
-// approvals.requests' reply.
-type urRequestsReply struct {
-	Items []*urRequestItem `json:"items"`
-}
-
-// approvals.request's params.
-type urRequestDecideParams struct {
-	ApprovalId sidecar.Id `json:"approval_id"`
-	Decision   string     `json:"decision"`
-	Uses       uint32     `json:"uses,omitempty"`
-	// A calendar write's events left on, by index; absent approves every event as shown, and a list naming none is
-	// refused (the file's events paragraph).
-	Events *[]uint32 `json:"events,omitempty"`
-}
-
-// approvals.cancel's params.
-type urApprovalCancelParams struct {
-	ApprovalId sidecar.Id `json:"approval_id"`
-}
-
-// A channel's name as ur prints it.
-func urApprovalChannelName(channel protocol.ApprovalChannel) string {
-	switch channel {
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_DEVICE:
-		return "device"
-	case protocol.ApprovalChannel_APPROVAL_CHANNEL_PRESENCE:
-		return "presence"
-	}
-	return ""
-}
+// The daemon's wire types (daemon_approval_requests.go), by the names ur uses.
+type (
+	urRequestItem          = sidecar.DaemonRequestItem
+	urRequestsReply        = sidecar.DaemonRequestsReply
+	urRequestDecideParams  = sidecar.DaemonRequestDecideParams
+	urApprovalCancelParams = sidecar.DaemonApprovalCancelParams
+)
 
 // The request methods over target, when it runs a Sidecar.
 func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
@@ -164,66 +121,11 @@ func urApproveRequestMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	if !ok {
 		return nil
 	}
-	return []*sidecar.DaemonMethod{
-		{
-			Name: urMethodApprovalsRequests,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				items, err := requests.pendingRequests(ctx)
-				if err != nil {
-					return nil, err
-				}
-				reply := &urRequestsReply{Items: []*urRequestItem{}}
-				for _, item := range items {
-					replyItem := &urRequestItem{
-						EntryId:   item.EntryId,
-						Refused:   item.Refused,
-						Channel:   urApprovalChannelName(item.Channel),
-						Decisions: item.Decisions,
-					}
-					if item.Render != nil {
-						approvalId := item.ApprovalId
-						replyItem.ApprovalId = &approvalId
-						replyItem.Kind = item.Render.KindName
-						replyItem.Template = item.Render.Template
-						replyItem.Uses = item.Render.Uses
-						replyItem.Text = item.Render.Text()
-					}
-					if item.Calendar != nil {
-						replyItem.EventCount = len(item.Calendar.Events)
-					}
-					reply.Items = append(reply.Items, replyItem)
-				}
-				return reply, nil
-			},
-		},
-		{
-			Name:    urMethodApprovalsRequest,
-			Confirm: true,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				params := &urRequestDecideParams{}
-				if err := decodeUrParams(call, params); err != nil || params.Decision == "" {
-					return nil, errors.New("a decision takes an approval id and a decision")
-				}
-				decision := &sidecar.SidecarRequestDecision{Decision: params.Decision, Uses: params.Uses}
-				if params.Events != nil {
-					// an empty list stays a list, which the core refuses: it never reads as every event
-					decision.Selected = append([]uint32{}, *params.Events...)
-				}
-				return nil, requests.decideRequest(ctx, params.ApprovalId, decision)
-			},
-		},
-		{
-			Name:    urMethodApprovalsCancel,
-			Confirm: true,
-			Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-				params := &urApprovalCancelParams{}
-				if err := decodeUrParams(call, params); err != nil || params.ApprovalId == (sidecar.Id{}) {
-					return nil, errors.New("a cancel takes an approval id")
-				}
-				return nil, requests.cancelApproval(ctx, params.ApprovalId)
-			},
-		},
-	}
+	return sidecar.DaemonApprovalRequestMethods(&sidecar.DaemonApprovalRequests{
+		Pending: requests.pendingRequests,
+		Decide:  requests.decideRequest,
+		Cancel:  requests.cancelApproval,
+	})
 }
 
 // The requests waiting for this device, or an error a daemon without the methods answers.

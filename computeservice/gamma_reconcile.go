@@ -32,11 +32,14 @@ type ComputeReconcileReader struct {
 type GammaReconcileSettings struct {
 	BillGapBasisPoints      int64
 	WeeklyMarginBasisPoints int64
+	// How old the hourly check's newest balance may be at a midnight the daily job compares: DefaultGammaReconcileSettings'
+	// 65 minutes is one check's interval and five minutes for it to run.
+	BalanceReadMaxAge time.Duration
 }
 
 // The default daily gap is 1%, and the default weekly margin threshold is 5%.
 func DefaultGammaReconcileSettings() *GammaReconcileSettings {
-	return &GammaReconcileSettings{BillGapBasisPoints: 100, WeeklyMarginBasisPoints: 500}
+	return &GammaReconcileSettings{BillGapBasisPoints: 100, WeeklyMarginBasisPoints: 500, BalanceReadMaxAge: 65 * time.Minute}
 }
 
 // How the bill was obtained. The unavailable basis has no comparable bill.

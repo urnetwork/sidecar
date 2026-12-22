@@ -412,6 +412,29 @@ func ComputeStatementDaysInTx(env operator.Env, ctx context.Context, tx operator
 // An answer a route will not cut: more rows than its bound, which the device refuses whole (§14.3's answers).
 var ErrComputeAnswerTooLarge = errors.New("compute: the answer holds more rows than its bound")
 
+// networkId's enclave months reserved, or ended, in the UTC month month falls in, in tx, at most limit, oldest first
+// (§48.17's "statements list each month reserved and returned"). More than limit answers an error wrapping
+// ErrComputeAnswerTooLarge.
+func ComputeStatementReservesInTx(ctx context.Context, tx operator.DbTx, networkId operator.Id, month time.Time, limit int) ([]*ComputeReserve, error) {
+	start := ComputeUtcMonth(month)
+	end := start.AddDate(0, 1, 0)
+	reserves, err := computeReserveQuery(ctx, tx, `
+		SELECT `+computeReserveColumns+` FROM compute_reserve
+		WHERE network_id = $1 AND kind = $2 AND (
+			(period_start >= $3 AND period_start < $4) OR
+			(end_time >= $3 AND end_time < $4))
+		ORDER BY period_start, reserve_id
+		LIMIT $5
+	`, networkId, int16(ComputeReserveKindEnclaveMonth), start, end, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	if limit < len(reserves) {
+		return nil, fmt.Errorf("%w: past %d reserved months", ErrComputeAnswerTooLarge, limit)
+	}
+	return reserves, nil
+}
+
 // networkId's lots of the UTC month month falls in, in tx, at most limit: every lot made in it, bought, granted, an
 // adjustment or a redemption's, and every promotion whose expiry fell in it with what of it lapsed (§9.11's "the
 // month's statement shows it"), each without its market's reference. More than limit answers an error wrapping

@@ -110,6 +110,11 @@ func TestHarnessDeadlineAgreedQuestions(t *testing.T) {
 	if err != nil || len(items) != 1 || !strings.Contains(items[0], "offer") {
 		t.Fatalf("offers %v, %v", items, err)
 	}
+	// The taught paragraph names the rule itself: "go on" alone read as advice to
+	// skip a question the person should have had.
+	if !strings.Contains(harnessDeadlineGuidance, "Don't ask whether to go on with agreed work") {
+		t.Fatalf("the paragraph omits the going-on rule: %q", harnessDeadlineGuidance)
+	}
 }
 
 // DUE-7. A first-pass key resets the consecutive drift count. At the

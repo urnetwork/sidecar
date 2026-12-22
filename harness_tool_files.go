@@ -370,6 +370,7 @@ func (self *harnessWriteTool) Execute(ctx context.Context, callId string, args [
 		if err := harnessFileSyntax(ctx, held, write.Content); err != nil {
 			return err
 		}
+		harnessKeepReviewBase(ctx, workspace, held)
 		if err := workspace.writeWithMutation(held, []byte(write.Content)); err != nil {
 			return err
 		}
@@ -616,6 +617,7 @@ func (self *harnessEditArgs) execute(ctx context.Context, callId string) (*Harne
 		if err := harnessFileSyntax(ctx, edit.Path, bom+written); err != nil {
 			return err
 		}
+		harnessKeepReviewBase(ctx, workspace, held)
 		if err := workspace.writeWithMutation(held, []byte(bom+written)); err != nil {
 			return err
 		}

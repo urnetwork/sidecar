@@ -5,6 +5,7 @@
 package sidecar
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -29,10 +30,31 @@ type HarnessDeadlineFit struct {
 }
 
 // A cut moves a low-ranked deliverable to later. It never weakens done.
+// BehindMinutes is how far the forecast missed the deadline when the agent
+// cut it. Back marks the person's own return of the step to the first pass.
 type HarnessPlanCut struct {
-	Step string    `json:"step"`
-	Why  string    `json:"why"`
-	At   time.Time `json:"at"`
+	Step          string    `json:"step"`
+	Title         string    `json:"title,omitempty"`
+	Why           string    `json:"why"`
+	BehindMinutes int       `json:"behind_minutes,omitempty"`
+	Back          bool      `json:"back,omitempty"`
+	At            time.Time `json:"at"`
+}
+
+// The one line every surface shows. The step's own words stay display text.
+func (self HarnessPlanCut) Line() string {
+	name := HarnessSanitizeLine(cmp.Or(strings.TrimSpace(self.Title), self.Step))
+	if self.Back {
+		return "Moved back: " + name + " → first pass"
+	}
+	line := "Cut: " + name + " → later"
+	if self.BehindMinutes > 0 {
+		line += fmt.Sprintf("; %d min behind", self.BehindMinutes)
+	}
+	if why := HarnessSanitizeLine(self.Why); why != "" {
+		line += " · " + why
+	}
+	return line
 }
 
 // A device keeps separate samples by model, host and kind.
@@ -51,10 +73,12 @@ type harnessDurationSample struct {
 	End      time.Time          `json:"end,omitzero"`
 }
 
-// One bounded series for each measured task family on the device.
+// One bounded series for each measured task family on the device. The device
+// keeps it across restarts.
 type harnessDurationHistory struct {
 	lock    sync.Mutex
-	samples map[harnessDurationKey][]int
+	log     *harnessDurationLog
+	samples map[harnessDurationKey][]harnessDurationRow
 	seen    map[string]bool
 	reviews []time.Duration
 	runs    []int
@@ -86,24 +110,55 @@ func (self *harnessDurationHistory) add(id string, sample harnessDurationSample,
 	}
 	self.lock.Lock()
 	defer self.lock.Unlock()
-	if self.seen[id] {
+	self.loadWithLock(count)
+	rows := self.samples[sample.Key]
+	// a reopened run can bring back a step the full series has already let go
+	if self.seen[id] || len(rows) >= count && sample.End.Before(rows[0].End) {
 		return
 	}
 	if self.samples == nil {
-		self.samples = map[harnessDurationKey][]int{}
+		self.samples = map[harnessDurationKey][]harnessDurationRow{}
+	}
+	if self.seen == nil {
 		self.seen = map[string]bool{}
 	}
 	self.seen[id] = true
 	percent := int(math.Ceil(100 * sample.End.Sub(sample.Start).Minutes() / float64(sample.Estimate)))
-	values := append(self.samples[sample.Key], max(1, percent))
-	self.samples[sample.Key] = slices.Clone(values[max(0, len(values)-count):])
+	rows = append(slices.Clone(rows), harnessDurationRow{Id: id, End: sample.End, Percent: max(1, percent)})
+	slices.SortStableFunc(rows, func(a, b harnessDurationRow) int { return a.End.Compare(b.End) })
+	self.samples[sample.Key] = rows[max(0, len(rows)-count):]
+	self.saveWithLock()
+}
+
+// Keep the latest review times and run percentages, count of each.
+func (self *harnessDurationHistory) addRun(percent, count int) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	self.loadWithLock(count)
+	self.runs = append(self.runs, percent)
+	self.runs = self.runs[max(0, len(self.runs)-count):]
+	self.saveWithLock()
+}
+
+// The same for the time a person took to review a delivery.
+func (self *harnessDurationHistory) addReview(elapsed time.Duration, count int) {
+	self.lock.Lock()
+	defer self.lock.Unlock()
+	self.loadWithLock(count)
+	self.reviews = append(self.reviews, elapsed)
+	self.reviews = self.reviews[max(0, len(self.reviews)-count):]
+	self.saveWithLock()
 }
 
 // Until the device has a full series, use the catalog's correction.
 func (self *harnessDurationHistory) correction(key harnessDurationKey, count, bench int) int {
 	self.lock.Lock()
 	defer self.lock.Unlock()
-	values := slices.Clone(self.samples[key])
+	self.loadWithLock(count)
+	values := []int{}
+	for _, row := range self.samples[key] {
+		values = append(values, row.Percent)
+	}
 	if count <= 0 || len(values) < count {
 		return bench
 	}
@@ -116,6 +171,7 @@ func (self *harnessDurationHistory) correction(key harnessDurationKey, count, be
 func (self *harnessDurationHistory) allowances(settings HarnessDeadlineSettings, span time.Duration) (time.Duration, int) {
 	self.lock.Lock()
 	defer self.lock.Unlock()
+	self.loadWithLock(settings.HistoryCount)
 	review := span / 100 * time.Duration(settings.ReviewTimePercent)
 	reserve := settings.BufferPercent
 	if settings.HistoryCount > 0 && len(self.reviews) >= settings.HistoryCount {
@@ -155,13 +211,9 @@ func (self *Harness) reviewedFirstPass(ctx context.Context, agentId, runId Id, r
 		return err
 	}
 	count := self.settings.Deadline.HistoryCount
-	history := &self.durations
 	elapsed := self.clock.Now().Sub(reading.FirstReady)
 	if elapsed > 0 && count > 0 {
-		history.lock.Lock()
-		history.reviews = append(history.reviews, elapsed)
-		history.reviews = history.reviews[max(0, len(history.reviews)-count):]
-		history.lock.Unlock()
+		self.durations.addReview(elapsed, count)
 	}
 	return nil
 }
@@ -173,12 +225,7 @@ func (self *harnessAgent) recordDeliveryTime(reading HarnessDeadline) {
 	if reading.EstimateMinutes <= 0 || reading.Due.IsZero() || count < 1 || !reading.FirstReady.After(reading.Requested) {
 		return
 	}
-	percent := int(math.Ceil(reading.FirstReady.Sub(reading.Requested).Minutes() * 100 / float64(reading.EstimateMinutes)))
-	history := &self.harness.durations
-	history.lock.Lock()
-	defer history.lock.Unlock()
-	history.runs = append(history.runs, percent)
-	history.runs = history.runs[max(0, len(history.runs)-count):]
+	self.harness.durations.addRun(int(math.Ceil(reading.FirstReady.Sub(reading.Requested).Minutes()*100/float64(reading.EstimateMinutes))), count)
 }
 
 // Timestamp starts and completions from committed reports. A changed estimate
@@ -235,7 +282,7 @@ func (self *harnessAgent) correctedPath(plan *AgentWorkPlan) time.Duration {
 		percent := self.harness.durations.correction(self.durationKey(step), self.harness.settings.Deadline.HistoryCount, self.controls.DeadlineEstimatePercent)
 		fitted.Steps[i].Estimate = harnessDueMinutes(harnessCorrectedMinutes(step.Estimate, percent))
 	}
-	if self.harness.hosts != nil {
+	if self.harness.hostPool() != nil {
 		return self.fittedMinutes(fitted)
 	}
 	graph, err := fitted.Graph()
@@ -284,14 +331,15 @@ func (self *Harness) DeadlineFit(agentId, runId Id) (HarnessDeadlineFit, error) 
 }
 
 // A cut is permitted only on the lowest-ranked open leaf while the forecast
-// fails. A later step never becomes the prerequisite of a retained item.
+// fails. A later step never becomes the prerequisite of a retained item, and an
+// item the person moved back stays, so a cut makes its room elsewhere.
 func (self *harnessAgent) permittedCuts(current, next *AgentWorkPlan, at time.Time) map[string]bool {
 	allowed := map[string]bool{}
 	if current == nil || next == nil || self.deadlineFit(at).Fits {
 		return allowed
 	}
 	revisions := map[string]AgentWorkStep{}
-	required := map[string]bool{}
+	required := self.run.work.restoredSteps()
 	for _, step := range next.Steps {
 		revisions[step.Id] = step
 		if step.Pass != AgentWorkLater {
@@ -320,29 +368,21 @@ func (self *harnessAgent) permittedCuts(current, next *AgentWorkPlan, at time.Ti
 }
 
 // Publish the reason for each cut after the receipt, and once only.
-func (self *harnessAgent) planCuts(before, after *AgentWorkPlan, at time.Time) {
-	if before == nil || after == nil {
-		return
-	}
-	previous := map[string]AgentWorkStep{}
-	for _, step := range before.Steps {
-		previous[step.Id] = step
-	}
-	for _, step := range after.Steps {
-		old, present := previous[step.Id]
-		if !present || old.Pass == AgentWorkLater || step.Pass != AgentWorkLater {
-			continue
-		}
-		reason := strings.TrimSpace(step.Note)
-		if reason == "" {
-			reason = "The remaining first pass would miss the deadline."
-		}
-		cut := HarnessPlanCut{Step: step.Id, Why: reason, At: at}
+func (self *harnessAgent) planCuts(before *AgentWorkPlan) {
+	for _, cut := range self.run.work.newCuts(before) {
 		self.deadline.lock.Lock()
 		self.deadline.cuts = append(self.deadline.cuts, cut)
 		self.deadline.lock.Unlock()
 		self.emitClockEvent(newHarnessEventOf(HarnessEventPlanCut, "cut", cut))
 	}
+}
+
+// Whether any first-pass step has started, after which a new fit never holds work back.
+func (self *harnessAgent) firstPassBegun() bool {
+	plan, _ := self.run.work.deadlinePlan()
+	return plan != nil && slices.ContainsFunc(plan.Steps, func(step AgentWorkStep) bool {
+		return step.Pass != AgentWorkLater && step.State != AgentWorkTodo
+	})
 }
 
 // The next model request, once per quarter, step completion or overrun,
@@ -365,7 +405,7 @@ func (self *harnessAgent) reviewFit(at time.Time) string {
 	for id, item := range state.started {
 		estimate := self.correctedDuration(item.Estimate)
 		elapsed := at.Sub(item.Start)
-		if !state.overruns[id] && elapsed > estimate && elapsed-estimate > estimate/2 {
+		if !state.overruns[id] && elapsed > estimate && elapsed-estimate >= estimate/2 {
 			if state.overruns == nil {
 				state.overruns = map[string]bool{}
 			}

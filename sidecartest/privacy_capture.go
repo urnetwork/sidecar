@@ -182,6 +182,14 @@ type privacyDeclaration struct {
 	class PrivacyClass
 }
 
+// A credential a server is handed to check, or hands to its owner: hits of a secret of its kind pass in that server's
+// own traffic alone.
+type privacyCredentialRule struct {
+	kindPrefix   string
+	class        PrivacyClass
+	sourcePrefix string
+}
+
 type PrivacyCapture struct {
 	settings *PrivacyCaptureSettings
 
@@ -192,6 +200,8 @@ type PrivacyCapture struct {
 	items        []*PrivacyItem
 	sources      []func() []*PrivacyItem
 	declarations []*privacyDeclaration
+	// the credentials each server's own traffic carries
+	credentialRules []*privacyCredentialRule
 	// each request a server took, in order (RequestLog)
 	requests []*privacyRequest
 	// each frame's size, by pair, in order (FrameSizes)
@@ -310,6 +320,19 @@ func (self *PrivacyCapture) Declare(rowId string, kind string, class PrivacyClas
 	return nil
 }
 
+// Lets a secret whose kind starts with kindPrefix pass in class's items whose source starts with sourcePrefix: a
+// caller's bearer in the traffic of the server that checks it, a token in the answer that mints it. The same secret in
+// a log, a store, a push or another server's traffic is still a finding.
+func (self *PrivacyCapture) ExpectCredential(kindPrefix string, class PrivacyClass, sourcePrefix string) error {
+	if kindPrefix == "" || sourcePrefix == "" || !class.Valid() {
+		return fmt.Errorf("a credential rule names a secret's kind, a capture class and a server: %q, %q, %q", kindPrefix, class, sourcePrefix)
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.credentialRules = append(self.credentialRules, &privacyCredentialRule{kindPrefix: kindPrefix, class: class, sourcePrefix: sourcePrefix})
+	return nil
+}
+
 // Anything a test or a harness captured. class must name a capture point.
 func (self *PrivacyCapture) Add(class PrivacyClass, source string, body []byte) {
 	self.AddItem(&PrivacyItem{Class: class, Name: source, Body: body})
@@ -357,12 +380,34 @@ func (self *PrivacyCapture) snapshot() []*PrivacyItem {
 	return items
 }
 
+// What one scan read and found.
+type PrivacyScanReport struct {
+	Findings []*PrivacyFinding
+	// How many items the scan was given, by class: mx-4's input among them, which it does not read.
+	ClassItemCounts map[PrivacyClass]int
+}
+
 // Every needle found where it must not be, and every secret refused. Zero findings is the pass
 // (§22.7). A hit a declaration covers is not a finding, and mx-4's listener input is never read.
 func (self *PrivacyCapture) Scan() []*PrivacyFinding {
+	return self.ScanReport().Findings
+}
+
+// As Scan, with what it read, from one reading of every source.
+func (self *PrivacyCapture) ScanReport() *PrivacyScanReport {
+	return self.scanItems(self.snapshot())
+}
+
+// As ScanReport, over items alone: what was captured once the stores the capture's sources read have closed.
+func (self *PrivacyCapture) ScanItems(items []*PrivacyItem) *PrivacyScanReport {
+	return self.scanItems(items)
+}
+
+func (self *PrivacyCapture) scanItems(items []*PrivacyItem) *PrivacyScanReport {
 	var matcher *privacyMatcher
 	var refusals []*PrivacyFinding
 	var declarations []*privacyDeclaration
+	var credentialRules []*privacyCredentialRule
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
@@ -373,22 +418,48 @@ func (self *PrivacyCapture) Scan() []*PrivacyFinding {
 		matcher = self.matcher
 		refusals = slices.Clone(self.ruleFindings)
 		declarations = slices.Clone(self.declarations)
+		credentialRules = slices.Clone(self.credentialRules)
 	}()
-	findings := slices.Clone(refusals)
+	report := &PrivacyScanReport{Findings: refusals, ClassItemCounts: map[PrivacyClass]int{}}
 	declared := func(finding *PrivacyFinding) bool {
 		return slices.ContainsFunc(declarations, func(declaration *privacyDeclaration) bool {
 			return declaration.kind == finding.Needle && declaration.class == finding.Class
+		}) || slices.ContainsFunc(credentialRules, func(rule *privacyCredentialRule) bool {
+			return finding.NeedleKind == privacyNeedleSecret && finding.Class == rule.class &&
+				strings.HasPrefix(finding.Needle, rule.kindPrefix) && strings.HasPrefix(finding.Source, rule.sourcePrefix)
 		})
 	}
-	for _, item := range self.snapshot() {
+	for _, item := range items {
+		report.ClassItemCounts[item.Class] += 1
 		if item.Class == PrivacyClassMx4Input {
 			continue
 		}
 		for _, finding := range matcher.scanItem(item) {
 			if !declared(finding) {
-				findings = append(findings, finding)
+				report.Findings = append(report.Findings, finding)
 			}
 		}
 	}
-	return findings
+	return report
+}
+
+// Every canary planted, by its kind: what a person's device shows of each, its bytes or its text.
+func (self *PrivacyCapture) canaryKindBodies() map[string][][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	kindBodies := map[string][][]byte{}
+	textKinds := map[string]bool{}
+	for _, needle := range self.needles {
+		if needle.kind == privacyNeedleCanaryText {
+			textKinds[needle.label] = true
+			kindBodies[needle.label] = append(kindBodies[needle.label], needle.body)
+		}
+	}
+	for _, needle := range self.needles {
+		// a text canary's own bytes are looked for in a scan and shown by nothing
+		if needle.kind == privacyNeedleCanary && !textKinds[needle.label] {
+			kindBodies[needle.label] = append(kindBodies[needle.label], needle.body)
+		}
+	}
+	return kindBodies
 }
