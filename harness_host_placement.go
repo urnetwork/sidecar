@@ -70,6 +70,7 @@ type harnessHostRequest struct {
 // A reservation stays live through a writer's cleanup, or the final
 // response and observer measurements for a normal call.
 type harnessHostLease struct {
+	admitted    time.Time
 	started     time.Time
 	initialHeap int64
 	initialFree int64
@@ -103,6 +104,9 @@ func (self *harnessHostLease) close() {
 	self.once.Do(func() {
 		self.pool.stateLock.Lock()
 		delete(self.host.active, self)
+		if self.stopped {
+			self.host.giveBackWithLock(self)
+		}
 		self.pool.changedWithLock()
 		self.pool.stateLock.Unlock()
 		self.cancel()
@@ -295,7 +299,8 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 	if work.writer {
 		fit.cpu = max(1, fit.cpu)
 	}
-	fit.spare = cores - max(load, sample.Load*cores)
+	busy := max(host.loadWithLock(settings), load/cores)
+	fit.spare = cores - busy*cores
 	switch {
 	case available < memory:
 		fit.resource = "memory"
@@ -314,7 +319,7 @@ func (self *HarnessHostPool) fitWithLock(host *harnessHost, work harnessHostWork
 		fit.resource = "first pass model speed"
 	case work.writer && writers > 0 && float64(writers+1) >= min(float64(settings.WriterLimit), cores*settings.WriterFraction):
 		fit.resource = "CPU for writer"
-	case threads < work.threads || max(sample.Load, load/cores) >= sample.target(settings):
+	case threads < work.threads || busy >= sample.target(settings):
 		fit.resource = "CPU"
 	}
 	return fit
@@ -541,7 +546,7 @@ func (self *Harness) tryHost(ctx context.Context, pool *HarnessHostPool, request
 	}
 	if fit.resource == "" {
 		run, cancel := context.WithCancel(ctx)
-		lease := &harnessHostLease{pool: pool, host: host, request: request, memory: fit.memory, cpu: fit.cpu, volume: fit.volume, ctx: run, cancel: cancel,
+		lease := &harnessHostLease{admitted: now, pool: pool, host: host, request: request, memory: fit.memory, cpu: fit.cpu, volume: fit.volume, ctx: run, cancel: cancel,
 			firstPending: work.localEngine && work.rank == harnessHostFirst}
 		// An overlap ends an isolated speed sample even if the other
 		// call completes before this one produces its next token.

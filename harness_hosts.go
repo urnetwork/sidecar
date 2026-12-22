@@ -218,6 +218,20 @@ type harnessHost struct {
 	active    map[*harnessHostLease]bool
 	history   map[string]*harnessHostHistory
 	reachable bool
+	// The cores the last sample counts as busy that calls stopped since then have given back.
+	freed float64
+}
+
+// A stopped call's cores are free before the next sample can show it. A call admitted after the sample is not in it.
+func (self *harnessHost) giveBackWithLock(lease *harnessHostLease) {
+	if self.sample.At.After(lease.admitted) {
+		self.freed += lease.cpu
+	}
+}
+
+// How busy the cores are, less what stopped calls have given back since the last sample.
+func (self *harnessHost) loadWithLock(settings HarnessHostSettings) float64 {
+	return max(0, self.sample.Load-self.freed/self.sample.cores(settings))
 }
 
 // One rolling window's largest observed resident size and average CPU.
@@ -304,7 +318,7 @@ func (self *HarnessHostPool) refresh(ctx context.Context, source HarnessHostSour
 			fresh.Pressure = true
 			sample = &fresh
 		}
-		host.sample = sample.clone()
+		host.sample, host.freed = sample.clone(), 0
 		if previous.LastInput.After(host.sample.LastInput) {
 			host.sample.LastInput = previous.LastInput
 		}
