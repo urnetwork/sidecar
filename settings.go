@@ -98,6 +98,8 @@ type SidecarSettings struct {
 	AgentSubkeys *SidecarAgentSubkeySettings
 	// §6.9's keys row: the signing keys a reader holds by their hash (signing_keys.go; owner decision 821).
 	SigningKeys *SidecarSigningKeySettings
+	// §5.6's admission by a pre-approved auth key's bundle: what its reads, posts and waits may take (identity_bundle.go).
+	Bundle *SidecarBundleSettings
 	// §5.6's alarms and §7.10's cleanup on the device: the windows they measure and the cap's reads.
 	Alarms *SidecarAlarmSettings
 	// §8.8's save on a config writer: the tier bounds it holds a document to beside GET /sidecar/limits' acl_* keys.
@@ -1435,6 +1437,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 
 		AgentSubkeys: DefaultSidecarAgentSubkeySettings(),
 		SigningKeys:  DefaultSidecarSigningKeySettings(),
+		Bundle:       DefaultSidecarBundleSettings(),
 		Alarms: &SidecarAlarmSettings{
 			Recovery:                DefaultConfigRecoverySettings(),
 			RecoveryUnseenTolerance: 10 * time.Minute,

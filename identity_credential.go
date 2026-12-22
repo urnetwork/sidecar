@@ -16,9 +16,10 @@ import (
 )
 
 var (
-	// A pre-approved key's bundle, which signs this sidecar's own SidecarAdmit (§5.6), refused whole until the verified
-	// log can give its Delegation's row (TEAM-M2-10), rather than half-applied: FAILED_PRECONDITION.
-	ErrSidecarEnrollBundle = errors.New("a pre-approved auth key's bundle cannot be applied until admission lands")
+	// A pre-approved key's bundle, which signs this sidecar's own SidecarAdmit (§5.6; identity_bundle.go), that is not
+	// whole, does not belong with what came beside it, or meets a log this device cannot take it to: refused whole, never
+	// half-applied.
+	ErrSidecarEnrollBundle = errors.New("the pre-approved auth key's bundle cannot be used")
 	// A child token minted elsewhere, which carries no admin_refused this sidecar saw (D-CORE-7): an sdk host enrolls
 	// through MintChild (CORE-M8-01), and a pairing's token waits for CORE-M8-02.
 	ErrSidecarEnrollChild = errors.New("a child token alone cannot be enrolled: its mint must be this sidecar's")
@@ -51,7 +52,7 @@ type SidecarEnrollCredential struct {
 	// credential, is refused (D-CORE-7).
 	AuthKey string
 	// A pre-approved key's decoded #<bundle>, client-only, which a caller that parsed the key itself may set
-	// (TEAM-M1-05's ParseAuthKey). Refused until CORE-M2-01, as one in AuthKey is.
+	// (TEAM-M1-05's ParseAuthKey), in place of one in AuthKey (identity_bundle.go).
 	Bundle *AuthKeyBundle
 	// A child token minted elsewhere, as a pairing's would be (§5.8). It carries no mint answer this sidecar saw
 	// confirm admin_refused (D-CORE-7), so Enroll refuses it alone; an sdk host enrolls through MintChild.
