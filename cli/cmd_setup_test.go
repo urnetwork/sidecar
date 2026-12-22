@@ -83,6 +83,7 @@ func TestSetupNamesDoctorBesideAStepsOwnWords(t *testing.T) {
 // An auto-spawned daemon ends when it is idle. An instance that was signed in is still found signed in: setup starts
 // its daemon to ask, and signs in nowhere again. A fresh instance starts none to ask.
 func TestSetupFindsAnIdleInstanceSignedIn(t *testing.T) {
+	const label = "k7q2m9"
 	networkId, sidecarId := sidecar.NewId(), sidecar.NewId()
 	for _, ran := range []bool{true, false} {
 		cli, tty, _, state, _ := testInstallBatch(t)
@@ -94,7 +95,7 @@ func TestSetupFindsAnIdleInstanceSignedIn(t *testing.T) {
 		spawned := 0
 		cli.spawnDaemon = func([]string) error {
 			spawned++
-			daemon := startTestControlDaemon(t, &testUrSetupTarget{networks: []urNetworkStatus{{NetworkId: networkId, SidecarId: &sidecarId}}}, nil)
+			daemon := startTestControlDaemon(t, &testUrSetupTarget{networks: []urNetworkStatus{{NetworkId: networkId, Name: label, SidecarId: &sidecarId}}}, nil)
 			socketPath = daemon.socketPath
 			return nil
 		}
@@ -109,7 +110,7 @@ func TestSetupFindsAnIdleInstanceSignedIn(t *testing.T) {
 			return dial(ctx, socketPath, hello)
 		}
 		code := cli.main(t.Context(), []string{"ur", "setup"})
-		skipped := strings.Contains(tty.written.String(), "already signed in to "+networkId.String()+" on ")
+		skipped := strings.Contains(tty.written.String(), "already signed in to "+label+" on ")
 		if ran && (code != 0 || spawned != 1 || asked || !skipped) || !ran && (code == 0 || spawned != 0 || !asked || skipped) {
 			t.Fatalf("an instance that ran before (%t): exit %d, %d daemons started, sign-in asked %t: %s%s", ran, code, spawned, asked, tty.written.String(), cli.stderr)
 		}
