@@ -839,7 +839,12 @@ func TestTheForwarderCompilesUnderTheZonesItIsGiven(t *testing.T) {
 		states = append(states, state.GetNameZones())
 		return nil
 	}
+	// the start compiles under net.ur.example, and once more with the generation it opens
 	forwarder := world.forwarder()
+	if len(states) == 0 || !slices.Equal(states[len(states)-1], []string{"net.ur.example"}) {
+		t.Fatalf("the first state answers under %v", states)
+	}
+	states = nil
 	give := func(zones ...string) {
 		t.Helper()
 		if err := forwarder.SetNameZones(zones); err != nil {
@@ -861,7 +866,7 @@ func TestTheForwarderCompilesUnderTheZonesItIsGiven(t *testing.T) {
 		}
 	}
 	world.advance(forwarder, world.settings.CompileDelay+world.settings.CompileMinInterval)
-	want := [][]string{{"net.ur.example"}, {labelZone, aliasZone}, {labelZone}}
+	want := [][]string{{labelZone, aliasZone}, {labelZone}}
 	if !slices.EqualFunc(states, want, slices.Equal[[]string]) {
 		t.Fatalf("the states answer under %v, want %v", states, want)
 	}
@@ -871,15 +876,17 @@ func TestTheForwarderCompilesUnderTheZonesItIsGiven(t *testing.T) {
 		t.Errorf("a closed forwarder took zones: %v", err)
 	}
 	// the world's forwarder starts under net.ur.example, which the kept record's state does not answer
+	states = nil
 	forwarder = world.forwarder()
 	world.advance(forwarder, world.settings.CompileDelay+world.settings.CompileMinInterval)
-	if want = append(want, []string{"net.ur.example"}); !slices.EqualFunc(states, want, slices.Equal[[]string]) {
+	if want := [][]string{{"net.ur.example"}}; !slices.EqualFunc(states, want, slices.Equal[[]string]) {
 		t.Fatalf("after a restart under other zones the states answer under %v, want %v", states, want)
 	}
 	forwarder.Close()
+	states = nil
 	forwarder = world.forwarder()
 	world.advance(forwarder, world.settings.CompileDelay+world.settings.CompileMinInterval)
-	if len(states) != len(want) {
+	if len(states) != 0 {
 		t.Fatalf("a restart under the same zones compiled again: %v", states)
 	}
 }
