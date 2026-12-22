@@ -7,7 +7,7 @@
 //	gathers   the ask_person questions the run's stop left unanswered, and those it ends without that still wait
 //	          (harness_question_thread.go); questions in the last message, by the prose check (§36.6's prose, the
 //	          bench's list in ThreadSettings.ProseOpenings); the scan of each repository in the run's workspace
-//	          (thread_scan.go)
+//	          (thread_scan.go), an enclave's in its agents' container (thread_scan_container.go)
 //	strong    a strong agent with a finding nobody filed gets one follow-up naming what is left, and after its next
 //	          reply the Harness files whatever is still unfiled, marked found
 //	weak      a weak agent's findings are filed by the Harness at once, marked found, with no follow-up (Q-HARN-33);
@@ -256,26 +256,39 @@ func (self *harnessAgent) threadsGather(ctx context.Context, messages []*Harness
 		gathered.waiting = nil
 		gathered.prose = nil
 	}
+	for _, scan := range self.threadsScans(ctx) {
+		if self.filesProgramBranches(ctx) {
+			scan.Findings = self.run.schedule.threads.others(scan.Findings)
+		}
+		gathered.scans = append(gathered.scans, scan)
+	}
+	return gathered
+}
+
+// The scan of each repository in the run's workspace: a local folder's here, an enclave's in the agents' container.
+func (self *harnessAgent) threadsScans(ctx context.Context) []*ThreadScanResult {
+	if self.profile == HarnessProfileEnclave {
+		return self.threadsScanContainer(ctx)
+	}
 	// the browser's workspace is memory, with no repository on any disk to scan
 	workspace := self.workspace
 	if workspace == nil || workspace.HostPath() == "" {
-		return gathered
+		return nil
 	}
-	repositories, err := ThreadFindRepositories(ctx, workspace.HostPath(), settings.FolderDepth, settings.Scan)
+	store := self.harness.threads.store
+	repositories, err := ThreadFindRepositories(ctx, workspace.HostPath(), store.Settings().FolderDepth, store.Settings().Scan)
 	if err != nil {
 		self.harness.log.Warningf("[harness]the end check found no repositories: %v", err)
-		return gathered
+		return nil
 	}
-	known, _ := threads.store.List(ctx)
+	known, _ := store.List(ctx)
+	scans := []*ThreadScanResult{}
 	for _, repository := range repositories {
 		if scan := self.threadsScan(ctx, repository, known); scan != nil {
-			if self.filesProgramBranches(ctx) {
-				scan.Findings = self.run.schedule.threads.others(scan.Findings)
-			}
-			gathered.scans = append(gathered.scans, scan)
+			scans = append(scans, scan)
 		}
 	}
-	return gathered
+	return scans
 }
 
 // One repository's scan against the tips of the threads known of it; nil where there is nothing there to read.

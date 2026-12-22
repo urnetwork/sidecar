@@ -6,7 +6,9 @@
 // more Sidecar beside the others (CORE-M6-01); --network re-enrolls a network it holds by name. On a paired daemon
 // (CORE-M8-02) ur login unpairs: the top-level client it enrolls is the next generation, and the child goes. On a
 // Community island's first device ur login first offers to bind the member's existing recovery code (D-CORE-25). Into a
-// network whose keys this device lost it asks to start over first (cmd_login_start_over.go).
+// network whose keys this device lost it asks to start over first (cmd_login_start_over.go). --invite joins a Team by
+// its invite link (§7.5): the person accepts it on the approval page, and the daemon enrolls a new sidecar for the Team
+// beside any other, which waits for the inviter's device to let it in.
 
 package main
 
@@ -40,9 +42,17 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	invite, _ := options.String("--invite")
 	replace, _ := options.Bool("--replace")
 	network, _ := options.String("--network")
-	lost, err := confirmUrStartOver(ctx, cli, network)
-	if err != nil {
-		return err
+	if invite != "" && (replace || network != "") {
+		return errors.New("--invite joins a Team as a new device, so it goes with neither --replace nor --network")
+	}
+	var lost *urNetworkStatus
+	if invite == "" {
+		// a Team's device is a new one, beside any network whose keys this device lost
+		var err error
+		lost, err = confirmUrStartOver(ctx, cli, network)
+		if err != nil {
+			return err
+		}
 	}
 	authKey, drop, err := login(ctx, cli, invite)
 	// the OAuth token goes before anything else runs: only the single-use key outlives it
@@ -58,7 +68,7 @@ func runUrLogin(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 		network = lost.NetworkId.String()
 	}
-	if err := enrollThroughDaemon(ctx, cli, &urEnrollParams{AuthKey: authKey, Replace: replace, Network: network}); err != nil {
+	if err := enrollThroughDaemon(ctx, cli, &urEnrollParams{AuthKey: authKey, Replace: replace, Network: network, Invite: invite}); err != nil {
 		return err
 	}
 	admission := printUrLoginNetwork(ctx, cli)
