@@ -37,10 +37,14 @@ func programImportSpec(id Id, size string, detail *protocol.CanonicalActionDetai
 // A catalog quote discloses no pack. An actual Get retains its exact
 // launcher review and model price, which must still match after approval.
 func (self *programImportOwner) EnclaveOffer(ctx context.Context, size string) (*protocol.CanonicalAction, error) {
-	if err := self.current(ctx); err != nil {
+	if err := self.reviewing(ctx); err != nil {
 		return nil, err
 	}
 	attempt, _ := ctx.Value(programImportAttemptKey{}).(*programImportAttempt)
+	launcher, err := self.offerLauncher(ctx, attempt)
+	if err != nil {
+		return nil, err
+	}
 	var detail *protocol.CanonicalActionDetail5
 	if attempt != nil {
 		if attempt.detail == nil || attempt.review.EnclaveId != (Id{}) {
@@ -53,7 +57,7 @@ func (self *programImportOwner) EnclaveOffer(ctx context.Context, size string) (
 	if err != nil {
 		return nil, err
 	}
-	review, err := self.provider.launcher.plan(ctx, spec, id)
+	review, err := launcher.plan(ctx, spec, id)
 	if err != nil {
 		return nil, err
 	}
@@ -73,10 +77,22 @@ func (self *programImportOwner) EnclaveOffer(ctx context.Context, size string) (
 		attempt.review = *review
 		attempt.price = price
 	}
-	if err = self.current(ctx); err != nil {
+	if err = self.reviewing(ctx); err != nil {
 		return nil, err
 	}
 	return clear, nil
+}
+
+// Whose price an offer is. A quote for the review comes from the device's own launcher, as any enclave's does. Only the
+// import provider's launcher prices a Get, since that offer is what the person's approval binds.
+func (self *programImportOwner) offerLauncher(ctx context.Context, attempt *programImportAttempt) (*EnclaveLauncher, error) {
+	if self.provider != nil && self.live != nil {
+		return self.provider.launcher, nil
+	}
+	if attempt != nil && attempt.progress != nil {
+		return nil, ErrProgramImportUnavailable
+	}
+	return self.member.EnclaveLauncher()
 }
 
 // A previous disclosure version's grace cannot authorize a fresh launch.
