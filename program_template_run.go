@@ -502,6 +502,10 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 					evidence.Weekly, evidence.Before, evidence.After = true, *cmp.Or(recorded, result.score), *score
 				}
 			case "properties":
+				if proposal == "" && slices.ContainsFunc(evidence.Properties, func(property ProgramTemplatePropertyEvidence) bool { return property.Quiet }) {
+					// a finding's fix commits the input that failed
+					failures = append(failures, "missing regression evidence")
+				}
 				if crashes := self.crashEvidence(tree, candidate, witness); len(crashes) != 0 {
 					evidence.Crashes = crashes
 				}

@@ -149,6 +149,36 @@ func (preview *ProgramTemplatePreview) addSuite(repo *ProgramTemplateRepository)
 	preview.Checks = append(preview.Checks, suite.Checks...)
 }
 
+// A sweep leaves the code as its formatter would (§41.18). The formatters are guardrails' rows for what this repository
+// uses, from the same release, and like the suite they hold the work back and find nothing of the sweep's own.
+func (preview *ProgramTemplatePreview) addFormatters(repo *ProgramTemplateRepository) {
+	guardrails := releaseTemplate("guardrails")
+	if guardrails == nil {
+		return
+	}
+	template := *guardrails.Template
+	template.Checks = nil
+	for _, check := range guardrails.Template.Checks {
+		if check.Reader != "paths" && check.Reader != "format-diff" && check.When != "biome-format" && check.Tool != "SwiftFormat" {
+			continue
+		}
+		check.Command = slices.Clone(check.Command)
+		for i, word := range check.Command {
+			// a report goes beside the installed template's own files
+			check.Command[i] = strings.ReplaceAll(word, ".ur/guardrails/", ".ur/dead-code/")
+		}
+		template.Checks = append(template.Checks, check)
+	}
+	formatters := preview.addPins(&template, repo)
+	if preview.suites == nil {
+		preview.suites = map[string]bool{}
+	}
+	for _, check := range formatters.Checks {
+		preview.suites[templateCheckName(check)] = true
+	}
+	preview.Checks = append(preview.Checks, formatters.Checks...)
+}
+
 // Finds another template's checks for this repository, and pins their tools
 // with the preview's own.
 func (preview *ProgramTemplatePreview) addPins(template *ProgramTemplate, repo *ProgramTemplateRepository) *ProgramTemplatePreview {
@@ -185,6 +215,9 @@ func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Progr
 	preview := &ProgramTemplatePreview{}
 	preview.detectChecks(template, repo)
 	preview.addSuite(repo)
+	if template.Id == "dead-code" {
+		preview.addFormatters(repo)
+	}
 	if len(preview.Checks) == 0 || len(preview.Unsupported) != 0 || len(preview.MissingPins) != 0 {
 		return nil, ErrProgramTemplateUnavailable
 	}

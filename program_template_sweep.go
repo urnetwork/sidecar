@@ -494,6 +494,7 @@ func (self *templateRun) sweepEvidence(items []*templateSweepItem, fixed []bool,
 		if !fixed[i] {
 			continue
 		}
+		// the formatters are rows of the run too (addFormatters), and one with something new has failed the work
 		proof := ProgramTemplateSweepEvidence{BuildPassed: true, SecondSweepClean: true, Formatted: true}
 		if item.codemod {
 			// its finder ran again on its own rewrite and had nothing left to change there

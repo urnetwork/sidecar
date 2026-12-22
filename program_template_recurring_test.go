@@ -161,7 +161,7 @@ func TestProgramTemplateRecurringSuites(t *testing.T) {
 		{template: "mutation", files: []string{"go.mod", "package.json", "pyproject.toml", "Cargo.toml"}, suites: []string{"Go", "Vitest", "cargo-nextest", "pytest"}, added: 4},
 		{template: "properties", files: []string{"go.mod", "build.gradle.kts"}, suites: []string{"Kotest", "rapid"}},
 		{template: "ci-gate", files: []string{"go.mod"}, suites: []string{"Go"}},
-		{template: "dead-code", files: []string{"go.mod", "build.gradle.kts"}, suites: []string{"Go", "Gradle"}, added: 2, unsupported: []string{"Kotlin"}},
+		{template: "dead-code", files: []string{"go.mod", "build.gradle.kts"}, suites: []string{"Go", "Gradle"}, added: 2},
 		{template: "guardrails", files: []string{"Package.swift", "build.gradle.kts"}, suites: []string{"Gradle", "Swift"}, added: 2},
 	} {
 		preview := &ProgramTemplatePreview{}
@@ -215,5 +215,35 @@ func TestProgramTemplateRunDeadline(t *testing.T) {
 		if err != nil || trigger.Window() != 0 {
 			t.Fatalf("%s runs %q: %v", template.Template.Id, template.Template.Trigger, err)
 		}
+	}
+}
+
+// A sweep is held to the formatters its repository uses, whose findings are never the sweep's own (DESIGN-COMPUTE 41.18).
+func TestProgramTemplateSweepFormatters(t *testing.T) {
+	repository := &ProgramTemplateRepository{Files: map[string]string{"go.mod": "", "package.json": "{}", ".prettierrc": "{}", "pyproject.toml": "", "Package.swift": ""},
+		ReleaseTool: func(tool, version string) (ProgramSha256, bool) { return ProgramSha256{1}, true }}
+	preview := &ProgramTemplatePreview{}
+	preview.detectChecks(releaseTemplate("dead-code").Template, repository)
+	own := len(preview.Checks)
+	preview.addSuite(repository)
+	suites := len(preview.suites)
+	preview.addFormatters(repository)
+	var formatters []string
+	for _, check := range preview.Checks[own+suites:] {
+		formatters = append(formatters, check.Tool)
+		if !preview.suites[templateCheckName(check)] || strings.Contains(strings.Join(check.Command, " "), ".ur/guardrails/") {
+			t.Errorf("%s would find things of its own or write another template's file: %v", check.Tool, check.Command)
+		}
+	}
+	if got := strings.Join(formatters, " "); got != "gofumpt Prettier Ruff SwiftFormat" {
+		t.Errorf("the formatters are %q", got)
+	}
+	for _, check := range preview.Checks[:own] {
+		if preview.suites[templateCheckName(check)] {
+			t.Errorf("%s finds nothing of its own", templateCheckName(check))
+		}
+	}
+	if len(preview.MissingPins) != 0 {
+		t.Errorf("no pins for %v", preview.MissingPins)
 	}
 }
