@@ -541,13 +541,13 @@ func TestUrComputeBudgetPrintsTheDevicesBudgets(t *testing.T) {
 	device, agent := sidecar.NewId(), sidecar.NewId()
 	stand.replies[sidecar.DaemonMethodComputeBudgets] = []any{[]*sidecar.ComputeBudgetRow{
 		{Subject: "ceiling", SubjectId: device, Period: "day", CapNanoUsd: 50 * urComputeNanoUsdPerUsd, LeftNanoUsd: 45 * urComputeNanoUsdPerUsd},
-		{Subject: "agent", SubjectId: agent, Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd},
+		{Subject: "agent", SubjectId: agent, Name: "inbox", Period: "day", CapNanoUsd: 5 * urComputeNanoUsdPerUsd},
 	}}
 	cli, output := testUrComputeCli(t, stand)
 	if code := cli.main(context.Background(), []string{"ur", "compute", "budget"}); code != urExitOk {
 		t.Fatalf("exit %d: %s", code, output.stderr.String())
 	}
-	want := fmt.Sprintf("ceiling  %s  $50.00 a day, $45.00 left\nagent    %s  $5.00 a day, $0.00 left\n", device, agent)
+	want := fmt.Sprintf("ceiling  %s  $50.00 a day, $45.00 left\nagent    %s  $5.00 a day, $0.00 left  inbox\n", device, agent)
 	if got := output.stdout.String(); got != want {
 		t.Fatalf("printed:\n%s\nwant:\n%s", got, want)
 	}

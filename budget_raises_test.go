@@ -3,6 +3,8 @@
 package sidecar
 
 import (
+	"maps"
+	"slices"
 	"testing"
 	"time"
 
@@ -88,5 +90,29 @@ func TestBudgetRaiseLiftsTheDevicesOwnCap(t *testing.T) {
 	}
 	if got := caps(restarted, &agentId, now); got["agent day"] != testBudgetUsd(10) {
 		t.Fatalf("a restart dropped the raise: %v", got)
+	}
+}
+
+// The list counts an agent by the id its calls are charged to, and names it. It once listed the Harness's own id of a
+// registered agent, with its whole day left whatever the agent had spent.
+func TestComputeBudgetAgentsAreTheOnesCharged(t *testing.T) {
+	world := newHarnessTestWorld(t, nil, nil, nil)
+	registered, asker, ended := NewId(), NewId(), NewId()
+	inbox := world.agent(t, &HarnessAgentSpec{Name: "inbox", BillingAgentId: &registered})
+	plain := world.agent(t, &HarnessAgentSpec{Name: "plain"})
+	world.agent(t, &HarnessAgentSpec{Name: "helper", Asker: &RunAsker{AgentId: &asker, Depth: 1}, BillingAgentId: &asker})
+	now := world.clock.Now()
+	raises := []*ComputeBudgetRaise{
+		{Name: ComputeBudgetNameAgent, SubjectId: registered, NotAfter: now.Add(time.Hour)},
+		{Name: ComputeBudgetNameAgent, SubjectId: NewId(), NotAfter: now},
+	}
+	ids, names := computeBudgetAgents([]Id{ended, registered}, programLocalAgentsOf(world.harness, NewId()), raises, now)
+	want := []Id{registered, asker, ended, plain.Id()}
+	slices.SortFunc(want, func(a, b Id) int { return a.Cmp(b) })
+	if !slices.Equal(ids, want) || slices.Contains(ids, inbox.Id()) {
+		t.Fatalf("agents %v, want %v", ids, want)
+	}
+	if !maps.Equal(names, map[Id]string{registered: "inbox", plain.Id(): "plain"}) {
+		t.Fatalf("names %v", names)
 	}
 }
