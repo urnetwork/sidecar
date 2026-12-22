@@ -59,6 +59,7 @@ const (
 	DaemonMethodComputeStatement     = "compute.statement"
 	DaemonMethodComputeSpend         = "compute.spend"
 	DaemonMethodComputeRefund        = "compute.refund"
+	DaemonMethodComputeBudgets       = "compute.budgets"
 	DaemonMethodComputeBudgetRaise   = "compute.budget.raise"
 	DaemonMethodComputeOverruns      = "compute.overruns"
 	DaemonMethodComputeAnswerOverrun = "compute.overruns.answer"
@@ -74,6 +75,13 @@ type DaemonComputeParams struct {
 type DaemonComputeOverrunParams struct {
 	Network string `json:"network,omitempty"`
 	ComputeProviderDecision
+}
+
+// Arguments for compute.budgets.
+type DaemonComputeBudgetsParams struct {
+	Network string `json:"network,omitempty"`
+	// The one agent to answer for beside the device's own; nil for every agent the device knows.
+	AgentId *Id `json:"agent_id,omitempty"`
 }
 
 // Arguments for compute.invoice.
@@ -520,6 +528,21 @@ func DaemonComputeMethods(backends *DaemonComputeBackends) []*DaemonMethod {
 					return nil, fmt.Errorf("%w: a refund names its lot", errDaemonComputeParams)
 				}
 				return answer(client.Refund(ctx, *params.LotId))
+			},
+		},
+		{
+			// the caps bind this device's agents, which may read them (§16.4); they name no balance
+			Name:    DaemonMethodComputeBudgets,
+			Network: true,
+			Handler: func(ctx context.Context, call *DaemonCall) (any, error) {
+				params := &DaemonComputeBudgetsParams{}
+				if err := decodeDaemonSocketParams(call, params); err != nil {
+					return nil, fmt.Errorf("%w: %w", errDaemonComputeParams, err)
+				}
+				if call.Sidecar == nil {
+					return nil, fmt.Errorf("%w: no network's sidecar", errDaemonComputeParams)
+				}
+				return answer(call.Sidecar.ComputeBudgets(params.AgentId))
 			},
 		},
 		{

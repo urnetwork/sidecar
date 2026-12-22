@@ -11,11 +11,104 @@ import (
 	"strings"
 )
 
+// The run's consults are all spent, or its delivery consult already came.
+var errHarnessMentorConsults = errors.New("the mentor consult limit has been reached")
+
+// The person turned the mentor off while it was being consulted.
+var errHarnessMentorOff = errors.New("the mentor was turned off")
+
 // Held under the same state lock as the worker's accounting.
 type harnessMentor struct {
 	consults      int
 	chargeNanoUsd uint64
 	delivered     bool
+	// A kept later item changed the work the mentor read at delivery, so the run's final delivery may take a consult too.
+	changed bool
+	// The delivery consult ended with no review.
+	missed bool
+	// The person turned the pairing off for the run that is open.
+	off bool
+	// Ends with the pairing. Made by the first consult, and again after the pairing turns back on.
+	pairing context.Context
+	unpair  context.CancelCauseFunc
+}
+
+// The mentor this run may consult now, or empty.
+func (self *harnessAgent) pairedMentor() string {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.mentor.off {
+		return ""
+	}
+	return self.spec.Mentor
+}
+
+// Scopes one consult to its pairing, so turning the mentor off releases whatever waits for it. The caller ends it.
+func (self *harnessAgent) consultScope(ctx context.Context) (context.Context, func()) {
+	pairing := func() context.Context {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.mentor.pairing == nil {
+			self.mentor.pairing, self.mentor.unpair = context.WithCancelCause(context.Background())
+			if self.mentor.off {
+				self.mentor.unpair(errHarnessMentorOff)
+			}
+		}
+		return self.mentor.pairing
+	}()
+	scoped, cancel := context.WithCancelCause(ctx)
+	stop := context.AfterFunc(pairing, func() { cancel(context.Cause(pairing)) })
+	return scoped, func() {
+		stop()
+		cancel(nil)
+	}
+}
+
+// Applies the switch on an agent's card to its open run. Off ends the consults in progress. The mentor the run started
+// with turns back on. Another model is for the next run, whose start checks the pair.
+func (self *harnessAgent) switchMentor(ctx context.Context, model string) {
+	paired := ""
+	if model != "none" && self.spec.Mentor != "" {
+		if mentor, err := self.harness.modelEntry(ctx, self.spec.Mentor); err == nil {
+			paired = mentor.Name
+		}
+	}
+	unpair := func() context.CancelCauseFunc {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		switch {
+		case self.spec.Mentor == "":
+		case model == "none" && !self.mentor.off:
+			self.mentor.off = true
+			return self.mentor.unpair
+		case model == paired && self.mentor.off:
+			self.mentor.off = false
+			self.mentor.pairing, self.mentor.unpair = nil, nil
+		}
+		return nil
+	}()
+	if unpair != nil {
+		unpair(errHarnessMentorOff)
+	}
+	self.harness.openRunMentorUpdate(self)
+}
+
+// Reaches the open runs of the named agent with the choice its card just saved.
+func (self *Harness) switchMentor(ctx context.Context, name, model string) {
+	agents := func() []*harnessAgent {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		var named []*harnessAgent
+		for _, agent := range self.agents {
+			if agent.name == name && agent.spec.Program == nil {
+				named = append(named, agent)
+			}
+		}
+		return named
+	}()
+	for _, agent := range agents {
+		agent.switchMentor(ctx, model)
+	}
 }
 
 // A per-agent declaration keeps the tool out of the registry used by unpaired
@@ -83,10 +176,11 @@ func (self *harnessAgent) mentorAdviceAt(ctx context.Context, question string, d
 // The delivery consult and rubric use the same quota and budget, even if
 // the next provider response fails to meet its schema.
 func (self *harnessAgent) mentorSelection(ctx context.Context, delivery bool) (*InferCatalogResolution, error) {
-	if self.spec.Mentor == "" {
+	paired := self.pairedMentor()
+	if paired == "" {
 		return nil, errors.New("no mentor is paired")
 	}
-	mentor, err := self.harness.modelEntry(ctx, self.spec.Mentor)
+	mentor, err := self.harness.modelEntry(ctx, paired)
 	if err != nil {
 		return nil, err
 	}
@@ -114,14 +208,17 @@ func (self *harnessAgent) mentorSelection(ctx context.Context, delivery bool) (*
 		if !delivery && !self.mentor.delivered {
 			limit--
 		}
-		if self.mentor.consults >= limit || delivery && self.mentor.delivered {
+		if self.mentor.consults >= limit || delivery && self.mentor.delivered && !self.mentor.changed {
 			return false
+		}
+		if delivery {
+			self.mentor.changed = false
 		}
 		self.mentor.consults++
 		self.mentor.delivered = self.mentor.delivered || delivery
 		return true
 	}() {
-		return nil, errors.New("the mentor consult limit has been reached")
+		return nil, errHarnessMentorConsults
 	}
 	return mentor, nil
 }

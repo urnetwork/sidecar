@@ -304,16 +304,18 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 	case HarnessEventPlanCut:
 		var cut HarnessPlanCut
 		if event.Decode("cut", &cut) {
-			self.noteWithLock(prefix, "Cut "+HarnessSanitizeLine(cut.Step)+" → later · "+HarnessSanitizeLine(cut.Why))
-		}
-	case HarnessEventSkeleton:
-		if event.Field("withheld") == nil {
-			self.noteWithLock(prefix, "Skeleton working")
+			self.noteWithLock(prefix, cut.Line())
 		}
 	case HarnessEventFirstPass:
 		var first HarnessPassResult
-		if event.Decode("first_pass", &first) {
-			self.noteWithLock(prefix, "First pass ready at "+first.At.Local().Format("3:04 pm"))
+		if harnessTerminalString(event, "stage") == HarnessFirstPassSkeleton {
+			self.noteWithLock(prefix, "Skeleton working")
+		} else if event.Decode("first_pass", &first) {
+			note := "First pass ready at "
+			if first.Stage == harnessPassPartial {
+				note = "First pass still open, delivered what works at "
+			}
+			self.noteWithLock(prefix, note+first.At.Local().Format("3:04 pm"))
 		}
 	case HarnessEventLaterStep:
 		var result HarnessPassResult
@@ -410,7 +412,7 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 			self.status.model = model
 		}
 		if meter := event.TurnMeter(); meter != nil {
-			self.noteWithLock(prefix, meter.Text())
+			self.noteWithLock(prefix, meter.PersonText())
 		}
 		// the call's cache miss as the device labeled it, the latest the run's usage shows (entry 25 §50.5)
 		if miss := event.CacheMiss(); miss != nil {

@@ -28,9 +28,22 @@ type testHarnessBashProcess struct {
 	// whether a kill ends it, and what a kill answers
 	killEnds bool
 	killErr  error
+	// whether the kernel ended it for memory
+	memoryKilled bool
 
 	stateLock sync.Mutex
 	kills     int
+}
+
+// The most memory a killed process of the fake container held.
+const testHarnessBashPeak = int64(3) << 30
+
+// See EnclaveContainerMemoryKill.
+func (self *testHarnessBashProcess) MemoryKill() (int64, bool) {
+	if !self.memoryKilled {
+		return 0, false
+	}
+	return testHarnessBashPeak, true
 }
 
 func (self *testHarnessBashProcess) exit(code int) {
@@ -84,6 +97,10 @@ type testHarnessBashContainer struct {
 	onExec   func(spec *EnclaveContainerExec) error
 	killErr  error
 	killEnds bool
+	// whether the kernel ends each process for memory
+	memoryKilled bool
+	// where set, takes each process once it runs
+	began chan *testHarnessBashProcess
 
 	stateLock sync.Mutex
 	execs     []*EnclaveContainerExec
@@ -106,11 +123,14 @@ func (self *testHarnessBashContainer) Exec(ctx context.Context, spec *EnclaveCon
 	for _, data := range self.stderr {
 		spec.Stderr.Write(data)
 	}
-	process := &testHarnessBashProcess{exited: make(chan struct{}), killEnds: self.killEnds, killErr: self.killErr}
+	process := &testHarnessBashProcess{exited: make(chan struct{}), killEnds: self.killEnds, killErr: self.killErr, memoryKilled: self.memoryKilled}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.execs = append(self.execs, spec)
 	self.processes = append(self.processes, process)
+	if self.began != nil {
+		self.began <- process
+	}
 	return process, nil
 }
 

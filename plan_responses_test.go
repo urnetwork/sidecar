@@ -110,3 +110,54 @@ func TestPlanModelWireId(t *testing.T) {
 		t.Fatalf("lost the exact provider id: %v", err)
 	}
 }
+
+// The head is a developer message, never instructions. A change of effort is an
+// item where it happened, so the bytes before it and the request's own effort
+// are those of the request before (D-CACHE-26, D-CACHE-27).
+func TestPlanHeadAndEffortKeepThePrefix(t *testing.T) {
+	request := &InferRequest{Messages: []*InferMessage{
+		testCacheFormText(InferRoleSystem, "[ur:salt]\nThe head."), testCacheFormText(InferRoleUser, "First."),
+	}}
+	entry := &InferCatalogEntry{Provider: PlanIdChatGpt, Model: "plain", Kind: InferCatalogKindPlan}
+	type planBody struct {
+		Instructions json.RawMessage   `json:"instructions"`
+		Reasoning    json.RawMessage   `json:"reasoning"`
+		Input        []json.RawMessage `json:"input"`
+	}
+	build := func(effort InferEffort) *planBody {
+		t.Helper()
+		raw, err := planResponseBody(&InferCall{Entry: entry, Request: request, Effort: effort})
+		body := &planBody{}
+		if err != nil || json.Unmarshal(raw, body) != nil {
+			t.Fatalf("build at %s: %v", effort, err)
+		}
+		return body
+	}
+	before := build(InferEffortLow)
+	if before.Instructions != nil || len(before.Input) != 2 || string(before.Input[0]) != `{"content":"[ur:salt]\nThe head.","role":"developer"}` ||
+		string(before.Reasoning) != `{"effort":"low"}` {
+		t.Fatalf("the first request: %s", before.Input)
+	}
+	request.Messages = append(request.Messages, testCacheFormText(InferRoleAssistant, "One."))
+	request.noteCacheEffort("chatgpt-plain-low", "chatgpt-plain-high")
+	request.Messages = append(request.Messages, testCacheFormText(InferRoleUser, "Second."))
+	after := build(InferEffortHigh)
+	if len(after.Input) != 5 || string(after.Reasoning) != string(before.Reasoning) ||
+		string(after.Input[3]) != `{"reasoning":{"effort":"high"},"type":"configuration_update"}` {
+		t.Fatalf("the change of effort: %s with %s", after.Input, after.Reasoning)
+	}
+	for i, item := range before.Input {
+		if !bytes.Equal(item, after.Input[i]) {
+			t.Fatalf("item %d moved: %s", i, after.Input[i])
+		}
+	}
+	// a change to off says so, and a call made at another effort than the journal's last states its own
+	request.noteCacheEffort("chatgpt-plain-high", "chatgpt-plain-off")
+	if off := build(InferEffortOff); string(off.Reasoning) != `{"effort":"low"}` ||
+		string(off.Input[len(off.Input)-1]) != `{"reasoning":{"effort":"none"},"type":"configuration_update"}` {
+		t.Fatalf("the change to off: %s with %s", off.Input, off.Reasoning)
+	}
+	if other := build(InferEffortMedium); len(other.Input) != 4 || string(other.Reasoning) != `{"effort":"medium"}` {
+		t.Fatalf("a call at its own effort: %s with %s", other.Input, other.Reasoning)
+	}
+}

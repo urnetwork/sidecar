@@ -90,7 +90,7 @@ func TestHarnessHostsCopyBandwidth(t *testing.T) {
 	if fit := pool.fitWithLock(host, work, target, clock.Now()); fit.resource != "" {
 		t.Fatalf("exactly enough bandwidth: %s", fit.resource)
 	}
-	held.retained = true
+	held.retained, held.copiedAt = true, clock.Now()
 	v.BytesPerSecond = 20
 	if fit := pool.fitWithLock(host, work, target, clock.Now()); fit.resource != "" {
 		t.Fatalf("a completed copy kept its bandwidth: %s", fit.resource)

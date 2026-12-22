@@ -72,6 +72,11 @@ func harnessManageCommand(cmd *HarnessRpcCommand, requested bool) (Id, bool) {
 		if len(cmd.fields) != 1 {
 			return Id{}, false
 		}
+	case HarnessRpcDeadline:
+		// the run's own person alone, never another member's device
+		if requested || len(cmd.fields) != 2 || cmd.Field("params") == nil {
+			return Id{}, false
+		}
 	default:
 		return Id{}, false
 	}

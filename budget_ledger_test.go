@@ -199,3 +199,26 @@ func TestBudgetLedgerUnreadableRefuses(t *testing.T) {
 		t.Errorf("an unreadable ledger: %v", err)
 	}
 }
+
+// The router's refusal carries the budget and the period that ran out, which the raise the person is offered asks
+// about; a ledger that does not read names neither.
+func TestBudgetRefusalNamesThePeriod(t *testing.T) {
+	ledger, _, clock := newTestBudgetLedger(t)
+	device, agent := NewId(), NewId()
+	budgets := testBudgetAgentCall(device, agent, clock.Now())
+	call := NewId()
+	if err := ledger.Hold(call, budgets, testBudgetUsd(4)); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.Settle(call, testBudgetUsd(4)); err != nil {
+		t.Fatal(err)
+	}
+	refusal := computeBudgetRefusal("a-remote-model", ledger.Check(budgets, testBudgetUsd(2)))
+	if refusal.Code != InferErrorInsufficientQuota || refusal.Reason != InferQuotaReasonBudget || refusal.Model != "a-remote-model" ||
+		refusal.Budget != ComputeBudgetNameAgent || refusal.Period != "day" {
+		t.Errorf("the day's refusal: %+v", refusal)
+	}
+	if refusal := computeBudgetRefusal("a-remote-model", ErrBudgetLedgerUnreadable); refusal.Budget != "" || refusal.Period != "" {
+		t.Errorf("an unreadable ledger's refusal: %+v", refusal)
+	}
+}

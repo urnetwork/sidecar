@@ -116,6 +116,7 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 			return
 		}
 	}
+	self.pinReviewCheckout(ctx)
 	plan := (!input.wake && self.spec.PlanFirst) || self.planning.required
 	if body, ok := strings.CutPrefix(input.text, "/plan "); !input.wake && ok {
 		plan = true
@@ -241,6 +242,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 			end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
 	}
+	if end.stopReason == HarnessStopEnded || end.stopReason == HarnessStopAborted {
+		if err := self.deliverPartial(context.WithoutCancel(ctx)); err != nil {
+			end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+		}
+	}
 	if err := self.journalDeadlines(context.WithoutCancel(ctx)); err != nil {
 		end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 	}
@@ -253,7 +259,10 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		self.lastTypedPassed = typed
-		self.lastStopReason = end.stopReason
+		self.lastStopReason, self.lastDisclosureStop = end.stopReason, ""
+		if end.stopReason == HarnessStopDisclosureRequired {
+			self.lastDisclosureStop = end.errorMessage
+		}
 		self.meter.completed = time.Time{}
 		if end.stopReason == HarnessStopEnded {
 			self.meter.completed = self.harness.clock.Now()
@@ -270,6 +279,12 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 			}
 		}
 	}()
+	cut := self.cutShort(newMessages)
+	if end.stopReason != HarnessStopBackgrounded {
+		if err := self.settleChanges(context.WithoutCancel(ctx), !cut && end.stopReason == HarnessStopEnded); err != nil {
+			self.harness.log.Warningf("[harness]a later child's changes stayed in its parent's folder: %v", err)
+		}
+	}
 	self.workEntryAgent().workActivity.setRunning(self.id, end.stopReason == HarnessStopBackgrounded)
 	if end.stopReason == string(InferErrorPlanLimit) {
 		self.workEntryAgent().workActivity.setPlanWait(self.id, end.errorMessage)
@@ -309,7 +324,11 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		ended.SetField("checkDetail", outcome.detail)
 	}
 	// what the run left open (§36.10's result, §7.6): a run that ended otherwise is checked now
+	later := self.fileLaterList(context.WithoutCancel(ctx))
 	leftOpen := self.threadsLeftOpen(newMessages, end)
+	if later != nil && !slices.ContainsFunc(leftOpen, func(view *HarnessThreadView) bool { return view.Id == later.Id }) {
+		leftOpen = append(slices.Clone(leftOpen), later)
+	}
 	self.stateLock.Lock()
 	self.lastLeftOpen = leftOpen
 	self.stateLock.Unlock()
@@ -334,7 +353,7 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		self.harness.log.Warningf("[harness]the turn's entries did not leave: %v", err)
 	}
 	if self.parent != nil && (end.stopReason == HarnessStopEnded || self.step != nil && end.stopReason != HarnessStopBackgrounded) {
-		if err := self.tellParent(); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
+		if err := self.tellParent(cut); err != nil && !errors.Is(err, ErrHarnessAgentClosed) {
 			self.harness.log.Warningf("[harness]child answer withheld: %v", err)
 		}
 	}
@@ -586,7 +605,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				return self.aborted()
 			}
 			if 0 < len(toolCalls) {
-				self.observeDeadlineDrift(message)
+				self.observeDeadlineDrift(message, results)
 				if err := self.checkFirstPass(ctx, message.Text()); err != nil {
 					return &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 				}
@@ -667,6 +686,7 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 			if err := self.beginDeliveryReview(ctx, first.text); err != nil {
 				return &harnessRunEnd{stopReason: HarnessStopCheckFailed, errorMessage: err.Error()}
 			}
+			self.pinReviewCheckout(ctx)
 		}
 		self.progress = harnessProgress{}
 		self.threadCheck = harnessThreadCheck{}
@@ -1008,7 +1028,7 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 	self.clearCacheHeadWithLock()
 	self.stateLock.Unlock()
 	var engine *harnessHostLease
-	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hosts != nil {
+	if resolution.Entry.Kind == InferCatalogKindLocal && self.harness.hostPool() != nil {
 		var err error
 		engine, err = self.localLease(ctx, harnessHostWork{kind: "model/" + resolution.Name, model: true, localEngine: true, waiting: self.parent == nil,
 			on: HarnessWait{Cause: HarnessWaitHost, Holds: HarnessWaitHoldsAgent, On: "local model host"}})

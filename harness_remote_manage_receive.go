@@ -34,6 +34,11 @@ func (self *HarnessRpcServer) manageExisting(ctx context.Context, link HarnessAt
 			row = harnessRequestedAgent(row)
 		}
 		response, err = NewHarnessRpcSuccess(cmd.Id, cmd.Type, row)
+	} else if harnessRemotePersonOperation(cmd.Type) {
+		if !harnessSponsorPerson(link) {
+			return nil, ErrHarnessRpcRefused
+		}
+		response, err = selected.remotePersonAct(ctx, cmd)
 	} else if cmd.Type == HarnessRpcAbort {
 		local := NewHarnessRpcCommand(cmd.Id, cmd.Type)
 		local.Origin = cmd.Origin

@@ -78,6 +78,49 @@ func TestHarnessResultLinesReadsOn(t *testing.T) {
 	}
 }
 
+// A command's result is one JSON line with its whole output in it. Its lines are its output's, so the view shows whole
+// lines at both ends and result_read reaches every line between them.
+func TestHarnessResultCapReadsACommandsLines(t *testing.T) {
+	lines := []string{}
+	for i := 1; i <= 200; i += 1 {
+		lines = append(lines, fmt.Sprintf(`ok %03d C:\new "quoted"`, i))
+	}
+	outcome := &harnessEnclaveProcessOutcome{stdout: strings.Join(lines, "\n") + "\n"}
+	encoded, err := outcome.result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(encoded)
+	const capByteCount = 600
+	cut := harnessResultCapOf(DefaultHarnessSettings(), text, capByteCount, true)
+	if cut == nil || cut.LineCount != len(lines)+1 || cut.FromLine <= 1 || cut.ToLine <= cut.FromLine {
+		t.Fatalf("the cut of a command's result: %+v", cut)
+	}
+	if shown, _, ok := cut.view(text, "ab12cd34"); !ok || !strings.Contains(shown, "ok 001 ") || strings.Contains(shown, "ok 100 ") || !strings.Contains(shown, "ok 200 ") {
+		t.Fatalf("the view of a command's result: %q", shown)
+	}
+	// each read goes on where the last one said, and together they are the whole result
+	ends, read := harnessResultLineEnds(text), ""
+	for from := int64(1); from <= int64(cut.LineCount); {
+		part := harnessResultLines(text, from, 0, capByteCount)
+		if note := strings.LastIndex(part, "\n[... "); 0 <= note {
+			part = part[:note]
+		}
+		count := int64(harnessResultLinesWithin(ends, len(read)+len(part)) - harnessResultLinesWithin(ends, len(read)))
+		if part == "" || count < 1 || capByteCount < len(part) || !strings.HasPrefix(text[len(read):], part) {
+			t.Fatalf("line %d read as %q", from, part)
+		}
+		read += part
+		from += count
+	}
+	if read != text {
+		t.Fatalf("the reads together hold %d bytes of %d", len(read), len(text))
+	}
+	if got := harnessResultLines(text, 100, 1, capByteCount); !strings.HasPrefix(got, "ok 100 ") || strings.Contains(got, "ok 101 ") {
+		t.Fatalf("line 100: %q", got)
+	}
+}
+
 // CACHE-23 on the device: a test log far past the model's result cap reaches the model as its head, its tail and a
 // notice naming its record id; the request after the call grows by that view, not by the log; the record keeps the
 // whole log; and result_read returns the lines asked for, appended at the tail, with the trust of the log, while an id

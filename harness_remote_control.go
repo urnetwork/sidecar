@@ -42,6 +42,7 @@ type HarnessRemoteReply struct {
 	List         *RemoteHarnessList        `json:"list,omitempty"`
 	Events       []json.RawMessage         `json:"events,omitempty"`
 	Questions    []*HarnessQuestionRequest `json:"questions,omitempty"`
+	Reading      json.RawMessage           `json:"reading,omitempty"`
 }
 
 // The ordinary root launch has no caller-selected profile, program or
@@ -54,7 +55,8 @@ type HarnessRemoteLaunch struct {
 	Budget       *HarnessBudget `json:"budget,omitempty"`
 }
 
-// Only agent text and stop. Approval and UI commands cannot pass here.
+// Only agent text and stop. Approval and UI commands cannot pass here, and a
+// deadline or a question's answer has its own operation.
 type HarnessRemoteCommand struct {
 	Agent string `json:"agent"`
 	Mode  string `json:"mode"`
@@ -577,6 +579,16 @@ func (self *harnessRemoteControlView) call(ctx context.Context, p *HarnessRemote
 			return nil, ErrHarnessRpcRefused
 		}
 		err = self.link.Command(ctx, id, args.Mode, args.Text)
+	case HarnessRpcDeadline:
+		var args HarnessRemotePersonAct
+		if !harnessRemoteBody(p.Body, &args) {
+			return nil, ErrHarnessRpcRefused
+		}
+		id, ok := harnessWatchId(args.Agent)
+		if !ok || self.attached != (Id{}) && self.attached != id {
+			return nil, ErrHarnessRpcRefused
+		}
+		reply.Reading, err = self.link.PersonAct(ctx, id, p.Operation, args.Params)
 	case "launch":
 		var args HarnessRemoteLaunch
 		if self.attached != (Id{}) || !harnessRemoteBody(p.Body, &args) {
