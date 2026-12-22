@@ -254,6 +254,57 @@ func TestHarnessDeadlineDeliversBeforeLaterItem(t *testing.T) {
 	}
 }
 
+// DUE-4. The final delivery takes the mentor's consult again only where a later item changed what the mentor read, and
+// only while the cap has one left. An item beside that work takes none.
+func TestHarnessDeadlineFinalDeliveryConsult(t *testing.T) {
+	const mentor = "engy-mentor-high"
+	const plan = `{"goal":"Prepare the index","done":"The index parses","first_pass":["index"],"estimate":5,"deadline":"40 minutes","later":[{"text":"Sort it","kind":"do","why":"faster lookups"},{"text":"Archive it","kind":"do","why":"backup"}],"steps":[{"id":"index","title":"Index","state":"doing","makes":["index.json"],"estimate":5},{"id":"sort","title":"Sort it","state":"todo","pass":"later","estimate":1,"makes":["index.json"]},{"id":"archive","title":"Archive it","state":"todo","pass":"later","estimate":1,"makes":["archive.json"]}]}`
+	for _, limit := range []int{5, 1} {
+		settings := DefaultHarnessSettings()
+		settings.MentorConsultCount = limit
+		router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh), testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh))
+		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{
+			"write": harnessToolSpecs["write"], AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan],
+		}, &HarnessArgs{Settings: settings})
+		agent := world.agent(t, &HarnessAgentSpec{Mentor: mentor}).(*harnessAgent)
+		log := harnessCollect(t, agent)
+		router.script(
+			harnessToolsCall([3]string{"plan", AgentToolWorkPlan, plan}),
+			harnessToolsCall([3]string{"write-index", "write", `{"path":"index.json","content":"[]"}`}),
+			harnessToolsCall([3]string{"done", AgentToolWorkPlan, strings.Replace(plan, `"state":"doing"`, `"state":"done"`, 1)}),
+			harnessTextCall("The first delivery reads well."),
+			harnessTextCall("The index is ready."),
+			harnessToolsCall([3]string{"write-sorted", "write", `{"path":"index.json","content":"[1]"}`}),
+			harnessTextCall("The index is sorted."),
+		)
+		if limit > 1 {
+			router.script(harnessTextCall("The sorted index reads well."))
+		}
+		router.script(
+			harnessToolsCall([3]string{"write-archive", "write", `{"path":"archive.json","content":"{}"}`}),
+			harnessTextCall("The archive is ready."),
+		)
+		harnessPromptIdle(t, agent, "Prepare the index in 40 minutes")
+		log.until(t, HarnessEventAgentSettled)
+		if err := agent.WaitForIdle(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		reviews := []string{"The first delivery reads well.", "", ""}
+		if limit > 1 {
+			reviews[1] = "The sorted index reads well."
+		}
+		results := agent.delivery.results
+		if len(results) != len(reviews) || results[0].Stage != "delivered" || results[1].Stage != "kept" || results[2].Stage != "kept" {
+			t.Fatalf("with %d consults the run came to %+v", limit, results)
+		}
+		for i, review := range reviews {
+			if review == "" && results[i].Review != "" || !strings.Contains(results[i].Review, review) {
+				t.Fatalf("with %d consults result %d has the review %q, want %q", limit, i, results[i].Review, review)
+			}
+		}
+	}
+}
+
 // A failed later item never lands on top of the verified state, including
 // a candidate that silently replaces one of the original checks.
 func TestHarnessDeadlineLaterRollback(t *testing.T) {
