@@ -16,7 +16,9 @@ import (
 // A hosted network's safety component runs on the instance's scorer, which reads no file until it scores.
 func TestUrDaemonSetsTheClassifierRuntime(t *testing.T) {
 	log := sidecar.NewNoopLogger()
-	local := startUrLocalInference(t.Context(), filepath.Join(t.TempDir(), "state"), sidecar.DefaultSidecarSettings(), &sidecar.Daemon{}, log)
+	settings := sidecar.DefaultSidecarSettings()
+	settings.ApiUrl = "https://api.example"
+	local := startUrLocalInference(t.Context(), filepath.Join(t.TempDir(), "state"), settings, &sidecar.Daemon{}, log)
 	if local == nil {
 		t.Fatal("the instance built no local engine")
 	}
