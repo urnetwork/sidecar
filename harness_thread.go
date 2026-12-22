@@ -553,7 +553,15 @@ func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, 
 		}
 	}
 	settings := threads.store.Settings()
-	prefixes := []string{}
+	roots := []string{}
+	if call.agent != nil && call.agent.spec != nil && call.agent.spec.Folder != "" {
+		// the folder the person started the session in, whose threads it started with
+		roots = append(roots, call.agent.spec.Folder)
+	}
+	if workspace := call.Workspace(); workspace != nil && workspace.HostPath() != "" {
+		roots = append(roots, workspace.HostPath())
+	}
+	prefixes := roots
 	if request.Where != "" {
 		where := request.Where
 		if workspace := call.Workspace(); workspace != nil && !strings.Contains(where, "://") && !filepath.IsAbs(where) {
@@ -563,13 +571,13 @@ func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, 
 			}
 			where = host
 		}
-		if workspace := call.Workspace(); workspace == nil || workspace.HostPath() == "" ||
-			!harnessThreadUnder(&Thread{Where: ThreadWhere{Repository: where}}, []string{workspace.HostPath()}) || filepath.Clean(where) != where {
+		if len(roots) == 0 || !harnessThreadUnder(&Thread{Where: ThreadWhere{Repository: where}}, roots) || filepath.Clean(where) != where {
 			return nil, ErrThreadFolderRefused
 		}
-		prefixes = append(prefixes, where)
-	} else if workspace := call.Workspace(); workspace != nil && workspace.HostPath() != "" {
-		prefixes = append(prefixes, workspace.HostPath())
+		prefixes = []string{where}
+	}
+	scoped := func(thread *Thread) bool {
+		return slices.ContainsFunc(prefixes, func(prefix string) bool { return threadScoped(thread, prefix) })
 	}
 	versions, listErr := threads.store.List(ctx)
 	if listErr != nil && versions == nil {
@@ -593,7 +601,7 @@ func (self *harnessThreadsListTool) Execute(ctx context.Context, callId string, 
 		if call.run.scheduleRestricted && !inRun {
 			continue
 		}
-		if (!inRun || request.Where != "") && (len(prefixes) == 0 || !threadScoped(thread, prefixes[0])) {
+		if (!inRun || request.Where != "") && !scoped(thread) {
 			continue
 		}
 		if settings.ListMaxCount <= shown {

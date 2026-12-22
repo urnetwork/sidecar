@@ -122,7 +122,9 @@ func threadDropFixture(t *testing.T, root string) (*Harness, *ThreadStore, *thre
 		t.Fatal(err)
 	}
 	drops := &threadDrops{store: func() (*ThreadStore, error) { return store, nil }, clock: clock, resolve: evs.resolve, local: local, settings: store.Settings(), files: &threadDropLocal{local: local, settings: store.Settings()}}
-	return &Harness{threads: &harnessThreads{store: store, work: threadWorkHost{drops: drops}}}, store, evs
+	harness := &Harness{clock: clock}
+	harness.threads = &harnessThreads{harness: harness, store: store, work: threadWorkHost{drops: drops}}
+	return harness, store, evs
 }
 
 func TestThreadDropArchivesBeforeRemovalAndRestoresWorktree(t *testing.T) {

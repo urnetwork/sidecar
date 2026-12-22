@@ -610,6 +610,7 @@ type attachedRecordTarget struct {
 	harness string
 	session string
 	taint   func(context.Context) error
+	private func(context.Context) error
 }
 
 var errAttachedRecord = errors.New("no current session record for the attached task")
