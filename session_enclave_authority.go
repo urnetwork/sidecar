@@ -71,11 +71,17 @@ func (self sessionEnclaveAdmissionPair) admissions(old, current *bridge.SidecarR
 // Copy the observations with the completeness bit under the same lock.
 // A stream still waiting on a pin might contain a conflicting stop.
 func (self *RecordReader) enclaveObservations(vault Id) []*RecordReadEntry {
+	entries, _ := self.enclaveEntriesWhole(vault)
+	return entries
+}
+
+// The same entries, and whether the log was read whole: a vault that holds none is not one that did not read.
+func (self *RecordReader) enclaveEntriesWhole(vault Id) ([]*RecordReadEntry, bool) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	log := self.logs[vault]
 	if log == nil || !log.complete {
-		return nil
+		return nil, false
 	}
 	var entries []*RecordReadEntry
 	for _, entry := range log.ordered {
@@ -83,7 +89,7 @@ func (self *RecordReader) enclaveObservations(vault Id) []*RecordReadEntry {
 			entries = append(entries, entry.clone())
 		}
 	}
-	return entries
+	return entries, true
 }
 
 // Independent sponsor devices can observe the same loss before either

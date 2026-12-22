@@ -365,13 +365,20 @@ func TestDoctorCallerAndInstances(t *testing.T) {
 	}
 }
 
-// Only local, trusted coverage after installation is relevant to the hook-trust hint.
+// Only this device's coverage after installation is relevant to the hook-trust hint, and a session no hook has bound is
+// tainted, so its row reads untrusted.
 func TestDoctorHookCoverage(t *testing.T) {
 	activity := &urDoctorActivity{}
-	row := &sidecar.RecordCoverageRow{Harness: "codex", TimeMillis: 10, Ended: true, Trust: sidecar.RecordTrustOwn, Sources: []string{sidecar.RecordCoverageSourceHooks}}
+	row := &sidecar.RecordCoverageRow{Harness: "codex", TimeMillis: 10, Ended: true, Trust: sidecar.RecordTrustOwn, Local: true, Sources: []string{sidecar.RecordCoverageSourceHooks}}
 	activity.observe(row)
 	row.TimeMillis = 30
 	row.Sources = []string{sidecar.RecordCoverageSourceMcp}
+	row.Local = false
+	activity.observe(row)
+	if activity.untrusted("codex", 20) {
+		t.Fatal("took another device's session")
+	}
+	row.Local, row.Trust = true, sidecar.RecordTrustUntrusted
 	activity.observe(row)
 	if !activity.untrusted("codex", 20) || activity.untrusted("codex", 40) {
 		t.Fatal("wrong install boundary")

@@ -124,7 +124,20 @@ func inferCatalogModelEntry(model *protocol.InferCatalogModel) *InferCatalogEntr
 			ServingCodeUnmeasured:        model.GetServingCodeUnmeasured(),
 			Cache:                        inferRemoteCacheOf(model.GetCache()),
 		},
+		Unavailable: inferCatalogUnavailableReason(model.GetUnavailable()),
 	}
+}
+
+// Why the broker lists a model that takes no new work, in the device's own words: "" while it takes some. A reason this
+// build does not know refuses the model as well, so an older device never calls one the broker closed.
+func inferCatalogUnavailableReason(unavailable protocol.InferCatalogUnavailable) string {
+	switch unavailable {
+	case protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_UNSPECIFIED:
+		return ""
+	case protocol.InferCatalogUnavailable_INFER_CATALOG_UNAVAILABLE_FEW_INSTANCES:
+		return "too few of its provider's machines serve it now, so it takes no new work until more do"
+	}
+	return "the broker lists it as taking no new work now"
 }
 
 // One model of a catalog answer, as InferCatalogAnswerEntries reads it.

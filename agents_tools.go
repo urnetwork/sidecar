@@ -1367,11 +1367,16 @@ func agentsAddressedTo(place *agentsPlace, card *AgentCard, repoId Id, message *
 // The repos a member's threads live in: the agents repo, the network's Team inbox, then each card's agent repo, me's
 // among them, at most ThreadRepoSearchCount.
 func agentsMemberRepos(ctx context.Context, client *AgentsClient, place *agentsPlace) ([]Id, error) {
+	return agentsMemberReposRead(ctx, client, place, client.cardReader(ctx, place))
+}
+
+// agentsMemberRepos, each card as the pass's cardReader answers it.
+func agentsMemberReposRead(ctx context.Context, client *AgentsClient, place *agentsPlace, readCard func(name AgentName) (*AgentCardRead, error)) ([]Id, error) {
 	repoIds := []Id{place.agentsRepoId}
 	if place.teamInboxId != (Id{}) {
 		repoIds = append(repoIds, place.teamInboxId)
 	}
-	views, err := client.Cards(ctx, true)
+	views, err := client.cardsRead(ctx, place, true, readCard)
 	if err != nil {
 		return nil, err
 	}

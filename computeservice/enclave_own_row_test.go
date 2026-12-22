@@ -46,6 +46,10 @@ func TestComputeAuthStateTakesAnIncarnationForItsOwnRow(t *testing.T) {
 		caller.Role != bridge.MemberRole_MEMBER_ROLE_UNSPECIFIED {
 		t.Fatalf("the incarnation's caller is %+v (%v)", caller, answer)
 	}
+	sponsorId, ok := network.State().Sponsor(caller.SidecarId)
+	if !ok || caller.SponsorId != sponsorId || caller.EnclaveTagId != sidecar.EnclaveIdTagAtom(network.Id("test schedule enclave")) {
+		t.Errorf("the incarnation's sponsor is %s, want %s, and its tag %s", caller.SponsorId, sponsorId, caller.EnclaveTagId)
+	}
 	if !enclaveOwnState(caller, network.Id("test schedule enclave")) {
 		t.Error("the incarnation may not read its own enclave")
 	}
