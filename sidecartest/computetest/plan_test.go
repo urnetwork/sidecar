@@ -351,6 +351,12 @@ func TestFakePlanIssuerRevocationAndExpiry(t *testing.T) {
 	if issuer.CheckAccessToken(first.Access) || !issuer.CheckAccessToken(other.Access) {
 		t.Fatal("revocation did not select only the original login")
 	}
+	revocations := slices.DeleteFunc(issuer.Oauth().Presentations(), func(presentation *FakeOauthPresentation) bool {
+		return presentation.Endpoint != FakeOauthEndpointRevocation
+	})
+	if len(revocations) != 1 || revocations[0].Token != first.Access || revocations[0].Kind != FakeOauthAccessToken || revocations[0].GrantId == "" || !revocations[0].Accepted {
+		t.Fatalf("the log of the revocation: %+v", revocations)
+	}
 	if revoked := testFakePlanRefresh(t, issuer, client, clientId, first.Refresh, http.StatusBadRequest); revoked.Error != FakeOauthInvalidGrant {
 		t.Fatalf("the revoked refresh token answered %q", revoked.Error)
 	}
