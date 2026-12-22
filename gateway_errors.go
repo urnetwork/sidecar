@@ -196,7 +196,8 @@ func gatewayErrorOfInfer(ctx context.Context, inferError *InferError, network an
 			Type:         gatewayErrorTypeServer,
 			Code:         string(InferErrorTeeUnverified),
 			MessagesType: gatewayErrorTypeApi,
-			Message:      fmt.Sprintf("%s: no instance of the model passed attestation, and the gateway sends the call to no other model, provider or label", message),
+			// the router names its cause, a failed check or the network's rules on the instance's place
+			Message: message + "; the gateway sends the call to no other model, provider or label",
 		}
 	case InferErrorDisclosureRequired:
 		return &gatewayError{
