@@ -3,6 +3,9 @@
 package sidecar_test
 
 import (
+	"bytes"
+	"context"
+	"sync/atomic"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -88,22 +91,28 @@ func TestSessionContinueReviewsOnlyAProgramsRun(t *testing.T) {
 	check("as-a-planned-program", true)
 }
 
-// A session's programs whose capture refuses every first prompt.
-type testProgramRefusedCapture struct {
-	*sidecar.ProgramSession
-}
-
-func (self testProgramRefusedCapture) CapturePromptProgram(string, string) (*sidecar.ProgramPromptStart, error) {
-	return nil, sidecar.ErrProgramVaultUnavailable
-}
-
 // A session whose prompts could not be recorded draws a program no version ever stands for. Continuing it is
 // still the person's own chat, with no reviewer (§49.10), until a definition they confirmed stands under that id.
 func TestSessionContinueReviewsNoSessionWithoutARecordedProgram(t *testing.T) {
 	host := newTestProgramHost(t)
-	sidecar.SetHarnessProgramsForTest(host.harness, testProgramRefusedCapture{ProgramSession: host.records.HarnessPrograms.(*sidecar.ProgramSession)})
+	// the vault opens only after the session's first prompt
+	opened := atomic.Bool{}
+	programs, err := sidecar.NewProgramSession(&sidecar.ProgramSessionArgs{
+		Store: func() (*sidecar.ProgramStore, error) {
+			if !opened.Load() {
+				return nil, sidecar.ErrProgramVaultUnavailable
+			}
+			return host.store, nil
+		},
+		Redactor: func() (*sidecar.Redactor, error) { return host.redactor, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sidecar.SetHarnessProgramsForTest(host.harness, programs)
 	agent, _ := host.newSession("planner")
 	host.prompt(agent, testProgramPersonPid, true, sidecar.HarnessPromptModePrompt, "Plan the rehearsal")
+	opened.Store(true)
 	program := *sidecar.HarnessAgentProgramForTest(agent)
 	if versions := host.versionsOf(program); len(versions) != 0 {
 		t.Fatalf("the refused capture recorded %d versions", len(versions))
@@ -121,8 +130,70 @@ func TestSessionContinueReviewsNoSessionWithoutARecordedProgram(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	// the version may still stand in this device's journal alone, which the vault's listing leaves out
+	requireContinuedReview(t, host, continues, agent, "as-an-unpushed-program", true)
 	if version := host.programVersion(program); version.Source != sidecar.RecordSourceApprover {
 		t.Fatalf("the confirmed version is from %s", version.Source)
 	}
 	requireContinuedReview(t, host, continues, agent, "as-a-program", true)
+}
+
+// Only a whole history can say a program was never recorded. Once a version was erased and BASE removed its file, the
+// vault's record has a gap where it stood, and neither its program nor any unknown one is taken for a session.
+func TestSessionContinueNeverRecordedNeedsAWholeHistory(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device := world.device(true)
+	record := device.open()
+	redactor, err := sidecar.NewRedactor(bytes.NewReader(bytes.Repeat([]byte{0x57}, 64)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionOver := func(store *sidecar.ProgramStore) *sidecar.ProgramSession {
+		t.Helper()
+		session, err := sidecar.NewProgramSession(&sidecar.ProgramSessionArgs{
+			Store:    func() (*sidecar.ProgramStore, error) { return store, nil },
+			Redactor: func() (*sidecar.Redactor, error) { return redactor, nil },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return session
+	}
+	store := testOpenProgramStore(t, record)
+	program := testVaultProgram()
+	first := testPutVaultProgram(t, store, program, nil, sidecar.RecordSourceObserved)
+	after := testRecordAppend(t, record, testRecordNote(nil, "The link after the program."))
+	if err := record.Land(t.Context(), []*sidecar.RecordEntryRef{first, after}); err != nil {
+		t.Fatal(err)
+	}
+	unknown := sidecar.NewId()
+	whole := sessionOver(store)
+	if !sidecar.ProgramPromptSessionForTest(t.Context(), whole, program.Id) || !sidecar.ProgramPromptSessionForTest(t.Context(), whole, unknown) {
+		t.Fatal("a whole history does not tell a session from a program")
+	}
+	eraser, _ := world.eraserDevice()
+	eraserRecord := eraser.open()
+	if _, err := eraserRecord.Eraser().Erase(t.Context(), &sidecar.RecordEraseArgs{
+		LogId: world.vaultId, EntryIds: []sidecar.Id{first.EntryId}, Reason: sidecar.RecordErasureReasonPerson, Confirmed: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	retention := eraserRecord.Retention()
+	retention.SetBase(func(ctx context.Context, logId sidecar.Id, writerId sidecar.Id, paths []string) (int, error) {
+		world.streams.RemoveStreamEntries(logId, writerId, paths)
+		return len(paths), nil
+	})
+	if removed, err := retention.Base(t.Context(), world.vaultId); err != nil || removed != 1 {
+		t.Fatalf("BASE removed %d files: %v", removed, err)
+	}
+	reopened := device.open()
+	cut := sessionOver(testOpenProgramStore(t, reopened))
+	for _, id := range []sidecar.Id{program.Id, unknown} {
+		if sidecar.ProgramPromptSessionForTest(t.Context(), cut, id) {
+			t.Fatalf("a history with a gap says %s was never recorded", id)
+		}
+	}
+	if _, held := reopened.Reader().Entry(world.vaultId, first.EntryId); held {
+		t.Fatal("the erased version must be absent on cold read")
+	}
 }
