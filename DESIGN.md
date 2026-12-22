@@ -6808,10 +6808,11 @@ invite    ur-invite-<invite_id>-<secret>[#<base64url(fragment)>]                
             device by the invite, or 30 days past the invite's end; no other device can make the link
   accept    ur login --invite, or ur setup --invite, refuses a link with no fragment and opens the browser sign-in at
             <the authorization address>#invite=<bearer>: the bearer alone, after the #, so no request line, server
-            log or Referer holds it. The page takes it out of the address, names the invitation, and on the person's
-            yes posts it to /network/member-invite-accept with the person's own sign-in, never an admin token, then
-            switches to the Team for this one consent; the browser stays signed in where it was. A no consents
-            nothing, and a refusal is shown and signs in nowhere
+            log or Referer holds it. The page offers it only beside ur-cli's own sign-in command and only after a
+            sign-in as fresh as that command needs, and on the person's yes posts it to
+            /network/member-invite-accept with the person's own sign-in, never an admin token, takes it out of the
+            address, and switches to the Team for this one consent; the browser stays signed in where it was. A no
+            joins nothing, and a refusal is shown and signs in nowhere
   join      the daemon takes its anchor from the fragment (5.6), so another genesis is refused, and posts the
             invite's id and the join MAC beside its first binding (5.15). A sign-in that is no Team member's, a
             device already enrolled, an ephemeral one and any credential but an auth key are refused
