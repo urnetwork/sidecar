@@ -13,6 +13,8 @@ import (
 
 // Only one device transaction can attempt setup, replacement or removal
 // through these settings. The writer separately checks the signed history.
+// A removal or a replacement during another change is refused, since what its person reviewed may no longer hold; see
+// reserveNewImport for a new import.
 func (self *programImportOwner) reserveImport(ctx context.Context, previous *ProgramImportReference) (context.Context, func(), error) {
 	if err := self.current(ctx); err != nil {
 		return nil, nil, err
@@ -38,6 +40,27 @@ func (self *programImportOwner) reserveImport(ctx context.Context, previous *Pro
 		ctx = programImportBillingContext(ctx, state.billingAgentId)
 	}
 	return ctx, release, nil
+}
+
+// The turn of a new import, which waits for a change under way and is given up while its person decides, so two imports
+// asked for together both wait on the phone (§43.17; IMP-18). Its name, notices and prices are checked under the turn
+// again after the decision, by checkImportApproval.
+func (self *programImportOwner) reserveNewImport(ctx context.Context) (context.Context, func(), error) {
+	if err := self.current(ctx); err != nil {
+		return nil, nil, err
+	}
+	if vault, ok := recordProgramVault(self.store.record.writer.auth(), self.deviceId); !ok || vault != self.scope.vaultId {
+		return nil, nil, ErrProgramImportUnavailable
+	}
+	turn := &programImportTurn{mutation: &self.live.mutation}
+	if err := turn.take(ctx); err != nil {
+		return nil, nil, err
+	}
+	if err := self.current(ctx); err != nil {
+		turn.release()
+		return nil, nil, err
+	}
+	return context.WithValue(ctx, programImportTurnKey{}, turn), turn.release, nil
 }
 
 // The confirmed update compares the exact version twice, including
