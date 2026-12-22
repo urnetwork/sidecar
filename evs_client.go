@@ -184,6 +184,8 @@ type EvsClient struct {
 	stateLock sync.Mutex
 	// the newest ref version a hint named, per repo and ref, which sends the next read past evs's head cache
 	hintedVersions map[evsRefKey]uint64
+	// what search does with a hinted repo (search_member_host.go), nil for none; never blocks
+	searchHint func(repoId Id)
 	// each ref's epoch state as the last verified head gave it, and the listings, alarms and waits beside it
 	// (evs_epoch_read.go), under their own lock
 	refEpochs map[evsRefKey]*evsRefEpoch
@@ -676,16 +678,27 @@ func (self *EvsClient) ReceiveHint(repoId Id, sequence uint64, delta []byte) {
 	if err != nil {
 		return
 	}
-	func() {
+	searchHint := func() func(repoId Id) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		key := evsRefKey{repoId: repoId, refId: refId}
 		if self.hintedVersions[key] < changed.GetVersion() {
 			self.hintedVersions[key] = changed.GetVersion()
 		}
+		return self.searchHint
 	}()
 	// the subscriptions' reads (evs_hint.go)
 	self.subscriber.noteHint(repoId, sequence, refId)
+	if searchHint != nil {
+		searchHint(repoId)
+	}
+}
+
+// Sets what search does with a repo a hint names (§16.10's sync row), nil for nothing. It must not block.
+func (self *EvsClient) setSearchHint(hint func(repoId Id)) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.searchHint = hint
 }
 
 // The newest version a hint named for a ref, 0 when none did.
