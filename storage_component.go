@@ -200,8 +200,10 @@ func (self *storageComponent) closeIslandPairings() {
 // At each limits answer: opens or closes the store as the mode moved, then checks the grace's warnings again, since the
 // verified config that says whether this device is an Owner's may stand only after the grace was first checked, and
 // records the designating island's whole move once its log designates another device (storage_migrate_designate.go),
-// which only a host that can hold the island does.
+// which only a host that can hold the island does. The join's pass, which waits for the tier, runs again at once: a
+// network store's restarted holder listens for the other devices then, not at the pass's next retry.
 func (self *storageComponent) limitsAnswered() {
+	defer self.sidecar.storageJoin().signal(false)
 	self.reconcile()
 	self.stateLock.Lock()
 	grace := self.grace

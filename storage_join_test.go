@@ -1745,6 +1745,30 @@ func TestStorageJoinListsOnForeground(t *testing.T) {
 	}
 }
 
+// A pass before the tier is known waits for a retry, which a restart soon doubles to a minute. The answer that gives the
+// tier ends the wait, since no other device finds the store until its holder listens.
+func TestStorageJoinPassesAgainAtTheLimitsAnswer(t *testing.T) {
+	world := newStorageJoinTestWorld(t)
+	device := newStorageJoinTestDeviceWith(t, world.net.networkId, world.holder, nil)
+	join := device.sidecar.storageJoin()
+	component := newTestStorageComponent(t, device.sidecar, false)
+	device.sidecar.storageJoinPass(t.Context())
+	if wait := device.sidecar.storageJoinPass(t.Context()); wait != time.Minute {
+		t.Fatalf("the second pass with no tier waits %v", wait)
+	}
+	select {
+	case <-join.wake:
+	default:
+	}
+	device.sidecar.setStorageLimits(&QuotaLimits{Tier: storageTierCommunity})
+	component.limitsAnswered()
+	select {
+	case <-join.wake:
+	default:
+		t.Fatal("the limits' answer did not wake the join")
+	}
+}
+
 func TestStorageJoinAdvertisesOnlyTheReadyVerifiedHolder(t *testing.T) {
 	func(t *testing.T) { testStorageJoinAdvertisesHolder(t, 0) }(t)
 	func(t *testing.T) { testStorageJoinAdvertisesHolder(t, configCapabilityPaired) }(t)
