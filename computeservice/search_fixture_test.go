@@ -155,6 +155,9 @@ type fakeComputeSearchLedger struct {
 	failing bool
 	// the deletion's batch, 0 for any
 	deleteLimit int
+	// closed once togetherLeft more holds were made (holdTogether), nil where each answers by itself
+	together     chan struct{}
+	togetherLeft int
 }
 
 func newFakeComputeSearchLedger() *fakeComputeSearchLedger {
@@ -298,7 +301,37 @@ func (self *fakeComputeSearchLedger) budgetsWithLock(request *ComputeSearchHoldR
 	return budgets
 }
 
+// From now on no hold is answered before count of them have been made.
+func (self *fakeComputeSearchLedger) holdTogether(count int) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.togetherLeft, self.together = count, make(chan struct{})
+}
+
 func (self *fakeComputeSearchLedger) Hold(ctx context.Context, request *ComputeSearchHoldRequest) (*ComputeSearchHoldAnswer, error) {
+	answer, err := self.hold(ctx, request)
+	together := func() <-chan struct{} {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.together == nil {
+			return nil
+		}
+		if self.togetherLeft -= 1; self.togetherLeft == 0 {
+			close(self.together)
+		}
+		return self.together
+	}()
+	if together != nil {
+		select {
+		case <-together:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	return answer, err
+}
+
+func (self *fakeComputeSearchLedger) hold(ctx context.Context, request *ComputeSearchHoldRequest) (*ComputeSearchHoldAnswer, error) {
 	opKey, start, err := controller.ComputeOpKeyForSearch(self.settings, request.NetworkId, request.RequestId, request.Attempt, request.Minute)
 	if err != nil {
 		return nil, err
@@ -890,6 +923,7 @@ func (self *computeSearchFixture) dumpRedis() map[string][]byte {
 // runs the Lua itself.
 func registerComputeSearchTwins(redis *sidecartest.FakeRedis) {
 	redis.RegisterScript(computeSearchRateScript.Name, twinComputeSearchRate)
+	redis.RegisterScript(computeSearchRateRebuildScript.Name, twinComputeSearchRateRebuild)
 	redis.RegisterScript(computeSearchRateRefundScript.Name, twinComputeSearchRateRefund)
 	redis.RegisterScript(computeSearchLimiterScript.Name, twinComputeSearchLimiter)
 	redis.RegisterScript(computeSearchOutcomesScript.Name, twinComputeSearchOutcomes)
