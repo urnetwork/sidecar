@@ -89,7 +89,7 @@ func (self *EnclaveBroker) launch(req *ComputeRequest, id sidecar.Id) {
 		return
 	}
 	launch := &EnclaveLaunchRequest{NetworkId: c.NetworkId, SidecarId: c.SidecarId, Role: b.Role, Egress: offer.Egress, Shape: offer.Shape,
-		PricePerHourNanoUsd: offer.PricePerHourNanoUsd, Tier: offer.Tier, AccountCpuMaxCount: offer.AccountCpuMaxCount, Kept: offer.Kept,
+		PricePerHourNanoUsd: offer.PricePerHourNanoUsd, Tier: offer.Tier, AccountCpuMaxCount: offer.AccountCpuMaxCount, Kept: offer.Kept, Charge: offer.Charge,
 		Spec: &ComputeVmSpec{EnclaveId: id, Incarnation: b.Incarnation, ShapeId: body.Shape, ImageVersion: b.ImageVersion, Bootstrap: body.Bootstrap, BootstrapSha256: hash[:]}}
 	if !enclaveAuthorizeLaunch(req, check, offer, launch) {
 		req.RefuseCode(ComputeRefusalScope)

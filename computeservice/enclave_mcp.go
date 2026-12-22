@@ -279,6 +279,8 @@ type McpEnclaveBirth struct {
 	Tier                string
 	AccountCpuMaxCount  int
 	Egress              sidecar.EnclaveEgressMode
+	// What its charges name (enclave_charge_terms.go), the price's read among it.
+	Charge *EnclaveChargeTerms
 	// The per-VM token the broker minted for the incarnation.
 	VmToken []byte
 }
@@ -511,6 +513,7 @@ func (self *McpEnclaveBroker) birthRequest(networkId sidecar.Id, provider Comput
 	return &EnclaveLaunchRequest{
 		NetworkId: networkId, SidecarId: row.SidecarId, Role: role, Egress: birth.Egress, Shape: birth.Shape,
 		PricePerHourNanoUsd: birth.PricePerHourNanoUsd, Tier: birth.Tier, AccountCpuMaxCount: birth.AccountCpuMaxCount,
+		Charge:        birth.Charge,
 		Authorization: mcpEnclaveBirthAuthorization(networkId, row.BirthKey, bootstrap, action), ApprovedAction: action,
 		birthKey: row.BirthKey,
 		recheck:  self.agentRecheck(networkId, func(ctx context.Context, current *McpEnclaveRow) bool { return current.birth(row) }),

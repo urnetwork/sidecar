@@ -62,6 +62,9 @@ type EnclaveBrokerOffer struct {
 	Egress               sidecar.EnclaveEgressMode
 	Kept                 bool
 	CommunitySpend       sidecar.SpendState
+	// What the incarnation's charges name (enclave_charge_terms.go). Nil
+	// where the installation's Attribution keeps them itself.
+	Charge *EnclaveChargeTerms
 }
 
 // Read current records, including the latest incarnation on effect

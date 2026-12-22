@@ -118,6 +118,9 @@ type EnclaveLaunchRequest struct {
 	// Optional redundant request value. If supplied it must match the
 	// authorized fields. A nil choice leaves the signed choice intact.
 	ReserveMonth *bool
+	// What the incarnation's charges name, kept on its row
+	// (enclave_charge_terms.go). Nil keeps none.
+	Charge *EnclaveChargeTerms
 }
 
 // The broker's granted stores, clock and resolved Cathedral adapter.
@@ -307,6 +310,13 @@ func (self *EnclaveOrchestrator) launch(ctx context.Context, request *EnclaveLau
 		Role: request.Role, Egress: egress, PricePerHourNanoUsd: request.PricePerHourNanoUsd,
 		BootstrapSha256: bootstrapSha256, Authorization: authorization, State: enclaveRequested, StateTime: now,
 		CreatedTime: now, stateSequence: 1, tryCount: 1,
+	}
+	if request.Charge != nil {
+		if !request.Charge.valid() {
+			return nil, ErrEnclaveInvalid
+		}
+		charge := *request.Charge
+		requested.charge = &charge
 	}
 	if self.paused(ctx) {
 		// A transport replay can recover a committed answer. A request
