@@ -120,12 +120,9 @@ func (self *testCloudNetwork) cloudDesignate(ctx context.Context, record *CloudS
 	return nil
 }
 
-// The holder the test set.
-func (self *testCloudNetwork) cloudStoreHolder() (Id, bool, error) {
-	if self.holder == nil {
-		return Id{}, false, nil
-	}
-	return *self.holder, true, nil
+// Whether the test made the sidecar the store's holder.
+func (self *testCloudNetwork) cloudKeepsStore(sidecarId Id) (bool, error) {
+	return self.holder != nil && *self.holder == sidecarId, nil
 }
 
 // The fake VM's safety number where a test sets none.
@@ -754,6 +751,9 @@ func TestCloudDeleteRefusesStoreHolder(t *testing.T) {
 		t.Fatal("a refused delete reached the cloud")
 	}
 	world.network.admitted[vmId] = false
+	if err := world.wizard.Delete(t.Context(), stackId, false); CloudErrorCode(err) != CloudCodeHoldsStore || world.adapter.count("delete") != 0 {
+		t.Fatalf("the revoked holder's delete: %v", err)
+	}
 	if err := world.wizard.Delete(t.Context(), stackId, true); err != nil {
 		t.Fatal(err)
 	}

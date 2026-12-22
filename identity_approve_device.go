@@ -38,8 +38,24 @@ type DeviceAdmissionPreview struct {
 	MemberId     Id     `json:"member_id"`
 }
 
-// Reads target's current binding and checks that this device may admit it, signing nothing.
+// memberDeviceAdmissionRequest of this device's own member's device target.
 func (self *Sidecar) deviceAdmissionRequest(ctx context.Context, target Id) (*SidecarAdmissionRequest, *DeviceAdmissionPreview, error) {
+	authority := self.authority()
+	if authority == nil || authority.Pin() == nil {
+		return nil, nil, ErrSidecarActNoAuthority
+	}
+	if identity := self.currentIdentity(); identity != nil && target == identity.SidecarId {
+		return nil, nil, ErrDeviceAdmissionTarget
+	}
+	own, ok := self.approvalCapableAdmission(authority)
+	if !ok {
+		return nil, nil, ErrSidecarApprovalAuthority
+	}
+	return self.memberDeviceAdmissionRequest(ctx, target, own.MemberId)
+}
+
+// Reads target's current binding and checks that this device may admit it as memberId's, signing nothing.
+func (self *Sidecar) memberDeviceAdmissionRequest(ctx context.Context, target Id, memberId Id) (*SidecarAdmissionRequest, *DeviceAdmissionPreview, error) {
 	identity, authority := self.currentIdentity(), self.authority()
 	if identity == nil || authority == nil || authority.Pin() == nil {
 		return nil, nil, ErrSidecarActNoAuthority
@@ -47,8 +63,7 @@ func (self *Sidecar) deviceAdmissionRequest(ctx context.Context, target Id) (*Si
 	if target == (Id{}) || target == identity.SidecarId {
 		return nil, nil, ErrDeviceAdmissionTarget
 	}
-	own, ok := self.approvalCapableAdmission(authority)
-	if !ok || !self.consentedFor(authority, own.MemberId) {
+	if !self.admitsFor(authority, target, memberId, nil) {
 		return nil, nil, ErrSidecarApprovalAuthority
 	}
 	if self.StorageMode() == StorageModeIsland {
@@ -74,7 +89,7 @@ func (self *Sidecar) deviceAdmissionRequest(ctx context.Context, target Id) (*Si
 	}
 	if admitted := authority.Admission(target); admitted != nil {
 		switch {
-		case admitted.Row == nil || admitted.Row.GetRevokedAt() != 0 || admitted.MemberId != own.MemberId ||
+		case admitted.Row == nil || admitted.Row.GetRevokedAt() != 0 || admitted.MemberId != memberId ||
 			!bytes.Equal(admitted.IdentityKey, binding.IdentityPublicKey):
 			// a sidecar id is admitted once: a revoked device enrolls again under a new one
 			return nil, nil, ErrDeviceAdmissionTarget
@@ -90,8 +105,8 @@ func (self *Sidecar) deviceAdmissionRequest(ctx context.Context, target Id) (*Si
 	if err != nil {
 		return nil, nil, err
 	}
-	return &SidecarAdmissionRequest{SidecarId: target, MemberId: own.MemberId, IdentityPublicKey: binding.IdentityPublicKey},
-		&DeviceAdmissionPreview{SafetyNumber: number, NetworkId: identity.NetworkId, MemberId: own.MemberId}, nil
+	return &SidecarAdmissionRequest{SidecarId: target, MemberId: memberId, IdentityPublicKey: binding.IdentityPublicKey},
+		&DeviceAdmissionPreview{SafetyNumber: number, NetworkId: identity.NetworkId, MemberId: memberId}, nil
 }
 
 // The safety number to compare before admitting target as another of this device's member's devices. Signs nothing.
@@ -112,6 +127,9 @@ func (self *Sidecar) ConfirmDeviceAdmission(ctx context.Context, target Id, prev
 	}
 	item, err := self.OpenAdmission(request)
 	if err != nil {
+		return err
+	}
+	if err := self.reopenDeniedAdmission(item); err != nil {
 		return err
 	}
 	return self.DecideApproval(ctx, item, SidecarDecisionApprove, SidecarActConfirmed, check)

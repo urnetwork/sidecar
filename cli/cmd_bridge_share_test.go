@@ -283,3 +283,56 @@ func TestUrBridgeActivateShowsTheShareThenAsks(t *testing.T) {
 		}
 	}
 }
+
+// ur bridge close with a share's id asks on the terminal, then ends the share, confirmed, and says how it ended on this
+// side (NET-4); any other id still goes to bridge.close unasked.
+func TestUrBridgeCloseEndsAShareOnAYes(t *testing.T) {
+	setTestUrBridgeWait(t, defaultUrBridgeSettings())
+	ends, closes := &testUrBridgeDaemon{}, &testUrBridgeDaemon{}
+	shareId := sidecar.NewId()
+	replies := []*sidecar.DaemonBridgeEndShareReply{{GrantId: "0a0b"}, {ReleasedAliasCount: 2}}
+	cli, out, errOut := startTestUrSocketCli(t,
+		ends.method(sidecar.DaemonMethodBridgeEndShare, true, func(callCount int) (any, error) {
+			if len(replies) < callCount {
+				return nil, errors.New("bridge filing refused: this network holds no alias of the share")
+			}
+			return replies[callCount-1], nil
+		}),
+		closes.method(sidecar.DaemonMethodBridgeClose, false, func(callCount int) (any, error) {
+			return &sidecar.DaemonBridgeFilingReply{RuleId: strings.Repeat("ab", 32)}, nil
+		}),
+	)
+	args := []string{"ur", "bridge", "close", shareId.String()}
+	tty := &testTty{lines: []string{"n"}}
+	cli.openTty = func() (urTty, error) { return tty, nil }
+	if exit := cli.main(context.Background(), args); exit != urExitFailed || !strings.Contains(tty.written.String(), "End share "+shareId.String()+"?") {
+		t.Fatalf("declined: exit %d, asked %q", exit, tty.written.String())
+	}
+	if calls, _ := ends.calls(); len(calls) != 0 {
+		t.Fatalf("a declined end called the daemon %d times", len(calls))
+	}
+	for _, want := range []string{"ended      share " + shareId.String() + ", revoking grant 0a0b", "ended      share " + shareId.String() + ", releasing its aliases (2)"} {
+		out.Reset()
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+		if exit := cli.main(context.Background(), args); exit != urExitOk || !strings.Contains(out.String(), want) {
+			t.Fatalf("exit %d: %s", exit, out.String())
+		}
+	}
+	errOut.Reset()
+	cli.openTty = func() (urTty, error) { return &testTty{lines: []string{"yes"}}, nil }
+	if exit := cli.main(context.Background(), args); exit != urExitFailed || !strings.Contains(errOut.String(), "the share was not ended") {
+		t.Fatalf("refused: exit %d: %s", exit, errOut.String())
+	}
+	calls, confirmed := ends.calls()
+	params := &sidecar.DaemonBridgeEndShareParams{}
+	if err := json.Unmarshal(calls[0], params); err != nil || params.ShareId != shareId || !confirmed[0] {
+		t.Fatalf("the end's params: %+v, confirmed %t, %v", params, confirmed[0], err)
+	}
+	cli.openTty = func() (urTty, error) { t.Fatal("asked"); return nil, nil }
+	if exit := cli.main(context.Background(), []string{"ur", "bridge", "close", strings.Repeat("ab", 32)}); exit != urExitOk {
+		t.Fatalf("a rule's close: exit %d", exit)
+	}
+	if calls, _ := closes.calls(); len(calls) != 1 {
+		t.Fatalf("a rule's close called bridge.close %d times", len(calls))
+	}
+}

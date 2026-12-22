@@ -40,7 +40,13 @@ func urThreadsLines(review *sidecar.ThreadReview) []string {
 	for _, group := range review.Groups {
 		lines = append(lines, fmt.Sprintf("%s (%d)", urThreadText(group.Name), len(group.Rows)))
 		for _, row := range group.Rows {
-			label := urThreadText(row.Title)
+			label, reports := urThreadText(row.Title), ""
+			if row.Kind == "problem" {
+				label = "Problem: " + label
+				if reports = fmt.Sprintf("%d reports", len(row.ProblemRunIds)); len(row.ProblemRunIds) == 1 {
+					reports = "1 report"
+				}
+			}
 			if row.Untrusted {
 				label = "[untrusted] " + label
 			}
@@ -53,7 +59,7 @@ func urThreadsLines(review *sidecar.ThreadReview) []string {
 			}
 			where := strings.TrimSpace(strings.Join([]string{row.Repository, row.Branch, row.Worktree}, " "))
 			details := []string{}
-			for _, word := range []string{row.Next, where, age, row.Source, row.Closed} {
+			for _, word := range []string{row.Next, where, reports, age, row.Source, row.Closed} {
 				if text := urThreadText(word); text != "" {
 					details = append(details, text)
 				}
