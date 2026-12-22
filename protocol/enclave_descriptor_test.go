@@ -39,7 +39,13 @@ var testEnclaveFields = map[protoreflect.Name][]string{
 	"EnclaveEvidenceAnswer": {
 		"1 evidence bytes", "2 gpu_evidence repeated bytes", "3 keys EnclavePublicKeys", "4 setup_statement Signed",
 		"5 event_log bytes", "6 certificate_table bytes", "7 identity_public_key bytes",
+		"8 vtpm_quote EnclaveVtpmQuote",
 	},
+	"EnclaveVtpmQuote": {
+		"1 ak_certificate bytes", "2 ak_chain repeated bytes", "3 attest bytes", "4 signature bytes",
+		"5 pcrs repeated EnclaveVtpmPcr",
+	},
+	"EnclaveVtpmPcr": {"1 index uint32", "2 value bytes"},
 	"EnclaveProvisionBundle": {
 		"1 auth_key string", "2 genesis_sha256 bytes", "3 head AuthPin", "4 enclave_settings bytes",
 		"5 harness_config bytes", "6 sidecar_id bytes",
