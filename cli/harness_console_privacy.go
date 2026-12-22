@@ -32,6 +32,8 @@ type urHarnessConsolePrivacy struct {
 	submit      func(context.Context, *sidecar.HumanInputRequest, [][]byte, []string) error
 	decline     func(sidecar.Id)
 	otherDevice string
+	// What the person reads once submit took the answer, "Submitted." where it is empty.
+	submitted string
 }
 
 // Each page of a disclosure has its own acknowledgment. A frame held
@@ -290,10 +292,14 @@ func (self *urHarnessConsoleInputView) submitPrivate() {
 		current, currentErr := owner.human.Approval(edit.uses)
 		shown, shownErr := request.Approval(edit.uses)
 		if currentErr != nil || shownErr != nil || !bytes.Equal(current, shown) || owner.submit == nil || owner.submit(owner.ctx, request, edit.values, slices.Clone(edit.uses)) != nil {
-			self.endPrivate("Presence was not verified. Open Needs you to try again.")
+			self.endPrivate(urHarnessHumanUnverified)
 			return
 		}
-		self.endPrivate("Submitted.")
+		submitted := owner.submitted
+		if submitted == "" {
+			submitted = urHarnessHumanSubmitted
+		}
+		self.endPrivate(submitted)
 		return
 	}
 	if owner.cli == nil {
