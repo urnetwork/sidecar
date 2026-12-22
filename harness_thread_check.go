@@ -275,9 +275,10 @@ func (self *harnessAgent) threadsScan(ctx context.Context, repository string, kn
 func (self *harnessAgent) threadsAccounted(ctx context.Context) map[string]bool {
 	versions, _ := self.harness.threads.store.List(ctx)
 	accounted := map[string]bool{}
+	device := threadDeviceOf(self.harness.threads.store)
 	for _, version := range versions {
 		thread := version.Thread
-		if thread.State.Counted() && !thread.Found {
+		if thread.State.Counted() && !thread.Found && !threadElsewhere(version, device) {
 			accounted[thread.Key()] = true
 		}
 	}

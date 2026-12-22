@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 )
 
 // One choice on a thread of an open run, as another of the person's devices sends it. With no digest it is a preview.
@@ -40,6 +41,25 @@ func threadHolder(version *ThreadVersion) Id {
 		return *device
 	}
 	return version.WriterSidecarId
+}
+
+// Whether t is work in a folder of this machine, which another of the person's devices may hold other work at.
+func threadLocalWork(t *Thread) bool {
+	return t.Kind == ThreadKindWork && filepath.IsAbs(t.Where.Repository)
+}
+
+// Whether version's work is in a folder of another device than device. What stands at that path here says nothing of it.
+func threadElsewhere(version *ThreadVersion, device Id) bool {
+	holder := threadHolder(version)
+	return device != (Id{}) && holder != (Id{}) && holder != device && threadLocalWork(version.Thread)
+}
+
+// The device whose folders store reads, zero where the store knows none.
+func threadDeviceOf(store HarnessThreads) Id {
+	if reader, ok := store.(interface{ threadDevice() Id }); ok {
+		return reader.threadDevice()
+	}
+	return Id{}
 }
 
 // The other device that holds version's run, nil where the run is this device's or no other can be reached.
