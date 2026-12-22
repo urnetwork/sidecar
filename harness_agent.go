@@ -1327,6 +1327,16 @@ func (self *harnessAgent) setModel(model string, changedBy string) error {
 	return nil
 }
 
+// The refusal of a call on model, which the catalog did not resolve for err. A model the catalog lists but this device
+// may not use says why, the rule or the missing piece, as the router's own refusal does (§6.6).
+func harnessModelUnresolved(model string, err error) *InferError {
+	refused := &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}
+	if errors.Is(err, ErrInferModelUnavailable) {
+		refused.Message = err.Error()
+	}
+	return refused
+}
+
 // Takes a pending model change before a call, journaling its model_change. Answers an *InferError where the catalog
 // stopped naming the model after SetModel took it or the run's tools and skill do not fit it, the call's failure for
 // the failure choice, and any other error where the model_change did not journal, which ends the run.
@@ -1343,7 +1353,7 @@ func (self *harnessAgent) applyPendingModel(ctx context.Context) error {
 	}
 	resolution, err := self.harness.modelEntry(ctx, model)
 	if err != nil {
-		return &InferError{Code: InferErrorModelRefused, Model: model, Message: "the model does not resolve in the catalog"}
+		return harnessModelUnresolved(model, err)
 	}
 	// the run keeps the strength, prompt and tools it started with
 	return self.changeSelection(ctx, resolution, previous, changedBy)

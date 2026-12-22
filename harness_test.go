@@ -999,6 +999,45 @@ func TestHarnessSetModelTakesEffectAtNextCall(t *testing.T) {
 	}
 }
 
+// A model the rules come to refuse during a run says which rule at the next prompt, and sends nothing. One the catalog
+// no longer lists has no rule to name.
+func TestHarnessRefusedModelNamesItsRule(t *testing.T) {
+	const rule = "residency requires a current supported projection"
+	for _, test := range []struct {
+		change func(catalog *InferCatalog) (*InferCatalog, error)
+		want   string
+	}{
+		{change: func(catalog *InferCatalog) (*InferCatalog, error) {
+			return catalog.Refuse(func(entry *InferCatalogEntry) string { return rule }, rule), nil
+		}, want: rule},
+		{change: func(catalog *InferCatalog) (*InferCatalog, error) {
+			return NewInferCatalog([]*InferCatalogEntry{testInferRemoteEntry("chutes", "qwen4-max", ComputeLabelAp, InferEffortHigh)}, DefaultInferSettings())
+		}, want: "the model does not resolve in the catalog"},
+	} {
+		router := newHarnessScriptedRouter(t)
+		world := newHarnessTestWorld(t, router, nil, nil)
+		agent := world.agent(t, nil)
+		log := harnessCollect(t, agent)
+		catalog, err := test.change(router.catalog)
+		if err != nil {
+			t.Fatal(err)
+		}
+		router.catalog = catalog
+		if err := agent.Prompt(t.Context(), "Go on.", nil); err != nil {
+			t.Fatal(err)
+		}
+		events := log.until(t, HarnessEventAgentSettled)
+		settled, message := events[len(events)-1], ""
+		settled.Decode("errorMessage", &message)
+		if harnessStopReason(settled) != HarnessStopError || !strings.Contains(message, string(InferErrorModelRefused)) || !strings.Contains(message, test.want) {
+			t.Fatalf("the refused prompt settled %q with %q, wanted %q", harnessStopReason(settled), message, test.want)
+		}
+		if requests := router.made(); len(requests) != 0 {
+			t.Fatalf("%d requests were sent", len(requests))
+		}
+	}
+}
+
 // Abort ends the turn: the run settles with stop reason aborted.
 func TestHarnessAbortEndsTurn(t *testing.T) {
 	router := newHarnessScriptedRouter(t)
