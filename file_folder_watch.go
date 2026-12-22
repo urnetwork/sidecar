@@ -133,7 +133,7 @@ func (self *Sidecar) watchFilePaths(folder, home, canonical string, expected fs.
 		return errHarnessDesignNotAllowed
 	}
 	registry := self.folderSet()
-	index := &fileFolder{root: root, anchor: anchor, deviceId: identity.SidecarId, names: &workspaceNames{deviceId: identity.SidecarId}, warning: "Indexing folder", indexing: true}
+	index := &fileFolder{root: root, anchor: anchor, deviceId: identity.SidecarId, names: &workspaceNames{deviceId: identity.SidecarId}, warning: "Indexing folder", indexing: true, label: fileFolderLabel(root, home)}
 	ctx, cancel := context.WithCancel(self.ctx)
 	index.cancel = cancel
 	previous, err := registry.register(filepath.ToSlash(folder), index)
@@ -165,6 +165,19 @@ func (self *Sidecar) watchFilePaths(folder, home, canonical string, expected fs.
 		})
 	}()
 	return nil
+}
+
+// The folder as its person writes it, from their home folder where it is in there.
+func fileFolderLabel(root, home string) string {
+	personal, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return root
+	}
+	relative, err := filepath.Rel(personal, filepath.FromSlash(root))
+	if err != nil || !filepath.IsLocal(relative) {
+		return root
+	}
+	return "~/" + filepath.ToSlash(relative)
 }
 
 // Register every supplied spelling even where the watch already exists.
@@ -284,7 +297,9 @@ func (self *Sidecar) fileFolderSnapshot(folder string, expected *fileFolder) *wo
 type fileFolderBatch struct {
 	stateLock sync.Mutex
 	directory string
-	pending   chan struct{}
+	// The system dropped events, so what changed is not known.
+	gap     bool
+	pending chan struct{}
 }
 
 // Never follow an event into a hidden git directory or above the root.
@@ -295,6 +310,7 @@ func (self *fileFolderBatch) changed(name string) {
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
+	self.gap = self.gap || name == ""
 	if self.directory == "" {
 		self.directory = dir
 	}
@@ -305,6 +321,15 @@ func (self *fileFolderBatch) changed(name string) {
 	case self.pending <- struct{}{}:
 	default:
 	}
+}
+
+// Whether events were lost since the last call.
+func (self *fileFolderBatch) missed() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	gap := self.gap
+	self.gap = false
+	return gap
 }
 
 // Reports arriving after this call belong to the next batch.
@@ -355,6 +380,8 @@ func (self *fileFolder) observe(ctx context.Context, clock Clock, store SidecarS
 	}
 	prior := readFolderHints(store, key)
 	dir := "."
+	// The first scan, and each one that repairs a gap, says how far it is.
+	tell := true
 	var repair <-chan time.Time
 	for ctx.Err() == nil && current() {
 		var commitCursor func()
@@ -376,7 +403,12 @@ func (self *fileFolder) observe(ctx context.Context, clock Clock, store SidecarS
 				dir = "."
 			}
 		}
-		err = workspace.rescanNames(dir)
+		if tell {
+			self.expect(0, 0)
+			self.expect(folderTotals(ctx, root, snapshot, prior))
+		}
+		tell = false
+		err = workspace.rescanNamesWith(dir, self.advance)
 		if err != nil && dir != "." {
 			err = workspace.rescanNames(".")
 		}
@@ -408,15 +440,57 @@ func (self *fileFolder) observe(ctx context.Context, clock Clock, store SidecarS
 		case <-repair:
 			repair = nil
 			dir = "."
+			tell = batch.missed()
 		case <-batch.pending:
 			select {
 			case <-ctx.Done():
 				return
 			case <-clock.After(settings.FolderRefreshDelay):
+				tell = batch.missed()
 				dir = batch.take()
 			}
 		}
 	}
+}
+
+// How many names and files a scan of the folder will pass: what it held last, or on the first scan ever, a count
+// that lists the directories and opens no file.
+func folderTotals(ctx context.Context, root *os.Root, held *workspaceSnapshot, prior []*fileFolderHint) (int, int) {
+	total, files := 0, 0
+	count := func(folder bool) {
+		total++
+		if !folder {
+			files++
+		}
+	}
+	for _, row := range held.paths {
+		count(row.file.Kind == "folder")
+	}
+	if total == 0 {
+		for _, hint := range prior {
+			count(hint.File.Kind == "folder")
+		}
+	}
+	if total != 0 {
+		return total, files
+	}
+	_ = fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, err error) error {
+		if err != nil || ctx.Err() != nil {
+			return fs.SkipAll
+		}
+		if name == "." {
+			return nil
+		}
+		if !indexNameAllowed(name) {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		count(entry.IsDir())
+		return nil
+	})
+	return total, files
 }
 
 // A cached row is usable only after authenticating the file through EOF.
@@ -488,7 +562,10 @@ func restoreFolderIds(root *os.Root, snapshot *workspaceSnapshot, hints []*fileF
 				previous = folderHint(root, old)
 			}
 			if name == match.Path || len(matches) == 1 && (previous == nil || key(previous) != key(hint)) {
-				row.file.FileId = match.FileId
+				row.file.FileId, row.file.Former = match.FileId, match.Former
+				if name != match.Path {
+					row.file.movedFrom(match, DefaultFileFindSettings().FormerNameCount)
+				}
 				delete(ids, key(hint))
 				break
 			}

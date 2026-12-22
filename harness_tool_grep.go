@@ -376,7 +376,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 	if self.harness != nil && self.harness.clock != nil {
 		now = self.harness.clock.Now()
 	}
-	var candidates []*fileCandidate
+	var sets []*fileNameSet
 	var turns []*fileTurn
 	if !strings.HasPrefix(find.Path, "ur://") {
 		held, err := harnessWorkspacePath(find.Path)
@@ -386,12 +386,13 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 		if err := workspace.usable(); err != nil {
 			return nil, err
 		}
-		snapshot := workspace.names.snapshot()
-		candidates, err = snapshot.candidates(held, settings)
-		if err != nil {
+		set, ok := workspace.names.findSetUnder(held, settings)
+		if !ok {
 			return nil, fmt.Errorf("Path not found: %s", find.Path)
 		}
-		turns = snapshot.turns
+		set.own = true
+		sets = append(sets, set)
+		turns = workspace.names.heldTurns()
 	}
 	var coverage []string
 	var history *fileHistory
@@ -401,7 +402,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 			return nil, err
 		}
 		workspace.names.rememberRepos(remote)
-		candidates = append(candidates, remote...)
+		sets = append(sets, remote...)
 		coverage = missing
 		if network, ok := self.harness.network.(*harnessSidecarNetwork); ok && find.Query != "" {
 			history = network.sidecar.fileHistory(ctx)
@@ -412,7 +413,7 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 			}
 		}
 	}
-	found, err := findFileNames(ctx, options, settings, now, candidates, turns, include)
+	found, err := findFileNames(ctx, options, settings, now, sets, &fileFindAccess{turns: turns, untrusted: include})
 	if err != nil {
 		return nil, err
 	}
@@ -427,25 +428,15 @@ func (self *harnessFindTool) Execute(ctx context.Context, callId string, args []
 			return nil, err
 		}
 	}
-	results := []string{}
-	for _, match := range found.Files {
-		line := match.Path
-		if match.Kind == "folder" {
-			line += "/"
-		}
-		if match.Why != "" {
-			line += " — " + match.Why
-		}
-		results = append(results, line)
-	}
+	results := found.Lines()
 	if len(results) == 0 {
 		results = append(results, "No files found matching pattern")
 	}
 	if found.Remaining > 0 {
 		results = append(results, fmt.Sprintf("%d more. Narrow the search.", found.Remaining))
 	}
-	if found.Withheld > 0 {
-		results = append(results, fmt.Sprintf("%d untrusted results withheld.", found.Withheld))
+	if withheld := found.WithheldLine(); withheld != "" {
+		results = append(results, withheld)
 	}
 	results = append(results, coverage...)
 	truncation := harnessTruncateHead(results, len(results), self.settings.OutputByteCount)

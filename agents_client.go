@@ -126,7 +126,10 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	if settings == nil {
 		settings = DefaultSkillSettings()
 	}
-	clock := args.Clock
+	clock := settings.clock
+	if clock == nil {
+		clock = args.Clock
+	}
 	if clock == nil {
 		clock = RealClock{}
 	}
@@ -464,6 +467,19 @@ func (self *AgentsClient) AgentRepo(ctx context.Context, name AgentName) (Id, er
 		next = read.Card.Parent
 	}
 	return Id{}, fmt.Errorf("%w: %s has no agent repo, nor any ancestor", ErrAgentCardAbsent, name)
+}
+
+// Where the person's message to name lands, cardRepo the repo its standing card names: AgentRepo's, or the member's agents
+// repo, addressed to the agent, where neither the card nor an ancestor's names one, as an enclave's agent's while the
+// network's log takes no repo from an enclave. The shared inbox holds messages to one agent as well (§20.7's to row), and
+// every agent's watch reads it. An agent's own message is not sent there: only a broadcast's check lets a tainted run
+// write where every agent reads (§7.8).
+func (self *AgentsClient) personMessageRepo(ctx context.Context, place *agentsPlace, name AgentName, cardRepo Id) (Id, error) {
+	repoId, err := self.AgentRepo(ctx, name)
+	if errors.Is(err, ErrAgentCardAbsent) && cardRepo == (Id{}) && place.agentsRepoId != (Id{}) {
+		return place.agentsRepoId, nil
+	}
+	return repoId, err
 }
 
 // Writes card at name over the version base, the read's newest (0 creates), as this sidecar: ErrEvsPathMoved or an

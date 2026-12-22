@@ -167,6 +167,46 @@ func TestRemoteHarnessOpensAnUnaskedEnclave(t *testing.T) {
 	}
 }
 
+// TEE-13. A person's list, by enrollment or by account, is read under one
+// configuration. One that arrives while the hosts are read makes the list be
+// read again, where the screen was told that it was refused. An account of
+// another member is still refused at once.
+func TestRemoteHarnessListIsReadAgainUnderALaterConfiguration(t *testing.T) {
+	core, net := testRemoteHarnessController(t)
+	if core.settings == nil {
+		t.Fatal("the fixture has no settings to follow its configuration by")
+	}
+	reads, arriving := 0, ""
+	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
+		Enclaves: func(context.Context, Id) ([]RemoteHarnessEnclave, error) {
+			reads++
+			if arriving != "" {
+				net.registerRemoteHarnessKey(net.admitRemoteHarnessDevice(arriving), arriving, bridge.KeyPurpose_KEY_PURPOSE_SSH)
+				arriving = ""
+			}
+			return nil, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	for i, read := range []func() (*RemoteHarnessList, error){
+		func() (*RemoteHarnessList, error) { return core.RemoteHarnessList(t.Context()) },
+		func() (*RemoteHarnessList, error) { return core.RemoteHarnessListForMember(t.Context(), net.member) },
+	} {
+		reads, arriving = 0, []string{"tablet", "desktop"}[i]
+		list, err := read()
+		if err != nil || reads != 2 || len(list.Harnesses) != i+1 {
+			t.Fatalf("list %d, during which a device joined, was read %d times: %+v, %v", i, reads, list, err)
+		}
+	}
+	reads = 0
+	if list, err := core.RemoteHarnessListForMember(t.Context(), NewId()); list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) || reads != 0 {
+		t.Fatalf("another member's account read %+v, %v, after %d reads", list, err, reads)
+	}
+}
+
 // Bind a member's existing session to an in-process link. Detaching the
 // verified host invalidates its registration before another operation.
 func TestRemoteHarnessesAttachDevice(t *testing.T) {

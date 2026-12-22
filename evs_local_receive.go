@@ -698,7 +698,7 @@ func (self *EvsGitReceiver) answerRefusal(ctx context.Context, refId Id, update 
 		return ng("too slow")
 	case isEvs && evsError.OutcomeUnknown:
 		return ng("remote outcome pending")
-	case isEvs && evsError.noWindowLocalCapacity():
+	case isEvs && evsError.storeFull():
 		// no wait ends it: the store's device has to get room first
 		drop()
 		return ng(evsGitStorageFullRefusal)

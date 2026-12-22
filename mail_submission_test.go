@@ -35,9 +35,11 @@ type testMailSubmissionWorld struct {
 	send      *mailClientTestWorld
 	parts     *mailSendTestParts
 	mailboxId Id
-	secret    string
-	server    *MailSubmissionServer
-	fed       *testMailImapListener
+	// the network's credential and its secret's text
+	credential *MailLocalCredential
+	secret     string
+	server     *MailSubmissionServer
+	fed        *testMailImapListener
 }
 
 func newTestMailSubmissionWorld(t *testing.T, settings *MailSubmissionSettings) *testMailSubmissionWorld {
@@ -55,13 +57,14 @@ func newTestMailSubmissionWorld(t *testing.T, settings *MailSubmissionSettings) 
 		t.Fatal(err)
 	}
 	world := &testMailSubmissionWorld{
-		t:         t,
-		clock:     newTestMailCredentialClock(time.UnixMilli(testMailIngestPushMillis)),
-		send:      send,
-		parts:     parts,
-		mailboxId: mailboxId,
-		secret:    secret.Text,
-		fed:       newTestMailImapListener(),
+		t:          t,
+		clock:      newTestMailCredentialClock(time.UnixMilli(testMailIngestPushMillis)),
+		send:       send,
+		parts:      parts,
+		mailboxId:  mailboxId,
+		credential: credential,
+		secret:     secret.Text,
+		fed:        newTestMailImapListener(),
 	}
 	account := &MailSubmissionAccount{NetworkId: testNetworkId, Credential: credential, Submitter: send.client}
 	world.server, err = NewMailSubmissionServer(context.Background(), &MailSubmissionServerArgs{
@@ -213,6 +216,63 @@ func TestMailSubmissionAuthenticatesItsCallerAtABoundedRate(t *testing.T) {
 		t.Fatalf("a wrong credential: %v", err)
 	}
 	world.signedIn()
+}
+
+// A credential made anew ends the sending of every session the one before opened: at MAIL, at RCPT, at DATA, and where it
+// was replaced while the message came in. Nothing is kept, deposited or queued, and the new one sends.
+func TestMailSubmissionReplacedCredentialSendsNothing(t *testing.T) {
+	world := newTestMailSubmissionWorld(t, nil)
+	message := testMailSubmissionMessage(testMailSendFrom, "Late")
+	atMail, atRcpt, atData, inData := world.signedIn(), world.signedIn(), world.signedIn(), world.signedIn()
+	for _, client := range []*smtp.Client{atRcpt, atData, inData} {
+		if err := client.Mail(testMailSendFrom, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, client := range []*smtp.Client{atData, inData} {
+		if err := client.Rcpt(testMailIngestRecipient, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writer, err := inData.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writer.Write([]byte(message)); err != nil {
+		t.Fatal(err)
+	}
+
+	replacement, err := NewMailLocalCredentialSecret(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := world.credential.Install(replacement.Verifier); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); testMailSubmitCode(err) != 530 {
+		t.Errorf("a message that was coming in: %v", err)
+	}
+	if err := atMail.Mail(testMailSendFrom, nil); testMailSubmitCode(err) != 530 {
+		t.Errorf("MAIL: %v", err)
+	}
+	if err := atRcpt.Rcpt(testMailIngestRecipient, nil); testMailSubmitCode(err) != 530 {
+		t.Errorf("RCPT: %v", err)
+	}
+	writer, err = atData.Data()
+	if err == nil {
+		_, writeErr := writer.Write([]byte(message))
+		err = errors.Join(writeErr, writer.Close())
+	}
+	if testMailSubmitCode(err) != 530 {
+		t.Errorf("DATA: %v", err)
+	}
+	if len(world.parts.snapshot()) != 0 || len(testMailSendOutbox(t, world.send)) != 0 {
+		t.Fatal("a replaced credential sent")
+	}
+	world.secret = replacement.Text
+	if err := testMailSubmit(world.signedIn(), []string{testMailIngestRecipient}, message); err != nil {
+		t.Fatalf("the new credential: %v", err)
+	}
 }
 
 // A From this account may not send as is refused 553 at DATA, and nothing is kept, deposited or queued.

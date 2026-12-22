@@ -464,6 +464,9 @@ type EvsWritePlan struct {
 	// the flags the plan was asked for (EvsPlanArgs.Flags), which the hook reads before the sender sets Flags: a
 	// CLOSURE, ERASE or CUT carries no in-ref entry
 	argsFlags uint32
+	// called with the ref version evs committed the push at, by this plan's own sender alone: what a hook that saw the
+	// plan does once its push stands (evs_index_writer.go's local layer)
+	committed []func(version uint64)
 	// a DROP's body and lists, which the sender builds afresh for each statement (evs_drop_push.go's evsDropSpec);
 	// nil for any other push
 	drop evsPushDrop

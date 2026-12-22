@@ -71,9 +71,11 @@ type serviceCallJson struct {
 // service_call's arguments as they read: the query encoded and the body serialized by the daemon.
 type serviceCallArguments struct {
 	// Only the ephemeral invocation has an input host and run.
-	env        *ServiceToolEnv
-	input      *HumanInput
-	human      bool
+	env   *ServiceToolEnv
+	input *HumanInput
+	human bool
+	// what the rates counted for this call, once they did
+	taken      *serviceRateTaken
 	connection string
 	method     string
 	path       string
@@ -461,10 +463,23 @@ func (self *ServiceComponent) sameCall(judgment *serviceJudgment, access *Connec
 // Holds a call to §25.8's caps and rates, and a tainted run's read to §25.10's check of what it would send, by the run
 // as it reads now, taking one of each rate where take is set.
 func (self *ServiceComponent) admit(env *ServiceToolEnv, call *ServiceCall, take bool) error {
+	_, err := self.admitCounted(env, call, take)
+	return err
+}
+
+// Admits the call arguments make, which is about to be sent, and notes on them what the rates counted for it.
+func (self *ServiceComponent) admitSend(env *ServiceToolEnv, call *ServiceCall, arguments *serviceCallArguments) error {
+	taken, err := self.admitCounted(env, call, true)
+	arguments.taken = taken
+	return err
+}
+
+// Admit's body: what the rates took where take is set.
+func (self *ServiceComponent) admitCounted(env *ServiceToolEnv, call *ServiceCall, take bool) (*serviceRateTaken, error) {
 	tainted := env.Tainted()
 	reads := call.Class == ServiceRuleRead
 	if (tainted || (env.CountsTainted && !reads)) && self.settings.TaintedRequestBodyMaxByteCount < len(call.Body) {
-		return serviceRefusal(ServiceCodeTooLarge, nil, "a request body past %d bytes in a run that has read untrusted content",
+		return nil, serviceRefusal(ServiceCodeTooLarge, nil, "a request body past %d bytes in a run that has read untrusted content",
 			self.settings.TaintedRequestBodyMaxByteCount)
 	}
 	if tainted && reads {
@@ -474,7 +489,7 @@ func (self *ServiceComponent) admit(env *ServiceToolEnv, call *ServiceCall, take
 			matcher = secrets
 		}
 		if SafetySecretHolds(call.leaving(), matcher) {
-			return serviceRefusal(ServiceCodeSecretInRequest, nil, "a tainted run's read that holds what looks like a secret")
+			return nil, serviceRefusal(ServiceCodeSecretInRequest, nil, "a tainted run's read that holds what looks like a secret")
 		}
 	}
 	return self.rates.take(env.AgentId, env.RunId, tainted && reads, take)
@@ -704,8 +719,12 @@ func (self *ServiceComponent) Call(ctx context.Context, env *ServiceToolEnv, raw
 	if arguments.input != nil && env.bindHumanInput != nil {
 		env.bindHumanInput(arguments.input)
 	}
-	if arguments.human && arguments.input == nil {
-		// the call is well formed: this device can't ask the person, and the agent is told what can (§37.15)
+	if arguments.human && !arguments.input.ready() {
+		// the call is well formed: this device can't ask the person, and the agent is told what can (§37.15), before
+		// anyone is asked to approve a call that could not be filled
+		if self.humanRefusal != nil {
+			return nil, self.humanRefusal(ctx)
+		}
 		return nil, ErrHumanInputUnavailable
 	}
 	result, label, err := self.call(ctx, env, arguments)
@@ -756,7 +775,7 @@ func (self *ServiceComponent) call(ctx context.Context, env *ServiceToolEnv, arg
 	readerTarget := func() bool { return env.readerTarget != nil && env.readerTarget(judgment.call) }
 	outward := env.writeNeedsReview(ctx, judgment.call) || readerTarget()
 	if !outward {
-		if err := self.admit(env, judgment.call, true); err != nil {
+		if err := self.admitSend(env, judgment.call, arguments); err != nil {
 			return nil, label, err
 		}
 		testHookBarrier("oauth_service_call.send.before", judgment.call.RepoId.String())
@@ -792,7 +811,7 @@ func serviceMarkRefusal(err error) error {
 // result untrusted.
 func (self *ServiceComponent) read(ctx context.Context, env *ServiceToolEnv, judgment *serviceJudgment, access *ConnectionAccess, arguments *serviceCallArguments) (*HarnessToolResult, error) {
 	// by the run as it was before this read taints it
-	if err := self.admit(env, judgment.call, true); err != nil {
+	if err := self.admitSend(env, judgment.call, arguments); err != nil {
 		return nil, err
 	}
 	if err := env.MarkRead(ctx, access.Definition); err != nil {

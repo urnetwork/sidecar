@@ -119,6 +119,9 @@ type urSettings struct {
 	// How long ur daemon waits at its end for each Sidecar, and for the ingest, to close: 30 s, a generation's
 	// components joining and the ingest's last flush on a slow disk.
 	CloseTimeout time.Duration
+	// How long systemd gives a stopping daemon past the gateway's PlannedRestartWait before it kills it: 90 s, systemd's
+	// own time to stop a service that names none (unit.go).
+	UnitCloseTimeout time.Duration
 	// The longest line `ur share get -` takes as the link, from stdin or the terminal (cmd_share.go): 1 KiB, far past
 	// the longest link's 161 B (a 63-character label, share/, a 26-character token and a 64-character fragment), so a
 	// file piped in by mistake is not read whole. A longer line is refused; zero or less refuses every line.
@@ -179,6 +182,7 @@ func defaultUrSettings() *urSettings {
 		RelayAnswerByteCount:       64 * 1024 * 1024,
 		RelayReconnectInterval:     1 * time.Second,
 		CloseTimeout:               30 * time.Second,
+		UnitCloseTimeout:           90 * time.Second,
 		ShareLinkByteCount:         1024,
 		AclSourceMaxByteCount:      4 * 1024 * 1024,
 		AclMemberPageCount:         8,
@@ -426,15 +430,43 @@ func (self *urCli) runCommand(ctx context.Context, command *urCommand, args []st
 		}
 	}
 	parser := &docopt.Parser{HelpHandler: docopt.NoHelpHandler, SkipHelpFlags: true}
-	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", args, "")
+	options, err := parseUrCommandUsage(parser, usage, args)
 	if err != nil && usage != command.usage {
-		options, err = parser.ParseArgs("Usage:\n"+command.usage+"\n", args, "")
+		options, err = parseUrCommandUsage(parser, command.usage, args)
 	}
 	if err != nil {
 		fmt.Fprintf(self.stderr, "Usage:\n%s\n", display)
 		return urExitUsage
 	}
 	return self.commandExit(command.name, command.run(ctx, self, options))
+}
+
+// args as usage's options. Where several lines of a usage take the same repeated option, docopt reads each line into the
+// one first value it parsed, and so answers some of the values twice: these are read again from the line args are of.
+func parseUrCommandUsage(parser *docopt.Parser, usage string, args []string) (docopt.Opts, error) {
+	options, err := parser.ParseArgs("Usage:\n"+usage+"\n", args, "")
+	if err != nil {
+		return nil, err
+	}
+	for line := range strings.SplitSeq(usage, "\n") {
+		// a usage may end in prose
+		if !strings.HasPrefix(line, "  ur ") {
+			continue
+		}
+		read, err := parser.ParseArgs("Usage:\n"+line+"\n", args, "")
+		if err != nil {
+			continue
+		}
+		for name, value := range read {
+			if values, ok := value.([]string); ok {
+				if _, repeated := options[name].([]string); repeated {
+					options[name] = values
+				}
+			}
+		}
+		break
+	}
+	return options, nil
 }
 
 // Reports a command's error after its view has returned and released its terminal.

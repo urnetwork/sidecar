@@ -23,10 +23,11 @@
 //	outcomes  committed: the push, its version and the path versions kept, the content out of the cache; PATH_CONFLICT,
 //	          evs's or the planner's on a base a newer version passed, and a removal of a path gone: conflict, kept
 //	          against the queue_id and raising evs_conflict {RepoId, RefId, Path: the written path, RequestId: the
-//	          queue_id}, never rebased; an answer evs gave for good: refused with its code; the holder away, or at its
-//	          cap or its disk's reserve, or the generation's end: the change stays and the round stops; any other
-//	          failure the same, counted, and once past QueueFailureCount with no attempt open, refused
-//	          (EVS_QUEUE_FAILED)
+//	          queue_id}, never rebased; the store full, at its cap or its disk's reserve: the change stays with its
+//	          content until the holder has room, uncounted, and the round goes on with the removals behind it that
+//	          touch no path a change before them names, since a full store takes those; an answer evs gave for good: refused with its code; the
+//	          holder away or the generation's end: the change stays and the round stops; any other failure the same,
+//	          counted, and once past QueueFailureCount with no attempt open, refused (EVS_QUEUE_FAILED)
 //	pick      a round delivers each change from the copy evsQueue.pick read, the change picked until the round lets it
 //	          go, so no join (evs_queue_join.go) rewrites it meanwhile and none of a join's writes is lost to the copy
 //	loop      a round at each change queued, the holder link's change of state, an endpoint swap and every
@@ -139,9 +140,29 @@ func (self *evsQueue) deliverRound(ctx context.Context) error {
 			return err
 		}
 		if err := self.deliverPicked(dispatch, record); err != nil {
+			if evsError, ok := EvsErrorOf(err); ok && evsError.storeFull() {
+				return errors.Join(err, self.deliverRemovals(dispatch, &source))
+			}
 			return err
 		}
 		delivered = true
+	}
+}
+
+// Delivers the removals that need no change before them, while the store takes nothing that adds to it: what the person
+// deletes on this device makes room for what waits.
+func (self *evsQueue) deliverRemovals(ctx context.Context, source *evsCacheStoreRef) error {
+	for {
+		record, err := self.pickRemoval(source)
+		if errors.Is(err, errEvsQueueStoreChanged) {
+			return nil
+		}
+		if err != nil || record == nil {
+			return err
+		}
+		if err := self.deliverPicked(ctx, record); err != nil {
+			return err
+		}
 	}
 }
 
@@ -366,19 +387,16 @@ func (self *evsQueue) failed(ctx context.Context, record *evsQueueRecord, err er
 		// Keep the staged content and attempt until the original store can answer.
 		return err
 	}
+	if evsError, ok := EvsErrorOf(err); ok && evsError.storeFull() {
+		record.Attempts = nil
+		return errors.Join(err, self.keep(record))
+	}
 	if evsError, ok := EvsErrorOf(err); ok && !evsError.OutcomeUnknown {
 		record.Attempts = nil
 		if !evsError.RefusesNothing() && evsError.Code != protocol.EvsRefusalCode_EVS_REFUSAL_CODE_UNSPECIFIED {
 			// evs's answer for good, its code kept
 			record.State, record.Code = EvsQueueRefused, strings.TrimPrefix(evsError.Code.String(), "EVS_REFUSAL_")
 			return self.end(record)
-		}
-		if evsError.noWindowLocalCapacity() {
-			// the holder has no room yet: the change waits for it uncounted, as for a holder that is away
-			if keepErr := self.keep(record); keepErr != nil {
-				return keepErr
-			}
-			return err
 		}
 	}
 	for _, invalid := range evsQueueInvalidErrors {
@@ -571,6 +589,10 @@ func (self *evsQueue) deliverDeposit(ctx context.Context, record *evsQueueRecord
 		// reads nothing of its ref (FS-23): past QueueFailureCount it ends uncertain, so the queue goes on
 		if _, offline := EvsHolderOfflineOf(err); offline || ctx.Err() != nil ||
 			errors.Is(err, errEvsQueueStoreChanged) || errors.Is(err, errEvsQueueFirst) {
+			return err
+		}
+		if evsError, ok := EvsErrorOf(err); ok && evsError.storeFull() {
+			// the holder has no room yet: the kept request goes again until it has
 			return err
 		}
 		record.Failures += 1

@@ -426,6 +426,39 @@ func TestMcpEnclaveBirthInAnAgentOnlyNetwork(t *testing.T) {
 	}
 }
 
+// AGENT-7 (§51.6): a retried birth answers the enclave its first try launched, on the terms that one was launched on,
+// though the price or the policy's image moved in between. A try that launched nothing holds a retry to no older terms.
+func TestMcpEnclaveBirthRetriedOnMovedTerms(t *testing.T) {
+	scene := newTestMcpEnclaveScene(t)
+	scene.accounts.ready(scene.request.NetworkId, true)
+	first := scene.birthArgs("first")
+	scene.orchestrator.chainStop = &testEnclaveChainStop{stopped: true}
+	if _, err := scene.broker.Create(t.Context(), first); !errors.Is(err, ErrEnclavePaused) || len(scene.store.records) != 0 {
+		t.Fatalf("a paused birth answered %v with %d records", err, len(scene.store.records))
+	}
+
+	scene.orchestrator.chainStop = &testEnclaveChainStop{}
+	dearer := scene.birthArgs("first")
+	dearer.Birth.PricePerHourNanoUsd++
+	born, err := scene.broker.Create(t.Context(), dearer)
+	if err != nil || born.Record.PricePerHourNanoUsd != dearer.Birth.PricePerHourNanoUsd || scene.provider.createCount != 1 {
+		t.Fatalf("a birth retried after a pause: %+v, %v, %d rooms", born, err, scene.provider.createCount)
+	}
+
+	newer := scene.birthArgs("first")
+	newer.Birth.ImageVersion = "synthetic-2"
+	for _, moved := range []*McpEnclaveCreateArgs{first, newer} {
+		replay, err := scene.broker.Create(t.Context(), moved)
+		if err != nil || replay.Row == nil || !replay.Starting || replay.Record.Ref != born.Record.Ref ||
+			replay.Record.PricePerHourNanoUsd != dearer.Birth.PricePerHourNanoUsd || replay.Record.BootstrapSha256 != born.Record.BootstrapSha256 {
+			t.Errorf("a birth retried on moved terms: %+v, %v", replay, err)
+		}
+	}
+	if count, _ := scene.broker.CreatedCount(t.Context()); count != 1 || len(scene.store.records) != 1 || scene.provider.createCount != 1 {
+		t.Fatalf("one birth counted %d, with %d records and %d rooms", count, len(scene.store.records), scene.provider.createCount)
+	}
+}
+
 // The broker's launch for an agent's birth in the scene's network, as Create makes it once the row is claimed.
 func (self *testMcpEnclaveScene) birthRequest(provider ComputeProviderId) *EnclaveLaunchRequest {
 	self.t.Helper()

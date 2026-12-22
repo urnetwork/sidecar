@@ -66,6 +66,8 @@ type searchOpenedRef struct {
 	source  *searchRankSource
 	probe   searchVersionProbe
 	local   *SearchLocalLayer
+	// Versions of the ref the host knew of when the search opened that neither the snapshot nor local holds.
+	uncovered int
 	// Kept records opened for this search, closed at its end.
 	reads []*SearchCacheRecordRead
 	// Where RK_g comes from in place of the engine's GkmClient: an indexer's serving, which asks gkm for nothing
@@ -401,6 +403,7 @@ func (self *searchOpenedRef) coverage() SearchRepoCoverage {
 	if self.snap == nil {
 		return coverage
 	}
+	coverage.Uncovered = self.uncovered
 	coverage.PinVersion = self.snap.Pin().Version
 	coverage.IndexedThrough = self.snap.IndexedThrough(self.refId)
 	if fromMs := self.snap.LatestFromMs(); 0 < fromMs {

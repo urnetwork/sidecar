@@ -261,7 +261,10 @@ ur id rm <name> [--network=<net>]
 ## ur mail (§15.6, §15.15)
 
 ```text
-ur mail enable [--network=<net>]    turns mail on: mailcfg, this member's mailbox, then POST /mail/enable
+ur mail enable [--network=<net>]    asks on /dev/tty, then turns mail on: mailcfg, this member's mailbox, then
+                                    POST /mail/enable
+ur mail disable [--network=<net>]   asks on /dev/tty, then turns mail off: the network's addresses take no mail, its
+                                    messages stay
 ur mail status [--network=<net>]    the network's mail status, this device's receiver and sender, and the indexer
                                     prompt
 ur mail recipients rm <alias> <recipient> [--network=<net>]
@@ -269,6 +272,8 @@ ur mail recipients rm <alias> <recipient> [--network=<net>]
 ur mail place [--network=<net>]     where this device's mail is on a Community network (§15.4)
 ```
 
+- `enable` files the statements that make the two repos, so it is a Confirm method: a yes on /dev/tty, or the app's
+  button, never MCP. A daemon files no statement unasked, so without the yes nothing is made.
 - With mail on, the daemon never idles out (§5.8), and `ur status` adds the same lines.
 - Until a mail indexer stands, both print §15.6's prompt: a phone alone cannot reliably receive mail, and a desktop
   `ur daemon`, a NAS or a VPS is needed.
