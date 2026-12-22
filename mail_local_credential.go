@@ -20,6 +20,8 @@
 //	          refusal from it in FailureWindow up to FailureDelayMax, before it answers, so a LAN host that guesses
 //	          (§15.16) gets a bounded rate whatever it sends; a success clears the address's count. A daemon holds
 //	          one for IMAP and submission alike, so alternating the two buys a guesser nothing
+//	replaced  a session keeps its login's verifier (MailLocalSignIn) and holds it to the one kept now before each
+//	          command, and an IDLE wakes at an Install: a credential made anew ends the sessions of the one before
 //
 // Safe for concurrent use.
 
@@ -117,6 +119,8 @@ func NewMailLocalCredentialSecret(settings *MailLocalCredentialSettings) (*MailL
 // One network's credential: its verifier in the mail component's keychain namespace. Safe for concurrent use.
 type MailLocalCredential struct {
 	secrets SidecarSecrets
+	// rises at each Install, so a session that waits learns that its login's credential was replaced
+	installs *MonitorValue[uint64]
 }
 
 // The credential over secrets, the mail component's keychain namespace of one network.
@@ -124,15 +128,20 @@ func NewMailLocalCredential(secrets SidecarSecrets) (*MailLocalCredential, error
 	if secrets == nil {
 		return nil, ErrMailLocalCredential
 	}
-	return &MailLocalCredential{secrets: secrets}, nil
+	return &MailLocalCredential{secrets: secrets, installs: NewMonitorValue(uint64(0))}, nil
 }
 
-// Keeps verifier in place of any earlier one, which stops opening anything at once. On the disk when it returns.
+// Keeps verifier in place of any earlier one, which stops opening anything at once: a login by it is refused, and the
+// sessions it opened end (MailLocalSignIn). On the disk when it returns.
 func (self *MailLocalCredential) Install(verifier []byte) error {
 	if len(verifier) != sha256.Size {
 		return ErrMailLocalCredential
 	}
-	return self.secrets.Put(mailLocalCredentialVerifierName, verifier)
+	if err := self.secrets.Put(mailLocalCredentialVerifierName, verifier); err != nil {
+		return err
+	}
+	self.installs.Update(func(count uint64) uint64 { return count + 1 })
+	return nil
 }
 
 // Whether a credential was made for this network.
@@ -155,6 +164,33 @@ func (self *MailLocalCredential) matches(presented []byte) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare(verifier, presented) == 1
+}
+
+// What a session keeps of the pair it signed in with: the verifier alone, which opens nothing. Safe for concurrent use.
+type MailLocalSignIn struct {
+	credential *MailLocalCredential
+	verifier   []byte
+}
+
+// The sign-in of a pair credential took.
+func newMailLocalSignIn(credential *MailLocalCredential, user string, password string) *MailLocalSignIn {
+	return &MailLocalSignIn{credential: credential, verifier: mailLocalCredentialVerifier(user, password)}
+}
+
+// Whether the credential was replaced since, so the session must end. False while the keychain cannot be read, a locked
+// one's case: the session's own reads answer for that, and it goes on once the keychain opens.
+func (self *MailLocalSignIn) Replaced() bool {
+	verifier, err := self.credential.secrets.Get(mailLocalCredentialVerifierName)
+	if err != nil {
+		return errors.Is(err, ErrSidecarStoreAbsent)
+	}
+	return subtle.ConstantTimeCompare(verifier, self.verifier) != 1
+}
+
+// Closes at the credential's next Install. Take it before Replaced, so an Install between the two is not missed.
+func (self *MailLocalSignIn) Installed() chan struct{} {
+	_, installed := self.credential.installs.Get()
+	return installed
 }
 
 // One client address's refusals.
@@ -245,7 +281,10 @@ func (self *MailLocalLogin) refused(client netip.Addr) time.Duration {
 }
 
 // This network's local credential, over the mail component's keychain namespace: ErrMailLocalCredential for a client
-// made without one.
+// made without one. Every one a client answers wakes the sessions of the others at its Install.
 func (self *MailClient) LocalCredential() (*MailLocalCredential, error) {
-	return NewMailLocalCredential(self.secrets)
+	if self.secrets == nil {
+		return nil, ErrMailLocalCredential
+	}
+	return &MailLocalCredential{secrets: self.secrets, installs: self.credentialInstalls}, nil
 }

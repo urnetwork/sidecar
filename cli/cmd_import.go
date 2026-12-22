@@ -176,6 +176,9 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				continue
 			}
 			cli.printf("%s\n", sidecar.HarnessSanitizeLine(fmt.Sprintf("%s  %s  %s  %s  %s  %s this month", ref.Name, row.Phase, ref.Fields.Harness, ref.Fields.Model, ref.Fields.Commit, urProgramBudgetUsd(row.MonthSpentNanoUsd))))
+			if row.Live != nil && row.Live.Log != "" {
+				cli.printf("%s\n", sidecar.HarnessSanitizeLine(row.Live.SetupStep+": "+row.Live.Log))
+			}
 			if request.Input != "" {
 				cli.printf("%s", urImportText(&sidecar.ProgramPackReview{Reference: ref, Items: urImportChoices(ref)}))
 			}
