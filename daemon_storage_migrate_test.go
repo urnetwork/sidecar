@@ -255,17 +255,25 @@ func TestDaemonStorageMigrateExportAnswersAtOnceAndResumes(t *testing.T) {
 		t.Fatalf("%d runs into %v, active %v", export.runs, folders, jobs.active())
 	}
 
-	// only the holder exports, refused before any job
+	// the network's store another device holds is exported through its holder
 	otherId := NewId()
 	sidecar.setStorageHolderSource(func() (*Id, string, bool) { return &otherId, "indexer", true })
-	if reply := callDaemonStorageExport(t, exportMethod, sidecar, t.TempDir()); reply.Refusal == nil || reply.Refusal.Code != StorageRefusalNotDriver {
-		t.Fatalf("not the holder: %+v", reply)
+	if reply := callDaemonStorageExport(t, exportMethod, sidecar, dir); reply.Export == nil || reply.Export.State != DaemonStorageExportRunning {
+		t.Fatalf("a store another device holds: %+v", reply)
 	}
+	<-export.reported
+	export.end <- ErrStorageExportOwner
+	jobs.wait()
+	reply = callDaemonStorageExport(t, exportMethod, sidecar, dir)
+	if job := reply.Export; job == nil || job.State != DaemonStorageExportFailed || job.Refusal == nil || job.Refusal.Code != StorageRefusalNotDriver {
+		t.Fatalf("a device that may not export it: %+v", reply.Export)
+	}
+	// a hosted store's is refused before any job
 	sidecar.setStorageLimits(&QuotaLimits{Tier: "team"})
 	if reply := callDaemonStorageExport(t, exportMethod, sidecar, t.TempDir()); reply.Refusal == nil || reply.Refusal.Code != StorageRefusalRefused {
 		t.Fatalf("hosted: %+v", reply)
 	}
-	if export.runs != 2 {
+	if export.runs != 3 {
 		t.Fatalf("a refused export ran: %d runs", export.runs)
 	}
 }

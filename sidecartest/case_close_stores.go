@@ -120,7 +120,7 @@ func (self *CaseClose) ScanPrivacy(name string, capture *PrivacyCapture, setting
 			reading.Note(string(class), fmt.Sprint(count))
 		}
 		for _, finding := range report.Findings {
-			reading.findTrial(self.settings, "%s", finding)
+			reading.Findf("%s", finding)
 		}
 		return reading, nil
 	})

@@ -145,14 +145,14 @@ func recordKindDirectory(kind RecordKind) (directoryOnly bool, coordination bool
 }
 
 // Whether this record is written only to the member's own vault stream (DESIGN-COMPUTE §29.13): a program's kinds,
-// and §36.5's open threads, which the person's own devices and enclaves alone write and no deposit or team record
-// carries (D-THR-1, D-THR-14).
+// §36.5's open threads and §37's redaction entries, which the person's own devices and enclaves alone write and no
+// deposit or team record carries (D-THR-1, D-THR-14, QD-2021).
 func recordProgramKind(kind RecordKind) bool {
 	switch kind {
 	case RecordKindProgram, RecordKindProgramSchedule, RecordKindProgramShare, RecordKindThread:
 		return true
 	}
-	return false
+	return kind.privateRedaction()
 }
 
 // The vault of an untagged member on a consented device that can write its own stream.
@@ -176,9 +176,10 @@ func recordThreadVault(auth RecordAuthView, sidecarId Id) (Id, bool) {
 }
 
 // The vault stream a record of recordProgramKind's kinds goes to from this sidecar: a program's from the member's
-// devices alone, an open thread's from their enclaves too.
+// devices alone, as a redaction's decisions and replacements are, and an open thread's and a redaction's confirmation
+// from their enclaves too, which hold bodies as any device does.
 func recordOwnStreamVault(auth RecordAuthView, sidecarId Id, kind RecordKind) (Id, bool) {
-	if kind == RecordKindThread {
+	if kind == RecordKindThread || kind == RecordKindRedactionConfirm {
 		return recordThreadVault(auth, sidecarId)
 	}
 	return recordProgramVault(auth, sidecarId)

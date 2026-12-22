@@ -74,6 +74,10 @@ const (
 	evsMirrorCacheDirectory = "cache"
 )
 
+// The mount registry's directory in the evs component's store (evs_local_mount.go), here since a mirror's end asks it
+// on every leg.
+const evsMountDirectory = "mounts/"
+
 // A number's digits in a mirror name: a u64 at its widest.
 const evsMirrorNumberDigitCount = 20
 
