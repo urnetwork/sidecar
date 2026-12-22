@@ -101,6 +101,43 @@ func TestProgramTemplateReaderVerdicts(t *testing.T) {
 	}
 }
 
+// Go ends a failed subtest's parents and its package as failed too. That is one
+// finding, and a package that fails with none of its tests is one of its own.
+func TestProgramTemplateGoFailures(t *testing.T) {
+	event := func(action, pkg, test string) string {
+		if test != "" {
+			test = `,"Test":"` + test + `"`
+		}
+		return `{"Action":"` + action + `","Package":"` + pkg + `"` + test + "}\n"
+	}
+	runs := event("run", "api", "FuzzParser") + event("run", "api", "FuzzParser/seed#0") + event("run", "api", "TestParser") + event("pass", "api", "TestParser")
+	fuzz := runs + event("fail", "api", "FuzzParser/seed#0") + event("fail", "api", "FuzzParser") + event("fail", "api", "")
+	for _, row := range []struct {
+		output string
+		want   []string
+		tests  int
+	}{
+		{output: fuzz, want: []string{"api/FuzzParser/seed#0"}, tests: 3},
+		{output: runs + event("fail", "api", "FuzzParser") + event("fail", "api", "FuzzParser/seed#0"), want: []string{"api/FuzzParser/seed#0"}, tests: 3},
+		{output: runs + event("pass", "api", "FuzzParser/seed#0") + event("fail", "api", "FuzzParser") + event("fail", "api", ""), want: []string{"api/FuzzParser"}, tests: 3},
+		{output: runs + event("pass", "api", "FuzzParser/seed#0") + event("pass", "api", "FuzzParser") + event("fail", "api", ""), want: []string{"api"}, tests: 3},
+		{output: fuzz + event("fail", "api/client", ""), want: []string{"api/FuzzParser/seed#0", "api/client"}, tests: 3},
+	} {
+		report, err := templateRunnerReport("test2json", []byte(row.output), 1)
+		if err != nil || !slices.Equal(report.findings, row.want) || len(report.tests) != row.tests {
+			t.Errorf("a run of %s found %+v, %v", row.output, report, err)
+			continue
+		}
+		if parent := "api/FuzzParser"; row.want[0] != "api" && report.tests[parent] {
+			t.Errorf("%s passes under %s", parent, row.want[0])
+		}
+		baseline, err := templateReadCheck("test2json", []byte(row.output), 1)
+		if err != nil || len(baseline) != len(row.want) {
+			t.Errorf("an install over %s found %q, %v", row.output, baseline, err)
+		}
+	}
+}
+
 // A fix moves what is below it. A finding left alone is the same finding on
 // its new line, and one on another file or with other words is a new one.
 func TestProgramTemplateFindingMoves(t *testing.T) {
