@@ -5002,6 +5002,18 @@ The enclave's network is its sidecar's, set by `ur` (R-ENC-4):
 
 Traffic the enclave sends through URnetwork (overlay flows, `auto`, `exits`) counts toward the transfer balance as all traffic does ([owner decision 10](DESIGN.md#od-10)); `direct` traffic is the provider's bandwidth, charged as `enclave_host_egress` where the provider bills it (§9.6). An enclave in the person's own cloud uses URnetwork's network the same way, its network egress-only (11.3), and its cloud bills its own egress to the person, never as a charge here ([owner decision 817](DESIGN.md#od-817)).
 
+**The mode in force (ENC-1, IMP-10, IMP-11, PAR-15).** The incarnation's daemon opens the mode the precedence above gives, and holds `none` before it, between two modes and after any failure:
+
+- **When.** From its join on, at each change of the network's config, at each change of the enclave's rules in its bridge's state and at most 30 s after the sponsor's settings file changed. A read or an application that fails puts `none` in force at once and is tried again 5 s later.
+- **The sponsor's file.** Where no row names a mode, a file that says `none` or `exits` holds the enclave to it, since both are narrower than `auto`. The indexer enclave reads no sponsor's file, so it leaves only by a row that names an exit.
+- **The bridge's gate.** The enclave's bridge carries a flow out only under the mode its own compiled rules name and the daemon has opened. A config that names another closes the gate before the daemon has read it.
+- **`auto`.** One session with URnetwork's network with post-quantum keys. No packet leaves until the session has its public exit. Local addresses are never routed there.
+- **`exits`.** The one exit the plan chose, and no other when it goes away.
+- **The transport's mark.** It stays on the daemon's own sockets in every mode, since the host's firewall passes nothing else.
+- **`direct`.** Opened only for a sponsor's file that holds the effect key of `enclave_egress_direct`'s approval. A file that says `direct` with no such key reads as one that names no mode.
+
+**The container's names.** The agents' container has one nameserver, its gateway, which answers no other source. A name in the network's zone goes to the overlay's resolver in every mode. Any other name is looked up for its IPv4 address through the mode's own session alone, never by the provider's resolver: it is refused under `none`, its IPv6 answer is empty, and other record types are not served.
+
 *Answers folded elsewhere that also amend this section:* QD-1391 (§16.3).
 
 ### 11.9 Storage
@@ -9627,6 +9639,12 @@ The `ip` is the host's overlay address as the config gives it (DESIGN §17.4), n
 | the browser sidecar | nothing; it shows the network's lists |
 
 **Enclaves.** An enclave's daemon, root outside its agents' container, reads the container's network namespace's tables too. A socket an agent opens there, `10.88.0.2:8000 (python3)`, shows under the enclave in its sponsor's view with "map it": the sponsor files `ur bridge expose :8000=10.88.0.2:8000` on the enclave, which signs the map as its host (DESIGN §17.8): "map it" in the apps (`Listeners().Map`), or `ur ssh <enclave> --user root ur bridge expose …` at a terminal, runs it over the sponsor's own `root` session, the tap or the terminal confirming that login (§12.8), and the enclave's `expose` request then waits for the sponsor's approval, an outward action approved on the sponsor's device (DESIGN §17.9); the daemon's NAT then dials the container's address through its veth, and the map ends with its incarnation, as the container's processes do; the map is a listed `map` entry, which the listeners rule opens. An agent may ask for a map through MCP's `bridge_expose`, which waits for that approval as every `expose` does (I-8). Keep the one-tap mapping and its approval independent of SSH. Local forwarding is deferred (§12.4, QD-1657). A program in the container names itself, so its description is the enclave's word (26.9). The enclave's SSH server is listed at its overlay address, port 22; the indexer enclave's admits no one, and its entry says so (§11.10).
+
+**How "map it" runs (ENC-1, SCOPE-5).**
+
+- **On the sponsor's device.** `Listeners().Map` runs only as the person's confirmed act, as the one command `ur bridge expose :<port>=<container address>:<port>` over a `root` session of the device's own SSH client. The session is opened to the incarnation whose listener was shown, never to a name: an enclave that has restarted since refuses the map as gone. A device with no SSH client refuses it. The app waits for the outcome on a session of its own, so the approval that the map waits for can be given in the same app.
+- **On the enclave.** A root session's `ur` reaches the daemon through a socket of its own, mode 0600 in a directory only root reads, outside the agents' container. It takes two calls: `bridge.expose`, for one port mapped onto the container's address, and `bridge.close`, for a rule of the enclave's own. It refuses a route, an exit, a forward, an egress change and any other target.
+- **The approval.** No call there counts as confirmed, whatever it says, so each map waits for the sponsor's approval.
 
 **Shared devices.** A LAN device its person shares through DESIGN §17.7.1 (`ur bridge share`) is no listener of its host: `ur bridge devices` lists it, its services reach Bonjour browsers by discovery's own records at the address its route serves, and a map to it is listed as any map.
 
