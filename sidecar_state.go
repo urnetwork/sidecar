@@ -186,6 +186,7 @@ func newSidecarBase(host SidecarHost, settings *SidecarSettings) *Sidecar {
 		eventCallbacks:          NewCallbackList[func(sidecarQueuedEvent)](),
 		wakes:                   NewMonitorValue[uint64](0),
 		runningGenerationNumber: NewMonitorValue[int64](0),
+		reconciledInstanceState: NewMonitorValue[SidecarInstanceState](""),
 		clock:                   settings.ClockOrReal(),
 		hostStores:              hostStores,
 		lifecycle:               sidecarLifecycle{state: SidecarStateLocked},

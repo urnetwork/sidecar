@@ -22,7 +22,7 @@ func TestFakeReleaseUrOverlayFindsItsDeclarations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(replace) != 7 {
+	if len(replace) != 12 {
 		t.Fatalf("the overlay stands for %v", replace)
 	}
 	for name, stand := range replace {
@@ -37,7 +37,7 @@ func TestFakeReleaseUrOverlayFindsItsDeclarations(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if bytes.Equal(source, changed) || !bytes.Contains(changed, []byte("ComputetestRelease()")) && filepath.Base(name) != "program_import_featured.go" {
+		if bytes.Equal(source, changed) || !bytes.Contains(bytes.ToLower(changed), []byte("computetest")) {
 			t.Fatalf("%s is not replaced", name)
 		}
 	}

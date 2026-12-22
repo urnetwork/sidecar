@@ -790,6 +790,38 @@ func TestEnrollRefusesALockedInstance(t *testing.T) {
 	}
 }
 
+// Unlock returns before the run loop has taken the Sidecar out of Locked. An enrollment made meanwhile waits for the
+// loop instead of refusing a store that is open.
+func TestEnrollRightAfterUnlockWaitsForTheRunLoop(t *testing.T) {
+	world := newTestEnrollWorld(t)
+	locked, release := make(chan struct{}), make(chan struct{})
+	remove := world.sidecar.AddEventCallback(func(event SidecarEvent) {
+		if event.Kind == SidecarEventState && event.State == SidecarStateLocked {
+			close(locked)
+			<-release
+		}
+	})
+	defer remove()
+	world.instance.Lock()
+	<-locked
+	if err := world.sidecar.Unlock(testPass); err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := world.enroll(ended)
+	paths := world.api.requestedPaths()
+	close(release)
+	if !errors.Is(err, context.Canceled) || len(paths) != 0 {
+		t.Fatalf("an enrollment while the run loop is behind: %v, sent %v", err, paths)
+	}
+	if err := world.enroll(context.Background()); err != nil {
+		t.Fatalf("an enrollment right after the unlock: %v", err)
+	}
+	awaitSidecarStatus(t, world.sidecar, atStatus(SidecarStateOffline, 1))
+}
+
 // The files under one network's directory.
 func networkFiles(t *testing.T, backend SidecarStoreBackend, networkId Id) []SidecarStoreEntry {
 	t.Helper()

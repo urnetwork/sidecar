@@ -135,7 +135,9 @@ func (self *Sidecar) run() {
 		if self.ctx.Err() != nil {
 			return
 		}
+		self.reconciledInstanceState.Set("")
 		self.reconcile(instanceState)
+		self.reconciledInstanceState.Set(instanceState)
 		select {
 		case <-self.ctx.Done():
 			return

@@ -208,3 +208,131 @@ func TestUrUninstallDaemonPurgeDeclinedDeletesNothing(t *testing.T) {
 		}
 	}
 }
+
+// A key store that is locked for deletes.
+type testLockedKeyStore struct {
+	sidecar.SidecarKeyStore
+}
+
+func (self *testLockedKeyStore) DeleteSecret(name string) sidecar.SidecarKeyStoreStatus {
+	return sidecar.SidecarKeyStoreLocked
+}
+
+// --purge deletes ur's item from the system's key store before the state that names it (§5.8, §5.9), and nobody else's; a
+// key store that is locked keeps the state, so running it again finishes.
+func TestUrUninstallDaemonPurgeDeletesTheKeyStoreItem(t *testing.T) {
+	for _, locked := range []bool{false, true} {
+		runner := &testUnitRunner{}
+		target := &testStoreUrDaemonTarget{testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner}}
+		daemon := startTestStoreUrDaemon(t, target, &testUrMigrations{})
+		cli, _, _ := newTestStoreUninstallCli(t, daemon.socketPath, runner, "y")
+		state := filepath.Join(t.TempDir(), "state")
+		backend, err := sidecar.NewSidecarOsBackend(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		store := sidecar.NewSidecarMemoryKeyStore()
+		if status := store.PutSecret("another program's", []byte("synthetic")); status != sidecar.SidecarKeyStoreOk {
+			t.Fatal(status)
+		}
+		instance, err := sidecar.NewSidecarInstance(t.Context(), &sidecar.SidecarInstanceArgs{Backend: backend, KeyStore: store, Settings: sidecar.DefaultSidecarSettings()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := instance.Unlock(nil); err != nil {
+			t.Fatal(err)
+		}
+		instance.Close()
+		names, err := sidecar.SidecarUnlockItemNames(backend, sidecar.DefaultSidecarSettings().KeychainSettings)
+		if err != nil || len(names) == 0 {
+			t.Fatalf("the state names %v: %v", names, err)
+		}
+		if _, status := store.GetSecret(names[0]); status != sidecar.SidecarKeyStorePresent {
+			t.Fatalf("the instance's item is %v", status)
+		}
+		cli.stateDirectory = func(string) (string, error) { return state, nil }
+		cli.systemKeyStore = func(string) (sidecar.SidecarKeyStore, error) {
+			if locked {
+				return &testLockedKeyStore{SidecarKeyStore: store}, nil
+			}
+			return store, nil
+		}
+		stderr := &strings.Builder{}
+		cli.stdout, cli.stderr = &strings.Builder{}, stderr
+		code := cli.main(context.Background(), []string{"ur", "--instance", "work", "uninstall-daemon", "--purge"})
+		_, status := store.GetSecret(names[0])
+		_, stateErr := os.Stat(state)
+		if locked {
+			if code == urExitOk || status != sidecar.SidecarKeyStorePresent || stateErr != nil || !strings.Contains(stderr.String(), "unlock the key store and run it again") {
+				t.Errorf("locked: exit %d %q, the item %v, the state %v", code, stderr.String(), status, stateErr)
+			}
+		} else if code != urExitOk || status != sidecar.SidecarKeyStoreAbsent || !errors.Is(stateErr, os.ErrNotExist) {
+			t.Errorf("exit %d %q, the item %v, the state %v", code, stderr.String(), status, stateErr)
+		}
+		if _, status := store.GetSecret("another program's"); status != sidecar.SidecarKeyStorePresent {
+			t.Errorf("another program's item is %v", status)
+		}
+	}
+}
+
+// A device that joined another's store still holds its island until its move: --purge names it with its size on disk and
+// offers the move, and a no deletes nothing. A move that ended, every repo freed, leaves nothing to name; a repo the
+// person skipped stays in it, and is named.
+func TestUrUninstallDaemonPurgeNamesAnUnmovedIsland(t *testing.T) {
+	networkId, sidecarId, holderId, repoId := sidecar.NewId(), sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	migration := func(state sidecar.SidecarMigrationState, source *sidecar.Id, step sidecar.SidecarMigrationStep) *sidecar.DaemonStorageMigration {
+		return &sidecar.DaemonStorageMigration{MigrationId: sidecar.NewId(), State: string(state), Source: sidecar.DaemonStorageStore{Mode: "island", HolderId: source},
+			Repos: []*sidecar.DaemonStorageMigrationRepo{{RepoId: repoId, Step: string(step)}}}
+	}
+	skipped := migration(sidecar.SidecarMigrationDone, &sidecarId, sidecar.SidecarMigrationStepSkipped)
+	freed := migration(sidecar.SidecarMigrationDone, &sidecarId, sidecar.SidecarMigrationStepFreed)
+	for _, c := range []struct {
+		name   string
+		listed []*sidecar.DaemonStorageMigration
+		lines  []string
+		named  bool
+		purged bool
+	}{
+		{name: "waiting, a no", listed: []*sidecar.DaemonStorageMigration{{MigrationId: sidecar.NewId(), State: "pending", Source: sidecar.DaemonStorageStore{Mode: "island", HolderId: &sidecarId}}},
+			lines: []string{"n"}, named: true},
+		{name: "a skipped repo", listed: []*sidecar.DaemonStorageMigration{skipped}, lines: []string{"y", "y"}, named: true, purged: true},
+		{name: "moved", listed: []*sidecar.DaemonStorageMigration{freed}, lines: []string{"y"}, purged: true},
+		{name: "skipped, then moved", listed: []*sidecar.DaemonStorageMigration{skipped, freed}, lines: []string{"y"}, purged: true},
+		{name: "the holder's own", listed: []*sidecar.DaemonStorageMigration{migration(sidecar.SidecarMigrationPending, &holderId, "")}, lines: []string{"y"}, purged: true},
+	} {
+		runner := &testUnitRunner{}
+		target := &testStoreUrDaemonTarget{
+			testIndexerUrDaemonTarget: testIndexerUrDaemonTarget{order: runner},
+			networks:                  []urNetworkStatus{{NetworkId: networkId, SidecarId: &sidecarId, State: "running"}},
+		}
+		daemon := startTestStoreUrDaemon(t, target, &testUrMigrations{
+			status: &sidecar.DaemonStorageReply{Storage: &sidecar.DaemonStorageState{Mode: "network", HolderId: &holderId}},
+			lists:  [][]*sidecar.DaemonStorageMigration{c.listed},
+		})
+		if err := daemon.daemon.AddSidecar(networkId, &sidecar.Sidecar{}); err != nil {
+			t.Fatal(err)
+		}
+		cli, tty, _ := newTestStoreUninstallCli(t, daemon.socketPath, runner, c.lines...)
+		state := filepath.Join(t.TempDir(), "state")
+		object := filepath.Join(state, "net", networkId.String(), "store", "synthetic", "object")
+		if err := os.MkdirAll(filepath.Dir(object), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(object, make([]byte, 3<<20), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cli.stateDirectory = func(string) (string, error) { return state, nil }
+		stdout, stderr := &strings.Builder{}, &strings.Builder{}
+		cli.stdout, cli.stderr = stdout, stderr
+		code := cli.main(context.Background(), []string{"ur", "--instance", "work", "uninstall-daemon", "--purge"})
+		if _, err := os.Stat(object); code != urExitOk || errors.Is(err, os.ErrNotExist) != c.purged {
+			t.Errorf("%s: exit %d %s, the island %v", c.name, code, stderr.String(), err)
+		}
+		named := strings.Contains(stdout.String(), "this device still holds the store it used before, 3 MiB, which has not moved whole") &&
+			strings.Contains(stdout.String(), "ur storage migrate --network="+networkId.String()) &&
+			strings.Contains(tty.written.String(), "Delete the 1 store(s) this device holds, 3 MiB of the network's data, for good?")
+		if named != c.named {
+			t.Errorf("%s: named %t: stdout %q, tty %q", c.name, named, stdout.String(), tty.written.String())
+		}
+	}
+}
