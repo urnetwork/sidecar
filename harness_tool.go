@@ -173,7 +173,9 @@ type HarnessCall struct {
 	// A service or calendar batch can request an approval while preparing its one effect.
 	parkedRequest *harnessParkedError
 	// The secure worker hands the original response to only one checked call.
-	human        *harnessHumanPrompt
+	human *harnessHumanPrompt
+	// The run's private values, once this call was given one (harness_private_counts.go).
+	private      atomic.Pointer[humanValues]
 	resumingTier string
 	dialogAnswer *harnessDialogAnswer
 	// Frozen from this run's strength and per-model measurements before the call.
@@ -414,6 +416,7 @@ type harnessToolCallResult struct {
 func harnessRunToolCall(ctx context.Context, call *HarnessCall, spec *HarnessToolSpec, tool HarnessTool, args []byte, update func(*HarnessToolUpdate)) (*harnessToolCallResult, error) {
 	call.setReading(true)
 	ran, err := harnessExecuteToolCall(ctx, call, spec, tool, args, update)
+	ran, err = call.withoutPrivate(ctx, ran, err)
 	if read := call.setReading(false); !read {
 		return ran, err
 	}

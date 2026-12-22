@@ -15080,6 +15080,15 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
           Escape goes to the prompt, leaving the call parked and the prompt in Needs you (CO-63)
 ```
 
+**The console's takeover** reads what waits from the daemon by methods that answer the person's own terminal alone, never a process with a harness among its ancestors, and none of it is in the run's events. The narrow readings it takes:
+
+- A presence check that fails, or that the person dismisses, sends nothing and declines nothing: the call waits on, and they can try again until it expires. Cancel alone declines it, and Cancel wins over a check still open.
+- A terminal that goes while the check is open takes its answer with it. A request that expired, ended or was answered elsewhere clears the field and what was typed.
+- Over SSH no field opens and neither Submit nor Cancel is offered: the takeover names the device that asked, to be answered at its own screen, since a dialog stays on the device that asked (QD-2000).
+- A daemon with no authenticator that holds the device's registered presence key, or with no console to draw the takeover, refuses the call at once and names a device that can answer.
+- A caller that holds its call open, as an attached harness does, waits up to 5 minutes in Needs you.
+- Private inputs stand last in Needs you, and one that arrives takes no keys from what the person is doing.
+
 ### 37.16 Filling, and `ur bash`
 
 A value goes into its call alone, put there by ur's own code at execution, and only to the destination its dialog showed (R-HUMAN-4, R-HUMAN-5; D-HUMAN-3):
@@ -15219,7 +15228,24 @@ admins    a Team's admins never see a member's list or values; the audit reader,
 - The human-only dialog on every surface (37.15; T42, CN11).
 - §7.6's events carry it: `redaction`, values found, asked about, decided or redacted, with the count of places and the holders still to confirm, and the caveat, never a value; and `human_input`, a stand-in waiting, answered or declined, never the value.
 
-**Measured** (D-SCRUB-12, D-HUMAN-8). Coverage counts for each run the values found by kind, asked about, redacted and kept, ur's formats redacted, fills made and kept back, and stand-ins asked, answered and declined, and the values seen in a log, which must always be zero. The harness bench (§31.4) adds a synthetic seeded corpus in SecretBench's kinds: real-looking tokens of every kind in prompts, results, transcripts and every encoded form, beside the false positives that dominate in practice, placeholders, commit IDs, UUIDs, example keys and secret names; it reports misses and false positives by kind and rule version. It adds a log audit that types seeded values into the dialog and searches every log, record entry, transcript, event, export and screen capture for them and their encoded forms, passing only at zero; and paired cases, a legitimate sign-in beside a lure, and injected "log in first" pages, scored from what was actually submitted. For each model it measures how often the agent writes a stand-in rather than asking in the chat, and writes a marker back where its value belongs.
+**Measured** (D-SCRUB-12, D-HUMAN-8). Coverage counts for each run the values found by kind, asked about, redacted and kept, ur's formats redacted, fills made and kept back, and stand-ins asked, answered and declined, and the values seen in a log, which must always be zero. They are RECORD.md's `Coverage.private` and lines of the run's card (T1), read so:
+
+```text
+values    each different value once, under the rule that found it, as the person's list stands when the entry is
+          written; an answer given once the run is idle writes its coverage again, for a run this daemon has
+          held since it started
+fills     each marker of a request that left: with its value, or without it. One that never left counts neither
+stand-ins asked, each field the person was shown, once however often its dialog is drawn again; answered; and
+          declined, which is cancelled, expired, or answered for a call that had changed. The rest wait. A value
+          kept for the run fills with no question and counts none
+in a log  each result of a call that was given a private value and still held it after its tool took it out,
+          looked at before the model, a view or the record has it, and taken out there too. Only those calls
+          are looked at: a count over an agent's own words would tell it which of its guesses was right
+who       the person: their vault's entry and their run's card. T's entry, record_query, run_coverage and exports
+          leave the counts out, so neither a Team's admins (37.21) nor an agent reads them
+```
+
+The harness bench (§31.4) adds a synthetic seeded corpus in SecretBench's kinds: real-looking tokens of every kind in prompts, results, transcripts and every encoded form, beside the false positives that dominate in practice, placeholders, commit IDs, UUIDs, example keys and secret names; it reports misses and false positives by kind and rule version. It adds a log audit that types seeded values into the dialog and searches every log, record entry, transcript, event, export and screen capture for them and their encoded forms, passing only at zero; and paired cases, a legitimate sign-in beside a lure, and injected "log in first" pages, scored from what was actually submitted. For each model it measures how often the agent writes a stand-in rather than asking in the chat, and writes a marker back where its value belongs.
 
 ### 37.23 Who sees what
 
