@@ -106,7 +106,7 @@ func TestProgramTemplateReleaseReaders(t *testing.T) {
 				"cargo":     `{"reason":"build-finished","success":true}`,
 				"golangci":  `{"Issues":[]}`, "biome": `{"diagnostics":[]}`, "pyright": `{"generalDiagnostics":[]}`, "violations": `{"summary":{"violations":[]}}`,
 				"json": `[]`, "eslint": `[]`, "deadcode": `[]`,
-				"import-linter": "Contracts: 1 kept, 0 broken.\n", "cargo-deny": `{"type":"summary","fields":{}}`, "sarif": `{"runs":[{"results":[]}]}`,
+				"import-linter": "Contracts: 1 kept, 0 broken.\n", "cargo-deny": `{"type":"summary","fields":{}}`, "sarif": `{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"a"}},"results":[]}]}`,
 			}[check.Reader]
 			if _, err := templateReadCheck(check.Reader, []byte(sample), 0); err != nil {
 				t.Errorf("%s: %s's reader %q reads no clean run", row.Id, templateCheckName(check), check.Reader)
