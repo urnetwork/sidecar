@@ -72,6 +72,7 @@ type threadDecision struct {
 	message string
 	origin  *HarnessOrigin
 	work    *threadWorkDecision
+	draft   *fileDraftReview
 }
 
 // An open thread store belongs to the same member as the agent registry and the daemon call.
@@ -245,7 +246,7 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 	if v.Forked || t.State == ThreadStateFinishing {
 		return nil, ErrThreadReviewChanged
 	}
-	if t.What == ThreadWhatRedacted || t.What == ThreadWhatEditorDraft {
+	if t.What == ThreadWhatRedacted {
 		return nil, ErrThreadNeedsOwner
 	}
 	if choice.Verb == ThreadRestore {
@@ -261,6 +262,12 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 	}
 	if t.Kind != ThreadKindQuestion && hasAnswer {
 		return nil, ErrThreadInvalid
+	}
+	if t.What == ThreadWhatEditorDraft {
+		if err := self.previewDraft(decision, choice); err != nil {
+			return nil, err
+		}
+		return decision, nil
 	}
 	if t.Kind == ThreadKindWork && t.What == ThreadWhatPullRequest {
 		if choice.Verb == ThreadFinish || t.Unverified || v.Pending || t.Where.PullRequest == "" {
@@ -361,6 +368,12 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 	}
 	if decision.work != nil {
 		return decision.applyWork(ctx, self, choice)
+	}
+	if decision.draft != nil {
+		if choice.Verb == ThreadRestore {
+			return decision.draft.restore(ctx, decision.version.Thread)
+		}
+		return decision.draft.drop(ctx, decision.version.Thread)
 	}
 	if decision.agent != nil {
 		// Claim this exact version before starting the continuation. No vault lock spans the prompt.
