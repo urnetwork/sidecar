@@ -291,7 +291,10 @@ type harnessAgent struct {
 	// Set by the first enclave prompt and retained for subsequent checks.
 	environmentRead bool
 	repositoryTest  string
-	enclaveDir      string
+	// Set for a template's run alone, before its first prompt: the facts its situation note opens with. The runner
+	// checks its finished work, so the Harness's own check of an answer is off (DESIGN-COMPUTE §41.8).
+	template   *harnessTemplateTask
+	enclaveDir string
 	// Authenticated person messages, protected by stateLock.
 	memory         harnessMemoryPrompt
 	planning       harnessPlanning
@@ -453,6 +456,8 @@ type harnessAgentStart struct {
 	depth             int
 	taintReasons      []RunTaintReason
 	marks             HarnessMark
+	// A template's run, whose own checks decide it (program_template_agent.go).
+	template *harnessTemplateTask
 	// the child's root link, its parent's run and the node it launched from
 	link *HarnessPiLink
 	// what the child takes from its parent's head, read at the launch (harness_cache_affinity.go)
@@ -683,9 +688,9 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		summaryFacts:     harnessSummaryFacts{count: self.skillSettings.SummaryFactCount},
 		idle:             make(chan struct{}),
 		parent:           start.parent, step: start.step, paths: slices.Clone(start.paths),
-		restrictedProgram: start.restrictedProgram,
-		depth:             max(start.depth, 1),
-		filedProgram:      newPromptProgram || start.parent != nil && start.parent.filedProgram,
+		restrictedProgram: start.restrictedProgram, template: start.template,
+		depth:        max(start.depth, 1),
+		filedProgram: newPromptProgram || start.parent != nil && start.parent.filedProgram,
 	}
 	for _, name := range head.tools.names {
 		if _, _, held := toolSet.tool(name); !held {

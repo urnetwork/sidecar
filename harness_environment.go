@@ -130,6 +130,10 @@ func (self *harnessAgent) noteEnvironment(ctx context.Context, messages *[]*Harn
 		self.enterFolder(harnessAttemptSource)
 		marker, inventory, _ = strings.Cut(inventory, "\n")
 	}
+	if self.template != nil {
+		// the template's own checks name the suite, and the runner runs them
+		marker = ""
+	}
 	switch marker {
 	case "go":
 		self.repositoryTest = "go test ./..."
