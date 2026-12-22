@@ -87,9 +87,10 @@ func (self scrubHistory) projectHistory(text []byte) ([]byte, int, error) {
 func (self scrubHistory) projectHistoryWithLock(text []byte) ([]byte, int) {
 	spans := []scrubSpan{}
 	for _, candidate := range scrubFindCandidates(text, false, self.decodeSettingsWithLock(), self.windowCandidatesWithLock) {
-		entry := candidate.entry
+		// a window finds the entry of one epoch, and the value's deciding entry may stand under another
+		entry := self.lookupWithLock(candidate.value)
 		if entry == nil {
-			entry = self.lookupWithLock(candidate.value)
+			entry = candidate.entry
 		}
 		if self.keptOnly {
 			if candidate.class != ScrubClassAlways && entry != nil && entry.Class != ScrubClassAlways && entry.State == RedactionStateKept {

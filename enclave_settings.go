@@ -63,6 +63,9 @@ type EnclaveSettings struct {
 	TryMaxCount int
 	// §11.11: silence before a running incarnation shows unreachable, still running and charged. 5 minutes.
 	UnreachableAfter time.Duration
+	// §11.11: how far a stop's time at the broker may stand outside a suspension of the account as the device read it,
+	// whose clock and reads differ from the broker's, and still be the balance's. 10 minutes.
+	BalanceStopSlack time.Duration
 	// §11.11: how long before the image profile's expires an incarnation's card says so and its keeper replaces it. 7
 	// days.
 	ProfileExpiryNotice time.Duration
@@ -79,6 +82,9 @@ type EnclaveSettings struct {
 	// may take. 5 seconds and 30 seconds; the role not ready by joining's timeout fails.
 	ReadinessPollInterval time.Duration
 	ReadinessPollTimeout  time.Duration
+	// §11.7 step 5: how long the broker holds one ask for a room's evidence, or one poll of the room's, before it answers
+	// that there is nothing yet. 25 seconds, inside the 30 the load balancer and the broker's own server give an answer.
+	EvidencePollTimeout time.Duration
 	// §43.16: how long an import's update waits for the enclave it replaced to end, asking each ReadinessPollInterval,
 	// before it says that one may still run. 5 minutes.
 	ReplacedEndTimeout time.Duration
@@ -172,12 +178,14 @@ func DefaultEnclaveSettings() *EnclaveSettings {
 		JoiningTimeout:              10 * time.Minute,
 		TryMaxCount:                 3,
 		UnreachableAfter:            5 * time.Minute,
+		BalanceStopSlack:            10 * time.Minute,
 		ProfileExpiryNotice:         7 * 24 * time.Hour,
 		IndexerReceiveTimeout:       30 * time.Minute,
 		IndexerTeamReceptionDelay:   24 * time.Hour,
 		KeeperNewMachineMaxPerWeek:  2,
 		ReadinessPollInterval:       5 * time.Second,
 		ReadinessPollTimeout:        30 * time.Second,
+		EvidencePollTimeout:         25 * time.Second,
 		ReplacedEndTimeout:          5 * time.Minute,
 		AuthKeyDuration:             15 * time.Minute,
 		Tiers:                       DefaultEnclaveTierLimits(),
