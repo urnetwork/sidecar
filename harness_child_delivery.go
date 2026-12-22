@@ -44,7 +44,11 @@ func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) 
 		return ErrHarnessAgentClosed
 	}
 	if self.running || self.paused != nil || !item.wake {
-		self.steering = append(self.steering, item)
+		if item.followUp {
+			self.followUps = append(self.followUps, item)
+		} else {
+			self.steering = append(self.steering, item)
+		}
 		self.stateLock.Unlock()
 		steering, followUps := self.queues()
 		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
@@ -61,25 +65,27 @@ func (self *harnessAgent) deliverWake(ctx context.Context, item *harnessQueued) 
 
 // Carry the original run origin and its private receipts together.
 func (self *harnessQueued) wakeInput() *harnessInput {
-	return &harnessInput{wake: true, text: self.text, origin: self.origin, step: self.step, job: self.job, calendar: self.calendar, decisions: self.decisions}
+	return &harnessInput{wake: !self.followUp, text: self.text, origin: self.origin, step: self.step, job: self.job, calendar: self.calendar, decisions: self.decisions}
 }
 
 // The preceding turn may have drained steering just before a child replied.
 // Claim the first undelivered wake while ending that turn under the same
-// lock. A paused prompt keeps the queue for Resume.
+// lock, a follow-up's only after every other. A paused prompt keeps the queue for Resume.
 func (self *harnessAgent) claimRunMessageWithLock() (context.Context, *harnessInput) {
 	if self.closed || self.paused != nil || self.lastStopReason == HarnessStopAborted {
 		return nil, nil
 	}
-	for i, item := range self.steering {
-		if !item.wake {
+	for _, queue := range []*[]*harnessQueued{&self.steering, &self.followUps} {
+		i := slices.IndexFunc(*queue, func(item *harnessQueued) bool { return item.wake })
+		if i < 0 {
 			continue
 		}
 		runCtx, err := self.startRunWithLock()
 		if err != nil {
 			return nil, nil
 		}
-		self.steering = append(self.steering[:i], self.steering[i+1:]...)
+		item := (*queue)[i]
+		*queue = slices.Delete(*queue, i, i+1)
 		return runCtx, item.wakeInput()
 	}
 	return nil, nil

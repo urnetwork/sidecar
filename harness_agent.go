@@ -315,6 +315,9 @@ type harnessAgent struct {
 	workSlotHeld bool
 	runSlotsOnce sync.Once
 	runSlots     chan struct{}
+	// parkedWorkers whose outcome will wake the agent, and who hears that some of its work ended (harness_agent_rest.go)
+	wakingCount int
+	onWorkEnded func()
 	// the last run's final assistant message and its stop reason, which agent_wait answers
 	lastMessage    *HarnessPiMessage
 	lastLeftOpen   []*HarnessThreadView
@@ -1017,8 +1020,10 @@ type harnessQueued struct {
 	// what the Harness decided for the person in text, which the prompt that hears it lists at its end
 	decisions []HarnessQuestionDecision
 	wake      bool
-	text      string
-	origin    *HarnessOrigin
+	// a wake that opens a prompt of its own once no work remains, rather than joining the turn that runs
+	followUp bool
+	text     string
+	origin   *HarnessOrigin
 }
 
 // The texts of queued, in order.
@@ -1194,6 +1199,7 @@ func (self *harnessAgent) endRun() {
 	}
 	self.refreshEntryWorkProgress()
 	self.workActivityChanged()
+	self.workEnded()
 }
 
 // Queues text for after the current turn, as the person's.
@@ -1461,6 +1467,7 @@ func (self *harnessAgent) closeAgent() bool {
 		self.harness.openRunClosed(self)
 	}
 	self.lease.release()
+	self.workEnded()
 	return true
 }
 

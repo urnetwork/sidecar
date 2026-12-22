@@ -186,8 +186,10 @@ type mcpSubagentHarness interface {
 type mcpLocalSubagent interface {
 	RunId() sidecar.Id
 	Wait(ctx context.Context, timeout time.Duration) (*sidecar.HarnessSubagentProgress, error)
-	Steer(ctx context.Context, text string, followUp bool) error
+	Steer(ctx context.Context, steer *sidecar.HarnessSubagentSteer) error
 	Stop()
+	// whether the run ended, whatever its asker has read of it
+	Ended() bool
 }
 
 // *sidecar.Harness as an mcpSubagentHarness.
@@ -366,8 +368,6 @@ type mcpHarnessRunWaitOut struct {
 	*sidecar.HarnessSubagentProgress
 	// the run's place in its session's queue, from 1
 	Position int `json:"position,omitempty"`
-	// the session's last words while it works, fenced
-	Message string `json:"message,omitempty"`
 	// why the run waits, failed or was cut short, fenced
 	Reason string `json:"reason,omitempty"`
 }
@@ -402,7 +402,8 @@ type mcpHarnessRunActOut struct {
 // the outcome, and a steer may answer *sidecar.ApprovalPendingError.
 type mcpHarnessRunDriver interface {
 	wait(ctx context.Context, timeout time.Duration) (*mcpHarnessRunWaitOut, error)
-	steer(ctx context.Context, text string, followUp bool) (string, error)
+	// call is the steer's own, whose run it comes from
+	steer(ctx context.Context, call *McpCall, text string, followUp bool) (string, error)
 	stop(ctx context.Context) (string, error)
 }
 
@@ -436,10 +437,11 @@ func (self *mcpHarnessRun) wait(ctx context.Context, timeout time.Duration) (*mc
 	return &mcpHarnessRunWaitOut{HarnessSubagentProgress: progress}, nil
 }
 
-func (self *mcpHarnessRun) steer(ctx context.Context, text string, followUp bool) (string, error) {
+func (self *mcpHarnessRun) steer(ctx context.Context, call *McpCall, text string, followUp bool) (string, error) {
 	var err error
 	if self.local != nil {
-		err = self.local.Steer(ctx, text, followUp)
+		runId := call.RunId
+		err = self.local.Steer(ctx, &sidecar.HarnessSubagentSteer{RunId: &runId, Text: text, FollowUp: followUp})
 	} else {
 		err = self.target.Steer(ctx, self.targetRunId, text, followUp)
 	}
@@ -918,8 +920,12 @@ func (self *mcpHarnessRunTools) wait(ctx context.Context, call *McpCall, in *mcp
 	if err != nil {
 		return nil, err
 	}
-	// the run's words reach the asker as untrusted, its run tainted first (§15.2)
+	// the run's words reach the asker as untrusted, its run tainted first (§15.2), and with what restricts them, its run
+	// marked first (§25.10)
 	if err := result.Untrusted(ctx); err != nil {
+		return nil, err
+	}
+	if err := mcpHarnessTakeMarks(ctx, call, result, out.Marks); err != nil {
 		return nil, err
 	}
 	result.SetSource(mcpHarnessRunSourceName)
@@ -943,6 +949,23 @@ func (self *mcpHarnessRunTools) wait(ctx context.Context, call *McpCall, in *mcp
 	return out, nil
 }
 
+// Marks the asking run with a run's marks before it reads the run's words, since the marks follow what the words were
+// made of (DESIGN-COMPUTE §7.8, §25.10): limited_use to a session whose calls the router checks alone, service_model to
+// any other.
+func mcpHarnessTakeMarks(ctx context.Context, call *McpCall, result *McpResult, marks sidecar.HarnessMark) error {
+	if marks&sidecar.HarnessMarkLimitedUse != 0 {
+		if err := result.MarkLimitedUse(ctx); err != nil {
+			return err
+		}
+	}
+	for _, mark := range (marks &^ sidecar.HarnessMarkLimitedUse).Names() {
+		if err := call.Mark(ctx, mark); err != nil {
+			return errMcpMarkFailed
+		}
+	}
+	return nil
+}
+
 // harness_run_steer: a steer or a follow-up.
 func (self *mcpHarnessRunTools) steer(ctx context.Context, call *McpCall, in *mcpHarnessRunSteerIn, result *McpResult) (*mcpHarnessRunActOut, error) {
 	if in.Mode != "" && in.Mode != mcpHarnessRunModeSteer && in.Mode != mcpHarnessRunModeFollowUp || strings.TrimSpace(in.Text) == "" {
@@ -952,7 +975,7 @@ func (self *mcpHarnessRunTools) steer(ctx context.Context, call *McpCall, in *mc
 	if err != nil {
 		return nil, err
 	}
-	outcome, err := run.steer(ctx, in.Text, in.Mode == mcpHarnessRunModeFollowUp)
+	outcome, err := run.steer(ctx, call, in.Text, in.Mode == mcpHarnessRunModeFollowUp)
 	if pending, ok := errors.AsType[*sidecar.ApprovalPendingError](err); ok {
 		return &mcpHarnessRunActOut{Run: in.Run, Outcome: mcpHarnessRunApprovalPending, ApprovalId: pending.ApprovalId.String()}, nil
 	}

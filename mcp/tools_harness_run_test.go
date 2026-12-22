@@ -67,7 +67,10 @@ type testLocalSubagent struct {
 	runId     sidecar.Id
 	progress  []*sidecar.HarnessSubagentProgress
 	steers    []string
-	stopped   bool
+	// the run each steer came from
+	steerRunIds []sidecar.Id
+	stopped     bool
+	ended       bool
 }
 
 func (self *testLocalSubagent) RunId() sidecar.Id {
@@ -92,18 +95,25 @@ func (self *testLocalSubagent) Wait(ctx context.Context, timeout time.Duration) 
 	return &copied, nil
 }
 
-func (self *testLocalSubagent) Steer(ctx context.Context, text string, followUp bool) error {
+func (self *testLocalSubagent) Steer(ctx context.Context, steer *sidecar.HarnessSubagentSteer) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.stopped {
 		return sidecar.ErrHarnessSubagentInvalid
 	}
 	mode := "steer:"
-	if followUp {
+	if steer.FollowUp {
 		mode = "follow_up:"
 	}
-	self.steers = append(self.steers, mode+text)
+	self.steers = append(self.steers, mode+steer.Text)
+	self.steerRunIds = append(self.steerRunIds, *steer.RunId)
 	return nil
+}
+
+func (self *testLocalSubagent) Ended() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stopped || self.ended
 }
 
 func (self *testLocalSubagent) Stop() {
@@ -230,8 +240,9 @@ func TestHarnessRunHandsATaskToSidecarsHarness(t *testing.T) {
 	acted := &mcpHarnessRunActOut{}
 	env.data("harness_run_steer", map[string]any{"run": out.Run, "text": "only the security fixes"}, acted)
 	env.data("harness_run_steer", map[string]any{"run": out.Run, "text": "then the rest", "mode": "follow_up"}, acted)
-	if run := env.subagents.runs[0]; len(run.steers) != 2 || run.steers[0] != "steer:only the security fixes" || run.steers[1] != "follow_up:then the rest" {
-		t.Fatalf("the steers: %v", run.steers)
+	if run := env.subagents.runs[0]; len(run.steers) != 2 || run.steers[0] != "steer:only the security fixes" || run.steers[1] != "follow_up:then the rest" ||
+		run.steerRunIds[0] != env.runId || run.steerRunIds[1] != env.runId {
+		t.Fatalf("the steers: %v from %v", run.steers, run.steerRunIds)
 	}
 	env.data("harness_run_wait", map[string]any{"run": out.Run}, waited)
 	if waited.State != sidecar.HarnessSubagentDone || !strings.Contains(waited.Result, "the summary") ||
@@ -296,6 +307,40 @@ func TestHarnessRunRefusesBeforeAnythingStarts(t *testing.T) {
 	}
 	if len(env.subagents.started) != 0 {
 		t.Fatalf("a refused run started: %d", len(env.subagents.started))
+	}
+}
+
+// What a subagent read restricts whoever reads its words (DESIGN-COMPUTE §25.10): a private run's result marks its
+// asker's run first, and a limited_use one's reaches no session whose model calls the router does not check.
+func TestHarnessRunWaitCarriesTheRunsMarks(t *testing.T) {
+	env := newTestHarnessRunEnv(t)
+	start := func(marks sidecar.HarnessMark) string {
+		out := &mcpHarnessRunOut{}
+		env.data("harness_run", map[string]any{"harness": "ur", "model": "local:scripted", "task": "read the mail"}, out)
+		run := env.subagents.runs[len(env.subagents.runs)-1]
+		run.progress = []*sidecar.HarnessSubagentProgress{{State: sidecar.HarnessSubagentDone, Result: "canary-words", Marks: marks}}
+		return out.Run
+	}
+	marksOf := func() sidecar.HarnessMark {
+		names, err := env.network.runs.Marks(env.runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sidecar.HarnessMarkOf(names)
+	}
+	waited := &mcpHarnessRunWaitOut{}
+	env.data("harness_run_wait", map[string]any{"run": start(0)}, waited)
+	if !strings.Contains(waited.Result, "canary-words") || marksOf() != 0 {
+		t.Fatalf("an unmarked run's result %q left the asker marked %v", waited.Result, marksOf().Names())
+	}
+	env.data("harness_run_wait", map[string]any{"run": start(sidecar.HarnessMarkPrivate)}, waited)
+	if !strings.Contains(waited.Result, "canary-words") || marksOf() != sidecar.HarnessMarkPrivate {
+		t.Fatalf("a private run's result %q left the asker marked %v", waited.Result, marksOf().Names())
+	}
+	response := env.refusal("harness_run_wait", map[string]any{"run": start(sidecar.HarnessMarkPrivate | sidecar.HarnessMarkLimitedUse)})
+	if response.Error.Code != McpCodeRefused || !strings.HasPrefix(response.Error.Message, "service_model: ") ||
+		strings.Contains(response.Error.Message, "canary-words") || strings.Contains(string(response.Error.Data), "canary-words") {
+		t.Fatalf("a limited_use run's result, to a session off the gateway: %+v", response.Error)
 	}
 }
 
