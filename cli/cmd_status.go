@@ -4,8 +4,9 @@
 // SidecarStats' counters, which carry no requester, repo or query label (I-13). Each path a mirror journalled as ignored
 // under a repo's prefix rules, and not yet repaired, is listed with its version, kind and signer (DESIGN-DETAILS 16.2.5,
 // 16.2.8): the device's own plaintext, shown to its person and in no log. The daemon's reply never holds a token, a key
-// or the pass, which its reply walk refuses (daemon_rpc.go). Then the update line and a daemon of another release (DESIGN-COMPUTE §45.10;
-// cmd_update_status.go), and §18.9's host probes, the rung and any interception (cmd_status_hosts.go).
+// or the pass, which its reply walk refuses (daemon_rpc.go). Then the update line and a daemon of another release
+// (DESIGN-COMPUTE §45.10; cmd_update_status.go), and §18.9's host probes, the rung and any interception
+// (cmd_status_hosts.go).
 
 package main
 
