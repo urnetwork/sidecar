@@ -15067,6 +15067,26 @@ channel   on an inherited fd or stdin, never an environment variable, which same
           never argv, the process list or a file; the command runs as a sandbox user of its own beside the
           agents' container, in a process namespace of its own and sharing the container's files, so no
           process of the agents' can trace it or read its memory or environment
+default   with no `--enclave`, the person's one running agents' enclave; with several running it asks for a name
+          and picks none; an enclave that gave no attestation takes no such command (QD-2261)
+key       before the dialog the device takes the ReaderKey gkm serves for that incarnation and holds its
+          signature to the identity key the incarnation's provisioning evidence names; gkm is trusted for
+          neither, and a key that doesn't check refuses before anything is asked
+sent      over the evidence-bound SSH session to the enclave's daemon, as an operation of its own that an older
+          image refuses; the seal binds the one-use receipt, the command's text, its egress, its limit, how many
+          values there are and the key, and pads them, so a value opens for that one command alone and its
+          size doesn't show its length
+limit     120 seconds, the Harness's default for bash; the command then ends with exit code 124 and says it
+          timed out; output cut at its limit also loses its last bytes, as many as a cut value could fill
+approval  Submit approves a call with a stand-in; the person's own `ur bash` without one is confirmed on their
+          terminal, as `ur ssh`'s command is; an attached run's without one asks kind 24 where it can reach out
+runner    one container isolates it today, systemd-nspawn's; gVisor's, and any other, refuses. The user is
+          60800 of the container's own range, with one capability, reading and writing the container's files
+bounds    its programs and libraries are the container's files, which the agents may have changed: the command
+          is as trustworthy as they are, as any command there is. It shares the container's network, so what it
+          sends in the clear, the container's root can see
+in place  the Harness's own `bash` inside the enclave refuses a stand-in as unavailable, since its dialog would
+          have to open on another device (QD-2000)
 stores    what the command stores, such as a login's token, stays in the container as any file does, which the
           agents may use and read: the dialog says so, and the redactor redacts it in every result
 egress    the command reaches only what the enclave's egress allows (§11.8), and the dialog names that egress
@@ -23613,6 +23633,8 @@ Every Q- item, 645 in all, each answered (CO-14). An answer stands as the design
 - **QD-2259 · Remove artificial test scheduling gates (§22, QD-2201, QD-2254, QD-2257 and QD-2258).** Start every ready independent in-scope local check, profile, trial and group at full available speed. The assigned owner verifies exact inputs, private outputs, fixture independence and real physical safety before starting. No numerical test quota, separate routine pre-admission review, unrelated success or completion of independent positive trials gates another independent launch. Require every applicable positive, expected refusal, failure history and independent result verification before acceptance. Preserve ordering for genuine shared state, behavioral or timing dependencies, exclusive resources and actual physical emergencies. Preserve sealed active attempts and guards. Future disjoint roles may overlap when their exact reciprocal peer identities and fixture independence are verified; retain one actual database writer and reject unknown overlap. Keep compiler safety and actual ownership boundaries. See [FINALIZE2 §9](FINALIZE2.md#parallel-acceptance-checks-qd-2254) and the [repair cycle](handoff/fm1/LANES.md#repair-cycle-qd-2201).
 
 - **QD-2260 · Accept remaining source tracks and hand off runtime qualification (§22, QD-2257 and QD-2259).** For this FINAL-MERGE1 source handoff, the owner waives remaining runtime waiting for track source/merge acceptance. Accept the last ten members on independently reviewed exact source ancestry, implementation or test-only correction and actual available evidence. Preserve failures, expected refusals, unrun checks, unavailable environments and owner holds. Hand outstanding source-specific runtime and broader integration work to the successor developer in [INTEGRATION.md](INTEGRATION.md#integration-work-handed-to-the-next-developer). Preserve the clean D2 checkpoint and unissued D5/A4 and D6/A5 plans. Start no additional integration or service run for this handoff. Once all source acceptance records are complete, commit and merge the handoff documents to the sidecar branches, pull and push as the owner directed. This current closeout waiver supersedes the acceptance waiting portion of QD-2259 only here. It changes no runtime result and authorizes no deployment, live release or external owner action.
+
+- **QD-2261 · The enclave runner for a command with a private input (§§7.8, 11.4, 37.15, 37.16, 37.18, QD-2000 and QD-2219).** Give the attested HumanBash host its enclave half. Pick the person's only running agents' enclave where the call names none, and refuse with a request for a name where several run. Refuse an enclave without attestation, a disclosure that is owed, a command that holds a secret of the device, and a ReaderKey whose signature does not hold to the identity key of the provisioning evidence. Send the command as the SSH session's own `private` operation, for the agent login and the origin of the person or an attached run alone. Seal the values to the ReaderKey, bound to the one-use receipt, command, egress, limit, count and key, and padded to 1 KiB. Only the enclave's daemon opens them, after every check and before the claim, and clears them at the end. Start the command as user 60800 of the agents' container in user, process, mount, IPC and UTS namespaces of its own, with the container's files and network, one capability (CAP_DAC_OVERRIDE), no new privileges and the container's syscall filter; pass each value on an inherited descriptor. Refuse a container that cannot isolate it, gVisor's included, and never run it as an ordinary command instead. End it at 120 seconds or when the session is lost. Submit is the approval of a call with a stand-in; without one, an attached run's outward command asks for kind 24 and the person's own is confirmed on their terminal. A caller whose run cannot be told gets nothing run. State in the dialog that stored files stay readable to the agents. Agents may have changed the container's programs, and its root can see plain traffic: neither is new, and neither is claimed otherwise. The in-enclave Harness `bash` keeps refusing a stand-in (QD-2000). The isolation has a root-only test on a Linux kernel; it is not proved on a measured image until one exists (K-104 to K-110).
 
 ## Appendix C. Glossary
 
