@@ -8,7 +8,8 @@
 //	        held, the balance the states read, promo, §9.9's state by its word and the account's version, both
 //	        auto-renew modes with whether threshold is off and why, whether this caller may buy (§9.10) and whether
 //	        credits are on sale (Q-BAL-13), so the apps offer credit only where both hold, from low on the
-//	        enclaves a suspension would stop and the indexer enclave's days left, the hosted store's retention
+//	        enclaves a suspension would stop and the indexer enclave's days left, the enclaves whose next month
+//	        available can't cover within 3 days of its start (§48.13), the hosted store's retention
 //	        reserve, null where the network has none (DESIGN-SECOND-PASS.md §48.11, §48.18): what it holds, the held
 //	        bytes and target of its last hourly recompute, and whether the balance funded it, which `ur compute
 //	        status`, T7, ST3 and the estimate before a write that adds more than 1 credit read, and the date the free
@@ -48,6 +49,7 @@ type ComputeBalanceAnswer struct {
 	SalesOpen        bool                       `json:"sales_open"`
 	AtRiskEnclaveIds []operator.Id              `json:"at_risk_enclave_ids"`
 	IndexerDaysLeft  *int64                     `json:"indexer_days_left,omitempty"`
+	MonthsDue        []*ComputeMonthDueBody     `json:"months_due,omitempty"`
 	UpdateTimeMs     int64                      `json:"update_time_ms"`
 	StorageReserve   *ComputeStorageReserveBody `json:"storage_reserve"`
 	// Unix milliseconds; absent outside a suspension.
@@ -57,6 +59,14 @@ type ComputeBalanceAnswer struct {
 	// When the free balance expires, Unix milliseconds (§48.7): T7's and `ur compute status`'s "Credits expire Dec 16,
 	// 2027"; absent while the rule is off.
 	CreditExpireTimeMs *int64 `json:"credit_expire_time_ms,omitempty"`
+}
+
+// An enclave whose reserved month ends within MonthReserveWarning, what its next month needs and available can't cover
+// (§48.13). The device names the enclave.
+type ComputeMonthDueBody struct {
+	EnclaveId   operator.Id `json:"enclave_id"`
+	NeedNanoUsd int64       `json:"need_nano_usd"`
+	PeriodEndMs int64       `json:"period_end_ms"`
 }
 
 // The balance's storage_reserve.
@@ -81,6 +91,11 @@ func ComputeBalanceAnswerOf(balance *controller.ComputeBalanceState, autoRenew *
 		SalesOpen:        salesOpen,
 		AtRiskEnclaveIds: append([]operator.Id{}, balance.AtRiskEnclaveIds...),
 		IndexerDaysLeft:  balance.IndexerDaysLeft,
+	}
+	for _, month := range balance.MonthsDue {
+		answer.MonthsDue = append(answer.MonthsDue, &ComputeMonthDueBody{
+			EnclaveId: month.EnclaveId, NeedNanoUsd: month.NeedNanoUsd, PeriodEndMs: month.PeriodEnd.UnixMilli(),
+		})
 	}
 	if !balance.UpdateTime.IsZero() {
 		answer.UpdateTimeMs = balance.UpdateTime.UnixMilli()

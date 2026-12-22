@@ -644,29 +644,20 @@ func computeEnclaveReserveWarn(env operator.Env, ctx context.Context, settings *
 		if err != nil || open == nil || open.ReserveId != reserve.ReserveId || !open.Renew {
 			return err
 		}
-		facts, err := model.ComputeEnclaveReserveFactsInTx(env, ctx, tx, reserve.NetworkId, *reserve.EnclaveId)
-		if err != nil || !computeEnclaveReserveStands(facts) {
-			return err
-		}
-		next := reserve.PeriodEnd.Add(settings.MonthReserveTime)
-		need, err := ComputeEnclaveReserveAmount(facts.PricePerHourNanoUsd, *reserve.PeriodEnd, next)
-		if err != nil {
-			return err
-		}
 		available, err := computeEnclaveReserveAvailableInTx(env, ctx, tx, settings, reserve.NetworkId)
 		if err != nil {
 			return err
 		}
-		if need <= available {
-			return nil
+		month, err := computeEnclaveReserveNextInTx(env, ctx, tx, settings, open, available)
+		if err != nil || month == nil {
+			return err
 		}
-		periodEnd := *reserve.PeriodEnd
 		if err := computeNoticeInTx(env, ctx, tx, &ComputeNotice{
 			NetworkId: reserve.NetworkId, Kind: ComputeNoticeMonthReserveDue,
 			Key:              string(ComputeNoticeMonthReserveDue) + "/" + reserve.ReserveId.String(),
-			AmountNanoUsd:    need,
+			AmountNanoUsd:    month.NeedNanoUsd,
 			BalanceNanoUsd:   available,
-			RetryTime:        &periodEnd,
+			RetryTime:        &month.PeriodEnd,
 			AtRiskEnclaveIds: []operator.Id{*reserve.EnclaveId},
 		}); err != nil {
 			return err
