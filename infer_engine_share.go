@@ -2,14 +2,16 @@
 
 // Sharing one local model (DESIGN-COMPUTE §6.5): local agents that use one model share its engine, one call at a time
 // on a phone and up to two on a desktop with the memory for both, the rest waiting in arrival order between whole
-// calls; the Harness reads an agent's status as waiting, naming the model, until its call's start (§20.6). Each agent
-// keeps its own conversation while memory allows; past that, a waiting agent's conversation is closed and, at its turn,
-// reopened from its saved messages, which every call carries whole.
+// calls, a first pass's calls ahead of later work's (§35.15); the Harness reads an agent's status as waiting, naming
+// the model, until its call's start (§20.6). Each agent keeps its own conversation while memory allows; past that, a
+// waiting agent's conversation is closed and, at its turn, reopened from its saved messages, which every call carries
+// whole.
 //
 // Two halves, one a side of the helper's protocol:
 //
-//   - inferEngineShare, the daemon's: a loaded model's slots, one an engine, granted in arrival order. A call holds its
-//     slot from its start to its end, so a call waits between whole calls, never between tokens.
+//   - inferEngineShare, the daemon's: a loaded model's slots, one an engine, granted in arrival order, later work's
+//     calls after every other. A call holds its slot from its start to its end, so a call waits between whole calls,
+//     never between tokens.
 //   - inferEnginePool, the helper's: the model's engines, each running one call at a time with one live conversation,
 //     since interleaved conversations on one engine lose state (#2807). A call goes to the idle engine that holds its
 //     agent's conversation, else to an idle one holding none, else to the idle one used least recently, whose
@@ -26,13 +28,29 @@ import (
 	"sync"
 )
 
-// One loaded model's calls: up to slots at once, the rest waiting in arrival order.
+// The context key that marks a call of later work.
+type inferLaterCallKey struct{}
+
+// Marks ctx's local calls as later work's, which the Harness decides from the run's own clock. Every other call goes
+// ahead of them at the engine.
+func withInferLaterCall(ctx context.Context) context.Context {
+	return context.WithValue(ctx, inferLaterCallKey{}, true)
+}
+
+// One waiting call.
+type inferEngineWaiter struct {
+	// closed when the call holds a slot
+	grant chan struct{}
+	later bool
+}
+
+// One loaded model's calls: up to slots at once, the rest waiting in arrival order, later work's last.
 type inferEngineShare struct {
 	stateLock sync.Mutex
 	slots     int
 	busy      int
-	// each waiting call's grant, in arrival order; closed when the call holds a slot
-	waiters []chan struct{}
+	// the waiting calls, in the order they are granted
+	waiters []*inferEngineWaiter
 	// a test's seam: called once a call has taken its place in line, nil otherwise
 	waited func()
 }
@@ -43,35 +61,43 @@ func newInferEngineShare(slots int) *inferEngineShare {
 }
 
 // Waits its turn, in arrival order, for a slot, which release frees. A call that arrives while others wait waits behind
-// them even where a slot is free, so no call passes one that came first. ctx's error where ctx ends first, its place
-// given up.
+// them even where a slot is free, so no call passes one that came first, except that a call of later work
+// (withInferLaterCall) waits behind every other: a first pass never queues behind it. ctx's error where ctx ends first,
+// its place given up.
 func (self *inferEngineShare) acquire(ctx context.Context) error {
-	grant := func() chan struct{} {
+	later, _ := ctx.Value(inferLaterCallKey{}).(bool)
+	waiter := func() *inferEngineWaiter {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		if self.busy < self.slots && len(self.waiters) == 0 {
 			self.busy += 1
 			return nil
 		}
-		grant := make(chan struct{})
-		self.waiters = append(self.waiters, grant)
-		return grant
+		waiter := &inferEngineWaiter{grant: make(chan struct{}), later: later}
+		index := len(self.waiters)
+		if !later {
+			if first := slices.IndexFunc(self.waiters, func(other *inferEngineWaiter) bool { return other.later }); 0 <= first {
+				index = first
+			}
+		}
+		self.waiters = slices.Insert(self.waiters, index, waiter)
+		return waiter
 	}()
-	if grant == nil {
+	if waiter == nil {
 		return nil
 	}
 	if self.waited != nil {
 		self.waited()
 	}
 	select {
-	case <-grant:
+	case <-waiter.grant:
 		return nil
 	case <-ctx.Done():
 	}
 	waiting := func() bool {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		index := slices.Index(self.waiters, grant)
+		index := slices.Index(self.waiters, waiter)
 		if index < 0 {
 			return false
 		}
@@ -90,10 +116,10 @@ func (self *inferEngineShare) release() {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if 0 < len(self.waiters) {
-		grant := self.waiters[0]
+		waiter := self.waiters[0]
 		self.waiters = slices.Delete(self.waiters, 0, 1)
 		// the slot passes to it, so busy stays
-		close(grant)
+		close(waiter.grant)
 		return
 	}
 	self.busy -= 1

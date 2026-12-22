@@ -1,0 +1,253 @@
+//go:build sidecar_testhooks && (darwin || linux) && !ios_extension && !sidecar_http && !js && !sdk_mobile_bind
+
+// The first pass's gate over a real repository: the enclave stand-in runs the
+// product's own git commands and Python's own test runner, so what an edited
+// test, a reverted hunk or a refactored line does is what they really do.
+package sidecar
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	testGateTest = "python3 -m unittest"
+	testGateCode = `def login(name):
+    return 500
+
+
+def logout(name):
+    return 200
+`
+	testGateTests = `import unittest
+
+from login import login, logout
+
+
+class TestLogin(unittest.TestCase):
+    def test_answer(self):
+        self.assertEqual(login("dana"), 200)
+
+
+class TestLogout(unittest.TestCase):
+    def test_answer(self):
+        self.assertEqual(logout("dana"), 200)
+`
+)
+
+// One enclave agent over a repository with a first commit.
+type testGateRun struct {
+	world     *harnessTestWorld
+	container *HarnessProcessContainerForTest
+	agent     *harnessAgent
+	log       *harnessEventLog
+}
+
+// Commits the files and starts an agent whose configured check is the repository's own.
+func newTestGateRun(t *testing.T, files map[string]string) *testGateRun {
+	t.Helper()
+	for _, name := range []string{"git", "python3"} {
+		if _, err := exec.LookPath(name); err != nil {
+			t.Fatalf("this host lacks %s", name)
+		}
+	}
+	run := &testGateRun{container: NewHarnessProcessContainerForTest(t, t.TempDir())}
+	files[".gitignore"] = "__pycache__/\n"
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(run.container.Workspace(), name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run.git(t, "init", "-q", "-b", "main")
+	run.git(t, "add", "--all")
+	run.git(t, "-c", "user.name=Dana", "-c", "user.email=dana@example.com", "commit", "-q", "-m", "Start")
+	run.world = newHarnessTestWorld(t, nil, map[string]*HarnessToolSpec{
+		AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan], harnessToolBash: harnessToolSpecs[harnessToolBash],
+	}, &HarnessArgs{Container: run.container})
+	run.agent = run.world.agent(t, &HarnessAgentSpec{Test: testGateTest}).(*harnessAgent)
+	// The last work report waits out its interval on the fake clock, and closing waits for it.
+	t.Cleanup(func() { run.world.clock.Advance(time.Second) })
+	run.log = harnessCollect(t, run.agent)
+	return run
+}
+
+// Runs git in the enclave's repository, apart from anything the agent does.
+func (self *testGateRun) git(t *testing.T, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false"}, args...)...)
+	cmd.Dir = self.container.Workspace()
+	cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null")
+	output, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v (%s)", args, err, output)
+	}
+	return string(output)
+}
+
+// The results the run published, in order.
+func (self *testGateRun) results(t *testing.T) []HarnessPassResult {
+	t.Helper()
+	var results []HarnessPassResult
+	for _, event := range self.log.until(t, HarnessEventAgentSettled) {
+		var result HarnessPassResult
+		if event.Type == HarnessEventFirstPass && event.Decode("first_pass", &result) || event.Type == HarnessEventLaterStep && event.Decode("later_step", &result) {
+			results = append(results, result)
+		}
+	}
+	return results
+}
+
+// A plan of one first-pass step and any later ones.
+func testGatePlan(t *testing.T, done bool, later ...string) string {
+	t.Helper()
+	state := map[bool]string{false: "doing", true: "done"}[done]
+	steps := []map[string]any{{"id": "login", "title": "Fix the login", "state": state, "makes": []string{"login.py"}, "estimate": 8}}
+	items := []map[string]any{}
+	for _, title := range later {
+		items = append(items, map[string]any{"text": title, "kind": "do", "why": "Agreed for later"})
+		steps = append(steps, map[string]any{"id": strings.ToLower(strings.Fields(title)[0]), "title": title, "state": "todo", "pass": "later", "makes": []string{"login.py"}, "estimate": 1})
+	}
+	plan, err := json.Marshal(map[string]any{"goal": "Make the login tests pass", "done": "TestLogin and TestLogout pass", "first_pass": []string{"login"},
+		"estimate": 8, "deadline": "60 minutes", "later": items, "steps": steps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(plan)
+}
+
+// A bash call which writes whole files.
+func testGateWrite(t *testing.T, id string, files ...[2]string) [3]string {
+	t.Helper()
+	var command strings.Builder
+	for _, file := range files {
+		command.WriteString("cat > " + file[0] + " <<'END'\n" + file[1] + "END\n")
+	}
+	data, err := json.Marshal(map[string]string{"command": command.String()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return [3]string{id, harnessToolBash, string(data)}
+}
+
+// DUE-27. An edited test that passes proves nothing about the code. The tests
+// the run started with are run in its place, the agent is told so, and what it
+// adds counts beside them. A condition on a test's own value comes with the
+// delivery. Before, any edit to a test refused the delivery whatever the code
+// did, and a run could still end with its edited copy as the evidence.
+func TestHarnessDeadlineOriginalTestsGate(t *testing.T) {
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	edited := strings.Replace(testGateTests, "login(\"dana\"), 200", "login(\"dana\"), 500", 1)
+	edge := testGateTests + "\n\nclass TestLoginEdge(unittest.TestCase):\n    def test_answer(self):\n        self.assertEqual(login(\"\"), 500)\n"
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+		harnessToolsCall(testGateWrite(t, "edit-test", [2]string{"test_login.py", edited})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+		harnessTextCall("The login is fixed."),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"test_login.py", edge},
+			[2]string{"login.py", strings.Replace(testGateCode, "    return 500", "    if name == \"dana\":\n        return 200\n    return 500", 1)})),
+		harnessTextCall("The login is fixed."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	results := run.results(t)
+	calls := run.world.router.made()
+	if len(calls) != 6 {
+		t.Fatalf("the run made %d calls", len(calls))
+	}
+	refusal, err := json.Marshal(calls[4].Messages)
+	if err != nil || !strings.Contains(string(refusal), harnessOriginalRepair) || !strings.Contains(string(refusal), "500 != 200") {
+		t.Fatalf("the agent was not told which tests refused its work: %.2000s, %v", refusal, err)
+	}
+	if len(results) != 1 || results[0].Stage != "delivered" || !strings.Contains(results[0].Detail, "the original tests pass") ||
+		!strings.Contains(results[0].Detail, `Look at login.py:2 decides on "dana", a value from the tests`) {
+		t.Fatalf("delivered %+v", results)
+	}
+	if held := run.git(t, "show", results[0].Branch+":test_login.py"); held != edge {
+		t.Fatalf("the delivery lost the agent's own test: %s", held)
+	}
+	if leftovers, err := filepath.Glob(filepath.Join(run.container.root, "tmp", "*")); err != nil || len(leftovers) != 0 {
+		t.Fatalf("the gate left %v behind: %v", leftovers, err)
+	}
+}
+
+// DUE-28. Pruning reverts the first pass's hunks one at a time and keeps the
+// reverts its checks survive, on the last checkpoint, with no model call.
+func TestHarnessDeadlinePruneByRevert(t *testing.T) {
+	lines := []string{}
+	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
+		lines = append(lines, name+" = 0", "", "")
+	}
+	before := strings.Join(lines, "\n") + "\n"
+	tests := "import unittest\n\nimport login\n\n\nclass TestLogin(unittest.TestCase):\n    def test_answer(self):\n        self.assertEqual((login.a, login.c, login.f, login.g), (1, 1, 1, 1))\n\n\nclass TestLogout(unittest.TestCase):\n    def test_answer(self):\n        self.assertEqual(login.b, 0)\n"
+	after := strings.NewReplacer("a = 0", "a = 1", "c = 0", "c = 1", "d = 0", "d = 1\n# more", "f = 0", "f = 1").Replace(before)
+	after = "# Login\n" + strings.Replace(after, "e = 0\n", "", 1) + "g = 1\n"
+	run := newTestGateRun(t, map[string]string{"login.py": before, "test_login.py": tests})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false, "Prune the change")}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", after})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true, "Prune the change")}),
+		harnessTextCall("The login is fixed."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	results := run.results(t)
+	if calls := run.world.router.made(); len(calls) != 4 {
+		t.Fatalf("pruning asked a model: %d calls", len(calls))
+	}
+	if len(results) != 2 || results[1].Stage != "kept" || results[1].Detail != "3 of 7 changes reverted, 4 restored, the checks passing after each" {
+		t.Fatalf("pruned %+v", results)
+	}
+	want := strings.NewReplacer("a = 0", "a = 1", "c = 0", "c = 1", "f = 0", "f = 1").Replace(before) + "g = 1\n"
+	if held := run.git(t, "show", results[1].Branch+":login.py"); held != want {
+		t.Fatalf("pruning kept %q", held)
+	}
+	if held := run.git(t, "show", results[0].Branch+":login.py"); held != after {
+		t.Fatalf("pruning moved the first checkpoint: %q", held)
+	}
+}
+
+// DUE-28. A refactor of lines the checks run is kept. One which reaches a line
+// they never run passes the same checks and is offered instead.
+func TestHarnessDeadlineRefactorNeedsCoveredLines(t *testing.T) {
+	code := strings.Replace(testGateCode, "    return 500", "    if name is None:\n        return 400\n    return 200", 1)
+	tidy := strings.Replace(code, "    return 200\n\n\ndef", "    answer = 200\n    return answer\n\n\ndef", 1)
+	reach := strings.Replace(tidy, "        return 400", "        return 401", 1)
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	plan := []string{"Tidy the handler", "Rename the refusal"}
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false, plan...)}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", code})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true, plan...)}),
+		harnessTextCall("The login is fixed."),
+		harnessToolsCall(testGateWrite(t, "tidy", [2]string{"login.py", tidy})),
+		harnessTextCall("The handler is tidy."),
+		harnessToolsCall(testGateWrite(t, "reach", [2]string{"login.py", reach})),
+		harnessTextCall("The refusal is renamed."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	results := run.results(t)
+	stages := []string{}
+	for _, result := range results {
+		stages = append(stages, result.Stage)
+	}
+	if !slices.Equal(stages, []string{"delivered", "kept", "tried, not kept"}) || !strings.Contains(results[2].Detail, "Offer this change separately") {
+		t.Fatalf("the slices ended as %+v", results)
+	}
+	for i, want := range []string{code, tidy, reach} {
+		if held := run.git(t, "show", results[i].Branch+":login.py"); held != want {
+			t.Fatalf("%s holds %q", results[i].Branch, held)
+		}
+	}
+}
+
+// Go's own profile names a file under its module and a block by its corners.
+func TestHarnessGoLinesRun(t *testing.T) {
+	run := harnessGoLinesRun("example.com/app\nexample.com/app/web/login.go:3.30,5.2 1 2\nexample.com/app/web/login.go:5.2,7.3 1 0\nexample.com/other/x.go:1.1,2.2 1 1\n")
+	if len(run) != 1 || !run["web/login.go"][3] || !run["web/login.go"][5] || run["web/login.go"][6] || len(run["web/login.go"]) != 5 {
+		t.Fatalf("read %v", run)
+	}
+}
