@@ -40,9 +40,13 @@ func TestKeychainPassSetsTheFirstPass(t *testing.T) {
 	run := func(want int, lines ...string) string {
 		t.Helper()
 		cli, _, stderr := newTestUrCli(daemon.socketPath)
-		cli.openTty = func() (urTty, error) { return &testTty{lines: lines}, nil }
+		tty := &testTty{lines: lines}
+		cli.openTty = func() (urTty, error) { return tty, nil }
 		if code := cli.main(context.Background(), []string{"ur", "keychain", "pass"}); code != want {
 			t.Fatalf("ur keychain pass with %q ends with %d, not %d: %s", lines, code, want, stderr)
+		}
+		if !strings.HasPrefix(tty.written.String(), "Press Enter alone if no pass is set yet.\ncurrent pass: ") {
+			t.Errorf("ur keychain pass asks %q", tty.written.String())
 		}
 		return stderr.String()
 	}
