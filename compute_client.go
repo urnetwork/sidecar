@@ -927,8 +927,8 @@ func registerComputeBudgetRaiseEffect(effect func(client *ComputeClient, action 
 // approval-capable device, never an agent's own (§27.4: the classifier never decides kind 21). Answers
 // approval_pending with the approval's id while the person decides, and done once the broker stored the approved
 // raise; a retry after the decision spends it, and one while the raise holds is done again. Once the raise ended, was
-// denied or came to nothing, the same args ask the person anew (budget_raises.go), unless they name the approval. An
-// approved raise the broker refused or never answered, or whose period ended before its answer came, is
+// denied, came to nothing or ran out of time, the same args ask the person anew (budget_raises.go), unless they name the
+// approval. An approved raise the broker refused or never answered, or whose period ended before its answer came, is
 // ErrComputeBudgetRaiseNotDone. Refused before anything is filed while BAL-M12-16's effect is not in this build
 // (ErrComputeBudgetRaiseUnavailable).
 func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetRaiseArgs) (*ComputeBudgetRaiseResult, error) {
@@ -940,9 +940,25 @@ func (self *ComputeClient) RaiseBudget(ctx context.Context, args *ComputeBudgetR
 	if err != nil {
 		return nil, err
 	}
-	if args.ApprovalId != nil && !slices.Contains(filed, stored) {
+	again := slices.Contains(filed, stored)
+	if args.ApprovalId != nil && !again {
 		return nil, fmt.Errorf("%w: approval %s is not this raise's", ErrComputeBudgetRaiseInvalid, args.ApprovalId)
 	}
+	result, err := self.authorizeBudgetRaise(ctx, args, stored, effect)
+	if !again || args.ApprovalId != nil || !errors.Is(err, ErrApprovalExpired) {
+		return result, err
+	}
+	// the filed approval can no longer be spent, and the broker names no raise it was spent on: one whose answer never
+	// came would otherwise stand in the way of every later ask
+	stored, effect, err = self.BudgetRaiseAction(ctx, args)
+	if err != nil {
+		return nil, err
+	}
+	return self.authorizeBudgetRaise(ctx, args, stored, effect)
+}
+
+// Takes args' raise, stored, through the gate: what RaiseBudget answers for it.
+func (self *ComputeClient) authorizeBudgetRaise(ctx context.Context, args *ComputeBudgetRaiseArgs, stored *StoredCanonicalAction, effect SidecarEffect) (*ComputeBudgetRaiseResult, error) {
 	action, err := NewSidecarAction(stored, SidecarRiskNormal, SidecarRiskNormal, args.RunId, args.RunAgentId)
 	if err != nil {
 		return nil, err
