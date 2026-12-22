@@ -5,7 +5,8 @@
 //
 //	agents    the member's agents repo, which the member's first device that runs the skill creates: an untagged
 //	          consented device of the member, since the kind is owner-bound to its creator's member; any other sidecar
-//	          answers ErrAgentsRepoAbsent until one has (§20.4)
+//	          answers ErrAgentsRepoAbsent until one has (§20.4), once it has read the newest configuration for it. A
+//	          device that starts an agent in an enclave of the member's makes it first (OpenRepo)
 //	1 name    the launch's (ur harness --agent, an app, the parent's agent_launch), else the harness config's default,
 //	          else derived from the task's first words (DeriveAgentName); the person's me is never an agent's, so a
 //	          registration asking for it takes me-2 (agents_me.go registers the person's)
@@ -31,6 +32,7 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/urnetwork/sidecar/protocol"
@@ -115,6 +117,16 @@ func (self *AgentsClient) ensureAgentsRepo(ctx context.Context, place *agentsPla
 	return nil
 }
 
+// Makes the member's agents repo where none stands yet: what a device does before it starts an agent in an enclave of the
+// member's, which reads and writes the repo and can't make it (§20.4).
+func (self *AgentsClient) OpenRepo(ctx context.Context) error {
+	place, err := self.place()
+	if err != nil {
+		return err
+	}
+	return self.ensureAgentsRepo(ctx, place, nil)
+}
+
 // §20.5's steps 1 to 3: see the file header. Writes nothing while the feature is off (ErrAgentReposOff).
 func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs) (*AgentRegistration, error) {
 	if args == nil || self.args.AgentId == nil {
@@ -134,7 +146,14 @@ func (self *AgentsClient) Register(ctx context.Context, args *AgentRegisterArgs)
 			return nil, err
 		}
 	}
-	if err := self.ensureAgentsRepo(ctx, place, args.FileStatement); err != nil {
+	err = self.ensureAgentsRepo(ctx, place, args.FileStatement)
+	if errors.Is(err, ErrAgentsRepoAbsent) && self.args.teamCatchUp != nil && self.args.teamCatchUp(ctx) == nil {
+		// a device of the member may have made it a moment ago, to start this very agent
+		if place, err = self.place(); err == nil {
+			err = self.ensureAgentsRepo(ctx, place, args.FileStatement)
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	registration, err := self.claimName(ctx, place, base, func(name AgentName, agentId Id) *AgentCard {

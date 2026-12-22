@@ -479,6 +479,7 @@ func TestDefaultSettingsTheDesignLeavesOpen(t *testing.T) {
 		EventWaitTimeout:       25 * time.Second,
 		PresenceActTimeout:     2 * time.Minute,
 		PresenceActCount:       16,
+		ClockSkewThreshold:     5 * time.Minute,
 	}
 	if *settings.LocalSettings != wantLocal {
 		t.Errorf("local settings %+v, want %+v", *settings.LocalSettings, wantLocal)
