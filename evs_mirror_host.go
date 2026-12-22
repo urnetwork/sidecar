@@ -41,36 +41,6 @@ import (
 // The host's record in the evs component's store.
 const evsMirrorHostRecordName = "mirrored-repos"
 
-// What a mirror host holds itself to.
-type EvsMirrorHostSettings struct {
-	// Each mirror's own bounds.
-	Mirror *EvsMirrorSettings
-	// How often the plan is read again. 1 min. Positive.
-	PlanInterval time.Duration
-	// The longest a mirror goes without a sync, under §11.13's hour. 20 min. Positive.
-	SyncInterval time.Duration
-	// How long a change waits for those that follow it. 5 s. Positive.
-	HintWait time.Duration
-	// How often everything held is hashed again, under §11.13's 7 days. 5 days. Positive.
-	CheckInterval time.Duration
-	// The waits after a failed sync or check, doubling from the first to the second. 1 min and 15 min. Positive.
-	RetryMinWait time.Duration
-	RetryMaxWait time.Duration
-}
-
-// A fresh value each call.
-func DefaultEvsMirrorHostSettings() *EvsMirrorHostSettings {
-	return &EvsMirrorHostSettings{
-		Mirror:        DefaultEvsMirrorSettings(),
-		PlanInterval:  1 * time.Minute,
-		SyncInterval:  20 * time.Minute,
-		HintWait:      5 * time.Second,
-		CheckInterval: 5 * 24 * time.Hour,
-		RetryMinWait:  1 * time.Minute,
-		RetryMaxWait:  15 * time.Minute,
-	}
-}
-
 // What becomes of a mirror this device keeps of a repo its plan no longer names.
 type EvsMirrorFate int
 
