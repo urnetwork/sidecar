@@ -118,12 +118,16 @@ func (self *SidecarApiError) localStoreMoved() bool {
 	return self.Status == http.StatusConflict && self.Code == "local_store_moved"
 }
 
-// The route, status and code: nothing the server wrote but its code.
+// The route, status and code, and the limit met in this build's own words: nothing the server wrote but its code.
 func (self *SidecarApiError) Error() string {
-	if self.Code == "" {
-		return fmt.Sprintf("sidecar api %s refused: %d", self.Route, self.Status)
+	text := fmt.Sprintf("sidecar api %s refused: %d", self.Route, self.Status)
+	if self.Code != "" {
+		text += " " + self.Code
 	}
-	return fmt.Sprintf("sidecar api %s refused: %d %s", self.Route, self.Status, self.Code)
+	if sentence := LimitSentence(self.QuotaRefusal); sentence != "" {
+		text += ": " + sentence
+	}
+	return text
 }
 
 // The net/http client of api (§5.4). Construct with newSidecarApi.

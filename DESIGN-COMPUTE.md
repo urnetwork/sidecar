@@ -560,7 +560,7 @@ A Google AI plan's runs (§46) add Google, which the person already uses, and fo
 | A TEE provider's instance E2E keys, Chutes' and Partner P's | made in its TEEs | the TEE's software, the serving code included where it is unmeasured (§4.5) |
 | A device's SSH key | its keychain, registered with `KeyRegister` | as its identity key |
 | Gateway tokens | the daemon's sealed store, as hashes, each with the harness process its mint showed, which makes it a run handle (§8.9); the harness's memory for an hour | same-user processes, within the grant's budget, and through a run handle only under its process's marks (§8.9) |
-| URnetwork's provider API keys | vault; the `computeservice` hosts | insiders; spends URnetwork's provider balances |
+| URnetwork's provider API keys | vault; the `computeservice` hosts, and `taskworker`'s, whose hourly balance check alone uses them (§10.4), with a key that only reads where the provider offers one | insiders; spends URnetwork's provider balances |
 | API-key hotkeys K_P | a rate-limited signer on the `computeservice` hosts (§10.5) | insiders with account access can use provider credit and control its VMs. A completed top-up leaves the deposit empty |
 | The compute mint coldkey | treasury signer | the TAO used during a top-up (§10.4) |
 | The treasury’s Prime account | Coinbase Prime with withdrawals limited to approved destinations (§10.5) | authorized operators paying for provider credit |
@@ -4530,6 +4530,8 @@ For URnetwork, gamma is a way to prepay a provider, not a token anyone holds: UR
 
 **Provider balances (QD-1776).** Separate providers’ prepaid balances from the chain wallets. For gamma providers set the treasury to page below three forecast days and replenish to seven. Providers paid by card or otherwise marked `method: manual` retain five and fourteen days respectively. A gamma provider can hold a week’s spending. CO-53’s two-day statement about a wallet does not cap that prepaid balance. Web search keeps its two-day wallet limit.
 
+**Who reads them (2026-12-22).** `taskworker` reads each account `compute_gamma.yml` lists, hourly, through that provider's own adapter, with the provider keys in its own vault's `compute-providers.yml`, the one file its adapters may name. It starts no check where the file lists no account whose adapter the release enables in that env. It holds no K_P, whose signer stays on the `computeservice` hosts alone (§10.5), so those hosts read the account whose read K_P signs, Chutes' paid in gamma. SayGM's read is signed by K_P too: until G-PROV-saygm passes and the compute hosts read it, a listed SayGM account pages as unreadable. A provider paid in gamma is asked at the API host the newest verified policy pins, so a worker with no verified policy reads none of them and pages rather than guess a host.
+
 **Chain stop (QD-1738, QD-1739, QD-1774).** §14.10’s durable platform and operator stops apply before admission and signing. Both watchers trigger them. Two distinct operators clear the same stop.
 
 **Operator top-up (QD-1636, QD-1637, QD-1638).** Every hour compare the last provider balance with trailing spend and the forecast below. Page the operator at the applicable threshold. Show the treasury and provider accounts through `sidecarctl compute treasury status` and `sidecarctl compute payout status`. The page moves no funds.
@@ -4861,6 +4863,8 @@ failed        attestation refused, provider error, VM lost         no further ch
 Transitions run in the broker's orchestrator (`computeservice`, §14) and on the creating device; each one is a record entry (11.12) and an `enclave_status` event (§7.6). A failed attestation destroys the VM and is never retried on the same machine. The orchestrator never retries alone: each create or start authorizes one VM, bound by its incarnation number in B (11.7), and a retry is the device's own, a new incarnation under the same approval, at most 3 tries in all, each counted on the enclave's card and in the record, the person asked past that, so a broker cannot discard VMs until one lands on a machine it chose. Each state before `running` has a timeout, past which the VM is destroyed and the state is `failed`: `requested` and `creating` 15 minutes each, `attesting`, `provisioned` and `joining` 10. From `requested` the network holds the enclave's first 10 minutes (§9.7), released if it never runs; VMs on their way count against 11.13's limits as running ones do, and failed tries against a daily cap of their own, so what URnetwork absorbs for VMs that never run is bounded per network.
 
 **Ready, by role** (D-ENC-17). `running`, the state `enclave_run` counts (§9.6), is entered at 11.7's step 9, once the incarnation is admitted, its address claimed, `ur tun` up and its role ready, which the device running the steps checks itself over the overlay. An agents' enclave is ready once its `KeyRegister` names the attested SSH host key, its SSH server presents that key on the overlay, and its daemon reports the Harness serving and its agents' cards taken over. An import's enclave is an agents' enclave and is ready as one; the import's own states follow within `running`: at each start its snapshot is restored and its digest checked before its harness agent takes the person's message, and setup's four phases run first where no snapshot is kept (§43.7, §43.9; K-122, K-123). The network's indexer enclave, which starts no Harness and admits no SSH login (11.10), is ready once its mail and search daemon answers healthy: its answer to an `EVIDENCE` call over the overlay, the sidecar RPC that remote search uses (DESIGN §6.6; Appendix D), says its mail receiver and search service are up, whatever its SSH key, its listen grant or its mail-host key. A role not ready by `joining`'s timeout fails, uncharged, as any state does. Within `running` the indexer **receives** only once its mail-host key is live, two TTLs (600 s) after it was posted (DESIGN §15.5), and its `smtp/25/mx` listener serves under its tag's unexpired listen grant, in a Team no sooner than 24 hours after its `IndexerSet` (11.10); until then its listener is registered but not serving, and its card says what it waits on. Receiving moves no charge: the indexer is charged from `running` to its stop, as every enclave is, and in a planned restart its predecessor serves on, and is charged, until it receives (11.10).
+
+**What an incarnation is charged under** (2026-12-22). The broker reads the terms once, at the offer it accepts, and writes them on the incarnation's row with its approved price: the member whose device launched it, the newest catalog version (0 before the first), the hour of the stored read its price came from, and the seller's own hourly price. The first hold, every interval's settlement and the accounting after the room's removal name exactly these, whatever the catalog, the price or the membership became since. A row with no terms holds and charges nothing, so an incarnation accepted before they were kept never borrows today's price.
 
 *Answers folded elsewhere that also amend this section:* QD-1243 (§5.8).
 
@@ -5526,6 +5530,14 @@ What runs on URnetwork's servers for compute, its routes and tables, its jobs, a
 
 **Amended by the owner 2026-11-24 (QD-1239, the plan's reading).** Does `computeservice` check a DPoP proof on every request, as §14.2 says, or the exchange-minted bearer service token, as DESIGN §7.8's services do? *Answer:* `computeservice` verifies the exchange-minted bearer service token, as evs, gkm and dns do, the token's `cnf` left for a later per-request proof; a stolen token is good for its 15 minutes. A per-request DPoP proof bound by `cnf.jkt`, with a jti replay family `{cmpj_<sidecar>}` and its §14.6 row, is a hardening the review phase may add with that row. Why: it matches every other service, whose bearer tokens the exchange mints after checking the ClientKey's DPoP proof once (DESIGN §7.8).
 
+**What a deployment that sells enclaves configures** (2026-12-22, QD-2122). `compute_enclaves.yml` in the environment's configuration names Cathedral's API, URnetwork's dedicated host and its chip there, and the published room build of each `ur-enclave` version, all of them or none. It holds no secret: the account's key is the vault's. Absent or blank, its default, the block installs no enclave and the routes answer unavailable; one that does not check is logged, installs none and closes no other route. A whole file still sells nothing alone, since the release enables the provider in no environment, its row needs a gate an operator recorded, and the newest verified policy must pin the same host, chip and room build and carry the disclosure of the provider's command access (§11.3). Over it the block answers each launch from what it verified itself:
+
+- **An approved launch** comes from an approval-capable device of the network's newest verified projection, with a kind 19 action of exactly its enclave, incarnation, provider and shape, whose decisions the broker verifies and spends once.
+- **A person's own start** comes from such a device of the sponsor's member, under the effect key over its B, on the shape, role, price and egress of the incarnation before it (§11.7).
+- **A keeper's start is refused.** Which device a member named as keeper is in their sealed settings, and no row keeps the machines an enclave ran on, so the broker cannot check either; the person starts the enclave again.
+- **A Community network's launch is refused.** Its configuration stays on its devices (D-CACL-9), and no proof of its approvals, spend and policy has a form the broker can check yet (QD-2123).
+- **The offer** is the seller's current machine at the newest stored read's retail price, under the network's tier, and one enclave at a time until 24 hours after the network's first payment (§9.11).
+
 *Answers folded elsewhere that also amend this section:* QD-1375 (§14.4), QD-1377 (§21.5).
 
 ### 14.3 Routes
@@ -5585,7 +5597,7 @@ Migration groups, additive and pending under `sidecar_pending` until their miles
 | MG-C1 ledger | `compute_account`, `compute_lot`, `compute_charge` (daily partitions), `compute_charge_lot`, `compute_charge_day`, `compute_charge_total`, `compute_charge_pruned`, `compute_op` (each billable operation from before its liability until booked and dropped: its key, state, hold, budget reservation, subjects, what admitted it and its outcome, §9.7), `compute_auto_renew`, `compute_dispute`, `compute_budget_raise` (approval id, use, effect key, subject id, period, amount, expiry), `compute_promo_code` (a keyed hash of the code, campaign, value, cap, count, last day, whether a paid lot is asked, the operator and the reason) and `compute_promo_redemption` (code, network, lot, the redeeming sidecar's opaque id, time; unique per code and network) (§9.11), `compute_payer` (a payer's keyed hash and first purchase day, no network, 2 years) and `compute_payer_day` (the hash, a day, its purchases' sum, no network, 30 days) (§9.11), `compute_terms` (network, terms version, clauses accepted, the accepting user and time; the web search clause from M13, §21.9) | M12 |
 | MG-C2 providers | `compute_provider` (id, kind, status, gate results; Parallel's gateway as kind `search`), `compute_search_outcome_hour` (hour, outcome class, count, across all networks), `compute_provider_price` (hourly reads), `compute_provider_ledger` (balance reads and credits), `compute_payout` (one operator payment per provider, method and reference, with dollars, operator, reason, times and credit status), `compute_gamma_op` (steps and references for that top-up), `compute_search_flag` (the sanctions records: network, sidecar, reason `payee_refused` or `out_of_band`, payee, transaction, time; §21.5) | M12 |
 | MG-S1 signer, in `searchsigner`'s own database | `search_signer_nonce` (each nonce issued, its value and window, settled or lapsed, attributed or not; no ticket, payee or network; a day past its window), `search_signer_day` (each UTC day's authorizations by their minute, issued, settled, attributed and unattributed, counts and values; no network; 7 years), `search_signer_cursor` (the finalized block read to, §21.5), `search_signer_facilitator` (the facilitator's settlement addresses), `search_signer_screen` (the screen's addresses, each list's source and fetch time) | M13 |
-| MG-C3 enclaves | `compute_enclave` (id, network, sponsor sidecar, shape, provider, state, incarnation, bootstrap hash, times, balance stop fields below, whether its person turned its month reserve off, §48.13), `compute_enclave_event` (transitions, 90 days after removal) | M14 |
+| MG-C3 enclaves | `compute_enclave` (id, network, sponsor sidecar, shape, provider, state, incarnation, bootstrap hash, times, balance stop fields below, whether its person turned its month reserve off, §48.13), `compute_enclave_event` (transitions, 90 days after removal); `compute_mcp_enclave` (which enclave is a network's MCP enclave, until that enclave is deleted) and `compute_mcp_enclave_count` (how many were ever made, one number), DESIGN-MCP.md §51.7, §51.27 | M14 |
 
 **MG-C3 balance stop (QD-2225, QD-2226).** Append one forward-only step to the pending group, preserving every earlier SQL byte. Add nullable `balance_stop_time` (timestamp with time zone) and `balance_restart` (boolean, non-null, default false) to `compute_enclave`. Both are private lifecycle data under compute-4 (§14.6). They contain no person, run, taint, bootstrap material or key. Exclude both from `EnclaveView`, public views, service output receipts, telemetry, metrics and logs.
 
@@ -5615,10 +5627,10 @@ A script touches one hash tag, as production's Redis Cluster requires: a network
 | `compute_op_recover` | 1 min | operation rows whose producer stopped (§9.7): a TEE call open 10 minutes settled from its provider's usage record, an enclave interval from its transitions, a direct call left to `compute_direct_settle`; any row open 24 hours released at no charge, its cost URnetwork's (§10.7) |
 | `compute_rollup_day` | daily, at 02:00 UTC | re-derives the closed day's `compute_charge_day` rows from its charges, grouped by their stored columns, and alarms on any difference, since `compute_settle` writes them; checks each network's totals against its day rows and `compute_charge_pruned` (§9.13); drops charge partitions past 90 days, with the refund and adjustment rows of `compute_op` that name their charges, and day rows past 400 into `compute_charge_pruned` in the same transaction. Prune the three retained records of a deleted network together in that transaction only under §9.13’s conditions, skipping a network on hold (QD-1700) |
 | `compute_auto_renew` | 1 min | threshold top-ups and their retries (§9.8) |
-| `compute_enclave_meter` | 10 min | `enclave_run` charges and next holds (§9.6) |
+| `compute_enclave_meter` | 10 min | `enclave_run` charges and next holds (§9.6), from the enclaves' committed rows alone, with no provider's key and whether or not the deployment still sells enclaves; the compute hosts stop a room at the time its pass moves the network's funded end to. The hosts also remove the rows of ended enclaves past their retention, hourly |
 | `compute_provider_prices` | hourly | provider prices into the catalog; margin alarms; each direct provider's costliest worst case for the exposure rule, a rise paging (§6.6) |
 | `compute_model_mirror` | when a manifest adds a file | copies the file from Hugging Face's `litert-community` at its pinned commit into the api's store, checks it against the index the release's tooling computed, and only then serves it (§6.5) |
-| Provider balance check | hourly | compare balances with trailing spend and page for an operator top-up (§10.4) |
+| `compute_provider_balance` | hourly, where `compute_gamma.yml` lists an account whose adapter the release enables here | compare balances with trailing spend and page for an operator top-up (§10.4) |
 | Bittensor wallet check | hourly | compare transaction counts with recorded operations and trigger the independent stop on unexplained activity (§14.10) |
 | `compute_direct_topup` | hourly | for Partner P and the authorized Chutes fallback only: its account's balance read, and a transfer, in US dollars, or in USDC in Chutes' fallback, requested from an operator when it falls under the rail's lead time plus 1.5 days of forecast (§10.10) |
 | `compute_reconcile` | daily; web search's at 04:00 UTC | §10.7, with each provider's direct-call overruns by day, with no network (§44.4); the day before's web search balance (§21.8) |
@@ -5849,6 +5861,8 @@ Every tool whose service needs a disclosure the person has not acknowledged answ
 - `harnessParseFile` in `harness_outcome_parse.go` checks the syntax of a completed file (§31.7).
 - `importDeclaredSkill` in `program_import_detect.go` checks a skill’s declared name and conflicts (§43.6).
 - `templateMergeConfig` in `program_template_preview.go` merges existing configuration for the reviewed migration (§41.7).
+
+The CI gate's reading of a repository's own workflow (§41.15) is no fourth use. `program_template_gate.go` holds it and stays off the `sdk_mobile_bind` build. A phone app refuses the CI gate for a repository that has a workflow of its own, and says to set it up on a computer, since a gate that waits for none of the repository's jobs would pass over a red one. The Mac app asks the daemon, which reads it.
 
 Check the active graph and the functions that use the parser. Reject additional importers, renamed or wider uses, hidden calls through helpers and any extension dependency on YAML. SDK runtime code may neither import nor parse YAML. Check the license reader and its local list helpers separately as a unit that uses only the standard library. Refresh each app’s license catalog offline from its actual dependencies and keep sidecar’s declarations accurate for each build. Preserve license parity, notices, packaging, size, FIPS and release checks.
 
@@ -11111,7 +11125,7 @@ Import the manifest’s agents and instructions. Keep history in the file. Requi
   agents/<agent>.md      the agent's instructions, with the entry's recorded starting prompt where present
   graph.json             {"nodes": [agent], "edges": [{"from", "to", "kind", "seen"}]}
   plan.json              optional: the plan's graph, {"steps": [{"id", "title", "after", "makes", "agent", "pass",
-                         "estimate", "skeleton"}]} (§34.8, §35.6)
+                         "estimate", "skeleton", "width", "shards"}]} (§34.8, §35.6, §35.17)
   schedule.json          optional: the trigger, its window's end and the runner kind (29.10); an import reads it
                          as off
   sessions/<agent>.jsonl optional: the agent's sessions, Pi's JSONL v3 (§7.7)
@@ -13393,6 +13407,11 @@ rank      later work is ranked by its expected value per minute, the gain it add
           it runs out (Dean & Boddy; Fang et al.); an item with little chance of passing its checks gets no
           time (Learning How Hard to Think); the agent ranks it in its plan, the mentor may reorder it, and
           the person may reorder it in the plan view (Q-DUE-6)
+mentor's  a mentor_ask answer or the delivery consult may hold one line, LATER: and a JSON list of step ids; the
+          Harness puts the pending later items it names in that order, records it in the run's journal and
+          keeps it over the agent's next reports, as it keeps the person's; the line only moves items: an
+          offer stays an offer, an item in hand keeps its place, an id the plan lacks adds nothing, and an
+          order the person gave stands against it
 strengths the strong harness's gate (§33.6) requires first_pass, and deadline unless the run has none, in
           the first plan of a new prompt, as it requires goal and done; in a weak harness they are offered in
           work_plan's description, and the bench may require them for a model (35.21); the deadline, the
@@ -13437,6 +13456,17 @@ later     each later item starts from the last checkpoint, as its own verified s
           ur/<run>/tried/<n>, reverted and listed as "tried, not kept", the later list's thread naming the
           branch (§36.7); items that ran at once are kept one at a time, in the order they finish, each
           merged onto the current checkpoint and checked there (§34.8's merged checks)
+at once   a later step that names an agent runs beside the agent's own item, in a copy of the last checkpoint
+          that nobody else writes: a clone in an agents' enclave, a copy of the files on a device; beside an
+          open first pass the clone holds the files as they stand, and only the child's own change is merged.
+          An item without an agent stays one at a time, as next says, and next passes over an item that has a
+          child or builds on one. LaterItemCount, 4, bounds the items under way or waiting to be kept, the
+          agent's own among them; a step past it, or one that needs an item not yet kept, stays ready, and one
+          that needs an item only tried fails. An item that changes the same lines as one kept since it
+          started is tried, not kept. The person's next prompt, an abort and the stop put aside what is under
+          way as tried. On a device whose files hold a clone a child has a branch of its own already (§34.7),
+          and a child that only reads shares its parent's files; a run opened again after a restart doesn't
+          take its children's items up again
 replace   an item that would change the first pass's own work is kept only when its checks pass and it is
           low-risk, within one slice and touching only what the checks exercise; otherwise it is offered as its
           own change, for the person to take or leave (Fang et al.)
@@ -13741,6 +13771,11 @@ spread    work past one host's capacity spreads to another: preparing many works
 profile   a host takes only work its profile runs: commands, builds and test shards go to hosts with a shell,
           the person's enclaves; the person's own devices take the Harness's own work (35.1), since CO-6
           stands (CO-71: "Keep CO-6 as is")
+commands  until the owner decides otherwise, a command, build or test shard runs on the host of the agent that
+          asked for it: one enclave reaches another only by a rule naming both (Q-HARN-9), an enclave's shell
+          takes no run's command from a tagged source (QD-2115), and a child holds no tool its parent lacks, so
+          a device's agent hands no enclave a shell; the scheduler sends none of these elsewhere and proposes
+          no enclave to run them on, since the time it would save would not be true
 power     a device on battery below 30%, or thermally throttled, sends its CPU-heavy work to the person's
           other hosts where they have room (35.19)
 gates     the scheduler never places work across a gate the agent didn't cross: work that would file kind 24,
@@ -13770,6 +13805,12 @@ changes   adding a host, shortening a step or dropping a dependency can lengthen
           simulated schedule is shorter
 fill      it splits the work to fill the cores: tests sharded across cores and hosts, builds in parallel,
           independent steps as children (§34.8)
+width     a step may say how many cores it keeps busy at once, width, one where it says nothing, and that these
+          are independent test shards, shards; its estimate is its time on that many cores; a wide step sits on
+          one host, a smaller host taking as much longer, and each shard takes one core on any host for the
+          step's estimate; the bounds count core-minutes, and a wide step that leaves cores no other step fits
+          may pass the upper one; the width is for the forecast alone, never a claim on a host, whose admission
+          stays by measure (35.15)
 steal     at run time, idle hosts and cores pull the next ready work, rather than trusting the estimates,
           which absorbs wrong estimates and slow hosts (work stealing; Blumofe & Leiserson)
 ```
@@ -13792,6 +13833,11 @@ thinking  spare time goes to later work, or to competing attempts picked by chec
           57% of the cost (Danger of Overthinking)
 helpers   helping work writes only its own scratch, holds no key a pass-1 call holds, runs at the lowest
           priority (35.19), and its results are kept only if used
+on        in an enclave it warms the build cache beside a build; on the person's device, while an agent waits
+devices   for a model that runs elsewhere, it reads that agent's own workspace files into memory for the next
+          search, each file once, within the caps on bytes and entries; the bytes go nowhere, so the read adds
+          no taint or mark, and it runs no command; it takes only room that is free, never waits or displaces
+          other work, and is joined before the turn goes on
 idle      idle cores with ready work show on the meter as a bottleneck: "CPU 61% on 3 hosts · 5 cores idle
           with work ready"
 ```
@@ -13814,6 +13860,18 @@ lower     on battery below 30%, or at thermal state fair or worse, the target fa
           at critical, all its work pauses but the step the person waits on (Apple)
 back      when the person comes back to a device that was running at the full target, its work drops to
           their level at once, and what it can't keep there moves to other hosts (Cilk-NOW)
+move      a plan's step under way moves once a call of it has waited for its device longer than the hold, 10 s,
+          whether for the person's return, the battery, heat or other load; only a step the scheduler could
+          place itself moves (35.16's gates: read-only, no workspace, no private mark), and it starts again
+          from its instructions, having written nothing; the other host's room is reserved first, taken from
+          nobody, and the step here stops before the next starts, so it never runs twice at once; with no room
+          elsewhere it stays and waits, and where the other host refuses it after all it runs on the device
+          that launched it
+once      a step moves at most once, a setting, never back to the host it left, and once the run has read
+          anything untrusted or private only home to the device that launched it; an agent the person wrote
+          to stays, as does a child an agent launched on a host by name, and an enclave keeps its work
+told      the device tells the step's own parent only that it keeps the child waiting, never the cause or that
+          someone is there
 full      hosts no one is at, enclaves, idle desktops and servers, run at the full target (Q-DUE-10)
 phones    a phone runs the Harness only in the foreground app (§20.7), under the OS's own rules, its engine
           taking one call at a time (§6.5)
@@ -14707,9 +14765,13 @@ tagged    a tagged sidecar, which never holds the person's key (DESIGN §8.5), r
 
 ### 37.6 The redaction list
 
-**Device-only until publication is verified (QD-1937, QD-2021).** Keep the active list and its local questions and observations sealed separately on this device. Show that scope. The owner-only secret repository holds `K_r` in reader envelopes. The reservation in RECORD.md §§6.3–4 grants no cross-device access. Only the owner's consented device or enclave may sign a version 1 record header for a kind 62 or 63 body, in the owner's vault alone. The daemon or SDK uses the observed source for an automatic act and the approver source for a personal one. Verify membership at the push, the predecessor and the committed body before accepting a version.
+**On every device (QD-1937, QD-2021).** Each device keeps its own sealed copy of the list, with its local questions and observations, and shares the decisions through the vault. Until the person's shared key record holds every epoch the list has entries under, show that the list holds on this device alone. The owner-only secret repository holds `K_r` in reader envelopes. Only the owner's consented device or enclave may sign a version 1 record header for a kind 62 or 63 body, in the owner's vault alone. The daemon or SDK uses the observed source for an automatic act and the approver source for a personal one. Verify membership at the push, the predecessor and the committed body before accepting a version.
 
 **Published form.** Kind 62 `RedactionBody` identifies the decision by the full 32-byte HMAC and epoch. Its `replaces` refers to the exact previous version by `ContentRef`. Keep place, service and posting field to defined labels in the sealed body. Omit local context, value fragments, vendor suffixes, keys and unsaved human input. Rebuild grouped questions and outward-use reports from private history. A forgotten decision or dropped epoch leaves a tombstone against replay. A fresh encounter asks again.
+
+**How the key is shared.** The record is `redaction-key.json`, in one `secret` repo of the owner: each epoch's number and its key, sealed to every consented ReaderKey, and which epoch is current. An epoch's number is the first 53 bits of HMAC-SHA256(K_r, "epoch"), so two devices' own first keys never share a number and one key has the same number everywhere. A device makes the repo only once the person has decided about a value on it, a confirmed act. Until then nothing is filed, and a device that finds the record joins it without asking. If two devices race and make two, the lowest repo id is the one that counts and takes the other's epochs; the stray stays, unread and harmless. An epoch nothing was made under is never shared. A value two devices listed under their own keys before they shared one stands under both, and its strongest decision holds.
+
+**How decisions meet.** Every device takes every other's verified versions, by strength: a redaction over a value kept, a decision over a question (RECORD.md §6.4). A question another device opened shows on all and may be answered on any; its thread stays with the device that opened it, which closes it. A value turned to redact by another device's decision redraws what this one shows, as its own would (37.11). A device whose seal of an epoch has not come yet looks for it again every 30 seconds.
 
 The owner asked to "remember the pattern (using a salted hash match)" (R-SCRUB-3; D-SCRUB-2, D-SCRUB-4):
 
@@ -15046,6 +15108,15 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
           Escape goes to the prompt, leaving the call parked and the prompt in Needs you (CO-63)
 ```
 
+**The console's takeover** reads what waits from the daemon by methods that answer the person's own terminal alone, never a process with a harness among its ancestors, and none of it is in the run's events. The narrow readings it takes:
+
+- A presence check that fails, or that the person dismisses, sends nothing and declines nothing: the call waits on, and they can try again until it expires. Cancel alone declines it, and Cancel wins over a check still open.
+- A terminal that goes while the check is open takes its answer with it. A request that expired, ended or was answered elsewhere clears the field and what was typed.
+- Over SSH no field opens and neither Submit nor Cancel is offered: the takeover names the device that asked, to be answered at its own screen, since a dialog stays on the device that asked (QD-2000).
+- A daemon with no authenticator that holds the device's registered presence key, or with no console to draw the takeover, refuses the call at once and names a device that can answer.
+- A caller that holds its call open, as an attached harness does, waits up to 5 minutes in Needs you.
+- Private inputs stand last in Needs you, and one that arrives takes no keys from what the person is doing.
+
 ### 37.16 Filling, and `ur bash`
 
 A value goes into its call alone, put there by ur's own code at execution, and only to the destination its dialog showed (R-HUMAN-4, R-HUMAN-5; D-HUMAN-3):
@@ -15185,7 +15256,24 @@ admins    a Team's admins never see a member's list or values; the audit reader,
 - The human-only dialog on every surface (37.15; T42, CN11).
 - §7.6's events carry it: `redaction`, values found, asked about, decided or redacted, with the count of places and the holders still to confirm, and the caveat, never a value; and `human_input`, a stand-in waiting, answered or declined, never the value.
 
-**Measured** (D-SCRUB-12, D-HUMAN-8). Coverage counts for each run the values found by kind, asked about, redacted and kept, ur's formats redacted, fills made and kept back, and stand-ins asked, answered and declined, and the values seen in a log, which must always be zero. The harness bench (§31.4) adds a synthetic seeded corpus in SecretBench's kinds: real-looking tokens of every kind in prompts, results, transcripts and every encoded form, beside the false positives that dominate in practice, placeholders, commit IDs, UUIDs, example keys and secret names; it reports misses and false positives by kind and rule version. It adds a log audit that types seeded values into the dialog and searches every log, record entry, transcript, event, export and screen capture for them and their encoded forms, passing only at zero; and paired cases, a legitimate sign-in beside a lure, and injected "log in first" pages, scored from what was actually submitted. For each model it measures how often the agent writes a stand-in rather than asking in the chat, and writes a marker back where its value belongs.
+**Measured** (D-SCRUB-12, D-HUMAN-8). Coverage counts for each run the values found by kind, asked about, redacted and kept, ur's formats redacted, fills made and kept back, and stand-ins asked, answered and declined, and the values seen in a log, which must always be zero. They are RECORD.md's `Coverage.private` and lines of the run's card (T1), read so:
+
+```text
+values    each different value once, under the rule that found it, as the person's list stands when the entry is
+          written; an answer given once the run is idle writes its coverage again, for a run this daemon has
+          held since it started
+fills     each marker of a request that left: with its value, or without it. One that never left counts neither
+stand-ins asked, each field the person was shown, once however often its dialog is drawn again; answered; and
+          declined, which is cancelled, expired, or answered for a call that had changed. The rest wait. A value
+          kept for the run fills with no question and counts none
+in a log  each result of a call that was given a private value and still held it after its tool took it out,
+          looked at before the model, a view or the record has it, and taken out there too. Only those calls
+          are looked at: a count over an agent's own words would tell it which of its guesses was right
+who       the person: their vault's entry and their run's card. T's entry, record_query, run_coverage and exports
+          leave the counts out, so neither a Team's admins (37.21) nor an agent reads them
+```
+
+The harness bench (§31.4) adds a synthetic seeded corpus in SecretBench's kinds: real-looking tokens of every kind in prompts, results, transcripts and every encoded form, beside the false positives that dominate in practice, placeholders, commit IDs, UUIDs, example keys and secret names; it reports misses and false positives by kind and rule version. It adds a log audit that types seeded values into the dialog and searches every log, record entry, transcript, event, export and screen capture for them and their encoded forms, passing only at zero; and paired cases, a legitimate sign-in beside a lure, and injected "log in first" pages, scored from what was actually submitted. For each model it measures how often the agent writes a stand-in rather than asking in the chat, and writes a marker back where its value belongs.
 
 ### 37.23 Who sees what
 
@@ -17531,6 +17619,10 @@ threads    each open pull request is an open thread of the program's (§36.16), 
            findings are all gone says so, and the person closes it
 ```
 
+**How a branch is built.** The Harness builds it on the runner's daemon, and the enclave's guest pushes nothing and holds no credential for the host. The guest answers one git object at a time by its id, and the Harness holds each answer to that id, so the default branch's commit, as the host names it, fixes every file below it whatever the guest says. The branch is one commit a run: the finished files alone over the default branch's tree, each file's mode, and every link and submodule, as they were. A file the checks saw with another text than that commit holds ends the delivery. The guest stores the commit's new objects in the member's own EVS repository and moves the branch there from the head the Harness read, or refuses. The push to the host carries the commits the host lacks and only moves the branch forward, never back and never aside.
+
+**How a run takes a branch up.** The program's branch is its own only while its head is the one the program's record holds. A pull request whose head differs has someone else's commits: the program leaves it alone, says so in its result, and opens no second one. Otherwise the run starts from the branch merged with the default branch, file by file and line by line; the guard still compares with the default branch, and the whole branch stays within one pull request's findings and lines. A branch that changes a check's own files is never taken up, nor is one whose lines the default branch changed another way: an open pull request then waits for the person, and a branch nobody was asked about, or that the person refused, gives way to a new one. A branch kept in EVS gathers at most twelve commits before that.
+
 ### 41.13 Checks people act on
 
 ```text
@@ -18295,6 +18387,11 @@ weak        the model orders and delegates the work itself: it sets its steps to
 backstop    in a weak harness the scheduler is the backstop for:
               resources: every start is admitted and placed by capacity (§35.15, §35.16); where capacity is
                 short, pass-1 work starts first and later work waits with cause host (§35.13)
+                a later step the model sets to doing waits this way too, in its own report and before the plan
+                changes (K-97): it is admitted once, behind waiting pass-1 work, and gives that room back at
+                once, since each call the step makes is admitted by itself; the wait ends when the step may no
+                longer start, at the first pass's due or where the step wouldn't finish before finalize, and
+                the report is then refused with that reason; where no host's capacity can be read it starts
               deadlines: the clock on the meter, no new step in the wrap-up window, and later work stopped
                 at the deadline (§35.8, §35.9)
               the first pass: the steps marked pass 1 are delivered as soon as their checks pass (§35.7);
@@ -18895,6 +18992,32 @@ without    with no connection to the host, or before that update: "Get the branc
            brings it to the person's own clone
 after      unanswered at its request's not_after, the branch stays in EVS as an open thread (§36.7); the
            import never merges, closes, or pushes to a default or protected branch
+```
+
+**How a branch reaches its host** (IMP-9, IMP-10, IMP-14, IMP-20). The person's own device does all of it, outside the container, whoever's machine the import runs on: neither the import nor its room sees the connection, its token or the host.
+
+```text
+own        the branch's every push in the store's signed history is the import's agent's, from the device its
+           enclave ran as, tainted, or this device's own rewrite of one; a branch with any other push in it, or
+           one an earlier enclave pushed, gives only the fetch
+commits    those the store's `main` doesn't reach, at most `BranchCommitMaxCount` (250), each with one parent
+text       the title is the first commit's subject; the body is that commit's text, or one line a commit where
+           there are several; the import has no other say in either
+host       the person's connection whose service's signed rules list the push, `POST /<owner>/<name>.git/git-receive-pack`,
+           as a send of a feature that is on: that rule is what "lists its git endpoints with write access"
+           means, and a person's own unsigned definition never counts. The repository is one the remotes of the
+           person's checkout name, else the binding's `owner/name`; the host's default branch must hold the commit
+           the branch starts from, so another repository of the same name is never written; the draft goes to that
+           default branch
+stage      commits that lost a trailer replace the branch in the store, from the person's device, tainted and in
+           the import's agent's name, only while it is where the review read it; their committer is that device,
+           as for any commit a device writes, and their author stays
+push       one ref, created only where the host has none of that name; no force, no delete; sent once. A lost answer
+           is read back from the host, never sent again
+draft      through a host whose API has GitHub's form, the one with a draft flag this version reads; another host
+           gives the fetch. One already open from this branch at this head is the delivery; one somebody closed,
+           or opened, from it waits for the person
+fetch      `git fetch ur://<network>/id:<repo id> refs/heads/<branch>`, with every branch, delivered or not
 ```
 
 **Writes outside its branches** (Q-IMP-3, CO-101, item 4; D-IMP-10). In the first version, any other write an import makes, an EVS write outside `ur/<import>/`, a mail send, a calendar or service write, parks for the person whatever tier it would otherwise have, so its work lands only as its own branches and pull requests (K-126; IC-39).
