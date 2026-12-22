@@ -101,7 +101,7 @@ func TestDaemonConnectionsListRefusesWithdrawnConsent(t *testing.T) {
 func TestDaemonConnectionsActsRefuseFailClosed(t *testing.T) {
 	read := newTestConnectionStatusRead(t)
 	client := startTestConnectionsDaemon(t, read.core, *read.core.networkId)
-	for _, method := range []string{DaemonMethodConnectionsDisconnect, DaemonMethodConnectionsConnect, DaemonMethodConnectionsEgress} {
+	for _, method := range []string{DaemonMethodConnectionsDisconnect, DaemonMethodConnectionsConnect, DaemonMethodConnectionsEgress, DaemonMethodConnectionsLeave} {
 		var rpcErr *DaemonRpcError
 		err := client.Call(t.Context(), method, map[string]any{}, false, nil)
 		if !errors.As(err, &rpcErr) || rpcErr.Code != DaemonRpcConfirmationRequired {
@@ -116,6 +116,13 @@ func TestDaemonConnectionsActsRefuseFailClosed(t *testing.T) {
 	}
 	raw = callTestConnections(t, client, DaemonMethodConnectionsDisconnect, &DaemonConnectionDisconnectParams{RepoId: view.RepoId}, true)
 	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
+	raw = callTestConnections(t, client, DaemonMethodConnectionsLeavePlan, &DaemonConnectionsParams{}, false)
+	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
+	raw = callTestConnections(t, client, DaemonMethodConnectionsLeave, &DaemonConnectionLeaveParams{RepoIds: []Id{view.RepoId}}, true)
+	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
+	if err := client.Call(t.Context(), DaemonMethodConnectionsLeave, &DaemonConnectionLeaveParams{}, true, nil); err == nil {
+		t.Fatal("a leave that lists nothing it was shown was taken")
+	}
 	raw = callTestConnections(t, client, DaemonMethodConnectionsConnect, &DaemonConnectionConnectParams{Service: "google"}, true)
 	requireTestConnectionsRefusal(t, raw, DaemonConnectionCodeUnavailable)
 	raw = callTestConnections(t, client, DaemonMethodConnectionsEgress, &DaemonConnectionEgressParams{Label: "personal",
@@ -146,6 +153,8 @@ func TestDaemonConnectionRefusalCodes(t *testing.T) {
 		{err: ErrSidecarNoIdentity, code: DaemonConnectionCodeNotEnrolled},
 		{err: ErrConnectionNotFound, code: DaemonConnectionCodeNotFound},
 		{err: ErrConnectionDisconnectChanged, code: DaemonConnectionCodeChanged},
+		{err: errors.Join(ErrPlanNotRevoked, ErrPlanEndNoCopy), code: DaemonConnectionCodeNotRevoked},
+		{err: &PlanEndNoCopyError{PlanId: PlanIdChatGpt}, code: DaemonConnectionCodeNoCopy},
 		{err: ErrConnectionNotRevoked, code: DaemonConnectionCodeNotRevoked},
 		{err: ErrConnectionMaxCount, code: DaemonConnectionCodeMaxCount},
 		{err: ErrConnectionLabelTaken, code: DaemonConnectionCodeLabelTaken},
