@@ -92,15 +92,18 @@ type smtpStatusApi interface {
 	SmtpStatus(ctx context.Context) (*SmtpNetworkStatus, error)
 }
 
-// Names the daily limit in force on each domain of result that waits and has reached no mail server. A limit that
-// cannot be read within LimitReadTimeout leaves the result as it was: when it is tried again still stands.
-func (self *MailClient) nameDayLimit(ctx context.Context, result *SmtpSendResult) {
+// Names the daily limit in force on each domain of results that waits and has reached no mail server, the limit read once
+// for them all. One that cannot be read within LimitReadTimeout leaves the results as they were: when each is tried
+// again still stands.
+func (self *MailClient) nameDayLimit(ctx context.Context, results ...*SmtpSendResult) {
 	now := self.clock.Now()
 	waits := func(outcome *SmtpDomainOutcome) bool {
 		return outcome != nil && outcome.Outcome == SmtpOutcomeDeferred && outcome.TlsLevel == SmtpTlsLevelUnreached &&
 			outcome.ReplyCode == 0 && now.Before(outcome.UpdateTime.Add(outcome.RetryAfter))
 	}
-	if result == nil || !slices.ContainsFunc(result.Domains, waits) {
+	if !slices.ContainsFunc(results, func(result *SmtpSendResult) bool {
+		return result != nil && slices.ContainsFunc(result.Domains, waits)
+	}) {
 		return
 	}
 	binding, _, err := self.bound()
@@ -121,13 +124,18 @@ func (self *MailClient) nameDayLimit(ctx context.Context, result *SmtpSendResult
 	if limit == nil {
 		return
 	}
-	// the outcomes may be the send watch's own
-	result.Domains = slices.Clone(result.Domains)
-	for index, outcome := range result.Domains {
-		if waits(outcome) {
-			named := *outcome
-			named.DayLimit = limit
-			result.Domains[index] = &named
+	for _, result := range results {
+		if result == nil {
+			continue
+		}
+		// the outcomes may be the send watch's own
+		result.Domains = slices.Clone(result.Domains)
+		for index, outcome := range result.Domains {
+			if waits(outcome) {
+				named := *outcome
+				named.DayLimit = limit
+				result.Domains[index] = &named
+			}
 		}
 	}
 }
