@@ -17,6 +17,7 @@ import (
 	"path"
 	"slices"
 	"strings"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -244,21 +245,25 @@ func (self *ProgramSettings) setupImport(ctx context.Context, enclave ProgramImp
 		}
 	}
 	state.Phase = "setup"
-	setupCtx, cancel := context.WithTimeout(ctx, DefaultProgramImportSettings().SetupTimeout)
+	setup := func(ctx context.Context) error { return enclave.Setup(ctx, request) }
 	if fields.Featured != nil {
-		var entry *featuredReview
-		entry, err = featuredImportReview(policy, reference)
-		if err == nil {
-			err = entry.installTools(setupCtx, enclave, request)
+		entry, err := featuredImportReview(policy, reference)
+		setup = func(ctx context.Context) error {
+			if err != nil {
+				return err
+			}
+			return entry.installTools(ctx, enclave, request)
 		}
-	} else {
-		err = enclave.Setup(setupCtx, request)
 	}
+	wait := &HarnessWait{Row: "K-122", Cause: HarnessWaitJob, Holds: HarnessWaitHoldsCall, On: "the import's setup",
+		Deadline: time.Now().Add(DefaultProgramImportSettings().SetupTimeout), Default: "the import fails"}
+	_, err = waitForWork(ctx, nil, wait, func(ctx context.Context) (struct{}, error) {
+		if err := setup(ctx); err != nil {
+			return struct{}{}, err
+		}
+		return struct{}{}, ctx.Err()
+	})
 	state.Usage = network.close()
-	if err == nil {
-		err = setupCtx.Err()
-	}
-	cancel()
 	if err != nil {
 		return err
 	}
