@@ -110,6 +110,7 @@ const (
 	FakeTlsServiceCalendar FakeTlsService = "calendar"
 	FakeTlsServiceProvider FakeTlsService = "provider"
 	FakeTlsServiceGitHost  FakeTlsService = "git host"
+	FakeTlsServiceFileSite FakeTlsService = "file site"
 )
 
 // What an OAuth issuer that serves alone adds to its seed, issuer being its Issuer().
@@ -123,7 +124,7 @@ func FakeTlsServiceOauth(issuer string) FakeTlsService {
 func FakeTlsRootPem(seed string, service FakeTlsService) ([]byte, error) {
 	newAuthority := newFakeTlsAuthority
 	switch service {
-	case FakeTlsServiceProvider, FakeTlsServiceGitHost:
+	case FakeTlsServiceProvider, FakeTlsServiceGitHost, FakeTlsServiceFileSite:
 		newAuthority = newFakeTlsAuthorityP384
 	}
 	authority, err := newAuthority(seed + " " + string(service))

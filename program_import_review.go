@@ -303,6 +303,9 @@ func (self *importCheckout) reviewEntry(ctx context.Context, source *importSourc
 	if fields.Egress != "none" {
 		review.Notices = append(review.Notices, "The network's internet can still carry telemetry or update checks without a known switch.")
 	}
+	if harness == "claude" {
+		review.Notices = append(review.Notices, "Claude Code on "+model+": not supported by Anthropic; sidecar tests it each release.")
+	}
 	review.Notices = append(review.Notices, importReach(fields.Egress))
 	if entry != nil {
 		if len(fields.Licences) != len(entry.Pin.Folders) {
