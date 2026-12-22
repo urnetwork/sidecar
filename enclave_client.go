@@ -272,7 +272,7 @@ func (self *EnclaveClient) Get(ctx context.Context, enclaveId Id) (*protocol.Enc
 }
 
 // Step 5's answer of enclaveId's newest incarnation to nonce, the device's own (EnclaveVerifier.Nonce), as the broker
-// relays it: read for its form alone, verified by nothing here.
+// relays it: read for its form alone, verified by nothing here. ErrEnclaveEvidencePending while the broker has none.
 func (self *EnclaveClient) Evidence(ctx context.Context, enclaveId Id, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
 	if _, err := self.computeClient(); err != nil {
 		return nil, err
@@ -284,6 +284,9 @@ func (self *EnclaveClient) Evidence(ctx context.Context, enclaveId Id, nonce []b
 	body, err := self.send(ctx, enclaveEvidenceRoute, http.MethodGet, enclaveViewPath+EvsKeyId(enclaveId)+enclaveEvidenceTail, query, "", nil, self.settings.EvidenceAnswerMaxByteCount)
 	if err != nil {
 		return nil, err
+	}
+	if len(body) == 0 {
+		return nil, ErrEnclaveEvidencePending
 	}
 	answer := &protocol.EnclaveEvidenceAnswer{}
 	if err := proto.Unmarshal(body, answer); err != nil || !enclaveNoUnknownFields(answer) {

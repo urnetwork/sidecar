@@ -627,8 +627,10 @@ func (self *gkmGroupManager) reformInFlow(ctx context.Context, args *GkmReformAr
 		// a group this device pins whose form stands at gkm was re-formed by an earlier call, or finished by a sync
 		// (QD-1143): the groups step run again, or its second call after such a sync, drafts no second re-form
 		if pins, err := client.repoPins(self.repoId); err == nil {
+			// a repo evs has just made again is one gkm goes on answering 404 for, for as long as it keeps an answer it
+			// gave another device before: no form stands, and the POST below has gkm read the repo's place again
 			signed, err := client.serviceForm(ctx, self.repoId, Id{})
-			if err != nil {
+			if err != nil && !(args.Reseed && IsGkmStatus(err, http.StatusNotFound)) {
 				return Id{}, err
 			}
 			if signed != nil {

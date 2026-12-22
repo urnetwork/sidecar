@@ -9,7 +9,8 @@
 //	          one predicate, through RecordVaultAuthority; §7.9's read_only): a tagged, ephemeral or parked sidecar,
 //	          or one with no authority, is refused. It journals a fresh repo id, files RepoCreate{that id, vault}
 //	          through the core's statement poster, then runs §11.12's creation from the route on (EvsClient.CreateRepo
-//	          with ResumeRepoId: placement, KF1's group, activation)
+//	          with ResumeRepoId: placement, KF1's group, activation). With no poster, as on a daemon nobody confirmed
+//	          anything to, it journals nothing and answers ErrEvsNoStatementPoster until another device's vault stands
 //	race      then it waits for a state whose vault rule sees its RepoCreate, StateWait at a time, at most
 //	          StateWaitCount times: its own repo is the vault, or an earlier one is, which takes everything, and then
 //	          it files RepoDelete{now} for its own repo before anything is written there, so one vault is left. A
@@ -205,6 +206,10 @@ func (self *RecordVault) Ensure(ctx context.Context) (Id, error) {
 			return Id{}, ErrRecordVaultNotCreator
 		}
 		journal = &recordVaultJournal{RepoId: NewEvsRepoId(), MemberId: memberId, Step: recordVaultStepFiling}
+		if self.client.Repo(journal.RepoId).FiledBy(self.fileStatement).statements() == nil {
+			// a device that files nothing by itself begins nothing: the vault another device makes is its answer later
+			return Id{}, ErrEvsNoStatementPoster
+		}
 		if err := self.writeJournal(journal); err != nil {
 			return Id{}, err
 		}
