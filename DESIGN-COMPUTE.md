@@ -14258,6 +14258,8 @@ checked   a mark of answered is the agent's claim, as its "done" is (§31.7): th
           checks each against the result and names any it didn't answer, which the end check files (§31.10);
           with no mentor, the result shows each ask with the agent's mark, and the bench measures how often
           each model's marks are wrong (36.17)
+finding   a finding a template's run left with its reason (41.11), What `finding`: "Suppress SA4006 at
+          api/user.go:42?", which takes Yes or No and continues no run
 closed    by the person's answer, in the card, the console or `ur threads`; by the agent's withdrawal while
           its run goes on; for a question in a last message, by the person's next message in that session,
           which had it in view; or by Drop; never by silence or age, and no answer is ever taken from a card
@@ -14613,6 +14615,7 @@ standing  a program's standing approval (kind 29, §29.10) may include finishing
           branch: it brings its own pull request up to date, and the person merges it (§41.12)
 never     a program never drops a thread and never answers a question for the person; a scheduled run's
           questions keep §33.5's rule, decided for the person and listed in its result, and open no thread;
+          only a finding a template's run leaves is a question with a thread (41.11);
           its reports of a broken task or environment open problem threads (§42.15)
 import    an import has no schedule and no standing approval: its pull request unanswered at its request's
           not_after, and its branches and open pull requests when it is removed, stay open threads, the
@@ -17668,7 +17671,8 @@ result     the run's `check` (§31.7): "Guardrails: 12 fixed, 3 left; checks pas
 ```text
 words      the one line the person reads: "Guardrails: 12 fixed, 3 left; checks pass", "Check failed: errcheck 3,
            deadcode 2", "Tests can't run: uv isn't installed in build1"
-state      quiet, passed, failed, refused, broken or stopped
+state      quiet, passed, failed, refused, broken, stopped, or held: the program's own open pull request has all
+           this run could give it, or waits for its person
 checks     each check's name, state, and what it fixed and left
 refusals   each change the guard refused, in the words the agent got (41.11)
 failures   each failed attempt, in the words the agent got (41.9)
@@ -17676,10 +17680,17 @@ notes      what the run says beside its verdict, one kind each: a finding left w
            that didn't reproduce (`flaky`), a fuzz target that found nothing (`quiet`), a deletion without a signal
            from outside the code (`owner`), a proposal the checks themselves need (`changes`)
 score      the mutation score of the finished work, as counts (41.16)
+delivery   where the program's branch and pull request stand (41.12): kept, draft or ready, why it went no further,
+           the heads on both sides, the findings it holds, and CI. `ended` names one the run found merged or closed
+changes    the same two for the "Changes checks:" pull request (41.11)
 cost       the attempts, the time from the run's start to its end, and what the run's meter spent
 ```
 
 Only the runner of a claimed run writes it, for a template's program alone, and only in that run's terminal version. Its next claim starts without one, a skipped occurrence and a person's own edit keep it as it is, and any other change of it breaks the schedule's history, which then starts nothing. A reader that doesn't know the field refuses the runner's version the same way. The words come from the Harness's readers and guard, never from the agent's reply, except a note's reason, which is marked as the agent's. Text is cut to one line and to the setting's lengths, and nothing in it is an instruction or an authority. It is sealed as the rest of the kind is: the person's devices show it on the program's page, in `ur program show` and in `ur program checks`, and no server, manifest, export, share or model input holds it.
+
+**The next run goes on from the record.** The newest `delivery` in the schedule's history says which branch and pull request are the program's own, up to a run that recorded their end. No branch name, label or description on the host does. A run that can't read the host leaves the pull request alone and says so.
+
+**The threads.** The runner is an agents' enclave and writes no thread in its sponsor's vault. The person's own untagged device files them from the recorded result, whichever device reads it first: a problem for a broken run and for a crash that doesn't reproduce, a question for a finding left with its reason, and open work for the branch and its pull request. Each thread's id is derived from the schedule and what it is about, so two devices file one thread and a week's repeat is the same one. What the person closed or dropped stays closed. A question closes itself once a run that read every check no longer lists its finding, and a pull request's thread once the host shows it merged. Only the person closes a problem.
 
 A run that finds its task or environment broken, a test suite that can't run, a missing toolchain or a check that contradicts the task, says so and ends. It changes nothing to get past it. Once entry 14 is folded in, it reports it with `report_problem` (§42.15), an open thread the person sees; until then its result says what is broken, and the run's end check files it (§36.10).
 
@@ -17764,6 +17775,12 @@ A refusal goes back to the agent as a failure: "Refused: your change adds `//nol
 
 **What the person may still allow.** A finding the agent judges wrong, or one whose fix needs a decision, it leaves and explains in its reply. The run's result lists each as a question for the person, an open thread (§36.6): "Suppress SA4006 at api/user.go:42? The agent says: the value is read by reflection." The person's yes lets the next run add exactly that suppression, with the reason, naming the thread. A change to the checks themselves, a quarantine, a threshold, an ignored mutant or a tool's version, goes in a pull request of its own, titled "Changes checks:", which no fix depends on and the person merges or closes.
 
+**The question and its yes.** The thread's title is made on the person's device from the finding's rule and place, never from the agent's words, which follow "The agent says:". It takes Yes or No and nothing else: no recommended answer, no free text, no rule and no agent's call. The runner takes a yes only from a thread version the person's own device signed as an approver, whose id matches its schedule, rule, file and line. A yes covers one rule on the exact text of one line in one file; a line that changes asks again.
+
+**The Harness writes the suppression.** The agent never hears of a finding with a yes, and a run with no other finding starts no agent. After the agent's own work passed the guard, which has no grant then, the Harness adds the one directive in its tool's own form with the rule and the reason, at most one in a file and run, and the guard compares the result with exactly that line. golangci-lint, Ruff, mypy, basedpyright, ESLint, SwiftLint, Biome and TypeScript have such a form; a finding of any other tool stays a finding. The pull request's row names the thread, and the check's health doesn't count a suppression as a fix.
+
+**What a "Changes checks:" pull request holds.** At most one is open, on `ur/<template>/checks-<date>`, beside the fix's. It changes only the quarantine (41.15), the ignored mutants (41.16) and golangci-lint's settings, and the Harness writes each line. It takes its own tap. No run reads what it proposes before it is merged. What the person declined, or closed unmerged, isn't proposed again.
+
 **What the guard can't see.** Special-casing a test, or a fix that passes and is wrong. So the gate runs the whole suite, a person reviews every pull request, and the mutation and property templates test the tests (41.4).
 
 ### 41.12 Pull requests: the program's own, never the person's work
@@ -17790,6 +17807,14 @@ person's   the checks run on every pull request in the repository's CI, the pers
            checks that mark the changed lines; a red one holds nothing until the person makes it required
            in their own branch protection, which the install's pull request says how to do and the program
            never does; a failing check holds only the program's own pull request
+built      the Harness builds the branch from the checkout's own objects, each held to its id, and the member's
+           EVS repository moves the branch by compare-and-swap; nothing forces a branch, there or on the host
+asks       only once the run's checkout is closed, so a tap nobody gives holds no container; the wait ends at the
+           pause limit or the request's own life, whichever is first
+again      a branch nobody answered for is asked about again by the next run, as it stands, and past 12 commits
+           without an answer the program starts over from the default branch; a declined one is left
+theirs     a pull request whose head isn't the one the program last delivered holds another's commits: the
+           program leaves it and says so, as it does for one that changes the default branch's same lines
 threads    each open pull request is an open thread of the program's (§36.16), finishing while it waits for
            review; the program never merges, closes or drops one, and reminds as §36.15 does; one whose
            findings are all gone says so, and the person closes it
@@ -17817,7 +17842,7 @@ report     each run's result, and T52, show per check: fixed, left, the action r
            and cost and time per fixed finding; none of it leaves the person's devices and enclave
 ```
 
-The marks and the checks' states are versions of the program's record, kind 58 (§29.13).
+The marks and the checks' states are versions of the program's record, kind 58 (§29.13). A run that finds its pull request merged or closed records that for each finding it held. For a paused linter of golangci-lint the proposal takes its line out of the settings, or adds it to `linters.disable` where it runs by default. Settings in another form, and a paused check that is a whole tool, stay the person's to change.
 
 ### 41.14 Guardrails
 
@@ -17851,6 +17876,8 @@ Beside them: the aggregate job, `ur-gate`, which the install's pull request asks
 
 **On a pull request, the person's included.** The job runs each suite on the change and on the branch it goes to, in the same job, so a fast loop is counted with both. It fails, "1 test lost, 1 more skipped", for each test id the base has and the change does not, and for each test the change skips that the base runs, and names every one. A person approves such a change through a "Changes checks:" pull request, which adds a row to `.ur/ci-gate/approved.json`: the test, `lost` or `skipped`, and the reason. `.ur/ci-gate/quarantine.json` holds the quarantine, a row a test: its owner, the reason and the day it ends. A quarantined test still runs, and its failure holds nothing until that day; a package that doesn't build beside it holds the gate as ever. The job reads both files from the base commit, so no pull request approves itself, and it fails one that adds to either under another title. A row without its reason, or without its owner in the quarantine, counts for nothing.
 
+**The quarantine's proposal.** The gate's weekly run proposes a test for the quarantine when the base's own report shows it both failed and passed, and the run ended without fixing it, all three attempts failed among them. The owner is the name of the person's account at the host, cut before an "@", since the file is as public as the repository. The last day is 14 days on, `QuarantineTimeout`. Without a connection there is no owner and no proposal. Every template's run reads the base's quarantine as the job does: a named test's failure is no finding until its last day, and one that is lost or skipped counts as ever.
+
 New tests, and those in changed test files, pass five more runs before the gate passes: shuffled by Go, Vitest and pytest-randomly, and without an order in nextest, where each test is a process of its own. Swift and Gradle repeat the new tests by name, in the order their runner gives. An action a change adds is named by its commit, or the gate fails. actionlint and zizmor read the workflows where `mise.lock` pins them; elsewhere the job says that it did not run them, since it fetches nothing the repository has not locked.
 
 ### 41.16 Mutation testing
@@ -17866,7 +17893,7 @@ Id `mutation`. **Goal:** show where tests don't check what changed, and add test
 | Swift | Muter | changed files | its JSON, read by the template, since Muter has no gate |
 | Kotlin | PIT with its Gradle plugin | changed files | its XML, as notes only: open-source PIT mutates Kotlin's generated code |
 
-Statement deletion and relational and conditional replacement are on; other operators earn their place as their not-useful marks allow. An equivalent mutant meets a text filter before a model judges it, and gets no test: a "Changes checks:" pull request proposes it ignored, with the reason. The order: survivors in code merged since the last run first.
+Statement deletion and relational and conditional replacement are on; other operators earn their place as their not-useful marks allow. An equivalent mutant meets a text filter before a model judges it, and gets no test: a "Changes checks:" pull request proposes it ignored, with the reason. The agent leaves such a mutant and says that it is equivalent, and only that word with a reason makes a proposal; any other explanation leaves it a survivor. The list is `.ur/mutation/ignored.json`, a row a mutant: its file, its mutator, the SHA-256 of its line, and the reason. A row covers that mutator on that line's exact text, another mutant on the line is still reported, and an ignored one still counts in the score, so ignoring never raises it. The CI job's notes list it as ever. The order: survivors in code merged since the last run first.
 
 **The score's ratchet (TMPL-12).** The template's file is `.ur/mutation/score.json` in the repository: the killed and the covered mutants of the last delivered full run, as counts. The Harness counts both from its own reports over the languages it read, and takes no score from the worker or the agent. A run whose finished work scores below the file fails and says both scores; with no file it is held to its own base. The new counts go into the same pull request as the tests that earned them, written by the Harness after the guard has read the agent's work, so an agent's own edit of the file is refused like any other of the checks' files. A file that doesn't read stops the run as a broken check: read as nothing, it would let every score pass.
 
