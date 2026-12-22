@@ -3,10 +3,13 @@
 package sidecar
 
 import (
+	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -109,6 +112,80 @@ func TestWaitingDeviceOfNoneOfOurs(t *testing.T) {
 	world.look(t, world.memberId)
 	if items := world.pending(t); len(items) != 0 {
 		t.Fatalf("asked about %+v", items[0])
+	}
+}
+
+// An authority whose network turned self_admit off, and whose log takes one signature as admits says.
+type testSelfAdmitOffAuthority struct {
+	*testAdmitsAloneAuthority
+}
+
+func (self *testSelfAdmitOffAuthority) PendingProposal(proposalId []byte) *bridge.ProposalRow {
+	return nil
+}
+
+func (self *testSelfAdmitOffAuthority) Settings() *bridge.ProjectionSettings {
+	return &bridge.ProjectionSettings{SelfAdmit: uint32(protocol.SelfAdmitMode_SELF_ADMIT_MODE_OFF)}
+}
+
+// Owner decision 112: while self_admit is off a member's own device asks its person about none of that member's others,
+// says who can let one in, and signs nothing; an admin's own device goes on, since the log takes its one signature.
+func TestAMembersDeviceAdmitsNoneWhileSelfAdmitIsOff(t *testing.T) {
+	for _, admin := range []bool{false, true} {
+		world := newTestDeviceAdmission(t)
+		world.consentSelf()
+		t.Cleanup(world.sidecar.InstallAuthority(&testSelfAdmitOffAuthority{testAdmitsAloneAuthority: &testAdmitsAloneAuthority{
+			testActAuthority: world.authority, admits: func(signerId Id, sidecarId Id, memberId Id) bool { return admin },
+		}}))
+		world.look(t, world.memberId)
+		items := world.pending(t)
+		_, err := world.sidecar.PreviewDeviceAdmission(t.Context(), world.api.target)
+		if admin {
+			if len(items) != 1 || !slices.Contains(items[0].Decisions, SidecarDecisionApprove) || err != nil {
+				t.Fatalf("an admin's own device is asked about %d devices and previews one with %v", len(items), err)
+			}
+			continue
+		}
+		if len(items) != 0 || !errors.Is(err, ErrSidecarAdmissionAdmin) || !errors.Is(err, ErrSidecarApprovalAuthority) {
+			t.Fatalf("a member's own device is asked about %d devices and previews one with %v", len(items), err)
+		}
+		// a question opened before the setting changed takes a refusal alone
+		itemId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: world.api.target, MemberId: world.memberId, IdentityPublicKey: world.key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if items := world.pending(t); len(items) != 1 || !slices.Equal(items[0].Decisions, []string{SidecarDecisionDeny}) {
+			t.Fatalf("an older question: %+v", items)
+		}
+		if err := world.sidecar.DecideApproval(t.Context(), itemId, SidecarDecisionApprove, SidecarActConfirmed, nil); !errors.Is(err, ErrSidecarApprovalNotEligible) {
+			t.Fatalf("an older question approved: %v", err)
+		}
+		if posts := world.api.delta.postsSoFar(); len(posts) != 0 {
+			t.Fatalf("%d statements were signed", len(posts))
+		}
+	}
+}
+
+// A device whose client the network ended, as a removed phone's is, signs no admission: it would wait for a post that
+// never lands, and its person would read it as made.
+func TestAnEndedDeviceApprovesNoDevice(t *testing.T) {
+	world := newTestDeviceAdmission(t)
+	world.consentSelf()
+	preview, err := world.sidecar.PreviewDeviceAdmission(t.Context(), world.api.target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		world.sidecar.stateLock.Lock()
+		defer world.sidecar.stateLock.Unlock()
+		world.sidecar.lifecycle = sidecarLifecycle{state: SidecarStateUnenrolled, reason: SidecarReasonParentLost}
+	}()
+	if err := world.sidecar.ConfirmDeviceAdmission(t.Context(), world.api.target, *preview, nil); !errors.Is(err, ErrSidecarDevicesPrecondition) ||
+		!strings.Contains(err.Error(), "approve on another") {
+		t.Fatalf("an ended device's approval: %v", err)
+	}
+	if posts := world.api.delta.postsSoFar(); len(posts) != 0 {
+		t.Fatalf("%d statements were signed", len(posts))
 	}
 }
 
