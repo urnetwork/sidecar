@@ -92,8 +92,8 @@ func (self *urHarnessLiveScreen) rows(ctx context.Context, pill urHarnessConsole
 		if request := view.questions.request; request != nil {
 			question := request.Questions[len(view.questions.answers)]
 			self.title = question.Header + " · " + question.Question
-			for i, option := range question.Options {
-				add(strconv.Itoa(i+1), option.Label+" · "+option.Description, true)
+			for _, i := range question.ListedOptions() {
+				add(strconv.Itoa(i+1), question.ListedLabel(i)+" · "+question.Options[i].Description, true)
 			}
 			self.humanRows(add)
 			return rows, nil
