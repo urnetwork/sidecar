@@ -1527,12 +1527,17 @@ func (self *harnessAgent) releaseQueuedInbox() {
 // Reports whether this caller took ownership of teardown. An isolated
 // checkout already closed elsewhere is never eligible for selection.
 func (self *harnessAgent) closeAgent() bool {
+	return self.closeAgentWhere(nil)
+}
+
+// closeAgent, unless still, asked under stateLock, says that the agent is needed after all.
+func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
 	// read before the work is waited for, so a run its person closed is closed whatever stops meanwhile
 	hostStops := self.harness.closesWithHost()
 	done := func() chan struct{} {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed {
+		if self.closed || still != nil && !still() {
 			return nil
 		}
 		// A confirmed close can still select this agent while its cleanup runs.
