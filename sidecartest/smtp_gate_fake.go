@@ -28,7 +28,7 @@ type FakeSmtpGate struct {
 	breaker                 *smtpedgeservice.SmtpBreakerState
 	communityLimits         *sidecar.QuotaLimits
 	networkIdLoadAsks       map[sidecar.Id]int
-	// what Reread loads, for a network whose facts in memory are old
+	// what Reread loads where that is not what memory holds
 	networkIdNextFacts map[sidecar.Id]*smtpedgeservice.SmtpGateFacts
 	opCounts           map[string]int
 }
@@ -52,7 +52,7 @@ func (self *FakeSmtpGate) SetFacts(networkId sidecar.Id, facts *smtpedgeservice.
 	self.networkIdFacts[networkId] = &kept
 }
 
-// Makes the facts in memory old: the next Reread loads next in their place, nil being a load that failed.
+// Has the next Reread load next in place of the facts in memory, nil being a load that failed.
 func (self *FakeSmtpGate) SetNextFacts(networkId sidecar.Id, next *smtpedgeservice.SmtpGateFacts) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -63,14 +63,14 @@ func (self *FakeSmtpGate) SetNextFacts(networkId sidecar.Id, next *smtpedgeservi
 	self.networkIdNextFacts[networkId] = next
 }
 
-// See smtpedgeservice.SmtpGate: memory's facts are fresh but after SetNextFacts.
-func (self *FakeSmtpGate) Reread(ctx context.Context, networkId sidecar.Id, maxAge time.Duration) bool {
+// See smtpedgeservice.SmtpGate: a load finds the facts in memory again but after SetNextFacts.
+func (self *FakeSmtpGate) Reread(ctx context.Context, networkId sidecar.Id, interval time.Duration) bool {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.opCounts["Reread"] += 1
 	next, ok := self.networkIdNextFacts[networkId]
 	if !ok {
-		return false
+		return true
 	}
 	delete(self.networkIdNextFacts, networkId)
 	if next == nil {

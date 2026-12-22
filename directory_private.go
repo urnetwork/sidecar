@@ -42,6 +42,8 @@ type directoryPrivateRepoArgs struct {
 	catchUp func(ctx context.Context) error
 	// Whether api puts the network in the team tier, the only one in which a directory is filed (§7.5, §20.5).
 	teamTier func(ctx context.Context) (bool, error)
+	// Files the directory's own statements, nil for the client's poster (EvsCreateRepoArgs.FileStatement).
+	fileStatement EvsFileStatementFunction
 }
 
 // QD-748's check for a create of kind marked private, by client's device (see the file header): nil once the
@@ -81,14 +83,22 @@ func directoryReadyPrivateRepo(ctx context.Context, client *EvsClient, kind prot
 	} else if _, live := NewDirectoryAuthView(state).Directory(); !live {
 		return fmt.Errorf("%w: the team's directory is deleted", ErrDirectoryPrivateNeedsDirectory)
 	}
+	poster := args.fileStatement
+	if poster == nil {
+		poster = client.args.FileStatement
+	}
 	// files it, or finds the one that stands in the state, resuming it where this device filed it and a kill cut it
 	// short
 	file := &TeamDirectoryArgs{
 		SidecarId:     identity.SidecarId,
 		State:         args.state,
 		CatchUp:       args.catchUp,
-		FileStatement: client.args.FileStatement,
-		CreateRepo:    client.CreateRepo,
+		FileStatement: poster,
+		CreateRepo: func(ctx context.Context, args *EvsCreateRepoArgs) (*EvsRepo, error) {
+			filed := *args
+			filed.FileStatement = poster
+			return client.CreateRepo(ctx, &filed)
+		},
 	}
 	if _, err := FileTeamDirectory(ctx, file); err != nil {
 		return fmt.Errorf("%w: filing it: %w", ErrDirectoryPrivateNeedsDirectory, err)
@@ -111,6 +121,7 @@ func (self *Sidecar) readyPrivateRepo(ctx context.Context, client *EvsClient, ar
 		return fmt.Errorf("%w: no repo", ErrDirectoryPrivateNeedsDirectory)
 	}
 	ready := &directoryPrivateRepoArgs{
+		fileStatement: args.FileStatement,
 		directory: func() (Id, bool) {
 			directory, err := self.DirectoryClient()
 			if err != nil {

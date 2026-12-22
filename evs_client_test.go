@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -647,6 +648,32 @@ func TestEvsCreateRepoFilesThenPlacesThenActivates(t *testing.T) {
 	}
 	if _, err := test.client.CreateRepo(context.Background(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_VAULT}); err == nil {
 		t.Errorf("an owner-bound kind with no owner")
+	}
+}
+
+// A daemon's client files nothing by itself, so what a person confirms there brings its own poster: a create and a
+// delete file through it, and without it both still refuse.
+func TestEvsConfirmedCommandFilesThroughItsOwnPoster(t *testing.T) {
+	routes := []string{}
+	test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		routes = append(routes, request.Method)
+		writer.WriteHeader(http.StatusOK)
+	}), newEvsTestStore(t))
+	test.client.args.FileStatement = nil
+	person := &evsTestPoster{}
+	repo, err := test.client.CreateRepo(context.Background(), &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_GENERAL, FileStatement: person.file})
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes = nil
+	if err := repo.Delete(context.Background(), false); !errors.Is(err, ErrEvsNoStatementPoster) || len(routes) != 0 {
+		t.Fatalf("a delete with no poster: %v, sent %v", err, routes)
+	}
+	if err := repo.FiledBy(person.file).Delete(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if want := []bridge.SignedType{bridge.SignedType_SIGNED_REPO_CREATE, bridge.SignedType_SIGNED_REPO_DELETE}; !slices.Equal(person.filed, want) {
+		t.Fatalf("the person's poster filed %v", person.filed)
 	}
 }
 

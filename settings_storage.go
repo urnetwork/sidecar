@@ -41,6 +41,10 @@ type SidecarStorageSettings struct {
 	// App hosts: true, the default: a phone's island rides its iCloud or Google backup, sealed objects only, its keys
 	// kept out (§5.9's backup; §11.13.1's backup row); the person's switch in storage settings persists over it.
 	OsBackup bool
+	// Whether a store this host holds takes storage format 2 (§11.6) and this host's clients write it to a held store,
+	// as §19.11's format2 gate decides for the hosted one: false, the default, until the owner turns it on. A device and
+	// the holder of its network's store take the same value: a store whose own is false refuses the push.
+	Format2 bool
 
 	// The hints a held store sends and a device takes over evs/store's kind 2 (§6.8, §9.9): storage-socket-hints and
 	// storage-hints-wake fill it.

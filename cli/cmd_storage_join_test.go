@@ -182,7 +182,11 @@ func TestUrStorageJoinListsAgainForAStoreJustMade(t *testing.T) {
 			if reply.Lists < uint64(join.refreshes) {
 				reply.Lists += 1
 			}
-			if listedAt != 0 && listedAt <= reply.Lists && len(reply.Candidates) == 0 {
+			// listed before its device answers a read
+			if reply.Lists == 2 {
+				reply.Candidates = []*urStorageJoinCandidate{{Holder: holder, Refused: "the holder could not be dialed"}}
+			}
+			if listedAt != 0 && listedAt <= reply.Lists {
 				reply.Candidates = []*urStorageJoinCandidate{{Holder: holder, SafetyNumber: strings.Repeat("1", 60)}}
 			}
 		}

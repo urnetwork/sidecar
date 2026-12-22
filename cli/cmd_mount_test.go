@@ -152,3 +152,15 @@ func TestUrMountAddWaitsForTheLogToStand(t *testing.T) {
 		t.Fatalf("waited %s", target.waited)
 	}
 }
+
+// The daemon's commands file what a person confirmed through the hosted network's own acts: its evs client holds no
+// poster, so without this `ur mount add` and `ur evs delete` would refuse every repo.
+func TestUrConfirmedCommandsHaveAStatementPoster(t *testing.T) {
+	var _ urStatementTarget = (*urDaemonNetwork)(nil)
+	if poster, err := urConfirmedStatements(&testUrStandingMount{}); poster != nil || err != nil {
+		t.Fatalf("a target with no acts: %t, %v", poster != nil, err)
+	}
+	if _, err := urConfirmedStatements(&urDaemonNetwork{}); err == nil {
+		t.Fatal("a daemon that hosts no network answered a poster")
+	}
+}

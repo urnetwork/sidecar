@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -178,8 +179,12 @@ func runUrStorageJoin(ctx context.Context, cli *urCli, network string, device st
 		if candidate != nil || err != nil || reply.Lists <= listed {
 			return candidate != nil, err
 		}
-		// a list that ran after the refresh and holds a store judged already is the answer, and an empty one is asked again
-		if len(reply.Candidates) != 0 || cli.settings.StorageJoinListCount <= lists {
+		// a list that ran after the refresh and names only stores this person declined is the answer. An empty one is asked
+		// again, and one whose store this device could not read: its device may still be starting
+		waiting := len(reply.Candidates) == 0 || slices.ContainsFunc(reply.Candidates, func(listed *urStorageJoinCandidate) bool {
+			return !listed.Declined
+		})
+		if !waiting || cli.settings.StorageJoinListCount <= lists {
 			return true, nil
 		}
 		lists, listed = lists+1, reply.Lists

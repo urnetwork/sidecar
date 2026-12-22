@@ -145,6 +145,8 @@ type HarnessRenderArgs struct {
 	// which the call's params carry so a rebuild equals what was sent (§24.6).
 	AgentId *Id
 	Budget  *InferBudgetRef
+	// The call offers its model no tool, as a consult's and a judge's do.
+	NoTools bool
 }
 
 // The context journal and the request renderer the loop writes through (§24.4-§24.6, IC-19): CTXH's SessionJournal and

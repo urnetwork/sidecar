@@ -156,6 +156,12 @@ type OauthSettings struct {
 	ReplaceOfferMaxCount    int
 	ReplaceOfferKeepTimeout time.Duration
 
+	// How long a person's read of their connections or of the services on offer is made again while the network's log or
+	// policy moves under it, and how often (SettledConnectionRead): 5 s, a reading, past any device's follow of one
+	// statement, and 50 ms.
+	ConnectionReadMovedTimeout  time.Duration
+	ConnectionReadMovedInterval time.Duration
+
 	// The one exit a connection's calls leave by, and a calendar link's (§25.8, §23.7).
 	Egress *ServiceEgressSettings
 
@@ -279,6 +285,9 @@ func DefaultOauthSettings() *OauthSettings {
 		ReplaceClockMargin:      24 * time.Hour,
 		ReplaceOfferMaxCount:    256,
 		ReplaceOfferKeepTimeout: 90 * 24 * time.Hour,
+
+		ConnectionReadMovedTimeout:  5 * time.Second,
+		ConnectionReadMovedInterval: 50 * time.Millisecond,
 
 		Egress: DefaultServiceEgressSettings(),
 
