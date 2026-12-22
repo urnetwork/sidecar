@@ -230,8 +230,10 @@ type AgentWatchArgs struct {
 	// Only an authenticated management link can consume reserved prompts. Ordinary watchers ignore them.
 	management func(context.Context, *AgentMessageRead)
 	// The agents this host runs, by name: their own inboxes and the agents repo's threads to every agent.
-	Agents   []AgentName
-	Delivery AgentInboxDelivery
+	Agents []AgentName
+	// The agents open now beside Agents, read at each pass: a Harness's. Nil for none.
+	AgentsNow func() []AgentName
+	Delivery  AgentInboxDelivery
 	// The person's me on this device, by its name, "" for none: its inbox's and the agents repo's threads go to Person.
 	Me     AgentName
 	Person func(message *AgentThreadMessage)
@@ -270,7 +272,7 @@ type agentsRepoSubscriber interface {
 
 // Starts a watch over args (see the file header), its first pass at once.
 func (self *AgentsClient) Watch(ctx context.Context, args *AgentWatchArgs) (*AgentInboxWatch, error) {
-	if args == nil || (0 < len(args.Agents) && args.Delivery == nil && args.management == nil) || (args.Me != "" && args.Person == nil) {
+	if args == nil || ((0 < len(args.Agents) || args.AgentsNow != nil) && args.Delivery == nil && args.management == nil) || (args.Me != "" && args.Person == nil) {
 		return nil, fmt.Errorf("%w: a watch's delivery", errInvalidSettings)
 	}
 	if _, err := self.placeWithRepo(); err != nil {
@@ -427,7 +429,11 @@ func (self *AgentInboxWatch) targets(ctx context.Context, place *agentsPlace) ([
 		targets = append(targets, &agentWatchTarget{name: name, card: read.Card, inboxId: inboxId, person: person})
 		return nil
 	}
-	for _, name := range self.args.Agents {
+	names := self.args.Agents
+	if self.args.AgentsNow != nil {
+		names = slices.Concat(names, self.args.AgentsNow())
+	}
+	for _, name := range names {
 		if err := add(name, false); err != nil {
 			return nil, err
 		}
@@ -464,6 +470,11 @@ func (self *AgentInboxWatch) addressed(place *agentsPlace, target *agentWatchTar
 	if to.RepoId != (Id{}) && to.RepoId != target.card.AgentRepo {
 		return false
 	}
+	if !target.person {
+		// a reply in a thread this agent opened stands where it opened it, in the other agent's repo (§20.7's open and
+		// reply rows: the sender listens on the thread it created)
+		return true
+	}
 	return repoId == target.inboxId || repoId == place.agentsRepoId || (repoId == place.teamInboxId && repoId != (Id{}))
 }
 
@@ -478,6 +489,9 @@ func (self *AgentInboxWatch) pass() error {
 	if err != nil {
 		return err
 	}
+	if len(targets) == 0 {
+		return nil
+	}
 	repoIds := []Id{place.agentsRepoId}
 	if place.teamInboxId != (Id{}) {
 		// a Team's inbox every agent of the network reads (§20.4)
@@ -486,6 +500,18 @@ func (self *AgentInboxWatch) pass() error {
 	for _, target := range targets {
 		if target.inboxId != (Id{}) && !slices.Contains(repoIds, target.inboxId) {
 			repoIds = append(repoIds, target.inboxId)
+		}
+	}
+	if slices.ContainsFunc(targets, func(target *agentWatchTarget) bool { return !target.person }) {
+		// the member's other agent repos, where the agents opened threads of their own
+		memberRepoIds, err := agentsMemberRepos(ctx, self.client, place)
+		if err != nil {
+			return err
+		}
+		for _, repoId := range memberRepoIds {
+			if !slices.Contains(repoIds, repoId) {
+				repoIds = append(repoIds, repoId)
+			}
 		}
 	}
 	defer func() {

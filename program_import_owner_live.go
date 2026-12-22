@@ -72,10 +72,82 @@ type programImportControl struct {
 	raise    *programImportRaiseReview
 }
 
-// One per Sidecar. The try-lock is a nonblocking reservation shared with
-// install, update and remove. No state lock crosses a provider call.
+// The one turn to change an import on this device. Each change takes it at once or is refused; a new import alone waits
+// for it, since it gives its turn up while a person decides it (programImportTurn). The zero value is free.
+type programImportMutation struct {
+	once sync.Once
+	turn chan struct{}
+}
+
+func (self *programImportMutation) taken() chan struct{} {
+	self.once.Do(func() { self.turn = make(chan struct{}, 1) })
+	return self.turn
+}
+
+func (self *programImportMutation) TryLock() bool {
+	select {
+	case self.taken() <- struct{}{}:
+		return true
+	default:
+		return false
+	}
+}
+
+func (self *programImportMutation) Lock(ctx context.Context) error {
+	select {
+	case self.taken() <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (self *programImportMutation) Unlock() {
+	<-self.taken()
+}
+
+// One new import's hold of the turn, on that import's own goroutine.
+type programImportTurn struct {
+	mutation *programImportMutation
+	held     bool
+}
+
+type programImportTurnKey struct{}
+
+func (self *programImportTurn) take(ctx context.Context) error {
+	if self.held {
+		return nil
+	}
+	if err := self.mutation.Lock(ctx); err != nil {
+		return err
+	}
+	self.held = true
+	return nil
+}
+
+func (self *programImportTurn) release() {
+	if self.held {
+		self.held = false
+		self.mutation.Unlock()
+	}
+}
+
+// Runs wait, a person's decision, with the turn given up, so another import can be asked for meanwhile, and takes the
+// turn again once it is made. What was checked before it is checked again by the caller.
+func (self *programImportTurn) during(ctx context.Context, wait func() error) error {
+	if self == nil {
+		return wait()
+	}
+	self.release()
+	if err := wait(); err != nil {
+		return err
+	}
+	return self.take(ctx)
+}
+
+// One per Sidecar. The turn is shared by install, update and remove. No state lock crosses a provider call.
 type programImportLiveRegistry struct {
-	mutation          sync.Mutex
+	mutation          programImportMutation
 	stateLock         sync.Mutex
 	programIdControls map[Id]*programImportControl
 	removal           *programImportRemovalGrant

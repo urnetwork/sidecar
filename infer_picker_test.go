@@ -283,8 +283,9 @@ func TestInferPickerPlanPair(t *testing.T) {
 		id := worker + "+" + role + ":" + mentor
 		row := listing.Picker.Entry(id)
 		if row == nil || !row.Acknowledge || row.Group != "Your plans" || row.Price != "per token + your ChatGPT plan" || row.Tag.Worker.NanoUsd != 20000 ||
+			!strings.HasPrefix(row.Privacy, "In a TEE at chutes · AP · anonymous holder") ||
 			role == "mentor" && !strings.Contains(row.Privacy, "OpenAI sees what it reviews") {
-			t.Fatalf("missing disclosure or list price %+v", row)
+			t.Fatalf("missing disclosure, holder or list price %+v", row)
 		}
 		spec, err := inferTaskSpec(&HarnessAgentSpec{Task: "files"}, &InferModelsSettings{Picks: map[string]string{"files": id}}, listing)
 		if err != nil || spec.Model != worker || (spec.Mentor == mentor) != (role == "mentor") || (spec.Fallback == mentor) != (role == "fallback") {

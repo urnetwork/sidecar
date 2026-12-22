@@ -49,6 +49,33 @@ func TestProgramImportApproval(t *testing.T) {
 	}
 }
 
+// The card gives the model's three prices by the approving device's own catalog, and a device that lists no such model
+// says that it can't read them and still takes the approval (§43.13).
+func TestProgramImportApprovalModelPrice(t *testing.T) {
+	stored := testComputeBuilt(t, testComputeActions(t)[SidecarActionEnclaveCreate], testComputeImportDetail())
+	disclosures := testComputeDisclosures()
+	disclosures["import:enclave"] = "An import runs skills in your enclave."
+	price := ProgramImportModelPrice{Model: "fixture-model", InputNanoUsdPerMillion: 46_800_000, CachedInputNanoUsdPerMillion: 4_680_000, OutputNanoUsdPerMillion: 1_500_000_000}
+	uncached := price
+	if uncached.CachedInputNanoUsdPerMillion = 0; uncached.Text() != "$0.0468 input, $1.50 output" {
+		t.Fatalf("a model with no cached rate costs %q", uncached.Text())
+	}
+	for _, test := range []struct{ price, words string }{
+		{price: price.Text() + " per million tokens", words: "Its model costs $0.0468 input, $0.00468 cached input, $1.50 output per million tokens."},
+		{words: "This device can't read its model's price."},
+	} {
+		request := testComputeApprovalRequest(t, stored)
+		detail, err := testComputeDetailOpener{}.OpenActionDetail5(request.Action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rendered := RenderApprovalRequestCompute(&ApprovalComputeRenderArgs{Request: request, Detail: detail, Disclosures: disclosures, ImportPrice: test.price})
+		if !rendered.Whole() || !strings.Contains(rendered.Text(), "The import has a monthly budget of $20.00. Nothing while stopped. "+test.words) {
+			t.Fatalf("the card with the price %q: %v\n%s", test.price, rendered.Compute.Withheld, rendered.Text())
+		}
+	}
+}
+
 // Even a validly sealed action may never hide fields or substitute an enclave.
 func TestProgramImportApprovalRefusals(t *testing.T) {
 	action := testComputeActions(t)[SidecarActionEnclaveCreate]

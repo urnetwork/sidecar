@@ -678,6 +678,10 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	}
 	// support_update reaches its agents once the client can be reached (harness_support.go)
 	self.listenSupport()
+	// and the messages in its inbox (agents_harness_inbox.go)
+	if inboxes := self.inboxes(); inboxes != nil {
+		inboxes.opened(agent)
+	}
 	return agent, nil
 }
 
@@ -1032,13 +1036,30 @@ func (self *harnessAgent) Prompt(ctx context.Context, text string, images [][]by
 // Starts a run on text and images from origin, refused while running. Text from an origin that is not trusted taints
 // the run before the run starts, so a failed taint refuses the prompt.
 func (self *harnessAgent) PromptAs(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) error {
-	_, err := self.promptWithIdle(ctx, origin, text, images)
+	_, err := self.startPrompt(ctx, origin, text, images)
 	return err
 }
 
 // Bind a caller waiting for this particular prompt to its completion,
 // even if another prompt is admitted before the caller resumes.
 func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) (<-chan struct{}, error) {
+	start, err := self.startPrompt(ctx, origin, text, images)
+	if err != nil {
+		return nil, err
+	}
+	return start.idle, nil
+}
+
+// A prompt the agent took.
+type harnessPromptStart struct {
+	// closed once this prompt's run ended
+	idle <-chan struct{}
+	// the seq of the agent's last event before this prompt's own: every earlier prompt settled at or before it
+	after uint64
+}
+
+// Starts a run of turns on text and images from origin.
+func (self *harnessAgent) startPrompt(ctx context.Context, origin *HarnessOrigin, text string, images [][]byte) (*harnessPromptStart, error) {
 	runCtx, err := self.startRun()
 	if err != nil {
 		return nil, err
@@ -1050,8 +1071,10 @@ func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOri
 	requested := self.harness.clock.Now()
 	// No run can finish and replace this channel before its owner is launched.
 	self.stateLock.Lock()
-	idle := self.idle
+	start := &harnessPromptStart{idle: self.idle}
 	self.stateLock.Unlock()
+	start.after = self.harness.stamper.seqOf(self.id)
+	self.heardPerson(origin)
 	record := self.promptProgramStart(origin, text)
 	go func() {
 		// a new session's prompt program is recorded before its run journals anything more, so the record's write
@@ -1059,7 +1082,7 @@ func (self *harnessAgent) promptWithIdle(ctx context.Context, origin *HarnessOri
 		self.recordPromptProgram(runCtx, record)
 		self.runPrompt(runCtx, &harnessInput{requested: requested, text: text, images: images, origin: origin})
 	}()
-	return idle, nil
+	return start, nil
 }
 
 // Taints the run, write-ahead, for text from an origin that is not trusted, before the text can reach the model.
@@ -1184,6 +1207,7 @@ func (self *harnessAgent) SteerAs(ctx context.Context, origin *HarnessOrigin, te
 	}()
 	steering, followUps := self.queues()
 	self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
+	self.heardPerson(origin)
 	return nil
 }
 
@@ -1202,6 +1226,7 @@ func (self *harnessAgent) FollowUpAs(ctx context.Context, origin *HarnessOrigin,
 	}()
 	steering, followUps := self.queues()
 	self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
+	self.heardPerson(origin)
 	return nil
 }
 

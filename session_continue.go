@@ -282,6 +282,8 @@ func sessionContinueReadError(err error) error {
 // One node of a continuation's path, as it is adopted into the Harness's journal.
 type sessionContinueNode struct {
 	runId Id
+	// the vault the node was read in
+	logId Id
 	read  *SessionReadNode
 	// the node whose item and parts read for this one: itself, or the node its same_as names
 	itemNode *SessionReadNode
@@ -443,7 +445,7 @@ func (self *SessionContinue) walk(ctx context.Context, view *SessionRunView, sta
 			cut = true
 			break
 		}
-		path = append(path, &sessionContinueNode{runId: view.RunId, read: node, itemNode: itemNode})
+		path = append(path, &sessionContinueNode{runId: view.RunId, logId: view.LogId, read: node, itemNode: itemNode})
 		parentId := node.Body.GetParentNodeId()
 		if len(parentId) == 0 {
 			break
@@ -894,11 +896,15 @@ func (self *harnessSessionJournal) adopt(path []*sessionContinueNode) error {
 			if held.journaled.NodeId != nodeId || !bytes.Equal(held.journaled.ChainSha256[:], node.read.Body.GetChainSha256()) {
 				return fmt.Errorf("%w: a held node disagrees with the verified record", ErrSessionContinueRefused)
 			}
+			updated := *held
+			updated.continuedLogId = node.logId
 			if held.node.untrustedAccounting != untrustedAccounting {
-				updated := *held.node
-				updated.untrustedAccounting = untrustedAccounting
-				sessionRun.keyNodes[node.key] = &harnessSessionNode{node: &updated, journaled: held.journaled}
+				// its authorship is the reader's to judge now, so it is no longer this journal's own
+				judged := *held.node
+				judged.untrustedAccounting = untrustedAccounting
+				updated.node, updated.native = &judged, nil
 			}
+			sessionRun.keyNodes[node.key] = &updated
 			continue
 		}
 		body := node.read.Body
@@ -921,7 +927,8 @@ func (self *harnessSessionJournal) adopt(path []*sessionContinueNode) error {
 			node: &HarnessJournalNode{RunId: node.runId, Entry: node.entry, Tainted: node.read.Flagged, Marks: HarnessMark(body.GetMarks()),
 				Untrusted: node.untrusted, Sender: node.sender,
 				untrustedAccounting: untrustedAccounting},
-			journaled: journaled,
+			journaled:      journaled,
+			continuedLogId: node.logId,
 		}
 	}
 	return nil

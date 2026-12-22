@@ -42,14 +42,17 @@ type ProgramTemplateFixRequest struct {
 // The schedule owner rechecks the active approval, runner, release, base,
 // consent and meter at each boundary. Missing authority stops all work.
 type templateRun struct {
-	cell         ProgramTemplateCell
-	settings     *ProgramSettings
-	approval     *ProgramStandingApproval
-	template     *ProgramTemplate
-	health       *templateHealthRecord
-	work         ProgramTemplateRunChecks
-	guard        templateGuard
-	checks       []ProgramTemplateCheck
+	cell     ProgramTemplateCell
+	settings *ProgramSettings
+	approval *ProgramStandingApproval
+	template *ProgramTemplate
+	health   *templateHealthRecord
+	work     ProgramTemplateRunChecks
+	guard    templateGuard
+	checks   []ProgramTemplateCheck
+	// The checks by name that are the repository's own tests and no rule of the
+	// template's: a failure there holds the work back and is no finding of the run's.
+	suites       map[string]bool
 	pins         map[string]ProgramSha256
 	instructions string
 	evidence     *ProgramTemplateMeasurement
@@ -85,6 +88,12 @@ func (self *templateRun) meter(ctx context.Context) (uint64, int, error) {
 		return 0, 0, ErrProgramStandingNotCovered
 	}
 	return budget, turns, nil
+}
+
+// The problem a person reads when a pinned tool's bytes are missing or not the
+// ones its release recorded. The run ends before the tool does anything.
+func templateToolMismatch(check ProgramTemplateCheck) error {
+	return fmt.Errorf("%w: %s %s: checksum doesn't match the lockfile", ErrProgramInvalid, check.Tool, check.Version)
 }
 
 // Verify the complete set before running even the first check. The release
@@ -128,7 +137,7 @@ func (self *templateRun) verify(ctx context.Context) error {
 		count, readErr := io.Copy(digest, io.LimitReader(artifact, self.settings.TemplateToolMaxByteCount+1))
 		closeErr := artifact.Close()
 		if readErr != nil || closeErr != nil || count == 0 || count > self.settings.TemplateToolMaxByteCount || expected != pin || ProgramSha256(digest.Sum(nil)) != pin {
-			return fmt.Errorf("%w: %s %s checksum does not match the lockfile", ErrProgramInvalid, check.Tool, check.Version)
+			return templateToolMismatch(check)
 		}
 		verified[name] = true
 	}
@@ -154,14 +163,14 @@ func (self *templateRun) read(ctx context.Context, tree map[string]string) ([]*t
 		}
 		cancel()
 		if err != nil {
-			return nil, err
+			return nil, templateCommandError(err, check, self.approval.Schedule.RunnerName)
 		}
 		if len(output) > self.settings.TemplateOutputMaxByteCount {
 			return nil, errTemplateReport
 		}
 		report, err := templateRunnerReport(check.Reader, output, exit)
 		if err != nil || check.Whole && len(report.tests) == 0 {
-			return nil, fmt.Errorf("check broken: %s output cannot be read: %w", check.Tool, errTemplateReport)
+			return nil, &templateBrokenCheck{tool: check.Tool}
 		}
 		reports = append(reports, report)
 	}
@@ -229,14 +238,17 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		return nil, err
 	}
 	result := &templateRunResult{paused: slices.Sorted(maps.Keys(paused))}
+	skipped := maps.Clone(paused)
+	if skipped == nil {
+		skipped = map[string]bool{}
+	}
+	maps.Copy(skipped, self.suites)
 	var findings []string
 	for i, report := range base {
-		if paused[templateCheckName(self.checks[i])] {
-			continue
-		}
-		for _, finding := range report.findings {
+		active, _ := report.withoutPaused(self.checks[i], skipped)
+		for _, finding := range active.findings {
 			findings = append(findings, self.checks[i].Tool+" "+finding)
-			result.observations = append(result.observations, templateObservation{Rule: templateCheckName(self.checks[i]), FindingId: NewId()})
+			result.observations = append(result.observations, templateObservation{Rule: templateFindingCheck(self.checks[i], finding), FindingId: NewId()})
 		}
 	}
 	if len(findings) == 0 {
@@ -249,6 +261,7 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		evidence.Cell.Model == self.template.Selection.Model && evidence.InstructionsAllowed() {
 		request.Instructions = self.instructions
 	}
+	failed := ""
 	for attempt := 1; attempt <= 3; attempt++ {
 		result.attempts = attempt
 		request.Attempt = attempt
@@ -272,11 +285,15 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		if refusal == nil {
 			refusal = templateEditLimit(self.guard.base, tree)
 		}
+		if refusal == nil {
+			refusal = templateLostTest(base, candidate)
+		}
 		if refusal != nil {
 			request.Failure = refusal.Error()
 			result.refusals = append(result.refusals, request.Failure)
 			if len(result.refusals) >= 2 {
-				return result, refusal
+				// The run's end names both refused attempts (§41.11).
+				return result, fmt.Errorf("%s\n%w", result.refusals[0], refusal)
 			}
 			continue
 		}
@@ -290,17 +307,18 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		var failures []string
 		left := 0
 		for i, report := range candidate {
-			if paused[templateCheckName(self.checks[i])] {
-				// Still enforce CI. Never send the paused diagnostic to a fixer.
-				if err := report.against(base[i], witness); err != nil {
-					return result, ErrProgramStandingNotCovered
-				}
-				continue
+			before, heldBefore := base[i].withoutPaused(self.checks[i], paused)
+			after, held := report.withoutPaused(self.checks[i], paused)
+			// Still enforce CI. Never send the paused diagnostic to a fixer.
+			if err := held.against(heldBefore, nil); err != nil {
+				return result, ErrProgramStandingNotCovered
 			}
-			if err := report.against(base[i], witness); err != nil {
+			if err := after.against(before, witness); err != nil {
 				failures = append(failures, self.checks[i].Tool+": "+err.Error())
 			}
-			left += len(report.findings)
+			if !self.suites[templateCheckName(self.checks[i])] {
+				left += len(after.findings)
+			}
 		}
 		if fixed := len(findings) - left; fixed <= 0 || fixed > 20 {
 			failures = append(failures, "fix between one and twenty findings")
@@ -320,12 +338,13 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		if len(failures) != 0 {
 			request.Failure = strings.Join(failures, "\n")
 			result.failures = append(result.failures, request.Failure)
+			failed = templateFailedChecks(self.checks, candidate, paused)
 			continue
 		}
 		if _, _, err := self.meter(ctx); err != nil {
 			return result, err
 		}
-		if err := result.markFixed(self.checks, base, candidate, paused); err != nil {
+		if err := result.markFixed(self.checks, base, candidate, skipped); err != nil {
 			return nil, err
 		}
 		result.tree = tree
@@ -333,5 +352,10 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		result.left = left
 		return result, nil
 	}
-	return result, fmt.Errorf("checks failed: %s", strings.Join(slices.Concat(result.refusals, result.failures), "\n"))
+	// What the checks counted on the last work, never what the agent said of it.
+	lines := slices.Concat(result.refusals, result.failures)
+	if failed != "" {
+		lines = slices.Insert(lines, 0, failed)
+	}
+	return result, fmt.Errorf("Check failed: %s", strings.Join(lines, "\n"))
 }

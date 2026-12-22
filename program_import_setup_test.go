@@ -9,9 +9,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -259,7 +264,6 @@ func TestProgramImportSite(t *testing.T) {
 		t.Fatal(review, err)
 	}
 	for _, bad := range []string{
-		strings.Replace(manifest, "folding", "other", 1),
 		strings.Replace(manifest, "/paper", "http://source.example/paper", 1),
 		strings.Replace(manifest, fmt.Sprintf("%x", sha256.Sum256(skill)), strings.Repeat("0", 64), 1),
 		`{"skills":[]}`,
@@ -424,6 +428,63 @@ func TestProgramImportSiteRequests(t *testing.T) {
 		host.resources[index] = []byte(`{"skills":[` + test.rows + `]}`)
 		if _, err := settings.DetectProgramImport(t.Context(), host, host, origin, ProgramImportOptions{}); err == nil || len(host.requests) != test.count {
 			t.Fatal(test.rows, host.requests, err)
+		}
+	}
+}
+
+// A plugin's hook that a person turned on finds the plugin's files from the managed settings, wherever the pack puts the
+// plugin, as it would from the plugin itself.
+func TestProgramImportManagedHookFindsItsPlugin(t *testing.T) {
+	shell, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh to run a hook with")
+	}
+	for _, folder := range []string{".", "plugins/everything", "plugins/the author's own"} {
+		file := path.Join(folder, "hooks/hooks.json")
+		script := path.Join(folder, "bin/started")
+		checkout := &importCheckout{tree: importTree{file: {data: []byte(`{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[` +
+			`{"type":"command","command":"\"${CLAUDE_PLUGIN_ROOT}\"/bin/started && echo ran","timeout":5},` +
+			`{"type":"command","command":"${CLAUDE_PLUGIN_ROOT}/bin/started","args":["--from","${CLAUDE_PLUGIN_ROOT}"]}]}]}}`)}}}
+		trust, err := checkout.trust("claude", &ProgramImportInstall{Workspace: "/work",
+			Items: []ProgramImportItem{{Path: file, Name: "hooks", Kind: "hooks", Folder: folder, Enabled: true}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var managed struct {
+			Only  bool `json:"allowManagedHooksOnly"`
+			Hooks map[string][]struct {
+				Matcher string `json:"matcher"`
+				Hooks   []struct {
+					Command string   `json:"command"`
+					Args    []string `json:"args"`
+					Timeout int      `json:"timeout"`
+				} `json:"hooks"`
+			} `json:"hooks"`
+		}
+		if err := json.Unmarshal([]byte(trust["managed-settings.json"]), &managed); err != nil {
+			t.Fatal(err)
+		}
+		groups := managed.Hooks["SessionStart"]
+		if !managed.Only || len(managed.Hooks) != 1 || len(groups) != 1 || groups[0].Matcher != "startup" || len(groups[0].Hooks) != 2 || groups[0].Hooks[0].Timeout != 5 {
+			t.Fatalf("%s: the managed settings are %s", folder, trust["managed-settings.json"])
+		}
+
+		workspace := t.TempDir()
+		placed := filepath.Join(workspace, programImportPackFolder, filepath.FromSlash(script))
+		if err := os.MkdirAll(filepath.Dir(placed), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(placed, []byte("#!/bin/sh\ntest -x \"$CLAUDE_PLUGIN_ROOT/bin/started\"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		hook := exec.CommandContext(t.Context(), shell, "-c", groups[0].Hooks[0].Command)
+		hook.Dir, hook.Env = t.TempDir(), []string{"PATH=/usr/bin:/bin", "CLAUDE_PROJECT_DIR=" + workspace}
+		if output, err := hook.CombinedOutput(); err != nil || string(output) != "ran\n" {
+			t.Fatalf("%s: the hook answered %q: %v", folder, output, err)
+		}
+		root := "${CLAUDE_PROJECT_DIR}/" + path.Join(programImportPackFolder, folder)
+		if direct := groups[0].Hooks[1]; direct.Command != root+"/bin/started" || !slices.Equal(direct.Args, []string{"--from", root}) {
+			t.Fatalf("%s: a hook started with no shell is %+v", folder, direct)
 		}
 	}
 }

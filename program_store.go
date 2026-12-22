@@ -259,7 +259,7 @@ func (self *ProgramStore) put(ctx context.Context, args *ProgramPutArgs, review 
 		return nil, err
 	}
 	if priorHealth != nil {
-		body.TemplateHealthJson, err = priorHealth.carryHealth(&program, self.settings.TemplateMaxByteCount)
+		body.TemplateHealthJson, err = priorHealth.carryHealth(&program, false, self.settings.TemplateMaxByteCount)
 		if err != nil {
 			return nil, err
 		}

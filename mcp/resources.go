@@ -304,7 +304,7 @@ func mcpReadResource(ctx context.Context, family *mcpResourceFamily, call *McpCa
 		}
 	}()
 	if scope := mcpImportScope(network); scope != nil {
-		private := family.spec.Name == "record" || family.spec.Name == "record_entry"
+		private := family.spec.Name == "record" || family.spec.Name == "record_entry" || strings.HasPrefix(family.spec.UriTemplate, mcpMailUriPrefix)
 		if family.spec.Name == "evs" {
 			id, _, err := mcpEvsUriVariables(variables)
 			if err != nil {

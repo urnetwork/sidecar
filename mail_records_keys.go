@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"slices"
 	"strings"
 
@@ -103,6 +104,10 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 		selector, values, err = self.customAnswer(ctx, a, record)
 	}
 	if err != nil {
+		if !external && errors.Is(err, ErrMailRecordsApproval) {
+			// one name server loaded the row before the other
+			return "", nil, ErrSmtpDkimSelectorUnserved
+		}
 		return "", nil, ErrSmtpDkimSelectorUnanswered
 	}
 	if len(values) == 1 && SmtpDkimKeyRecordHolds(values[0], record.PublicKey) {
@@ -137,6 +142,7 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 			return "", row, err
 		}
 		row.State, row.Reason = "propagating", "waiting_for_dns"
+		return "", row, ErrSmtpDkimSelectorUnserved
 	}
 	return "", row, ErrSmtpDkimSelectorUnanswered
 }
@@ -170,7 +176,7 @@ func (self *SmtpDkimKeys) checkRecords(ctx context.Context, repair *mailRecordRe
 			return nil, err
 		}
 		_, row, err := self.checkWithPublishLock(ctx, record, repair)
-		if err != nil && err != ErrSmtpDkimSelectorUnanswered {
+		if err != nil && !errors.Is(err, ErrSmtpDkimSelectorUnanswered) {
 			return nil, err
 		}
 		if row != nil {

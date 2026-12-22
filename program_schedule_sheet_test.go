@@ -171,6 +171,8 @@ func TestProgramScheduleListShowsAChangedProgramHeld(t *testing.T) {
 	requireRow("starred", "active", "")
 	w.edit(func(program *sidecar.Program) { program.Agents[0].Spec.Instructions += " Also mail the team." })
 	requireRow("changed", "paused", "approval")
+	w.records.clock.Advance(time.Second)
+	w.gate.approvalId = sidecar.NewId()
 	file(scheduleId)
 	requireRow("approved again", "active", "")
 }
