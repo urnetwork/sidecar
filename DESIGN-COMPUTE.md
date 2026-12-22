@@ -1824,6 +1824,14 @@ NVIDIA GPU (SPDM evidence, Hopper and Blackwell)
 
 **Community builds (QD-1882).** The reviewer who pins a private model sets `community_build` on its signed TEE model row. Ship readers before publishing that field. The broker and api read the newest verified policy to decide which models may appear on the price list (§48.12) and which to mark as community builds. Never infer the label from a name.
 
+**How a service follows the policy (CACHE-20, TIER-20).** The broker's block, the api and the taskworker each follow the newest verified policy with the store, verifier, gate and fetcher a device runs, from the same serving paths, and keep it in memory alone. So each trusts the certified signature and never the host. Three rules bound what a restart or a withheld file can do:
+
+- A process that starts answers no policy, its release's copy included, until a pass has taken a current freshness ticket and holds the version that ticket names. A host that withholds a revocation from a restarted service gains at most the ticket's 72 hours.
+- Once a pass leaves a newer version named than the one held, no policy is answered until that version is held. A pass that only failed to fetch changes nothing.
+- After that confirmation the policy is read by its own `not_after`, as own-cloud operations read it. A later lapse of tickets does not end it here. Every device still asks for its own ticket.
+
+A service follows only while `sidecar.yml`'s `compute` gate is enabled, read before each pass. With the gate closed it fetches nothing and answers no policy. An unconfirmed policy is asked for each minute (`FetchMinInterval`), a confirmed one every 6 hours (`FetchInterval`). While it is unconfirmed the price list names no private model, `GET /v1/catalog` answers no TEE row, and `compute_provider_prices` fails its run and leaves the published catalog as it stands. A policy past its `not_after` is known to have ended, so that job then takes its models out. Following a policy passes no provider's production gate (§4.7): until a deployment installs one, a production policy lists no TEE model.
+
 **Chain stop (QD-1738, QD-1739, QD-1774).** §14.10’s durable platform and operator stops apply before admission and signing. Both watchers trigger them. Two distinct operators clear the same stop.
 
 **Plan calls (QD-1742 through QD-1744).** §30.7 governs signed policy freshness, the hardware proof exception, refusal for `limited_use` and provider-only replay of sealed opaque reasoning. §46 keeps Google AI in Antigravity.
@@ -5616,7 +5624,7 @@ A script touches one hash tag, as production's Redis Cluster requires: a network
 | `compute_rollup_day` | daily, at 02:00 UTC | re-derives the closed day's `compute_charge_day` rows from its charges, grouped by their stored columns, and alarms on any difference, since `compute_settle` writes them; checks each network's totals against its day rows and `compute_charge_pruned` (§9.13); drops charge partitions past 90 days, with the refund and adjustment rows of `compute_op` that name their charges, and day rows past 400 into `compute_charge_pruned` in the same transaction. Prune the three retained records of a deleted network together in that transaction only under §9.13’s conditions, skipping a network on hold (QD-1700) |
 | `compute_auto_renew` | 1 min | threshold top-ups and their retries (§9.8) |
 | `compute_enclave_meter` | 10 min | `enclave_run` charges and next holds (§9.6) |
-| `compute_provider_prices` | hourly | provider prices into the catalog; margin alarms; each direct provider's costliest worst case for the exposure rule, a rise paging (§6.6) |
+| `compute_provider_prices` | hourly | provider prices into the catalog; margin alarms; each direct provider's costliest worst case for the exposure rule, a rise paging (§6.6). It reads the enabled providers' catalogs without a credential: `compute-providers.yml` stays the `compute` block's alone. It waits while the policy is unconfirmed (§5.4) |
 | `compute_model_mirror` | when a manifest adds a file | copies the file from Hugging Face's `litert-community` at its pinned commit into the api's store, checks it against the index the release's tooling computed, and only then serves it (§6.5) |
 | Provider balance check | hourly | compare balances with trailing spend and page for an operator top-up (§10.4) |
 | Bittensor wallet check | hourly | compare transaction counts with recorded operations and trigger the independent stop on unexplained activity (§14.10) |
