@@ -73,7 +73,7 @@ func TestFileEditorHookPrompt(t *testing.T) {
 	if err := harness.Hook(harness.Payload("s1", "UserPromptSubmit", map[string]any{"prompt": "next", "unknown_field": 1})); err != nil || reply.Lines() != "" {
 		t.Fatalf("drift %v", err)
 	}
-	if err := harness.Hook(prompt); err != nil || len(reply.Saves) != 1 || !strings.Contains(reply.Lines(), "committed.txt at 14:05 (version 0): +2 −1 lines") {
+	if err := harness.Hook(prompt); err != nil || len(reply.Saves) != 1 || !strings.Contains(reply.Lines(), "committed.txt at 14:05: +2 −1 lines") {
 		t.Fatalf("bound prompt got %q, %v", reply.Lines(), err)
 	}
 	if err := harness.Hook(prompt); err != nil || reply.Lines() != "" {

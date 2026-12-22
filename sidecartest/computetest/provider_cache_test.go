@@ -267,6 +267,16 @@ func TestFakePrefixCacheExplicitMarkersAndLookback(t *testing.T) {
 	if err != nil || late.ReadTokenCount == 0 {
 		t.Fatalf("the hour's entry after 30 minutes: %+v %v", late, err)
 	}
+	// what the provider's template adds is plain input, past what the markers read and wrote
+	settings.OpeningTokenCount = 3
+	opening, err := NewFakePrefixCache(settings, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usage, err := opening.Observe(key, testCacheMessagesBody(5, map[int]string{5: ""})); err != nil || usage.FreshTokenCount() != 3 ||
+		usage.WriteTokenCount != first.WriteTokenCount || usage.InputTokenCount != first.InputTokenCount+3 {
+		t.Fatalf("a call with 3 tokens past its marker: %+v %v, and %+v without", usage, err, first)
+	}
 	// more markers than the provider takes are refused
 	if _, err := cache.Observe(key, testCacheMessagesBody(6, map[int]string{1: "", 2: "", 3: "", 4: "", 5: ""})); err == nil {
 		t.Fatal("five markers were taken")
@@ -298,6 +308,21 @@ func TestFakePrefixCacheResponsesInstructionsAndUsage(t *testing.T) {
 	if usage.ReadTokenCount == 0 || usage.UncachedInstructionTokenCount == 0 ||
 		usage.InputTokenCount != usage.ReadTokenCount+usage.WriteTokenCount+usage.FreshTokenCount() {
 		t.Fatalf("instructions billed uncached: %+v", usage)
+	}
+	// where they are billed as other input, they lead it in the prefix: the same ones are read, others move all after them
+	settings.InstructionsUncached = false
+	older, err := NewFakePrefixCache(settings, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, instructions := range []string{"one", "one", "another set of instructions"} {
+		read, err := older.Observe(key, body(instructions))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if read.UncachedInstructionTokenCount != 0 || (0 < read.ReadTokenCount) != (i == 1) {
+			t.Fatalf("call %d with instructions in its prefix: %+v", i+1, read)
+		}
 	}
 	encoded, err := FakePrefixCacheUsageJson(FakePrefixCacheResponses, usage, 7, 3)
 	if err != nil {

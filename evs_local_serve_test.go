@@ -165,6 +165,35 @@ func TestEvsLocalServeSaysAFileRepoKeepsNoCommits(t *testing.T) {
 	}
 }
 
+// An evs that shows another history than the one the daemon read: git's fetch and clone are refused in words that say so,
+// where one that cannot be read at all may be tried again.
+func TestEvsLocalServeNamesAnotherHistory(t *testing.T) {
+	publisher := newEvsTestPublisher(t)
+	commit := publisher.commit(map[string]string{"README": "hello\n"})
+	if _, err := publisher.publish("main", &commit); err != nil {
+		t.Fatal(err)
+	}
+	world := publisher.writer.world
+	_, env := newEvsTestRemote(t, publisher)
+	url, dir := "ur://team.test/id:"+world.repoId.String(), filepath.Join(t.TempDir(), "clone")
+	if out, ok := evsTestGitWith(t, env, "clone", "-q", url, dir); !ok {
+		t.Fatalf("the clone: %s", out)
+	}
+	func() {
+		world.stateLock.Lock()
+		defer world.stateLock.Unlock()
+		world.headOverride = world.headSummaryWithLock()
+		world.headOverride.Chain = evsTestBytes("another history", 32)
+	}()
+	const words = "ur: evs shows another history of the repo"
+	if out, ok := evsTestGitWith(t, env, "-C", dir, "fetch", "origin"); ok || !strings.Contains(out, words) {
+		t.Errorf("a fetch of another history: %s", out)
+	}
+	if out, ok := evsTestGitWith(t, env, "clone", url, filepath.Join(t.TempDir(), "other")); ok || !strings.Contains(out, words) {
+		t.Errorf("a clone of another history: %s", out)
+	}
+}
+
 // The helper's protocol with git: capabilities answered with connect alone, a connect answered with an empty line,
 // then git's bytes the session's both ways; a url of another form refused.
 func TestEvsGitRemoteHelperProtocol(t *testing.T) {

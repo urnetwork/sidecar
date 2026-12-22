@@ -445,7 +445,8 @@ func TestRecordToolsSchemasAtEveryVersion(t *testing.T) {
 	env.record.rows = []*sidecar.RecordQueryRow{testRecordRow(sidecar.RecordTrustOwn, "a note"), testRecordRow(sidecar.RecordTrustUntrusted, "theirs")}
 	runId := sidecar.NewId()
 	env.record.coverage = []*sidecar.RecordCoverageRow{
-		{RunId: runId, LogId: env.record.vault, Log: "vault", Harness: "claude", Version: "2.1", Sources: []string{"hooks"}, Gaps: []string{"downtime:2"}, Ended: true, Trust: sidecar.RecordTrustOwn},
+		{RunId: runId, LogId: env.record.vault, Log: "vault", Harness: "claude", Version: "2.1", Sources: []string{"hooks"}, Gaps: []string{"downtime:2"}, Ended: true, Trust: sidecar.RecordTrustOwn,
+			Files: &sidecar.RunFileCounts{Finds: []sidecar.RunFindCount{{Tier: 5, Count: 2}, {Tier: 5, Linked: true, Count: 1}}, Saves: 1}},
 		{RunId: sidecar.NewId(), LogId: env.record.vault, Log: "vault", Open: true, Trust: sidecar.RecordTrustOwn},
 	}
 	env.record.approvals = []*sidecar.RecordApprovalRow{{

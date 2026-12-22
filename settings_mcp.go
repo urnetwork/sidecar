@@ -162,6 +162,13 @@ type SidecarIngestSettings struct {
 	// session, before it passes the event on: 150 ms, half of HookExitTimeout, so the event keeps the rest where the
 	// daemon does not say. The daemon answers from memory. Past it there is no task.
 	HookTaskAskTimeout time.Duration
+	// How long `ur hook` waits at a session's start for the open threads of its folder, which its harness adds to the
+	// session as context (§36.14): 8 s, a reading, past ThreadSettings.OpeningWait, within which the daemon answers,
+	// and under the 30 s a harness gives a hook by default. Past it the session starts without them.
+	HookContextTimeout time.Duration
+	// The most of those threads and open pull requests a session's start gets: 10,000 bytes, the most text Claude Code
+	// adds to a session from one hook.
+	HookContextByteCount int
 	// A hook coverage lapse: a tool call of a bound session with no hook event of its run within this either side
 	// of it taints the run and counts a missed_event gap (§16.6's taint row): 60 s.
 	HookLapseTimeout time.Duration
@@ -440,6 +447,8 @@ func defaultSidecarIngestSettings() *SidecarIngestSettings {
 		HookPathTimeout:        10 * time.Second,
 		HookTaskTimeout:        20 * time.Second,
 		HookTaskAskTimeout:     150 * time.Millisecond,
+		HookContextTimeout:     8 * time.Second,
+		HookContextByteCount:   10000,
 		HookLapseTimeout:       60 * time.Second,
 		ConfigCheckInterval:    5 * time.Minute,
 		WebToolNames:           []string{"WebFetch", "WebSearch", "web_search", "web_fetch", "curl", "wget"},

@@ -59,7 +59,7 @@ func urThreadsLines(review *sidecar.ThreadReview) []string {
 			}
 			where := strings.TrimSpace(strings.Join([]string{row.Repository, row.Branch, row.Worktree}, " "))
 			details := []string{}
-			for _, word := range []string{row.Next, where, reports, age, row.Source, row.Closed} {
+			for _, word := range []string{row.Next, where, strings.Join(row.Marks(), " · "), reports, age, row.Source, row.Closed} {
 				if text := urThreadText(word); text != "" {
 					details = append(details, text)
 				}

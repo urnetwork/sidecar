@@ -157,6 +157,8 @@ type harnessDeadlineState struct {
 	slice        *harnessWorkspace
 	base         map[string][32]byte
 	scope        *agentWorkIntent
+	// How many of scope's later items were handed out, in its order. Each keeps its place, which names its result.
+	laterTaken   int
 	writeLock    sync.Mutex
 	publishing   bool
 	events       []HarnessDeadline
@@ -276,7 +278,7 @@ func (self *harnessAgent) startDeadline(input *harnessInput) {
 	state.started, state.overruns, state.cuts, state.restored = nil, nil, nil, nil
 	state.quarter, state.reviewNeeded, state.reviewed, state.skeleton, state.nextStep = 0, false, false, false, ""
 	self.resetDelivery()
-	state.scope = nil
+	state.scope, state.laterTaken = nil, 0
 	state.limit, state.lastPhase, state.reminded, state.drift = limit, "", false, 0
 	self.setDeadlineWithLock(reading, requested)
 }
@@ -560,7 +562,7 @@ func (self *harnessAgent) restoreDeadline(nodes []*HarnessJournalNode) error {
 		if !self.deadline.current.Requested.Equal(reading.Requested) ||
 			!self.deadline.current.FirstReady.IsZero() && reading.FirstReady.IsZero() {
 			self.delivery.results = nil
-			self.deadline.reviewed, self.deadline.withdrawn = false, nil
+			self.deadline.reviewed, self.deadline.withdrawn, self.deadline.laterTaken = false, nil, 0
 		}
 		self.deadline.scope, self.deadline.limit, self.deadline.skeleton = reading.Scope, reading.Limit, reading.Skeleton
 		self.deadline.current = reading.HarnessDeadline

@@ -476,6 +476,9 @@ type testTeeBroker struct {
 // none but those that set their own ends on it.
 const testTeeNoncesLifetime = time.Hour
 
+// The catalog version the broker fake says prepare was asked under.
+const testTeeCatalogVersion = 41
+
 // See inferTeeBroker.
 func (self *testTeeBroker) Prepare(ctx context.Context, request *inferTeePrepareRequest) (*inferTeePrepareAnswer, error) {
 	self.stateLock.Lock()
@@ -527,6 +530,7 @@ func (self *testTeeBroker) Prepare(ctx context.Context, request *inferTeePrepare
 		noncesLifetime = testTeeNoncesLifetime
 	}
 	answered := &inferTeePrepareAnswer{
+		CatalogVersion: testTeeCatalogVersion,
 		NonceAuthority: inferTeeNonceAuthorityDevice,
 		Instances:      prepared,
 		NoncesExpire:   self.world.chutes.tdx.clock.Now().Add(noncesLifetime),
@@ -1689,8 +1693,22 @@ func TestTeePathChecksTheChargeAgainstTheSealedUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if usages := testTeeEventsOf(events, InferEventUsage); len(usages) != 1 || usages[0].Usage.OutputTokens != 2000 {
+	usages := testTeeEventsOf(events, InferEventUsage)
+	if len(usages) != 1 || usages[0].Usage.OutputTokens != 2000 {
 		t.Fatal("the usage shown is not the sealed usage")
+	}
+	// the call's model_call names the catalog version its prepare did
+	attested := testTeeEventsOf(events, InferEventAttestation)
+	if len(attested) != 1 {
+		t.Fatalf("%d attestations, wanted 1", len(attested))
+	}
+	body, err := InferModelCall(&InferModelCallArgs{Usage: usages[0].Usage, Attestation: attested[0].Attest,
+		Call: testInferResolvedCall(t, testInferRemoteEntry("teeone", "teeone-model", ComputeLabelAp, InferEffortHigh), InferEffortHigh)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body.GetCatalogVersion() != testTeeCatalogVersion {
+		t.Fatalf("the record names catalog version %d, wanted %d", body.GetCatalogVersion(), testTeeCatalogVersion)
 	}
 	world.watch.Wait()
 	mismatches := world.watch.Mismatches()
@@ -2147,7 +2165,7 @@ func TestTeePathAcceptsAnAnswerThatSealedZeroUsage(t *testing.T) {
 	}
 	clear := world.provider("teeone").clearUsage
 	charge := (clear.InputTokens + clear.OutputTokens) * 1000
-	want := InferUsage{ChargeNanoUsd: charge, ProviderChargeNanoUsd: charge}
+	want := InferUsage{catalogVersion: testTeeCatalogVersion, ChargeNanoUsd: charge, ProviderChargeNanoUsd: charge}
 	usages := testTeeEventsOf(events, InferEventUsage)
 	if len(usages) != 1 || *usages[0].Usage != want {
 		t.Fatal("the usage event did not carry the sealed zero counts and the broker's charge")

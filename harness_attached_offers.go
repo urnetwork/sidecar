@@ -122,7 +122,7 @@ type attachedVault struct {
 // every card the member has, and a list of runs asks for each run, so a vault finds them once.
 func (self *attachedVault) person(ctx context.Context) (AgentName, Id) {
 	if self.personRepoId == (Id{}) {
-		self.personName, self.personRepoId = self.agents.personRepo(ctx, self.place)
+		self.personName, self.personRepoId = self.agents.personRepo(ctx, self.place, self.agents.cardReader(ctx, self.place))
 	}
 	return self.personName, self.personRepoId
 }

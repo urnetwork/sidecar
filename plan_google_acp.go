@@ -16,12 +16,13 @@ import (
 
 // A JSON-RPC envelope. No untrusted diagnostic is copied into an error.
 type googleAcpFrame struct {
-	Version string          `json:"jsonrpc"`
-	Id      uint64          `json:"id,omitempty"`
-	Method  string          `json:"method,omitempty"`
-	Params  json.RawMessage `json:"params,omitempty"`
-	Result  json.RawMessage `json:"result,omitempty"`
-	Error   json.RawMessage `json:"error,omitempty"`
+	Version string `json:"jsonrpc"`
+	// Nil for a notification. The agent numbers its own requests, and 0 is a number like any other.
+	Id     *uint64         `json:"id,omitempty"`
+	Method string          `json:"method,omitempty"`
+	Params json.RawMessage `json:"params,omitempty"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  json.RawMessage `json:"error,omitempty"`
 }
 
 // One message delivered to an active session, with only the task-facing
@@ -29,11 +30,9 @@ type googleAcpFrame struct {
 type googleAcpNotification struct {
 	SessionId string `json:"sessionId"`
 	Update    struct {
-		Kind    string `json:"sessionUpdate"`
-		Content struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		} `json:"content"`
+		Kind string `json:"sessionUpdate"`
+		// One block in a message chunk, a list of them in a report of a tool call.
+		Content json.RawMessage `json:"content"`
 	} `json:"update"`
 	ToolCall struct {
 		Title string `json:"title"`
@@ -113,9 +112,12 @@ func (self *googleAcp) read() {
 			return
 		}
 		if frame.Method == "" {
+			if frame.Id == nil {
+				return
+			}
 			self.stateLock.Lock()
-			reply := self.calls[frame.Id]
-			delete(self.calls, frame.Id)
+			reply := self.calls[*frame.Id]
+			delete(self.calls, *frame.Id)
 			self.stateLock.Unlock()
 			if reply != nil {
 				reply <- frame
@@ -131,17 +133,25 @@ func (self *googleAcp) read() {
 		self.stateLock.Unlock()
 		switch frame.Method {
 		case "session/update":
-			if turn != nil && notice.Update.Kind == "agent_message_chunk" && notice.Update.Content.Type == "text" {
-				turn.progress(notice.Update.Content.Text)
-			}
-		case "session/request_permission":
-			if turn == nil || frame.Id == 0 || !turn.beginPermission(frame.Id) {
+			if turn != nil && !turn.update(notice.Update.Kind, notice.Update.Content) {
 				return
 			}
-			go self.permission(frame.Id, turn, &notice)
+		case "session/request_permission":
+			if frame.Id == nil {
+				return
+			}
+			if turn == nil {
+				// Its run was stopped while the request was on its way. The other run goes on.
+				go self.answer(*frame.Id, map[string]string{"outcome": "cancelled"})
+				continue
+			}
+			if !turn.beginPermission(*frame.Id) {
+				return
+			}
+			go self.permission(*frame.Id, turn, &notice)
 		default:
 			// No file, shell, terminal or client initiated extension.
-			if frame.Id != 0 {
+			if frame.Id != nil {
 				return
 			}
 		}
@@ -151,7 +161,6 @@ func (self *googleAcp) read() {
 // Only options with a once kind can reach the permission answer. An
 // offline or stopped person cannot be represented by a standing choice.
 func (self *googleAcp) permission(id uint64, turn *googlePlanTurn, notice *googleAcpNotification) {
-	defer turn.endPermission()
 	once := map[string]string{}
 	seen := map[string]bool{}
 	for _, option := range notice.Options {
@@ -175,8 +184,15 @@ func (self *googleAcp) permission(id uint64, turn *googlePlanTurn, notice *googl
 			outcome = map[string]string{"outcome": "selected", "optionId": once[kind]}
 		}
 	}
+	// The agent may ask for its next step as soon as it reads this answer.
+	turn.endPermission()
+	self.answer(id, outcome)
+}
+
+// Every request gets its answer, a stopped run's too, for as long as the process stands.
+func (self *googleAcp) answer(id uint64, outcome map[string]string) {
 	result, _ := json.Marshal(map[string]any{"outcome": outcome})
-	if self.send(turn.ctx, &googleAcpFrame{Version: "2.0", Id: id, Result: result}) != nil && turn.ctx.Err() == nil {
+	if self.send(context.Background(), &googleAcpFrame{Version: "2.0", Id: &id, Result: result}) != nil {
 		self.close()
 	}
 }
@@ -214,7 +230,7 @@ func (self *googleAcp) call(ctx context.Context, method string, params any, resu
 		delete(self.calls, id)
 		self.stateLock.Unlock()
 	}()
-	if err := self.send(ctx, &googleAcpFrame{Version: "2.0", Id: id, Method: method, Params: data}); err != nil {
+	if err := self.send(ctx, &googleAcpFrame{Version: "2.0", Id: &id, Method: method, Params: data}); err != nil {
 		return err
 	}
 	select {

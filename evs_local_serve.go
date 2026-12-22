@@ -106,6 +106,10 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 		}
 	}
 	if err := mount.sync.ReplayFollowed(ctx); err != nil {
+		if errors.Is(err, ErrEvsHeadForked) {
+			// no later try mends it, and the device has alarmed
+			return refuseDaemonGit(session.Stream, "ur: evs shows another history of the repo than the one this device read, so nothing of it is taken")
+		}
 		return refuseDaemonGit(session.Stream, "ur: the repo cannot be read from evs now")
 	}
 	if session.Service == daemonGitUploadPack && mount.sync.filesAlone(ctx) {

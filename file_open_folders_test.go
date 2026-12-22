@@ -57,4 +57,11 @@ func TestFileEditorPromptSave(t *testing.T) {
 	if !strings.Contains(saves[0].Line(), "notes/look%20%22now%22.md") {
 		t.Fatal("unsafe path")
 	}
+	if line := saves[0].Line(); strings.Contains(line, "version") {
+		t.Fatalf("a file on a disk was told of with a version: %s", line)
+	}
+	saves[0].Version = 4
+	if line := saves[0].Line(); !strings.Contains(line, " (version 4): +1 −1 lines.") {
+		t.Fatalf("a repo file was told of without its version: %s", line)
+	}
 }
