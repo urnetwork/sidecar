@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -331,6 +332,7 @@ type testUrDaemonTarget struct {
 	stateLock   sync.Mutex
 	unlockPass  []string
 	authKeys    []string
+	invites     []string
 	logouts     int
 	statusValue sidecar.SidecarStatus
 }
@@ -356,6 +358,7 @@ func (self *testUrDaemonTarget) enroll(ctx context.Context, credential *sidecar.
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	self.authKeys = append(self.authKeys, credential.AuthKey)
+	self.invites = append(self.invites, credential.Invite)
 	credential.Erase()
 	return 1, nil
 }
@@ -446,6 +449,36 @@ func TestLoginDropsOauthToken(t *testing.T) {
 	cli.login = nil
 	if code := cli.main(context.Background(), []string{"ur", "login"}); code != urExitFailed {
 		t.Errorf("ur login with no ur-cli: exit %d", code)
+	}
+}
+
+// ur login --invite gives the sign-in and the daemon the whole link, and is refused, with nobody signed in, beside the
+// options of a device that is enrolled already.
+func TestLoginInviteReachesTheDaemon(t *testing.T) {
+	target := &testUrDaemonTarget{}
+	daemon := startTestControlDaemon(t, target, nil)
+	cli, _, stderr := newTestUrCli(daemon.socketPath)
+	link, bearer, _ := newTestUrTeamInvite(t)
+	logins := []string{}
+	cli.login = func(ctx context.Context, cli *urCli, invite string) (string, func(), error) {
+		logins = append(logins, invite)
+		return "ur-authkey-synthetic", nil, nil
+	}
+	for _, option := range []string{"--replace", "--network=acme"} {
+		stderr.Reset()
+		if code := cli.main(context.Background(), []string{"ur", "login", "--invite=" + link, option}); code != urExitFailed || strings.Contains(stderr.String(), bearer) {
+			t.Errorf("ur login --invite %s: exit %d", option, code)
+		}
+	}
+	if len(logins) != 0 || len(target.authKeys) != 0 {
+		t.Fatalf("a refused invite signed in %d times and enrolled %d devices", len(logins), len(target.authKeys))
+	}
+	stderr.Reset()
+	if code := cli.main(context.Background(), []string{"ur", "login", "--invite=" + link}); code != urExitOk {
+		t.Fatalf("exit %d: %q", code, stderr.String())
+	}
+	if !slices.Equal(logins, []string{link}) || !slices.Equal(target.invites, []string{link}) || !slices.Equal(target.authKeys, []string{"ur-authkey-synthetic"}) {
+		t.Errorf("the sign-in and the daemon did not each get the link once: %d and %d", len(logins), len(target.invites))
 	}
 }
 

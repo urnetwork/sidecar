@@ -108,8 +108,11 @@ type EvsClientArgs struct {
 	// Nil, on a leg or for a client whose Config no follower moves, withholds such a statement at once,
 	// ErrConfigPinAhead.
 	ConfigWait EvsConfigWaitFunction
-	// Nil until CORE-M2-02: every create, delete and restore refuses.
+	// Nil until CORE-M2-02: every create, delete and restore refuses, but a create fileAgentRepo files.
 	FileStatement EvsFileStatementFunction
+	// Files the RepoCreate of the member's agents repo or an agent's own where FileStatement is nil: a registration's,
+	// which waits for nobody (DESIGN-COMPUTE §20.4, §20.5). Nil refuses those too.
+	fileAgentRepo EvsFileStatementFunction
 	// This device's epoch pin for a §10 group it is a leaf of (KEYS-M2-23's HeadCheckGroupSource.GroupHead), which a
 	// push's sealed metadata carries for HeadCheck's epoch pins. Nil, or a group it holds none of, carries none.
 	GroupHead func(groupId Id) (*protocol.GroupHead, bool)
@@ -445,10 +448,15 @@ type EvsCreateRepoArgs struct {
 	FormWait time.Duration
 }
 
-// What files the create's statements: its own, or the client's, nil for neither.
+// What files the create's statements: its own, or the client's, and for an agents or an agent repo what the client files
+// unasked; nil for none.
 func (self *EvsCreateRepoArgs) statements(client *EvsClient) EvsFileStatementFunction {
 	if self.FileStatement != nil {
 		return self.FileStatement
+	}
+	if client.args.FileStatement == nil && self.inboxRole() == protocol.RepoInbox_REPO_INBOX_NONE &&
+		(self.Kind == protocol.RepoKind_REPO_KIND_AGENTS || self.Kind == protocol.RepoKind_REPO_KIND_AGENT) {
+		return client.args.fileAgentRepo
 	}
 	return client.args.FileStatement
 }

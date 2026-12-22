@@ -136,11 +136,13 @@ type EvsEngineDeps struct {
 	Drops DropSink
 	// The holds a slot takeover reads (DESIGN-DETAILS 14.2.4): nil reads hold/ through a HoldCache of the engine's own.
 	Holds *HoldCache
-	// Whether a token's sidecar is an Owner's device whose Owner consented to a store export (§11.12's store row):
-	// GET /evs/v1/store/objects and /evs/v1/store/object/<key> on a local store. The Owner and consent rows are the
-	// config log's (acl_consent.go, which cacl-m14-01 holds), so a holder supplies this once they land; nil refuses
-	// both routes 403 SCOPE, failing closed (store_objects.go).
+	// Whether a token's sidecar is an Owner's consented device (§11.12's store row): GET /evs/v1/store/objects and
+	// /evs/v1/store/object/<key> on a local store, which NewLocalEvs reads from the store's own log
+	// (NewStoreReader). nil refuses both routes 403 SCOPE, failing closed (store_objects.go).
 	StoreReader func(principal *sidecar.Principal) EvsAuthAnswer
+	// Takes the store's one snapshot for the device exporting it (store_snapshot.go), the holder's
+	// sidecar.StorageHostHoldExport. nil keeps none, and a request that names one is refused.
+	StoreHold func(ctx context.Context) (StoreSnapshotHold, error)
 	// Told each request's transfer counts by part once it ends (transfer_meter.go): a test harness's recorder of evs's
 	// transfer counts (TIER-21). nil records nothing.
 	TransferRecorder TransferMeterRecorder
@@ -158,6 +160,8 @@ type EvsEngine struct {
 	clock      sidecar.Clock
 	log        sidecar.Logger
 	serviceLog EvsServiceLog
+	// the one snapshot a held store keeps for the device exporting it (store_snapshot.go)
+	storeSnapshots evsStoreSnapshots
 	// the host's Blobs, its metadata writes held to the budget
 	blobs      sidecar.BlobStore
 	budget     sidecar.WriteBudget
@@ -491,6 +495,7 @@ requests:
 func (self *EvsEngine) Close() {
 	self.drainingOnce.Do(func() { close(self.draining) })
 	self.cancel()
+	self.storeSnapshots.close()
 }
 
 // Whether Drain or Close has begun.

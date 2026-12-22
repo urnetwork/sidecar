@@ -20,6 +20,11 @@
 // one that relays beacon evidence under the device's, or one under the beacon's with no beacon evidence, refuses, and
 // the admission is spent either way, so no refusal falls back to the other authority.
 //
+// Where the provider refused the device's own read for its rate, the device goes on with the VM keys an earlier read of
+// its own assigned (infer_tee_assignment.go): it asks prepare for the beacon's evidence, and that evidence, held to the
+// same VM key per instance id, the same round and the same envelope key, is then the instance's proof. The round is
+// newer than the pass it renews, so the check is no lesser one; a device with no such read takes none of it.
+//
 // The handoff and every send hold the call to the first of its deadlines: the device's challenge, the signed policy,
 // each pass and its profile, the beacon round's (its time plus BeaconMaxAge), and the provider's one-use nonces'
 // lifetime as the broker's authenticated prepare relayed it, which can only shorten the others. The path then spends
@@ -28,13 +33,12 @@
 //
 // The broker's prepare route answers protocol.InferPrepareAnswer, which names the authority and the nonces' lifetime;
 // inferTeePrepareAnswerOf reads it into the answer the admission takes, as the device client of the broker's TEE routes
-// (infer_tee_broker_client.go) asks it. What stays open: the wire relays no beacon evidence yet, so an answer naming the
-// beacon authority refuses as one with none; and a provider's own beacon layout and endpoints (K-104 to K-110).
+// (infer_tee_broker_client.go) asks it, with the beacon evidence of its field 4. What stays open: a provider's own
+// beacon layout and endpoints (K-104 to K-110).
 
 package sidecar
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"math"
@@ -115,6 +119,13 @@ func inferTeePrepareAnswerOf(wire *protocol.InferPrepareAnswer, arrived time.Tim
 			E2ePublicKey: slices.Clone(instance.GetE2EPublicKey()),
 			Nonces:       slices.Clone(instance.GetNonces()),
 			LoadHint:     float64(instance.GetLoadHintMilli()) / inferTeeLoadHintMilli,
+		})
+	}
+	for _, evidence := range wire.GetBeaconEvidence() {
+		answer.Beacon = append(answer.Beacon, inferTeeBeaconEvidence{
+			InstanceId: evidence.GetInstanceId(),
+			Round:      AttestBeaconRound{Round: evidence.GetRound(), Signature: slices.Clone(evidence.GetRoundSignature())},
+			Document:   slices.Clone(evidence.GetDocument()),
 		})
 	}
 	return answer
@@ -209,13 +220,19 @@ type inferTeeBeaconCandidateEvidence struct {
 }
 
 // Matches relayed evidence to a successful entry in the device's own TLS
-// response. The broker can rename the outer instance_id, so the relayed proof
-// must carry the VM signing key the authenticated response assigned to that id.
-// The shared verifier then checks both proofs with the same envelope key.
+// response, this admission's or the kept one's. The broker can rename the
+// outer instance_id, so the relayed proof must carry the VM signing key the
+// authenticated response assigned to that id. The shared verifier then checks
+// both proofs with the same envelope key. The check that failed otherwise,
+// none where a kept response says nothing of the instance or the broker
+// relays nothing for it.
 func (self *inferTeeBeaconEvidenceSet) candidate(state *inferTeeAdmissionState, id string) (*inferTeeBeaconCandidateEvidence, string) {
-	local := state.evidence.Instance(id)
+	vmKey, known := state.vmKey(id)
 	record, ok := self.byInstance[id]
-	if local == nil || !ok {
+	if !known || !ok {
+		if state.assignment != nil {
+			return nil, ""
+		}
 		return nil, AttestCheckInstance
 	}
 	at, ok := self.chain.RoundTime(record.Round.Round)
@@ -228,13 +245,13 @@ func (self *inferTeeBeaconEvidenceSet) candidate(state *inferTeeAdmissionState, 
 		return nil, AttestCheckInput
 	}
 	relayed := document.Instance(id)
-	if relayed == nil || !bytes.Equal(relayed.Certificates[0].RawSubjectPublicKeyInfo, local.Certificates[0].RawSubjectPublicKeyInfo) {
+	if relayed == nil || sha256.Sum256(relayed.Certificates[0].RawSubjectPublicKeyInfo) != vmKey {
 		return nil, AttestCheckInstance
 	}
 	return &inferTeeBeaconCandidateEvidence{
 		document: document,
 		round:    AttestBeaconRound{Round: record.Round.Round, Signature: slices.Clone(record.Round.Signature)},
-		vmKey:    sha256.Sum256(local.Certificates[0].RawSubjectPublicKeyInfo),
+		vmKey:    vmKey,
 		expires:  at.Add(settings.BeaconMaxAge),
 	}, ""
 }

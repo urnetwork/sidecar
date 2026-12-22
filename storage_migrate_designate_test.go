@@ -11,9 +11,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
 )
 
@@ -229,6 +232,87 @@ func TestStorageMoveProposedOnceAndItsWholeRunFailsClosed(t *testing.T) {
 	taken, err := storageMoveProposeOnce(ctx, engine, unnamed, true)
 	if err != nil || !bytes.Equal(taken.Destinations[0].GenesisSha256, genesis) {
 		t.Fatalf("a destination naming no Genesis takes the source's: %+v, %v", taken, err)
+	}
+}
+
+// The bar row's bytes: a move recorded as a device joins holds what each repo has in its source, before anyone starts
+// it, so its bar shows. A repo the source refuses to list stays at 0, and a source that does not answer records nothing,
+// so the join waits.
+func TestStorageMoveCountsItsReposAsItIsRecorded(t *testing.T) {
+	test := newStorageClashTest(t)
+	notes := test.sourceRepo("notes", protocol.RepoKind_REPO_KIND_GENERAL, "notes", 512)
+	gone := test.sourceRepo("gone", protocol.RepoKind_REPO_KIND_GENERAL, "gone", 256)
+	test.sourceClient = newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if strings.Contains(request.URL.Path, evsUrlId(gone.RepoId)) {
+			evsTestRefuse(writer, &evsTestRefusal{
+				status: http.StatusNotFound, reply: &protocol.EvsRefusalReply{Code: protocol.EvsRefusalCode_EVS_REFUSAL_NOT_FOUND},
+			})
+			return
+		}
+		test.source.ServeHTTP(writer, request)
+	}), newEvsTestStore(t)).client
+	thisId, holderId := test.pixel, NewId()
+	proposal := func() *StorageMigrationProposal {
+		return &StorageMigrationProposal{
+			Reason:       SidecarMigrationDesignated,
+			Source:       StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId, GenesisSha256: bytes.Repeat([]byte{1}, 32)},
+			Destinations: []StorageStoreRef{{Mode: StorageModeNetwork, HolderId: &holderId, GenesisSha256: bytes.Repeat([]byte{2}, 32)}},
+			Repos:        []*SidecarMigrationRepo{{RepoId: notes.RepoId, Admin: true}, {RepoId: gone.RepoId, Admin: true}},
+			Count:        true,
+		}
+	}
+	away, err := NewStorageMigrationEngine(&StorageMigrationEngineArgs{
+		Store: newTestMemoryStore(),
+		Client: func(ctx context.Context, ref StorageStoreRef) (*EvsClient, error) {
+			return nil, ErrStorageStoreUnreachable
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storageMoveProposeOnce(t.Context(), away, proposal(), false); !errors.Is(err, ErrStorageStoreUnreachable) {
+		t.Fatalf("a move from a store that does not answer: %v", err)
+	}
+	if held, err := away.List(); err != nil || len(held) != 0 {
+		t.Fatalf("a move from a store that does not answer was recorded: %v, %v", held, err)
+	}
+
+	engine := test.engine()
+	recorded, err := storageMoveProposeOnce(t.Context(), engine, proposal(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recorded.State != SidecarMigrationPending || recorded.ByteCount != 512 || len(recorded.Repos) != 2 ||
+		recorded.Repos[0].ByteCount != 512 || recorded.Repos[0].ObjectCount != 1 || recorded.Repos[0].Step != SidecarMigrationStepNone ||
+		recorded.Repos[1].ByteCount != 0 {
+		t.Fatalf("the recorded move: %+v", recorded)
+	}
+	state := &SidecarStorageState{}
+	engine.FillStorageStatus(state)
+	if state.MigrationBytes != 512 || state.Migrations != 1 {
+		t.Fatalf("the bar's bytes: %+v", state)
+	}
+}
+
+// The bar and the wizard name the devices a move is between as the network's config names them now, and keep a name a
+// record holds; a store no name is known for, and the hosted store, stay without one.
+func TestStorageMigrationsAreNamedByTheConfig(t *testing.T) {
+	sidecar := newTestSidecar(t)
+	thisId, nasId, strangerId := NewId(), NewId(), NewId()
+	sidecar.authorities.authority = &storageHolderNameTestAuthority{names: map[Id]string{thisId: "sam-phone", nasId: "nas"}}
+	nas := StorageStoreRef{Mode: StorageModeNetwork, HolderId: &nasId}
+	migrations := []*SidecarMigration{
+		{Source: StorageStoreRef{Mode: StorageModeIsland, HolderId: &thisId}, Destinations: []StorageStoreRef{nas}, Destination: &nas},
+		{Source: StorageStoreRef{Mode: StorageModeHosted}, Destinations: []StorageStoreRef{
+			{Mode: StorageModeIsland, HolderId: &strangerId}, {Mode: StorageModeIsland, HolderId: &nasId, Name: "attic"},
+		}},
+	}
+	sidecar.NameStorageMigrations(migrations)
+	if first := migrations[0]; first.Source.Name != "sam-phone" || first.Destinations[0].Name != "nas" || first.Destination.Name != "nas" {
+		t.Errorf("an island's move is named %+v", first)
+	}
+	if second := migrations[1]; second.Source.Name != "" || second.Destination != nil || second.Destinations[0].Name != "" || second.Destinations[1].Name != "attic" {
+		t.Errorf("a hosted store's move is named %+v", second)
 	}
 }
 

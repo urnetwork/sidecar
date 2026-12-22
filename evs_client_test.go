@@ -678,6 +678,58 @@ func TestEvsConfirmedCommandFilesThroughItsOwnPoster(t *testing.T) {
 	}
 }
 
+// A daemon's client files the RepoCreate of the member's agents repo and an agent's own by itself, as a registration there
+// needs with nobody to ask (DESIGN-COMPUTE §20.5), and nothing else: a repo of another kind, a Team's inbox and a delete
+// still refuse with nothing sent.
+func TestEvsAgentReposFileUnasked(t *testing.T) {
+	routes := []string{}
+	test := newEvsTestClient(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		routes = append(routes, request.Method)
+		writer.WriteHeader(http.StatusOK)
+	}), newEvsTestStore(t))
+	unasked := &evsTestPoster{}
+	test.client.args.FileStatement, test.client.args.fileAgentRepo = nil, unasked.file
+	memberId := NewId()
+	agents := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENTS, OwnerMemberId: &memberId}
+	agent := &EvsCreateRepoArgs{Kind: protocol.RepoKind_REPO_KIND_AGENT, OwnerMemberId: &memberId, LabelMac: make([]byte, AgentRepoLabelMacByteCount)}
+	for _, args := range []*EvsCreateRepoArgs{agents, agent} {
+		// the test's network has not turned the kinds' feature on, which is asked after the poster is found
+		if _, err := test.client.CreateRepo(t.Context(), args); errors.Is(err, ErrEvsNoStatementPoster) {
+			t.Errorf("a repo of kind %s waits for a poster", args.Kind)
+		}
+		if err := args.statements(test.client)(t.Context(), bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{Kind: args.Kind}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := []bridge.SignedType{bridge.SignedType_SIGNED_REPO_CREATE, bridge.SignedType_SIGNED_REPO_CREATE}; !slices.Equal(unasked.filed, want) {
+		t.Fatalf("filed unasked: %v", unasked.filed)
+	}
+	routes = nil
+	for _, args := range []*EvsCreateRepoArgs{
+		{Kind: protocol.RepoKind_REPO_KIND_GENERAL},
+		{Kind: protocol.RepoKind_REPO_KIND_GENERAL, Inbox: protocol.RepoInbox_REPO_INBOX_TEAM},
+		{Kind: protocol.RepoKind_REPO_KIND_VAULT, OwnerMemberId: &memberId},
+		{Kind: protocol.RepoKind_REPO_KIND_MAILBOX, OwnerMemberId: &memberId},
+	} {
+		if _, err := test.client.CreateRepo(t.Context(), args); !errors.Is(err, ErrEvsNoStatementPoster) {
+			t.Errorf("a repo of kind %s, inbox %s, with nobody asked: %v", args.Kind, args.Inbox, err)
+		}
+	}
+	if err := test.client.Repo(NewId()).Delete(t.Context(), false); !errors.Is(err, ErrEvsNoStatementPoster) {
+		t.Errorf("a delete with nobody asked: %v", err)
+	}
+	if len(routes) != 0 || len(unasked.filed) != 2 {
+		t.Errorf("refused, yet sent %v and filed %v", routes, unasked.filed)
+	}
+	// where a person confirmed the create, it files through theirs
+	person := &evsTestPoster{}
+	agents.FileStatement = person.file
+	if err := agents.statements(test.client)(t.Context(), bridge.SignedType_SIGNED_REPO_CREATE, &protocol.RepoCreate{}); err != nil ||
+		len(person.filed) != 1 || len(unasked.filed) != 2 {
+		t.Errorf("a confirmed create filed %v by the person and %v unasked: %v", person.filed, unasked.filed, err)
+	}
+}
+
 // QD-927: a placement evs answers 409 REPO_PLACED, its id placed by another creator first, is filed and placed again
 // under another random id, at most RepoPlacedRetryCount times, and the repo made is the one placed; a create resuming
 // its id gets the refusal back with nothing filed; STATEMENT_MISSING keeps the id (the test above).

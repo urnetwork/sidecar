@@ -1749,6 +1749,35 @@ func TestRecordVaultEnsureFilesByAConfirmedCommand(t *testing.T) {
 	}
 }
 
+// A daemon's device that found no vault and could file none takes the vault another device makes meanwhile, and leaves no
+// filing of its own that a later confirmed command would go on with.
+func TestRecordVaultEnsureWithNoPosterTakesAnotherDevicesVault(t *testing.T) {
+	world := newRecordEvsWorld(t)
+	sidecarId, store := sidecar.NewId(), sidecartest.NewFakeStore().Root()
+	vault, err := sidecar.NewRecordVault(&sidecar.RecordVaultArgs{
+		SidecarId: sidecarId,
+		Client:    world.newClient(sidecarId, sidecartest.NewFakeStore().Root(), func(args *sidecar.EvsClientArgs) { args.FileStatement = nil }),
+		Auth:      func() sidecar.RecordAuthView { return recordEvsWorldAuth{world: world} },
+		Authority: recordEvsWorldVaultAuthority{world: world}, Store: store, Clock: &recordEvsWorldClock{clock: world.clock},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vault.Ensure(t.Context()); !errors.Is(err, sidecar.ErrEvsNoStatementPoster) {
+		t.Fatalf("with no vault and no poster: %v", err)
+	}
+	other, err := world.vault(sidecar.NewId(), sidecartest.NewFakeStore().Root()).Ensure(t.Context())
+	if err != nil {
+		t.Fatalf("the other device: %v", err)
+	}
+	if vaultId, err := vault.Ensure(t.Context()); err != nil || vaultId != other {
+		t.Fatalf("with the other device's vault %s: %s, %v", other, vaultId, err)
+	}
+	if live := world.liveVaults(); len(live) != 1 || live[0] != other {
+		t.Fatalf("the vaults are %v", live)
+	}
+}
+
 // Two devices of one member race to make its vault: the second files its RepoCreate while the first's is on its way,
 // and lands first. Each runs §11.12's creation and then reads the rule: the first to land is the vault, the other
 // device files RepoDelete{now} for its own empty repo, and both answer the one vault left.
