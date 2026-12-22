@@ -55,19 +55,19 @@ func (self *ProgramScheduler) watchSchedule(ctx context.Context, scheduleId Id, 
 		default:
 		}
 		result, err := self.RunDue(ctx, scheduleId)
+		read := result != nil
+		if !read {
+			result = &ProgramScheduleResult{}
+		}
 		var wake time.Time
-		if result == nil && err != nil && self.readsAgain(ctx, err) {
+		switch {
+		case !read && self.readsAgain(ctx, err):
 			wake = self.readAgainAt()
-		} else {
-			if result == nil {
-				result = &ProgramScheduleResult{}
-			}
-			if !settled(*result, err) {
-				return err
-			}
-			if result.Next.IsZero() {
-				return nil
-			}
+		case !settled(*result, err):
+			return err
+		case result.Next.IsZero():
+			return nil
+		default:
 			wake = result.Next
 		}
 		due := make(chan struct{})

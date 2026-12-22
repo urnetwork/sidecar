@@ -6,10 +6,12 @@ package sidecar
 
 import (
 	"context"
+	"errors"
 	"maps"
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 )
 
 // Match within each rule, including repeated findings at one location.
@@ -171,6 +173,32 @@ func (self *ProgramStanding) recurringChecks(ctx context.Context, program *Progr
 	return preview, nil
 }
 
+// The latest end of one occurrence. A schedule's own window sets it. One with
+// no window, as every template's default trigger is, takes the person's default
+// for any run, and the harness's while their settings can't be read (§29.10,
+// §35.5). Settings that read wrong never lengthen a run.
+func (self *ProgramScheduler) templateDeadline(ctx context.Context, start *ProgramScheduledStart) (time.Time, error) {
+	if !start.Deadline.IsZero() {
+		return start.Deadline, nil
+	}
+	settings := self.runner.settings.Harness
+	if settings == nil {
+		settings = DefaultHarnessSettings()
+	}
+	limit := settings.Deadline.Default
+	standing, err := self.runner.HarnessInstructions(ctx)
+	switch {
+	case errors.Is(err, errHarnessDeadlineDefaults), errors.Is(err, ErrHarnessInstructionsInvalid), errors.Is(err, ErrHarnessConfigUnreadable):
+		return time.Time{}, err
+	case err == nil && standing.Deadline != nil:
+		limit = time.Duration(standing.Deadline.DefaultMinutes) * time.Minute
+	}
+	if limit <= 0 {
+		return time.Time{}, ErrProgramStandingNotCovered
+	}
+	return clockOrReal(self.Clock).Now().Add(limit), ctx.Err()
+}
+
 // Detect the current repository again. Load only the checks from the
 // installed release, pins supplied by the release reader, and privately
 // verified health. Lost authority keeps the work in its private tree.
@@ -179,14 +207,12 @@ func (self *ProgramScheduler) runTemplateChecks(ctx context.Context, start *Prog
 	if err != nil {
 		return err
 	}
-	if !start.Deadline.IsZero() {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, start.Deadline)
-		defer cancel()
+	deadline, err := self.templateDeadline(ctx, start)
+	if err != nil {
+		return err
 	}
-	if _, ok := ctx.Deadline(); !ok {
-		return ErrProgramStandingNotCovered
-	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	settings := &self.Standing.program
 	if settings.TemplateHost == nil {
 		return ErrProgramTemplateUnavailable
