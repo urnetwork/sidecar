@@ -290,7 +290,10 @@ func urFilePaste(reader *bufio.Reader, limit int) ([]rune, error) {
 
 // Write an explicit copy and report the disclosure only on completion.
 func (self *urFileEditor) export(ctx context.Context) error {
-	name := filepath.Base(filepath.FromSlash(self.opened.Path))
+	name, err := filepath.Abs(filepath.Base(filepath.FromSlash(self.opened.Path)))
+	if err != nil {
+		return err
+	}
 	selection, err := self.ask(ctx, fmt.Sprintf("%s\nExport to [%s] ", sidecar.FileExportWarning, urSearchSafe(name)))
 	if err != nil {
 		return err

@@ -7,6 +7,9 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/urnetwork/sidecar"
@@ -65,5 +68,75 @@ func TestUrOpenClearsThePrompt(t *testing.T) {
 	}
 	if calls != 2 {
 		t.Fatalf("asked the daemon %d times", calls)
+	}
+}
+
+// Export offers the file's name in the folder ur was started in, and Enter takes the offer. A copy that stands there is
+// replaced only on a yes.
+func TestUrOpenExportOffersTheFolder(t *testing.T) {
+	t.Chdir(t.TempDir())
+	target, err := filepath.Abs("123.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	master, slave := testUrHarnessConsoleUnixOpenPty(t)
+	state, err := term.MakeRaw(int(slave.Fd()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Restore(int(slave.Fd()), state)
+	const end = "nothing more is asked"
+	shown := make(chan string, 1)
+	go func() {
+		var text strings.Builder
+		reader := bufio.NewReader(master)
+		for !strings.HasSuffix(text.String(), end) {
+			b, err := reader.ReadByte()
+			if err != nil {
+				break
+			}
+			text.WriteByte(b)
+		}
+		shown <- text.String()
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), urTestTimeout)
+	defer cancel()
+	for _, c := range []struct{ keys, content, holds string }{
+		{keys: "\r", content: "first", holds: "first"},
+		{keys: "\r\r", content: "second", holds: "first"},
+		{keys: "\ry\r", content: "third", holds: "third"},
+		{keys: "other.md\r", content: "fourth", holds: "third"},
+	} {
+		exports := 0
+		editor := &urFileEditor{console: true, tty: &osTty{file: slave, reader: bufio.NewReader(slave)},
+			opened: &sidecar.FileEditorResult{SessionId: "editor", Path: "ur://dana/notes/notes/123.md"},
+			call: func(_ context.Context, method string, args *sidecar.FileEditorCall) (*sidecar.FileEditorAnswer, error) {
+				if method == "files.export" {
+					exports++
+					return &sidecar.FileEditorAnswer{Export: &sidecar.FileExportData{Ticket: "ticket", Content: []byte(c.content)}}, nil
+				}
+				if method != "files.disclose" || args.Destination == nil || args.Destination.Kind != "folder" {
+					return nil, errors.New("wrong operation")
+				}
+				return &sidecar.FileEditorAnswer{}, nil
+			}}
+		if _, err := master.WriteString(c.keys); err != nil {
+			t.Fatal(err)
+		}
+		if err := editor.export(ctx); err != nil {
+			t.Fatalf("export with %q: %v", c.keys, err)
+		}
+		if holds, err := os.ReadFile(target); err != nil || string(holds) != c.holds || c.content != c.holds && c.keys == "\r\r" && exports != 0 {
+			t.Errorf("after %q the folder's copy holds %q, %v, with %d exports", c.keys, holds, err, exports)
+		}
+	}
+	if other, err := os.ReadFile("other.md"); err != nil || string(other) != "fourth" {
+		t.Errorf("the typed name holds %q, %v", other, err)
+	}
+	if _, err := slave.WriteString(end); err != nil {
+		t.Fatal(err)
+	}
+	if asked := <-shown; strings.Count(asked, sidecar.FileExportWarning+"\nExport to ["+target+"] ") != 4 || strings.Count(asked, "Replace "+target+"? [y/N] ") != 2 {
+		t.Errorf("the exports asked %q", asked)
 	}
 }
