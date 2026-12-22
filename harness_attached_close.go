@@ -35,6 +35,9 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 	for _, held := range row.tasks {
 		if held.started {
 			failed = errors.Join(failed, self.endRefused(ctx, vault, row, held, cause))
+			if row.codex != nil && row.session.Path == "app-server" {
+				row.codex.leaving = true
+			}
 		}
 	}
 	for _, card := range cards {
