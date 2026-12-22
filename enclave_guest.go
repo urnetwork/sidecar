@@ -22,8 +22,8 @@
 //	           the public keys and H name by its 32-byte hash (QD-1736)
 //	evidence   step 5: each nonce the long poll brings is answered once with this TEE's own quote or report on
 //	           ur-enclave-v1's report data, SHA-512 over the nonce, SHA-256(B) and H (EnclaveGuestQuoter: configfs-tsm
-//	           first, then /dev/tdx_guest or /dev/sev-guest, EPC-2), the five public keys, and with a SEV-SNP report the
-//	           host's certificate table, which a VLEK-signed report needs (QD-1627); a nonce of another size,
+//	           first, then /dev/tdx_guest or /dev/sev-guest, EPC-2), the five public keys, and with a VLEK-signed
+//	           SEV-SNP report the host's certificate table, which holds the VLEK (QD-1627); a nonce of another size,
 //	           all zeros or answered before is refused. A room that has no TEE of its own (Cathedral as offered,
 //	           CO-54) answers with its keys and no evidence (EnclaveGuestUnattested), which only a device's Cathedral
 //	           path accepts (ENC-M14-08)
@@ -886,9 +886,10 @@ func (self *EnclaveGuest) challenge(ctx context.Context, nonce, exchange []byte,
 		return nil, fmt.Errorf("%w: evidence of %d bytes", ErrEnclaveGuestQuote, len(quote.Evidence))
 	}
 	answer := &protocol.EnclaveEvidenceAnswer{Evidence: bytes.Clone(quote.Evidence), Keys: public}
-	// the host's certificate table rides with a SEV-SNP report alone, as the host gave it (QD-1627); a TDX quote carries
-	// none, whatever an interface handed beside it
-	if quote.Provider == enclaveGuestProviderSnp && 0 < len(quote.CertificateTable) {
+	// the host's certificate table rides with a VLEK-signed SEV-SNP report alone, as the host gave it (QD-1526, QD-1627):
+	// a device fetches a chip's VCEK itself, so a report of its own key carries none, and a TDX quote none either,
+	// whatever an interface handed beside them
+	if quote.Provider == enclaveGuestProviderSnp && 0 < len(quote.CertificateTable) && attestSnpReportSigner(quote.Evidence) != AttestSnpSignerVcek {
 		if self.settings.Formats.EvidenceMaxByteCount < len(quote.CertificateTable) {
 			return nil, fmt.Errorf("%w: a certificate table of %d bytes", ErrEnclaveGuestQuote, len(quote.CertificateTable))
 		}

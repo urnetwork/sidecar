@@ -349,8 +349,9 @@ func (self *DaemonLocalListener) LanExposed() bool {
 
 // Wraps handler so that a request reaches it only with a Host this listener answers to and a caller authenticate
 // passes (I-17). The listener answers to localhost, its loopback and bound addresses, and hosts, such as the
-// device's §13 names, each with or without its port. A wrong Host answers 421 and an unauthenticated caller 401 with a
-// Basic challenge, which git needs before it sends a credential. A nil authenticate refuses every caller.
+// device's §13 names, each with or without its port; a listener on every interface, whose bound address names none,
+// answers to the address the request's connection arrived at. A wrong Host answers 421 and an unauthenticated caller
+// 401 with a Basic challenge, which git needs before it sends a credential. A nil authenticate refuses every caller.
 func (self *DaemonLocalListener) HttpHandler(handler http.Handler, hosts []string, authenticate func(request *http.Request) bool) http.Handler {
 	port := strconv.Itoa(self.Port())
 	allowed := map[string]bool{}
@@ -362,9 +363,14 @@ func (self *DaemonLocalListener) HttpHandler(handler http.Handler, hosts []strin
 	for _, host := range []string{"localhost", "127.0.0.1", "::1"} {
 		allow(host)
 	}
+	everyInterface := false
 	for _, address := range self.Addrs() {
-		if tcpAddress, ok := address.(*net.TCPAddr); ok && !tcpAddress.IP.IsUnspecified() {
-			allow(tcpAddress.IP.String())
+		if tcpAddress, ok := address.(*net.TCPAddr); ok {
+			if tcpAddress.IP.IsUnspecified() {
+				everyInterface = true
+			} else {
+				allow(tcpAddress.IP.String())
+			}
 		}
 	}
 	for _, host := range hosts {
@@ -378,7 +384,7 @@ func (self *DaemonLocalListener) HttpHandler(handler http.Handler, hosts []strin
 				host = unbracketed
 			}
 		}
-		if !allowed[host] {
+		if !allowed[host] && !(everyInterface && daemonLocalArrivedAt(request, host, port)) {
 			http.Error(writer, "misdirected request", http.StatusMisdirectedRequest)
 			return
 		}
@@ -389,6 +395,21 @@ func (self *DaemonLocalListener) HttpHandler(handler http.Handler, hosts []strin
 		}
 		handler.ServeHTTP(writer, request)
 	})
+}
+
+// Whether host, lowercased, is the address request's connection arrived at, alone or beside port. A page that rebinds a
+// name sends that name, never the address.
+func daemonLocalArrivedAt(request *http.Request, host string, port string) bool {
+	arrived, ok := request.Context().Value(http.LocalAddrContextKey).(*net.TCPAddr)
+	if !ok {
+		return false
+	}
+	ip, ok := netip.AddrFromSlice(arrived.IP)
+	if !ok {
+		return false
+	}
+	address := ip.Unmap().String()
+	return host == address || host == net.JoinHostPort(address, port)
 }
 
 // One local listener as ur status shows it.
