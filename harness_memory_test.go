@@ -179,6 +179,13 @@ func TestHarnessMemoryCheckedWork(t *testing.T) {
 			t.Fatalf("%q says the work was done by %q", advice, said)
 		}
 	}
+	const grade = `[{"category":"delivery"}]`
+	if said, how := harnessGradeApproach(grade + "\nHOW\n" + approach + "\n"); said != grade || how != approach {
+		t.Fatalf("a mentor's grade reads %q, done by %q", said, how)
+	}
+	if said, how := harnessGradeApproach(grade); said != grade || how != "" {
+		t.Fatalf("a bare grade reads %q, done by %q", said, how)
+	}
 	memory.kept = true
 	if again, ok := memory.checkedWork(run, guard, 1024); ok {
 		t.Fatalf("a second reply to one prompt left %+v", again)

@@ -66,6 +66,15 @@ func harnessMentorApproach(advice string) string {
 	return strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(text), "[/Mentor]"))
 }
 
+// The same where the mentor grades by criteria (harness_rubric.go), whose array must stand alone.
+const harnessMemoryGradeAsk = " Below the array write a line that says only HOW, and after it say in at most three lines how the work was done, for the person's memory of it."
+
+// A mentor's grade apart from what it said below it.
+func harnessGradeApproach(answer string) (grade string, approach string) {
+	grade, approach, _ = strings.Cut(answer, "\nHOW\n")
+	return grade, strings.TrimSpace(approach)
+}
+
 // The entry a prompt's checked work leaves, once: the repair where a check failed before it passed, and the work itself
 // otherwise. The paired mentor's words say how the work was done where it gave any, and a template from the record does
 // elsewhere. A repair keeps the record's own lesson, by which a later one of the same failure joins it (§31.14.1).
