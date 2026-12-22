@@ -94,6 +94,8 @@ type FakeGitCommitArgs struct {
 	Branch string
 	// Where a new branch starts: a branch, a tag or a commit; empty takes the default branch.
 	From string
+	// Starts a new branch from nothing, with no history in common with any other, as a site's pages have one.
+	Orphan bool
 	// An account. Empty takes the repository's owner, or for an organization its first owner.
 	Author string
 	// Another committer's account; empty takes the author.
@@ -438,7 +440,10 @@ func (self *FakeGitHost) Commit(ctx context.Context, args *FakeGitCommitArgs) (s
 	ref := "refs/heads/" + branch
 	old := self.resolve(ctx, repository, ref)
 	parent := old
-	if parent == "" {
+	if args.Orphan && (old != "" || args.From != "") {
+		return "", fmt.Errorf("%w: %s starts from nothing and from something", ErrFakeGitArgs, branch)
+	}
+	if parent == "" && !args.Orphan {
 		from := args.From
 		if parent = self.resolve(ctx, repository, from); parent == "" && from != "" {
 			return "", fmt.Errorf("%w: no %q to start %s from", ErrFakeGitArgs, from, branch)
@@ -577,6 +582,8 @@ func (self *FakeGitHost) moveRefs(ctx context.Context, repository *fakeGitReposi
 	if len(moves) == 0 {
 		return nil
 	}
+	// a caller that leaves gets the whole move or none of it
+	ctx = context.WithoutCancel(ctx)
 	input := &bytes.Buffer{}
 	for _, move := range moves {
 		switch {

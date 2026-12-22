@@ -76,8 +76,9 @@
 //   - git_host*.go, FakeGitHost: a git host over HTTPS a real git client clones from and pushes to (§36, §41, §42),
 //     bare repositories that the machine's own git serves, answering as Forgejo at git.example and as GitHub at
 //     github.example, or as GitLab or Bitbucket: pull requests and reviews, branch protection, workflow runs whose jobs
-//     a test's functions decide, archives and comparisons, tokens with scopes. Every request and every ref pushed is
-//     logged with whose token made it, faults count where they acted, and a call it doesn't serve is a named error.
+//     a test's functions decide or whose own steps run in a shell, archives and comparisons, tokens with scopes. Every
+//     request and every ref pushed is logged with whose token made it, faults count where they acted, and a call it
+//     doesn't serve is a named error.
 //     git_host_reach.go lists how a client reaches it: the product's egress, a real git client's environment, a
 //     listener in another network.
 //   - web.go and web_resolver.go, FakeWeb: the web a fetch reaches (§22.4), named sites over HTTP and HTTPS under a test
