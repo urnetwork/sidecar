@@ -102,7 +102,7 @@ func TestInstallChecklistNoTerminalAndPartialFailure(t *testing.T) {
 	}
 	cli.openTty = func() (urTty, error) { return nil, errUrNoTty }
 	run := func(args ...string) int { return cli.main(t.Context(), append([]string{"ur", "install"}, args...)) }
-	if run() != 1 || !strings.Contains(tty.written.String(), "claude: ur install claude") || !strings.Contains(cli.stderr.(*bytes.Buffer).String(), "No terminal for the checklist") {
+	if run() != 1 || !strings.Contains(tty.written.String(), "claude: ur install claude") || !strings.Contains(cli.stderr.(*bytes.Buffer).String(), "No terminal for the checklist: name the harnesses, or use --all --yes.\n") {
 		t.Fatalf("missing checklist refusal: %s", cli.stderr)
 	}
 	if run("--all") != 1 || run("--all", "--dry-run") != 0 || run("codex", "--dry-run") != 0 {
