@@ -3752,7 +3752,7 @@ STATUS = STATUS.replace(_S934, "network in place, 934, and on 2026-12-04 with ow
 
 
 # Preserve the designer's allocation through 934 and the reserved interval above 822.
-INDEX_INTRO += ' Decisions 935 to 1095 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
+INDEX_INTRO += ' Decisions 935 to 1096 record the compute and UI amendments and the related owner answers. CO-141 and CO-142 were draft numbers superseded by CO-144 and CO-145. CO-53 is already covered by decision 821.'
 for _i, (_n, _question, _answer) in enumerate(INDEX):
     if _n == 57:
         INDEX[_i] = (_n, _question, "Bare `ur` speaks MCP when stdin is not a terminal. CO-61 to CO-63 supersede the original terminal help behavior. A terminal opens the console. Use `ur --help` for help.")
@@ -3923,6 +3923,7 @@ INDEX += [
     (1093, "QD-1809 · What is a read receipt's byte ceiling?", 'Allow 8 KiB per receipt. Keep the daily count at 256. This updates decision 519.'),
     (1094, 'CO-144 · Which simplifications apply to the first release?', "Apply the recorded first-release choices. CO-117 supersedes QD-1649's choice to keep PiG."),
     (1095, 'CO-145 · Which launch notices and account rules govern?', 'Apply the final launch disclosures, team-account and Android mail answers.'),
+    (1096, "Where do the view controllers of ur.io's sidecar screens run?", "In ur.io's page Worker, beside the core: its `sidecar_page` leg links package sdk for them. The gate, the key origin and what a page may receive stay."),
 ]
 DATES.update({
     935: '2026-12-01',
@@ -3958,6 +3959,7 @@ DATES.update({
     1093: '2026-12-14',
     1094: '2026-12-02',
     1095: '2026-12-02',
+    1096: '2026-12-22',
 })
 DECISION_SOURCES = {
     **{_n: 'DESIGN-COMPUTE.md' for _n in range(935, 1024)},
