@@ -19,7 +19,12 @@ const supportStoreName = "support"
 
 // Registers the support client, which every Sidecar on a compute leg then constructs.
 func init() {
-	registerComputeComponent(supportComponentName, newSidecarSupportClient, func(client *SupportClient) { client.Close() })
+	registerComputeComponent(supportComponentName, newSidecarSupportClient, func(client *SupportClient) {
+		client.Close()
+		if client.stopNotices != nil {
+			client.stopNotices()
+		}
+	})
 }
 
 // The client on sidecar: its local store's support directory, read at each use since a Sidecar enrolls after it starts,
@@ -53,6 +58,10 @@ func newSidecarSupportClient(sidecar *Sidecar) (*SupportClient, error) {
 	}
 	// listed as AddComponent lists one, without its wake, as the compute client's is: the client constructs before the
 	// run loop's first pass, which attaches every listed component (compute_sidecar.go). With the release's switch off
+	if client.settings.ServiceEnabled {
+		// what support did to an agent's item, in the agent's inbox (agents_support.go)
+		client.stopNotices = SupportNotices(sidecar.AgentsClient, client, client.settings.NoticeQueueMaxCount)
+	}
 	// the topic stays dark with the rest of the skill, holding no subscription
 	leg, ok := sidecar.leg.(*sidecarConnectLeg)
 	if !ok || !client.settings.ServiceEnabled {

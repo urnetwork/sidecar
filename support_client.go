@@ -229,6 +229,8 @@ type SupportClient struct {
 	closeOnce sync.Once
 	// kind 27's lookup, removed at Close
 	unregisterLookup func()
+	// ends the notices to the agents' inboxes, set once by the Sidecar's component before the client is published
+	stopNotices func()
 
 	sourcesLock sync.Mutex
 	sources     supportClientSources
