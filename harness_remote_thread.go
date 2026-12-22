@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 )
 
 // The exchange hash and run identify the concrete receiver, including
@@ -49,9 +50,13 @@ type harnessManagementAddress struct {
 	run Id
 }
 
-// Resolve the current target from the enrolled member's verified card
-// and status. Duplicate ids, retired cards and stale hosts are unusable.
-func (self *AgentsClient) managementAddress(ctx context.Context, target, agent Id) (*harnessManagementAddress, error) {
+// Resolve the target's current card at the name its host runs the agent under. A card's id is the name's own and stays
+// across runs, so it is never the running agent's. Duplicate names and retired cards are unusable.
+func (self *AgentsClient) managementAddress(ctx context.Context, target Id, agent string) (*AgentAddress, error) {
+	name, err := ParseAgentName(agent, self.settings)
+	if err != nil {
+		return nil, err
+	}
 	place, err := self.placeWithRepo()
 	if err != nil {
 		return nil, err
@@ -60,23 +65,39 @@ func (self *AgentsClient) managementAddress(ctx context.Context, target, agent I
 	if err != nil {
 		return nil, err
 	}
-	var result *harnessManagementAddress
+	var address *AgentAddress
 	for _, row := range rows.Agents {
 		card := row.Card.Card
-		if card == nil || card.AgentId != agent {
+		if card == nil || card.Name != name {
 			continue
 		}
-		if result != nil || card.IsRetired() || card.Person() || card.SidecarId != target || row.Card.WriterSidecarId != target || len(row.Card.PassedOver) != 0 ||
-			row.Status == nil || row.Status.Status == nil || row.Status.WriterSidecarId != target || len(row.Status.PassedOver) != 0 ||
-			row.Status.Status.RunId == (Id{}) || row.Status.State == AgentStateOffline {
+		if address != nil || card.IsRetired() || card.Person() || card.SidecarId != target || row.Card.WriterSidecarId != target || len(row.Card.PassedOver) != 0 {
 			return nil, ErrHarnessRpcRefused
 		}
-		result = &harnessManagementAddress{to: AgentAddress{MemberId: place.memberId, Name: card.Name, RepoId: card.AgentRepo}, run: row.Status.Status.RunId}
+		address = &AgentAddress{MemberId: place.memberId, Name: card.Name, RepoId: card.AgentRepo}
 	}
-	if result == nil {
+	if address == nil {
 		return nil, ErrHarnessRpcRefused
 	}
-	return result, nil
+	return address, nil
+}
+
+// Ask the host on this same link which name and run the agent holds now. No status has to stand: an agent that was only
+// launched has written none, and a newer run's can still be waiting for its minute. Holds the link's request slot.
+func (self *HarnessRemoteSession) managedRow(ctx context.Context, agent Id) (*HarnessManageAgent, error) {
+	cmd := NewHarnessRpcCommand(self.codec.newId(), HarnessRpcGetState)
+	if err := cmd.SetField("agent", agent.String()); err != nil {
+		return nil, err
+	}
+	response, err := self.exchange(ctx, cmd)
+	if err != nil {
+		return nil, err
+	}
+	var row HarnessManageAgent
+	if !response.Success || json.Unmarshal(response.Data, &row) != nil || row.Id != agent || row.Run == (Id{}) {
+		return nil, ErrHarnessRpcRefused
+	}
+	return &row, nil
 }
 
 // Called only after acquiring the link's single request slot. The send
@@ -99,10 +120,15 @@ func (self *HarnessRemoteSession) publishManagement(ctx context.Context, cmd *Ha
 	}
 	address := explicit
 	if address == nil {
-		address, err = client.managementAddress(ctx, link.grant.target, agent)
+		row, err := self.managedRow(ctx, agent)
 		if err != nil {
 			return ErrHarnessRpcRefused
 		}
+		to, err := client.managementAddress(ctx, link.grant.target, row.Name)
+		if err != nil {
+			return ErrHarnessRpcRefused
+		}
+		address = &harnessManagementAddress{to: *to, run: row.Run}
 	} else {
 		place, err := client.placeWithRepo()
 		if err != nil || address.run == (Id{}) || address.to.MemberId == place.memberId || client.checkAddress(ctx, place, &address.to) != nil {

@@ -217,11 +217,6 @@ func templateChanges(before, after *Program) []ProgramTemplateChange {
 	return changes
 }
 
-// Whether two nodes say the same, whatever their comments and style.
-func templateSameNode(a, b *yaml.Node) bool {
-	return a.Kind == b.Kind && a.Tag == b.Tag && a.Value == b.Value && slices.EqualFunc(a.Content, b.Content, templateSameNode)
-}
-
 // Parses both mappings. Preserve existing scalars and comments, add missing keys and extend
 // string sets. An incompatible existing shape is a proposal beside the original.
 func templateMergeConfig(before, after string) (string, bool) {
@@ -232,6 +227,11 @@ func templateMergeConfig(before, after string) (string, bool) {
 	}
 	if !read(before, &oldConfig) || !read(after, &newConfig) {
 		return "", false
+	}
+	// whether two nodes say the same, whatever their comments and style
+	var same func(*yaml.Node, *yaml.Node) bool
+	same = func(a, b *yaml.Node) bool {
+		return a.Kind == b.Kind && a.Tag == b.Tag && a.Value == b.Value && slices.EqualFunc(a.Content, b.Content, same)
 	}
 	var merge func(*yaml.Node, *yaml.Node) bool
 	merge = func(dst, src *yaml.Node) bool {
@@ -257,7 +257,7 @@ func templateMergeConfig(before, after string) (string, bool) {
 				}
 			}
 		case yaml.SequenceNode:
-			if templateSameNode(dst, src) {
+			if same(dst, src) {
 				return true
 			}
 			for _, value := range src.Content {

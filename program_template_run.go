@@ -304,6 +304,18 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 		if err != nil {
 			return result, err
 		}
+		var added []string
+		if self.template.Id == "mutation" {
+			// proved by its mutant below, where any other template's must have failed on the base
+			added = slices.DeleteFunc(templateNewTests(base, candidate), func(name string) bool { return witness[name] })
+			witness = maps.Clone(witness)
+			if witness == nil {
+				witness = map[string]bool{}
+			}
+			for _, name := range added {
+				witness[name] = true
+			}
+		}
 		var failures []string
 		left := 0
 		for i, report := range candidate {
@@ -331,7 +343,11 @@ func (self *templateRun) run(ctx context.Context) (*templateRunResult, error) {
 			if err != nil {
 				return result, err
 			}
-			if err := evidence.check(self.template.Id, tree, len(findings)-left); err != nil {
+			err = evidence.check(self.template.Id, tree, len(findings)-left)
+			if err == nil {
+				err = evidence.checkNewTests(added)
+			}
+			if err != nil {
 				failures = append(failures, err.Error())
 			}
 		}

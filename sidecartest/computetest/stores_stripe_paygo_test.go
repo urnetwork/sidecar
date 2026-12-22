@@ -285,6 +285,43 @@ func TestFakeStripePaygoFailsRetriesAndGivesUp(t *testing.T) {
 	}
 }
 
+// A kept draft holds its usage and charges nothing: the subscription stays active while the meter counts on, until
+// Finalize charges the card once.
+func TestFakeStripePaygoKeepsADraftUntilItIsFinalized(t *testing.T) {
+	stores, clock := newTestStores(t, "paygo draft")
+	stripe := stores.Stripe
+	stripe.EnablePaygo(&FakeStripeCard{Label: "short", Behavior: FakeStripeCardDeclines})
+	customerId := testPaygoCustomer(t, stripe)
+	account := testPaygoSetup(t, stripe, customerId)
+	subscriptionId := testPaygoItem(t, stripe, account, customerId, 2)
+	subscriptionStatus := func() any {
+		_, subscription := testStripeCall(t, stripe, http.MethodGet, "/v1/subscriptions/"+subscriptionId, nil, "")
+		return subscription["status"]
+	}
+	account.KeepDrafts()
+	for _, reference := range []string{"one", "two", "three"} {
+		connect.AssertEqual(t, testPaygoBlock(t, stripe, clock, customerId, reference), http.StatusOK)
+	}
+	invoices := account.Invoices()
+	connect.AssertEqual(t, len(invoices), 1)
+	draft := invoices[0]
+	connect.AssertEqual(t, draft.Status, "draft")
+	connect.AssertEqual(t, []int64{draft.Blocks, draft.Amount, int64(draft.AttemptCount)}, []int64{2, 1000, 0})
+	connect.AssertEqual(t, subscriptionStatus(), any("active"))
+	if _, err := account.Retry(draft.Id); !errors.Is(err, ErrFakeStoreState) {
+		t.Fatalf("a draft was retried: %v", err)
+	}
+	if paid, err := account.Finalize(draft.Id); err != nil || paid {
+		t.Fatalf("the first charge: %t %v", paid, err)
+	}
+	connect.AssertEqual(t, testStripeEventObject(t, stripe, "invoice.payment_failed")["id"], any(draft.Id))
+	connect.AssertEqual(t, subscriptionStatus(), any("past_due"))
+	connect.AssertEqual(t, account.Invoices()[0].AttemptCount, 1)
+	if _, err := account.Finalize(draft.Id); !errors.Is(err, ErrFakeStoreState) {
+		t.Fatalf("a finalized invoice was finalized again: %v", err)
+	}
+}
+
 // Every request is kept with its status and its body; an outage does nothing, a lost answer does the work and drops the
 // connection, so the same key asked again finds it done once; each fault counts where it acted, on its own route.
 func TestFakeStoresKeepTheirTrafficAndActTheirFaults(t *testing.T) {

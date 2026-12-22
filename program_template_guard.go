@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 	"unicode/utf8"
 )
@@ -126,9 +127,15 @@ func templateDirectiveIndex(text, marker string) int {
 // What a refusal may repeat after a suppression's marker: the rest of its
 // word and the names of its rules. A tool that takes its rules after a space
 // has its own pattern, so another tool's reason is never read as a rule.
+// Each compiles at its first refusal: compiled, the two hold over 100 KiB, and
+// every process links this file, a phone's network extension included.
 var (
-	templateDirectiveRules       = regexp.MustCompile(`^[\w-]{0,32}(?:(?::\s*|\[|\(\s*"?)@?[A-Za-z][\w:./-]{0,63}(?:"?\s*,\s*"?@?[A-Za-z][\w:./-]{0,63}){0,7}"?\)?\]?)?`)
-	templateDirectiveSpacedRules = regexp.MustCompile(`^[\w-]{0,32}(?:\s+@?[A-Za-z][\w:./-]{0,63}(?:\s*,\s*@?[A-Za-z][\w:./-]{0,63}){0,7})?`)
+	templateDirectiveRules = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[\w-]{0,32}(?:(?::\s*|\[|\(\s*"?)@?[A-Za-z][\w:./-]{0,63}(?:"?\s*,\s*"?@?[A-Za-z][\w:./-]{0,63}){0,7}"?\)?\]?)?`)
+	})
+	templateDirectiveSpacedRules = sync.OnceValue(func() *regexp.Regexp {
+		return regexp.MustCompile(`^[\w-]{0,32}(?:\s+@?[A-Za-z][\w:./-]{0,63}(?:\s*,\s*@?[A-Za-z][\w:./-]{0,63}){0,7})?`)
+	})
 )
 
 // The directive as the change wrote it, with its rules and without a reason,
@@ -163,10 +170,10 @@ func templateDirectiveText(line, marker string, suppression bool) string {
 		if strings.HasSuffix(text, "(") {
 			text, rest = text[:len(text)-1], "("+rest
 		}
-		pattern := templateDirectiveRules
+		pattern := templateDirectiveRules()
 		switch marker {
 		case "//lint:ignore", "//lint:file-ignore", "eslint-disable", "swiftlint:disable", "//strykerdisable", "biome-ignore":
-			pattern = templateDirectiveSpacedRules
+			pattern = templateDirectiveSpacedRules()
 		}
 		text += strings.TrimRight(pattern.FindString(rest), ":./- ")
 	}

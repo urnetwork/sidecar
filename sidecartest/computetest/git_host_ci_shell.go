@@ -29,9 +29,8 @@ type FakeGitCiShellArgs struct {
 	Shell []string
 }
 
-// An expression in a workflow's text, and those a step may use here.
+// An expression in a workflow's text.
 var fakeGitCiExpression = regexp.MustCompile(`\$\{\{\s*([^}]*?)\s*\}\}`)
-var fakeGitCiNeedResult = regexp.MustCompile(`^needs\.([A-Za-z0-9_-]+)\.result$`)
 
 // A runner's command that notes a line: "::error file=a.go,line=3,title=Lint::undefined: x".
 var fakeGitCiNote = regexp.MustCompile(`(?m)^::(notice|warning|error)(?: ([^:\n]*))?::(.*)$`)
@@ -45,7 +44,7 @@ var (
 
 // Runs a job's steps in order until one fails, each run step in the shell and actions/checkout as the clone itself. The
 // log is what they printed, and ::error, ::warning and ::notice lines become the job's notes. An action, an expression
-// past needs.<job>.result, a condition fakeGitCiCondition doesn't read, and a key that would change how a step runs is
+// past the job's values (FakeGitCiJob.value), a condition fakeGitCiCondition doesn't read, and a key that would change how a step runs is
 // one the fake was not scripted for, and fails the job naming it.
 func FakeGitCiShell(args *FakeGitCiShellArgs) FakeGitCiScript {
 	if args == nil {
@@ -65,7 +64,7 @@ func FakeGitCiShell(args *FakeGitCiShellArgs) FakeGitCiScript {
 		result := &FakeGitCiResult{Conclusion: FakeGitCiSuccess}
 		for i, step := range job.Steps {
 			failed := result.Conclusion == FakeGitCiFailure
-			goes, err := fakeGitCiCondition(step.If, &fakeGitCiStanding{event: job.Event, needs: job.Needs, passed: !failed, failed: failed})
+			goes, err := fakeGitCiCondition(step.If, &fakeGitCiStanding{job: job, passed: !failed, failed: failed})
 			if err != nil {
 				return nil, err
 			}
@@ -125,10 +124,8 @@ func (self *fakeGitCiShellRun) fill(text string) (string, error) {
 	var unknown error
 	filled := fakeGitCiExpression.ReplaceAllStringFunc(text, func(expression string) string {
 		inner := fakeGitCiExpression.FindStringSubmatch(expression)[1]
-		if need := fakeGitCiNeedResult.FindStringSubmatch(inner); need != nil {
-			if conclusion, ok := self.job.Needs[need[1]]; ok {
-				return conclusion
-			}
+		if value, ok := self.job.value(inner); ok {
+			return value
 		}
 		unknown = errors.Join(unknown, fmt.Errorf("%w: an expression %q", ErrFakeGitUnscripted, inner))
 		return ""

@@ -14667,7 +14667,9 @@ One lock an account. Its clock is Postgres's `now()` and nothing else: a desktop
 ```text
 orderer(caller, domain)   the token names a sidecar of the network that holds an active approved publish grant
                           on a tls/ name of the owner of an active custom host of the domain. For purpose
-                          rollover, and for POST /tls/custom-account, the caller's user is also a network admin
+                          rollover, and for POST /tls/custom-account, the caller's user is also a network admin.
+                          For {create} alone a pending custom host counts too: a strong-mode host stays pending
+                          until its CAA set pins the account (12.8), so the domain's account is made first
 
 claim(caller, a = the account row FOR UPDATE, purpose, cert_id, key_seq), one transaction:
   1  no row: 404 no_account.  not orderer: 403 orderer.  key_seq is neither a.key_seq nor, with a next

@@ -205,8 +205,55 @@ func TestHarnessStatusLineShowsPolicyDisclosureLine(t *testing.T) {
 	tee.Render(context.Background(), NewHarnessAttestationEvent("chutes-qwen3.8-27b-tee-high", ComputeLabelA1,
 		&protocol.AttestationResult{Provider: "chutes", Cpu: "tdx", ProfileId: "chutes-b200"}))
 	tee.Render(context.Background(), testHarnessAssistantEnd("chutes-qwen3.8-27b-tee-high", "Hi."))
-	if !strings.Contains(teeOut.String(), "TEE tdx, profile chutes-b200 (tee)") {
+	if !strings.Contains(teeOut.String(), "TEE tdx, profile chutes-b200 (tee) · A1 · anonymous holder") {
 		t.Fatalf("the TEE badge: %q", teeOut.String())
+	}
+}
+
+// Each TEE badge names who holds the machine: anonymous where no evidence named a custodian, the seller's region always
+// as its claim. A provider with no TEE and a local model name no holder.
+func TestHarnessBadgeNamesTheHolder(t *testing.T) {
+	const model = "chutes-qwen3.8-27b-tee-high"
+	for _, test := range []struct {
+		label  ComputeLabel
+		result *protocol.AttestationResult
+		want   string
+	}{
+		{ComputeLabelAp, &protocol.AttestationResult{Label: "AP", Holder: "anonymous", RegionClaim: "Finland"},
+			"AP · anonymous holder · seller says it’s in Finland · provider trusted"},
+		{ComputeLabelAp, &protocol.AttestationResult{Label: "AP", Holder: "custodian", Custodian: "Example Cloud", RegionClaim: "Finland"},
+			"AP · custodian: Example Cloud · seller says it’s in Finland · provider trusted"},
+		{ComputeLabelAp, nil, "AP · anonymous holder · provider trusted"},
+		{ComputeLabelNone, nil, "not in a TEE: the provider can read this"},
+		{ComputeLabelLocal, nil, "on this device"},
+	} {
+		renderer, out := newTestHarnessRenderer(false, nil)
+		renderer.Render(context.Background(), NewHarnessAttestationEvent(model, test.label, test.result))
+		renderer.Render(context.Background(), testHarnessAssistantEnd(model, "Hi."))
+		if !strings.Contains(out.String(), "── "+model+" · "+test.want+" · $") {
+			t.Errorf("the badge for %s lacks %q: %q", test.label, test.want, out.String())
+		}
+	}
+}
+
+// A card whose content the daemon keeps from this view prints nothing; the same card with its content prints its line,
+// and one that does not read still says so.
+func TestHarnessWithheldCardPrintsNothing(t *testing.T) {
+	wait := NewHarnessWaitEvent(&HarnessWaitRecord{Id: 1, Phase: HarnessWaitPhaseStart, Row: "K-6", Cause: HarnessWaitProvider,
+		On: "the model's answer", Holds: HarnessWaitHoldsAgent})
+	for _, test := range []struct {
+		event *HarnessEvent
+		want  string
+	}{
+		{event: wait, want: "Waiting on the model's answer"},
+		{event: wait.WithholdWork()},
+		{event: NewHarnessEvent(HarnessEventWait), want: "(a wait card that could not be shown)"},
+	} {
+		renderer, out := newTestHarnessRenderer(false, nil)
+		renderer.Render(t.Context(), test.event)
+		if test.want == "" && out.Len() != 0 || !strings.Contains(out.String(), test.want) {
+			t.Errorf("the card %v printed %q, wanted %q", test.event.FieldNames(), out.String(), test.want)
+		}
 	}
 }
 

@@ -227,6 +227,19 @@ func (self *FakePlay) Notifications() *FakeStoreNotifications {
 	return self.notifications
 }
 
+// How many subscriptions stand acknowledged.
+func (self *FakePlay) AcknowledgeCount() int {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	count := 0
+	for _, subscription := range self.subscriptions {
+		if subscription.acknowledged {
+			count += 1
+		}
+	}
+	return count
+}
+
 // How many consumes Play took.
 func (self *FakePlay) ConsumeCount() int {
 	self.stateLock.Lock()

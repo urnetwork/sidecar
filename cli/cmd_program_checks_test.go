@@ -86,7 +86,7 @@ func TestUrProgramChecks(t *testing.T) {
 			t.Fatalf("%s: %d %s", named, code, stderr.String())
 		}
 		for _, line := range []string{
-			"Go/gocritic  paused  0 fixed, 0 left  acted on 9 of 25, not useful 3\n",
+			"Go/gocritic  Paused: 3 of 25 not useful  0 fixed, 0 left  acted on 9 of 25\n",
 			"Go/staticcheck  failing  2 fixed, 2 left  $0.04 a fix\n",
 			"  " + finding.String() + "  SA4006  queue.go:12  never used",
 			"Fast loop  p90 8m30s, within its budget of 10m0s\n",

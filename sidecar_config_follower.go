@@ -407,6 +407,29 @@ func (self *SidecarConfigFollower) Status() SidecarConfigFollowerStatus {
 	return status
 }
 
+// Whether this device waits for its admission: a joining device's rows-only pass (QD-817) read the network's log, and
+// the log admits no such sidecar. It is what `ur login` tells the person beside SafetyNumber, so it answers false while
+// nothing is read yet, once the log admits the device and only the config repo's key is still to come, and once the
+// follower stands, refused or closed.
+func (self *SidecarConfigFollower) AwaitsAdmission() bool {
+	identity := self.sidecar.Identity()
+	if identity == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	client, state := self.client, self.state.Value()
+	self.stateLock.Unlock()
+	if client == nil || state != SidecarConfigFollowerCatchingUp {
+		return false
+	}
+	log := client.unconfirmed.Load()
+	if log == nil {
+		return false
+	}
+	read := log.State()
+	return read != nil && read.SidecarRow(identity.SidecarId) == nil
+}
+
 // The client, once the follower stands; nil before, after a refusal and once closed.
 func (self *SidecarConfigFollower) Client() *ConfigClient {
 	self.stateLock.Lock()

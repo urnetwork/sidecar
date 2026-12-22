@@ -51,6 +51,9 @@ func (self *Sidecar) openSshDeviceHarness(ctx context.Context, target RemoteHarn
 	if _, agent := HarnessCallFromContext(ctx); agent {
 		return nil, ErrHarnessRpcRefused
 	}
+	if authority, ok := self.authority().(*ConfigAuthority); ok && authority != nil && self.settings != nil {
+		sshFollowConfig(ctx, authority.client, self.settings.Ssh)
+	}
 	if target.scope == nil || !target.currentScope() || target.DeviceId == (Id{}) ||
 		target.EnclaveId != (Id{}) || target.Incarnation != 0 || target.Name != "device:"+target.DeviceId.String() {
 		return nil, ErrHarnessRpcRefused
