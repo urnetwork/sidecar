@@ -349,6 +349,10 @@ func printUrBridgePublicTls(cli *urCli, publish *sidecar.DaemonTlsPublishStatus)
 	if publish.ClientCertificateFile != "" {
 		cli.printf("client certificate and key  %s\n", publish.ClientCertificateFile)
 	}
+	if publish.GuestLink != "" {
+		// shown once: whoever holds it is let in until it ends
+		cli.printf("guest link  %s\n", publish.GuestLink)
+	}
 	if 0 < publish.ExpiresMs {
 		cli.printf("expires    %s\n", time.UnixMilli(publish.ExpiresMs).UTC().Format(time.RFC3339))
 	} else {

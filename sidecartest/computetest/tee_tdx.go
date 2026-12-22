@@ -68,10 +68,11 @@ const (
 	fakeIntelLevelComponent  = 2
 	fakeIntelLevelPceSvn     = 11
 	fakeIntelModuleIsvSvn    = 2
-	// The module's level before the current one, OutOfDate, and two of Intel's other statuses.
+	// The module's level before the current one, OutOfDate, and three of Intel's other statuses.
 	fakeIntelOldModuleIsvSvn          = 1
 	fakeIntelConfigurationAndHardened = "ConfigurationAndSWHardeningNeeded"
 	fakeIntelOutOfDateConfiguration   = "OutOfDateConfigurationNeeded"
+	fakeIntelSwHardening              = "SWHardeningNeeded"
 	// TD_ATTRIBUTES' HGS_PLUS_PROF, one of its bits for a TD under profiling, and MIGRATABLE.
 	fakeIntelTdProfiling  = uint64(1) << 4
 	fakeIntelTdMigratable = uint64(1) << 29
@@ -640,7 +641,7 @@ func (self *FakeTeeEvidence) intelCollateral(ref *sidecar.AttestCollateralRef) (
 		if faults[FakeTeeFaultTcbEvaluationLow] {
 			evaluation = self.settings.LowTcbEvaluationDataNumber
 		}
-		status := fakeIntelUpToDate
+		status, advisories := fakeIntelUpToDate, ""
 		switch {
 		case faults[FakeTeeFaultTcbRevoked]:
 			status = fakeIntelRevoked
@@ -650,6 +651,8 @@ func (self *FakeTeeEvidence) intelCollateral(ref *sidecar.AttestCollateralRef) (
 			status = fakeIntelConfigurationAndHardened
 		case faults[FakeTeeFaultOutOfDateConfiguration]:
 			status = fakeIntelOutOfDateConfiguration
+		case faults[FakeTeeFaultSwHardening]:
+			status, advisories = fakeIntelSwHardening, fmt.Sprintf(`,"advisoryIDs":["%s"]`, FakeTeeSwHardeningAdvisory)
 		}
 		components := func(svns []byte) string {
 			entries := []string{}
@@ -661,8 +664,8 @@ func (self *FakeTeeEvidence) intelCollateral(ref *sidecar.AttestCollateralRef) (
 		tdxComponents := make([]byte, tdxabi.TeeTcbSvnSize)
 		tdxComponents[0], tdxComponents[2] = 3, 2
 		mrSignerSeam := hex.EncodeToString(make([]byte, tdxabi.MrSeamSize))
-		level := fmt.Sprintf(`{"tcb":{"sgxtcbcomponents":%s,"pcesvn":%d,"tdxtcbcomponents":%s},"tcbDate":"%s","tcbStatus":"%s"}`,
-			components(bytes.Repeat([]byte{fakeIntelLevelComponent}, 16)), fakeIntelLevelPceSvn, components(tdxComponents), fakeIntelLevelDate, status)
+		level := fmt.Sprintf(`{"tcb":{"sgxtcbcomponents":%s,"pcesvn":%d,"tdxtcbcomponents":%s},"tcbDate":"%s","tcbStatus":"%s"%s}`,
+			components(bytes.Repeat([]byte{fakeIntelLevelComponent}, 16)), fakeIntelLevelPceSvn, components(tdxComponents), fakeIntelLevelDate, status, advisories)
 		module := fmt.Sprintf(`{"id":"%s","mrsigner":"%s","attributes":"0000000000000000","attributesMask":"FFFFFFFFFFFFFFFF","tcbLevels":[{"tcb":{"isvsvn":%d},"tcbDate":"%s","tcbStatus":"%s"},`+
 			`{"tcb":{"isvsvn":%d},"tcbDate":"%s","tcbStatus":"%s"}]}`,
 			fakeIntelTdxModuleId, mrSignerSeam, fakeIntelModuleIsvSvn, fakeIntelLevelDate, fakeIntelUpToDate,

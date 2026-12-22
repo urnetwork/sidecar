@@ -531,6 +531,32 @@ func TestHarnessHostsPersonReturns(t *testing.T) {
 	}
 }
 
+// DUE-22. What a person sends an agent from their other device doesn't say
+// that somebody is at this one. What they type here does.
+func TestHarnessHostsPersonElsewhere(t *testing.T) {
+	clock := newHarnessTestClock()
+	sample := testHarnessHostSample(clock, Id{1})
+	sample.LastInput = clock.Now().Add(-time.Hour)
+	h := testHarnessHostPool(t, clock, &sample)
+	host := h.hosts.hosts[sample.SidecarId]
+	host.source.Enclave = false
+	agent := &harnessAgent{harness: h}
+	for _, check := range []struct {
+		origin *HarnessOrigin
+		want   time.Time
+	}{
+		{origin: HarnessPersonOrigin().elsewhere(), want: sample.LastInput},
+		{origin: HarnessPersonOrigin(), want: clock.Now()},
+	} {
+		if err := agent.admit(t.Context(), check.origin, "Go on.", nil); err != nil {
+			t.Fatal(err)
+		}
+		if got := host.sample.LastInput; !got.Equal(check.want) {
+			t.Fatalf("after %+v the last input here is %s, want %s", check.origin, got, check.want)
+		}
+	}
+}
+
 // DUE-21. Reclaim only the needed interruptible capacity. Never hand a
 // token to the first pass while its previous holder is still cleaning up.
 func TestHarnessHostsPreemptHelpers(t *testing.T) {
