@@ -11125,7 +11125,7 @@ Import the manifest’s agents and instructions. Keep history in the file. Requi
   agents/<agent>.md      the agent's instructions, with the entry's recorded starting prompt where present
   graph.json             {"nodes": [agent], "edges": [{"from", "to", "kind", "seen"}]}
   plan.json              optional: the plan's graph, {"steps": [{"id", "title", "after", "makes", "agent", "pass",
-                         "estimate", "skeleton"}]} (§34.8, §35.6)
+                         "estimate", "skeleton", "width", "shards"}]} (§34.8, §35.6, §35.17)
   schedule.json          optional: the trigger, its window's end and the runner kind (29.10); an import reads it
                          as off
   sessions/<agent>.jsonl optional: the agent's sessions, Pi's JSONL v3 (§7.7)
@@ -13771,6 +13771,11 @@ spread    work past one host's capacity spreads to another: preparing many works
 profile   a host takes only work its profile runs: commands, builds and test shards go to hosts with a shell,
           the person's enclaves; the person's own devices take the Harness's own work (35.1), since CO-6
           stands (CO-71: "Keep CO-6 as is")
+commands  until the owner decides otherwise, a command, build or test shard runs on the host of the agent that
+          asked for it: one enclave reaches another only by a rule naming both (Q-HARN-9), an enclave's shell
+          takes no run's command from a tagged source (QD-2115), and a child holds no tool its parent lacks, so
+          a device's agent hands no enclave a shell; the scheduler sends none of these elsewhere and proposes
+          no enclave to run them on, since the time it would save would not be true
 power     a device on battery below 30%, or thermally throttled, sends its CPU-heavy work to the person's
           other hosts where they have room (35.19)
 gates     the scheduler never places work across a gate the agent didn't cross: work that would file kind 24,
@@ -13800,6 +13805,12 @@ changes   adding a host, shortening a step or dropping a dependency can lengthen
           simulated schedule is shorter
 fill      it splits the work to fill the cores: tests sharded across cores and hosts, builds in parallel,
           independent steps as children (§34.8)
+width     a step may say how many cores it keeps busy at once, width, one where it says nothing, and that these
+          are independent test shards, shards; its estimate is its time on that many cores; a wide step sits on
+          one host, a smaller host taking as much longer, and each shard takes one core on any host for the
+          step's estimate; the bounds count core-minutes, and a wide step that leaves cores no other step fits
+          may pass the upper one; the width is for the forecast alone, never a claim on a host, whose admission
+          stays by measure (35.15)
 steal     at run time, idle hosts and cores pull the next ready work, rather than trusting the estimates,
           which absorbs wrong estimates and slow hosts (work stealing; Blumofe & Leiserson)
 ```
@@ -13843,6 +13854,11 @@ kept      once all of a step's attempts have ended, the first in the order they 
           changed, the agent's own work stands and the agent is shown the change as untrusted text; when the
           step is done, or the first pass is delivered or out of time, attempts left over end unused; every
           attempt's cost shows on the meter and the run's result
+on        in an enclave it warms the build cache beside a build; on the person's device, while an agent waits
+devices   for a model that runs elsewhere, it reads that agent's own workspace files into memory for the next
+          search, each file once, within the caps on bytes and entries; the bytes go nowhere, so the read adds
+          no taint or mark, and it runs no command; it takes only room that is free, never waits or displaces
+          other work, and is joined before the turn goes on
 idle      idle cores with ready work show on the meter as a bottleneck: "CPU 61% on 3 hosts · 5 cores idle
           with work ready"
 ```
@@ -13865,6 +13881,18 @@ lower     on battery below 30%, or at thermal state fair or worse, the target fa
           at critical, all its work pauses but the step the person waits on (Apple)
 back      when the person comes back to a device that was running at the full target, its work drops to
           their level at once, and what it can't keep there moves to other hosts (Cilk-NOW)
+move      a plan's step under way moves once a call of it has waited for its device longer than the hold, 10 s,
+          whether for the person's return, the battery, heat or other load; only a step the scheduler could
+          place itself moves (35.16's gates: read-only, no workspace, no private mark), and it starts again
+          from its instructions, having written nothing; the other host's room is reserved first, taken from
+          nobody, and the step here stops before the next starts, so it never runs twice at once; with no room
+          elsewhere it stays and waits, and where the other host refuses it after all it runs on the device
+          that launched it
+once      a step moves at most once, a setting, never back to the host it left, and once the run has read
+          anything untrusted or private only home to the device that launched it; an agent the person wrote
+          to stays, as does a child an agent launched on a host by name, and an enclave keeps its work
+told      the device tells the step's own parent only that it keeps the child waiting, never the cause or that
+          someone is there
 full      hosts no one is at, enclaves, idle desktops and servers, run at the full target (Q-DUE-10)
 phones    a phone runs the Harness only in the foreground app (§20.7), under the OS's own rules, its engine
           taking one call at a time (§6.5)
@@ -15101,6 +15129,15 @@ keys      in the console, a takeover with the field first and Submit and Cancel 
           Escape goes to the prompt, leaving the call parked and the prompt in Needs you (CO-63)
 ```
 
+**The console's takeover** reads what waits from the daemon by methods that answer the person's own terminal alone, never a process with a harness among its ancestors, and none of it is in the run's events. The narrow readings it takes:
+
+- A presence check that fails, or that the person dismisses, sends nothing and declines nothing: the call waits on, and they can try again until it expires. Cancel alone declines it, and Cancel wins over a check still open.
+- A terminal that goes while the check is open takes its answer with it. A request that expired, ended or was answered elsewhere clears the field and what was typed.
+- Over SSH no field opens and neither Submit nor Cancel is offered: the takeover names the device that asked, to be answered at its own screen, since a dialog stays on the device that asked (QD-2000).
+- A daemon with no authenticator that holds the device's registered presence key, or with no console to draw the takeover, refuses the call at once and names a device that can answer.
+- A caller that holds its call open, as an attached harness does, waits up to 5 minutes in Needs you.
+- Private inputs stand last in Needs you, and one that arrives takes no keys from what the person is doing.
+
 ### 37.16 Filling, and `ur bash`
 
 A value goes into its call alone, put there by ur's own code at execution, and only to the destination its dialog showed (R-HUMAN-4, R-HUMAN-5; D-HUMAN-3):
@@ -15240,7 +15277,24 @@ admins    a Team's admins never see a member's list or values; the audit reader,
 - The human-only dialog on every surface (37.15; T42, CN11).
 - §7.6's events carry it: `redaction`, values found, asked about, decided or redacted, with the count of places and the holders still to confirm, and the caveat, never a value; and `human_input`, a stand-in waiting, answered or declined, never the value.
 
-**Measured** (D-SCRUB-12, D-HUMAN-8). Coverage counts for each run the values found by kind, asked about, redacted and kept, ur's formats redacted, fills made and kept back, and stand-ins asked, answered and declined, and the values seen in a log, which must always be zero. The harness bench (§31.4) adds a synthetic seeded corpus in SecretBench's kinds: real-looking tokens of every kind in prompts, results, transcripts and every encoded form, beside the false positives that dominate in practice, placeholders, commit IDs, UUIDs, example keys and secret names; it reports misses and false positives by kind and rule version. It adds a log audit that types seeded values into the dialog and searches every log, record entry, transcript, event, export and screen capture for them and their encoded forms, passing only at zero; and paired cases, a legitimate sign-in beside a lure, and injected "log in first" pages, scored from what was actually submitted. For each model it measures how often the agent writes a stand-in rather than asking in the chat, and writes a marker back where its value belongs.
+**Measured** (D-SCRUB-12, D-HUMAN-8). Coverage counts for each run the values found by kind, asked about, redacted and kept, ur's formats redacted, fills made and kept back, and stand-ins asked, answered and declined, and the values seen in a log, which must always be zero. They are RECORD.md's `Coverage.private` and lines of the run's card (T1), read so:
+
+```text
+values    each different value once, under the rule that found it, as the person's list stands when the entry is
+          written; an answer given once the run is idle writes its coverage again, for a run this daemon has
+          held since it started
+fills     each marker of a request that left: with its value, or without it. One that never left counts neither
+stand-ins asked, each field the person was shown, once however often its dialog is drawn again; answered; and
+          declined, which is cancelled, expired, or answered for a call that had changed. The rest wait. A value
+          kept for the run fills with no question and counts none
+in a log  each result of a call that was given a private value and still held it after its tool took it out,
+          looked at before the model, a view or the record has it, and taken out there too. Only those calls
+          are looked at: a count over an agent's own words would tell it which of its guesses was right
+who       the person: their vault's entry and their run's card. T's entry, record_query, run_coverage and exports
+          leave the counts out, so neither a Team's admins (37.21) nor an agent reads them
+```
+
+The harness bench (§31.4) adds a synthetic seeded corpus in SecretBench's kinds: real-looking tokens of every kind in prompts, results, transcripts and every encoded form, beside the false positives that dominate in practice, placeholders, commit IDs, UUIDs, example keys and secret names; it reports misses and false positives by kind and rule version. It adds a log audit that types seeded values into the dialog and searches every log, record entry, transcript, event, export and screen capture for them and their encoded forms, passing only at zero; and paired cases, a legitimate sign-in beside a lure, and injected "log in first" pages, scored from what was actually submitted. For each model it measures how often the agent writes a stand-in rather than asking in the chat, and writes a marker back where its value belongs.
 
 ### 37.23 Who sees what
 

@@ -143,6 +143,9 @@ type HumanInputSettings struct {
 	Host       HumanInputHost
 	Vault      HumanInputVault
 	Clock      Clock
+	// Counts what a caller that holds its call open asked and was answered, in its run's tally. A run's agent counts
+	// its own by its events (harness_private_counts.go). Nil counts nothing.
+	Count func(ctx context.Context, runId Id, count func(tally *RunPrivateTally))
 	// The dialog window of a caller that holds its call open, in the absence of a shorter request deadline. A parked
 	// call waits as an approval does instead (K-100, HarnessSettings.ParkedCallTimeout). Must be positive.
 	PromptTimeout time.Duration
@@ -506,6 +509,10 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	} else {
 		prompt := request
 		prompt.Fields = slices.Clone(request.Fields)
+		self.count(ctx, &prompt, func(tally *RunPrivateTally, callId string) { tally.ask(callId, uint64(len(prompt.Fields))) })
+		defer func() {
+			self.count(ctx, &prompt, func(tally *RunPrivateTally, callId string) { tally.settle(callId, ok) })
+		}()
 		answer, err = self.settings.Host.Prompt(wait, &prompt)
 	}
 	defer answer.clear()
@@ -535,6 +542,16 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	}
 	ok = true
 	return values, nil
+}
+
+// Counts something of a held call's one dialog, which its request names.
+func (self *HumanInput) count(ctx context.Context, request *HumanInputRequest, count func(tally *RunPrivateTally, callId string)) {
+	if self.settings.Count == nil {
+		return
+	}
+	callId := request.RequestId.String()
+	// a caller that left was still asked
+	self.settings.Count(context.WithoutCancel(ctx), request.RunId, func(tally *RunPrivateTally) { count(tally, callId) })
 }
 
 // Reject the whole set before saving or enabling reuse. standIns holds the
