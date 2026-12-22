@@ -292,11 +292,19 @@ func (self *MailClient) finishBlockBatch(ctx context.Context, review string) (*M
 	if review != "" && review != mailBlockReview(book.open()) {
 		return nil, ErrMailBlockChoice
 	}
+	// a block changed to Keep is undone in the history, as an unblock is (D-BW-11)
+	undone := 0
+	for _, record := range book.open() {
+		if record.Prior != nil && record.Prior.blocked() && record.Card.Decision == "keep" {
+			undone++
+		}
+	}
 	batch, err := book.finish(ctx, self.clock.Now())
 	if err != nil {
 		return nil, err
 	}
 	if mailbox, err := self.mailboxId(); err == nil {
+		self.blockCounts(mailbox, self.clock.Now(), undone, 0)
 		for _, card := range batch.Cards {
 			record := book.decisions[card.Key]
 			if record.FromMessage && record.blocked() {
