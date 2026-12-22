@@ -3,12 +3,18 @@
 package computetest
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/urnetwork/sidecar/sidecartest"
 )
 
 const (
@@ -110,6 +116,10 @@ func TestFakeGitHostPullLifecycle(t *testing.T) {
 	}
 	if response := testGitApi(t, host, dana, "POST", pull+"/reviews", map[string]any{"event": "APPROVE"}, nil); response.StatusCode != 422 {
 		t.Fatal("an author approved their own:", response.StatusCode)
+	}
+	// a review one of whose comments names no line is taken in no part
+	if response := testGitApi(t, host, marc, "POST", pull+"/reviews", map[string]any{"event": "APPROVE", "comments": []map[string]any{{"path": "format.go", "body": "Where"}}}, nil); response.StatusCode != 422 || len(testGitPull(t, host, 12).Reviews) != 0 {
+		t.Fatal(response.StatusCode)
 	}
 	review := map[string]any{}
 	testGitApi(t, host, marc, "POST", pull+"/reviews", map[string]any{"event": "APPROVE", "body": "Good", "comments": []map[string]any{{"path": "format.go", "line": 1, "body": "Here"}}}, &review)
@@ -240,6 +250,20 @@ func TestFakeGitHostPullEndings(t *testing.T) {
 	if view := testGitPull(t, host, pushed.Number); !view.Merged || view.MergedBy != testGitMarc || view.MergeCommit != testGitHead(t, host, "main") {
 		t.Fatalf("%+v", view)
 	}
+	// its diff is still what it brought, though main holds it now
+	request, err := http.NewRequestWithContext(t.Context(), "GET", fmt.Sprintf("%s/pulls/%d", testGitGithubRepo, pushed.Number), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Accept", "application/vnd.github.diff")
+	response, err := host.HttpClient().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	if diff, err := io.ReadAll(response.Body); err != nil || !strings.HasSuffix(string(diff), "+++ b/pushed\n@@ -0,0 +1 @@\n+x\n") || strings.Count(string(diff), "diff --git") != 1 {
+		t.Fatalf("%q %v", diff, err)
+	}
 	// closed unmerged: by a bot, whose issue names it, and with its branch
 	closed := open("stale", map[string]string{"stale": "x\n"})
 	if err := host.ClosePull(testGitApp, closed.Number, "dependabot"); err != nil {
@@ -305,6 +329,16 @@ func TestFakeGitHostPullRefusals(t *testing.T) {
 	host := newTestGitHost(t, nil)
 	addTestGitApp(t, host, &FakeGitRepositoryArgs{})
 	addTestGitBranch(t, host, testGitDana, "work", map[string]string{"a": "a\n"})
+	pages := &FakeGitCommitArgs{Repository: testGitApp, Branch: "gh-pages", Orphan: true, Message: "The site", Files: map[string]string{"index.html": "x\n"}}
+	if _, err := host.Commit(t.Context(), pages); err != nil {
+		t.Fatal(err)
+	}
+	if files, err := host.Files(t.Context(), testGitApp, "gh-pages"); err != nil || len(files) != 1 {
+		t.Fatal(files, err)
+	}
+	if _, err := host.Commit(t.Context(), pages); !errors.Is(err, ErrFakeGitArgs) {
+		t.Fatal("a branch started twice:", err)
+	}
 	dana := addTestGitToken(t, host, &FakeGitTokenArgs{Login: testGitDana})
 	rita := addTestGitToken(t, host, &FakeGitTokenArgs{Login: testGitReader})
 	reads := addTestGitToken(t, host, &FakeGitTokenArgs{Login: testGitDana, Scopes: []string{"contents:write", "pull_requests:read"}})
@@ -316,6 +350,7 @@ func TestFakeGitHostPullRefusals(t *testing.T) {
 	}{
 		{token: dana, body: map[string]any{"title": "x", "head": "missing", "base": "main"}, status: 422, says: "Validation Failed"},
 		{token: dana, body: map[string]any{"title": "x", "head": "main", "base": "main"}, status: 422, says: "No commits between main and main"},
+		{token: dana, body: map[string]any{"title": "x", "head": "gh-pages", "base": "main"}, status: 422, says: "The gh-pages branch has no history in common with main"},
 		{token: dana, body: map[string]any{"head": "work", "base": "main"}, status: 422, says: "title is missing"},
 		{token: "", body: map[string]any{"title": "x", "head": "work", "base": "main"}, status: 401, says: "Requires authentication"},
 		{token: rita, body: map[string]any{"title": "x", "head": "work", "base": "main"}, status: 403, says: "push access"},
@@ -497,6 +532,177 @@ func TestFakeGitHostRequiredReview(t *testing.T) {
 	}
 	if err := errors.Join(merge(2, testGitMarc), merge(2, testGitDana)); !errors.Is(err, ErrFakeGitRefused) || !testGitPull(t, host, 2).Merged {
 		t.Fatal(err)
+	}
+	checkTestGitHost(t, host)
+}
+
+// A pull request over another's branch: it takes that one's base once that is merged and its branch deleted, and closes
+// where the branch goes unmerged.
+func TestFakeGitHostPullStack(t *testing.T) {
+	host := newTestGitHost(t, nil)
+	addTestGitApp(t, host, &FakeGitRepositoryArgs{DeleteBranchOnMerge: true})
+	open := func(branch string, base string) *FakeGitPull {
+		if _, err := host.Commit(t.Context(), &FakeGitCommitArgs{Repository: testGitApp, Branch: branch, From: base, Author: testGitDana, Message: "Add " + branch, Files: map[string]string{branch: "x\n"}}); err != nil {
+			t.Fatal(err)
+		}
+		pull, err := host.OpenPull(t.Context(), &FakeGitPullArgs{Repository: testGitApp, Author: testGitDana, Title: branch, Head: branch, Base: base})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pull
+	}
+	lower := open("lower", "main")
+	upper := open("upper", "lower")
+	left := open("left", "main")
+	stranded := open("stranded", "left")
+	if _, err := host.MergePull(t.Context(), &FakeGitMergeArgs{Repository: testGitApp, Number: lower.Number, Login: testGitDana}); err != nil {
+		t.Fatal(err)
+	}
+	if view := testGitPull(t, host, upper.Number); !view.Open || view.Base != "main" || view.BaseCommit != testGitHead(t, host, "main") {
+		t.Fatalf("%+v", view)
+	}
+	answer := &testGitPullAnswer{}
+	testGitApi(t, host, "", "GET", fmt.Sprintf("%s/pulls/%d", testGitGithubRepo, upper.Number), nil, answer)
+	if answer.Base.Ref != "main" || answer.MergeableState != "clean" || answer.Commits != 1 || answer.ChangedFiles != 1 {
+		t.Fatalf("%+v", answer)
+	}
+	if err := host.DeleteBranch(t.Context(), testGitApp, "left", testGitMarc); err != nil {
+		t.Fatal(err)
+	}
+	for _, number := range []int{left.Number, stranded.Number} {
+		if view := testGitPull(t, host, number); view.Open || view.Merged || view.ClosedBy != testGitMarc {
+			t.Fatalf("%+v", view)
+		}
+	}
+	checkTestGitHost(t, host)
+}
+
+// A closed pull request opens again only where its branches allow it, and a change refused leaves none of itself.
+func TestFakeGitHostPullReopen(t *testing.T) {
+	host := newTestGitHost(t, nil)
+	addTestGitApp(t, host, &FakeGitRepositoryArgs{Files: map[string]string{".github/workflows/again.yml": "on:\n  pull_request:\n    types: [reopened]\njobs:\n  again:\n    steps: []\n"}})
+	host.ScriptCi("", "", FakeGitCiAnswer(&FakeGitCiResult{}))
+	dana := addTestGitToken(t, host, &FakeGitTokenArgs{Login: testGitDana})
+	addTestGitBranch(t, host, testGitDana, "work", map[string]string{"a": "a\n"})
+	pull := &FakeGitPullArgs{Repository: testGitApp, Author: testGitDana, Title: "Work", Head: "work"}
+	if _, err := host.OpenPull(t.Context(), pull); err != nil {
+		t.Fatal(err)
+	}
+	change := func(number int, body map[string]any, status int, says string) {
+		t.Helper()
+		answer := map[string]any{}
+		response := testGitApi(t, host, dana, "PATCH", fmt.Sprintf("%s/pulls/%d", testGitGithubRepo, number), body, &answer)
+		if response.StatusCode != status || !strings.Contains(fmt.Sprint(answer), says) {
+			t.Fatal(body, response.StatusCode, answer)
+		}
+	}
+	change(1, map[string]any{"state": "closed", "title": ""}, 422, "title is missing")
+	if view := testGitPull(t, host, 1); !view.Open || view.ClosedBy != "" {
+		t.Fatalf("%+v", view)
+	}
+	change(1, map[string]any{"state": "closed"}, 200, "closed")
+	// pushed to while it was closed, it opens at the new commit and starts what waits for that
+	head := addTestGitBranch(t, host, testGitDana, "work", map[string]string{"a": "b\n"})
+	if runs, err := host.CiRuns(t.Context(), testGitApp, ""); err != nil || len(runs) != 0 {
+		t.Fatal(runs, err)
+	}
+	change(1, map[string]any{"state": "open", "title": "Work again"}, 200, "Work again")
+	if view := testGitPull(t, host, 1); !view.Open || view.HeadCommit != head || testGitHead(t, host, "refs/pull/1/head") != head {
+		t.Fatalf("%+v", view)
+	}
+	if runs, err := host.AwaitCi(t.Context(), testGitApp, head); err != nil || len(runs) != 1 || runs[0].Pull != 1 {
+		t.Fatal(runs, err)
+	}
+	// a second one from the same branch keeps the first closed
+	change(1, map[string]any{"state": "closed"}, 200, "closed")
+	if _, err := host.OpenPull(t.Context(), pull); err != nil {
+		t.Fatal(err)
+	}
+	change(1, map[string]any{"state": "open"}, 422, "There is already an open pull request from work to main.")
+	// so does a branch deleted, and one of that name made anew
+	if err := host.DeleteBranch(t.Context(), testGitApp, "work", testGitDana); err != nil {
+		t.Fatal(err)
+	}
+	change(2, map[string]any{"state": "open"}, 422, "The work branch has been deleted.")
+	addTestGitBranch(t, host, testGitDana, "work", map[string]string{"other": "x\n"})
+	change(2, map[string]any{"state": "open"}, 422, "The work branch was force-pushed or recreated.")
+	if view := testGitPull(t, host, 2); view.Open || view.ClosedBy != testGitDana {
+		t.Fatalf("%+v", view)
+	}
+	checkTestGitHost(t, host)
+}
+
+// A clock at one of whose readings a caller leaves.
+type testGitLeavingClock struct {
+	*sidecartest.FakeClock
+	leaves atomic.Pointer[testGitLeave]
+}
+
+type testGitLeave struct {
+	// readings before it, the caller's own among them
+	left  atomic.Int64
+	leave context.CancelFunc
+}
+
+func (self *testGitLeavingClock) Now() time.Time {
+	if leaves := self.leaves.Load(); leaves != nil && leaves.left.Add(-1) == 0 {
+		leaves.leave()
+	}
+	return self.FakeClock.Now()
+}
+
+// A caller that leaves partway, at each point of a merge and of a pull request's opening in turn, gets the whole of it or
+// none, and leaves the host nothing to report.
+func TestFakeGitHostCallerLeaves(t *testing.T) {
+	clock := &testGitLeavingClock{FakeClock: sidecartest.NewFakeClock(sidecartest.DefaultClockStart())}
+	host := newTestGitHost(t, &FakeGitHostArgs{Clock: clock})
+	addTestGitApp(t, host, &FakeGitRepositoryArgs{})
+	// whether the caller had left by the end
+	during := func(point int64, act func(ctx context.Context) error) (bool, error) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		leave := &testGitLeave{leave: cancel}
+		leave.left.Store(point)
+		clock.leaves.Store(leave)
+		defer clock.leaves.Store(nil)
+		err := act(ctx)
+		return ctx.Err() != nil, err
+	}
+	merged, refused := 0, 0
+	for point, left := int64(1), true; left; point += 1 {
+		branch := fmt.Sprint("work-", point)
+		head := addTestGitBranch(t, host, testGitDana, branch, map[string]string{branch: "x\n"})
+		number := 0
+		leftOpening, err := during(point, func(ctx context.Context) error {
+			pull, err := host.OpenPull(ctx, &FakeGitPullArgs{Repository: testGitApp, Author: testGitDana, Title: branch, Head: branch})
+			if err == nil {
+				number = pull.Number
+			}
+			return err
+		})
+		if err != nil || testGitHead(t, host, fmt.Sprintf("refs/pull/%d/head", number)) != head {
+			t.Fatal(point, err)
+		}
+		before := testGitHead(t, host, "main")
+		commit := ""
+		left, err = during(point, func(ctx context.Context) error {
+			var err error
+			commit, err = host.MergePull(ctx, &FakeGitMergeArgs{Repository: testGitApp, Number: number, Login: testGitDana})
+			return err
+		})
+		view, after := testGitPull(t, host, number), testGitHead(t, host, "main")
+		switch {
+		case err == nil && view.Merged && view.MergeCommit == commit && after == commit && after != before:
+			merged += 1
+		case err != nil && left && view.Open && !view.Merged && after == before:
+			refused += 1
+		default:
+			t.Fatalf("%d: %v left %v, %+v, main %s then %s", point, err, left, view, before, after)
+		}
+		left = left || leftOpening
+	}
+	if merged < 2 || refused == 0 {
+		t.Fatal("the caller never left at a point that mattered:", merged, refused)
 	}
 	checkTestGitHost(t, host)
 }
