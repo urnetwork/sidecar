@@ -27,7 +27,7 @@
 // oldest release in use reads it (QD-1794): a release from before its reader refuses a whole policy carrying it. A
 // profile taking its firmware measurement from a launch endorsement (QD-1538) is held the same way, until
 // CloudEndorsementSignable. A model row's community_build mark (QD-1882) is held the same way, until
-// CommunityBuildSignable.
+// CommunityBuildSignable, and so are the strengths of a plan's models, until PlanModelStrengthsSignable.
 //
 // The canonical form, the bytes the holders sign: the policy as encoding/json writes ComputePolicy, its members in the
 // format's order, every list written [] where it is empty since the format refuses null, no HTML escaping, indented
@@ -94,8 +94,13 @@ var (
 	// A model row carries community_build while CommunityBuildSignable is off: a release from before the mark's reader
 	// refuses the whole policy (QD-1882, with QD-1794's rule).
 	errComputePolicyBuildCommunity = errors.New("community build signing is disabled")
+	// A plan carries model_strengths while PlanModelStrengthsSignable is off: a release from before the rows' reader refuses the
+	// whole plans line and lists no plan.
+	errComputePolicyBuildPlanStrengths = errors.New("plan model strength signing is disabled")
 	// Releases predating §43.14's policy line reject the entire document.
 	errComputePolicyBuildFeaturedDelistings = errors.New("featured withdrawals signing is disabled")
+	// Releases predating QD-1698's enclaves line reject the entire document.
+	errComputePolicyBuildEnclaves = errors.New("enclave pins signing is disabled")
 	// The signing certificate or what came back from signing is not what the pipeline signs with.
 	errComputePolicyBuildSigner = errors.New("its signer is not the certified key it must be")
 	// A ticket batch outside §5.4's bounds, or one with no ticket.
@@ -147,6 +152,14 @@ type ComputePolicyBuildSettings struct {
 	// Off for staging and production until every supported release reads
 	// featured_delistings. An empty line still requires the new reader.
 	FeaturedDelistingsSignable bool
+	// Whether Build and CheckSignable take a plan that carries model_strengths (§42.6): false, so both refuse one, naming
+	// the plan, since a release from before the rows' reader refuses the whole plans line and a person on it loses their
+	// plans. A sitting turns it on once the release that reads them is the oldest one in use.
+	PlanModelStrengthsSignable bool
+	// Whether Build and CheckSignable take a policy with an enclaves line (QD-1698): false, so both refuse one, for the
+	// same reason as TeeTransportSignable. The sitting that publishes the first room's pins turns it on once the release
+	// that reads the line is the oldest one in use. It holds staging and production alike.
+	EnclavesSignable bool
 }
 
 // The pipeline's defaults, the only place one is set.
@@ -163,6 +176,8 @@ func DefaultComputePolicyBuildSettings() *ComputePolicyBuildSettings {
 		CloudEndorsementSignable:   false,
 		CommunityBuildSignable:     false,
 		FeaturedDelistingsSignable: false,
+		PlanModelStrengthsSignable: false,
+		EnclavesSignable:           false,
 	}
 }
 
@@ -206,13 +221,14 @@ type ComputePolicyChangeSet struct {
 	Direct *ComputePolicyDirectLine `json:"direct,omitempty"`
 	// Whole signed cache policy.
 	Cache *ComputePolicyCache `json:"cache,omitempty"`
-	// The raw lines, each replaced whole by the JSON its owner decodes (§21.5, §25.4, §28.10, §30.4).
+	// The raw lines, each replaced whole by the JSON its owner decodes (§21.5, §25.4, §28.10, §30.4, QD-1698).
 	// A gated one, search and a services definition, enters the staging policy first (§4.7, §19.2).
 	Search             json.RawMessage `json:"search,omitempty"`
 	Services           json.RawMessage `json:"services,omitempty"`
 	Plans              json.RawMessage `json:"plans,omitempty"`
 	Support            json.RawMessage `json:"support,omitempty"`
 	FeaturedDelistings json.RawMessage `json:"featured_delistings,omitempty"`
+	Enclaves           json.RawMessage `json:"enclaves,omitempty"`
 	// Disclosure texts, each put by its id at a new version or a new revision.
 	Disclosures []*ComputePolicyDisclosureChange `json:"disclosures,omitempty"`
 	// Custody registries, each put whole by its provider.
@@ -300,6 +316,7 @@ type ComputePolicyRemovals struct {
 	Plans              bool `json:"plans,omitempty"`
 	Support            bool `json:"support,omitempty"`
 	FeaturedDelistings bool `json:"featured_delistings,omitempty"`
+	Enclaves           bool `json:"enclaves,omitempty"`
 	// Revocations withdrawn, which widens what passes: the holders' review says why.
 	Revoked *ComputePolicyRevoked `json:"revoked,omitempty"`
 }
@@ -517,6 +534,9 @@ func (self *ComputePolicyBuilder) Build(args *ComputePolicyBuildArgs) (*ComputeP
 	if err := self.checkFeaturedReaders(parsed); err != nil {
 		return nil, err
 	}
+	if err := self.checkEnclaves(parsed); err != nil {
+		return nil, err
+	}
 	return &ComputePolicyBuild{Policy: parsed, Document: document, SignedAt: signedAt, Changes: notes}, nil
 }
 
@@ -637,6 +657,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		{name: "plans", raw: changes.Plans, field: &policy.Plans},
 		{name: "support", raw: changes.Support, field: &policy.Support},
 		{name: "featured_delistings", raw: changes.FeaturedDelistings, field: &policy.FeaturedDelistings},
+		{name: "enclaves", raw: changes.Enclaves, field: &policy.Enclaves},
 	} {
 		if len(line.raw) == 0 {
 			continue
@@ -720,6 +741,7 @@ func (self *ComputePolicyBuilder) apply(policy *ComputePolicy, previous *Compute
 		{name: "plans", remove: removals.Plans, field: &policy.Plans},
 		{name: "support", remove: removals.Support, field: &policy.Support},
 		{name: "featured_delistings", remove: removals.FeaturedDelistings, field: &policy.FeaturedDelistings},
+		{name: "enclaves", remove: removals.Enclaves, field: &policy.Enclaves},
 	} {
 		if !line.remove {
 			continue
@@ -1133,6 +1155,7 @@ func computePolicyChangeKeysOnce(changes *ComputePolicyChangeSet, removals *Comp
 		{name: "plans", put: 0 < len(changes.Plans), remove: removals.Plans},
 		{name: "support", put: 0 < len(changes.Support), remove: removals.Support},
 		{name: "featured_delistings", put: 0 < len(changes.FeaturedDelistings), remove: removals.FeaturedDelistings},
+		{name: "enclaves", put: 0 < len(changes.Enclaves), remove: removals.Enclaves},
 	} {
 		if line.put && line.remove {
 			checks = append(checks, computePolicyBuildError(errComputePolicyBuildChange, "the %s line is both put and removed", line.name))
@@ -1219,6 +1242,28 @@ func (self *ComputePolicyBuilder) checkPlans(policy *ComputePolicy) error {
 	if _, err := ParsePlanDefinitions(policy.Plans, policy.Version, self.settings.Plan); err != nil {
 		return fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
 	}
+	return self.checkPlanModelStrengths(policy.Plans)
+}
+
+// Refuses a plans line that parses while PlanModelStrengthsSignable is off if any plan of it, a disabled one included, carries
+// model_strengths, naming the first such plan.
+func (self *ComputePolicyBuilder) checkPlanModelStrengths(plans json.RawMessage) error {
+	if self.settings.PlanModelStrengthsSignable || len(plans) == 0 {
+		return nil
+	}
+	var definitions []struct {
+		Id             string          `json:"id"`
+		ModelStrengths json.RawMessage `json:"model_strengths"`
+	}
+	if err := json.Unmarshal(plans, &definitions); err != nil {
+		return fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
+	}
+	for _, definition := range definitions {
+		if definition.ModelStrengths != nil {
+			return computePolicyBuildError(errComputePolicyBuildPlanStrengths,
+				"plan %s carries model_strengths before every release in use reads them (PlanModelStrengthsSignable)", definition.Id)
+		}
+	}
 	return nil
 }
 
@@ -1250,6 +1295,9 @@ func (self *ComputePolicyBuilder) CheckSignable(document []byte) (*ComputePolicy
 		return nil, err
 	}
 	if err := self.checkFeaturedReaders(policy); err != nil {
+		return nil, err
+	}
+	if err := self.checkEnclaves(policy); err != nil {
 		return nil, err
 	}
 	now := self.clock.Now()
@@ -1617,6 +1665,21 @@ func ComputePolicyReleaseCopyNames(staging bool) (document string, signature str
 		return computePolicyStagingCopyName, computePolicyStagingCopyName + computePolicySignatureSuffix
 	}
 	return computePolicyProductionCopyName, computePolicyProductionCopyName + computePolicySignatureSuffix
+}
+
+// Refuses an enclaves line while EnclavesSignable is off, a line kept from the policy before it included, and one the
+// enclave component cannot read, so no broker waits on pins it refuses.
+func (self *ComputePolicyBuilder) checkEnclaves(policy *ComputePolicy) error {
+	if policy.Enclaves == nil {
+		return nil
+	}
+	if !self.settings.EnclavesSignable {
+		return computePolicyBuildError(errComputePolicyBuildEnclaves, "every supported release must read the enclaves line before signing (EnclavesSignable)")
+	}
+	if _, err := ParseEnclavePolicyLine(policy.Enclaves, self.settings.Attest); err != nil {
+		return fmt.Errorf("%w: %w: %w", ErrComputePolicyBuildRefused, errComputePolicyBuildFormat, err)
+	}
+	return nil
 }
 
 // Check the whole candidate at each entry to the signing pipeline. This

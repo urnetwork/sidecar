@@ -76,6 +76,7 @@ type threadDecision struct {
 	message string
 	origin  *HarnessOrigin
 	work    *threadWorkDecision
+	draft   *fileDraftReview
 	// the device that holds the run, where that is another of the person's: it decides
 	owner *threadOwner
 	// continues a run that is closed, where its agent is no longer open
@@ -273,7 +274,7 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 	if v.Forked || t.State == ThreadStateFinishing && (t.Kind == ThreadKindWork && !threadRunFinishes(t) || self.threads.continuing(t.Id)) {
 		return nil, ErrThreadReviewChanged
 	}
-	if t.What == ThreadWhatRedacted || t.What == ThreadWhatEditorDraft {
+	if t.What == ThreadWhatRedacted {
 		return nil, ErrThreadNeedsOwner
 	}
 	if choice.Verb == ThreadRestore {
@@ -289,6 +290,12 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 	}
 	if t.Kind != ThreadKindQuestion && hasAnswer || choice.NotOpen && (t.Kind != ThreadKindQuestion || !t.Found) {
 		return nil, ErrThreadInvalid
+	}
+	if t.What == ThreadWhatEditorDraft {
+		if err := self.previewDraft(decision, choice); err != nil {
+			return nil, err
+		}
+		return decision, nil
 	}
 	if owner := self.threadOwner(v); owner != nil && choice.Verb != ThreadRestore && threadOwnerDecides(t) {
 		preview, err := owner.preview(ctx, choice)
@@ -474,6 +481,12 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 			})
 		}
 		return decision.applyWork(ctx, self, choice, nil)
+	}
+	if decision.draft != nil {
+		if choice.Verb == ThreadRestore {
+			return decision.draft.restore(ctx, decision.version.Thread)
+		}
+		return decision.draft.drop(ctx, decision.version.Thread)
 	}
 	if decision.agent != nil || decision.sessions != nil {
 		return decision.applyContinue(ctx, self)

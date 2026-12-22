@@ -50,6 +50,12 @@ type SidecarMcpSettings struct {
 	// How long a phone's lease of an approval log lasts at evs past its last renewal: 7 days (§11.10's renew row). One
 	// held this long had lapsed, so its log is read again once it is held.
 	ApprovalPhoneLeaseExpiry time.Duration
+	// How often an open app resyncs its approval part with no hint: 1 h (record_approval_app.go's phone row).
+	ApprovalPhoneResyncInterval time.Duration
+	// How long an open app waits before it asks again for a lease evs did not give, or for a log it could not read,
+	// doubled at each failure up to ApprovalPhoneResyncInterval: 5 s, a reading. A vault's first request can come
+	// seconds after the vault, before the app has its key.
+	ApprovalPhoneRetryWait time.Duration
 	// How long a presence key ur keys add-presence or ur login registers lasts, its KeyRegister's not_after from now:
 	// 365 days, a reading, since §7.9 requires a not_after and states no value. A key past it countersigns nothing and
 	// is registered again.
@@ -399,25 +405,27 @@ type SidecarRecordSettings struct {
 // A fresh value each call, as DefaultSidecarSettings's is.
 func defaultSidecarMcpSettings() *SidecarMcpSettings {
 	return &SidecarMcpSettings{
-		InstructionsHeadCharCount:  512,
-		InstructionsCharCount:      2048,
-		SessionCallCount:           8,
-		SessionWriteRate:           SidecarRate{Count: 20, Burst: 20, Interval: 1 * time.Second},
-		ResultByteCount:            256 * 1024,
-		CallTimeout:                30 * time.Second,
-		ResourceByteCount:          16 * 1024 * 1024,
-		ApprovalFileRetention:      30 * 24 * time.Hour,
-		ApprovalRequestTimeout:     24 * time.Hour,
-		ApprovalCompleteTimeout:    10 * time.Minute,
-		ApprovalPollInterval:       30 * time.Second,
-		ApprovalPhoneLeaseRenewAge: 24 * time.Hour,
-		ApprovalPhoneLeaseExpiry:   7 * 24 * time.Hour,
-		PresenceKeyLifetime:        365 * 24 * time.Hour,
-		SshSigningKeyLifetime:      365 * 24 * time.Hour,
-		RunFileRetention:           30 * 24 * time.Hour,
-		RunFileByteCount:           1024 * 1024,
-		SecretMatch:                DefaultSecretMatchSettings(),
-		HarnessRun:                 DefaultSidecarMcpHarnessRunSettings(),
+		InstructionsHeadCharCount:   512,
+		InstructionsCharCount:       2048,
+		SessionCallCount:            8,
+		SessionWriteRate:            SidecarRate{Count: 20, Burst: 20, Interval: 1 * time.Second},
+		ResultByteCount:             256 * 1024,
+		CallTimeout:                 30 * time.Second,
+		ResourceByteCount:           16 * 1024 * 1024,
+		ApprovalFileRetention:       30 * 24 * time.Hour,
+		ApprovalRequestTimeout:      24 * time.Hour,
+		ApprovalCompleteTimeout:     10 * time.Minute,
+		ApprovalPollInterval:        30 * time.Second,
+		ApprovalPhoneLeaseRenewAge:  24 * time.Hour,
+		ApprovalPhoneLeaseExpiry:    7 * 24 * time.Hour,
+		ApprovalPhoneResyncInterval: time.Hour,
+		ApprovalPhoneRetryWait:      5 * time.Second,
+		PresenceKeyLifetime:         365 * 24 * time.Hour,
+		SshSigningKeyLifetime:       365 * 24 * time.Hour,
+		RunFileRetention:            30 * 24 * time.Hour,
+		RunFileByteCount:            1024 * 1024,
+		SecretMatch:                 DefaultSecretMatchSettings(),
+		HarnessRun:                  DefaultSidecarMcpHarnessRunSettings(),
 	}
 }
 

@@ -7,7 +7,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/urnetwork/sidecar"
 )
@@ -34,7 +33,7 @@ func urStatusStorageLine(state *sidecar.DaemonStorageState) string {
 			line += ", full"
 		}
 		if 0 < state.Queued {
-			line += fmt.Sprintf(", %d changes waiting", state.Queued)
+			line += ", " + urStorageWaitingText(state.Queued)
 		}
 	}
 	return line

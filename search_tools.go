@@ -271,8 +271,10 @@ type SearchToolCoverage struct {
 	RepoId         string `json:"repo_id"`
 	RefId          string `json:"ref_id,omitempty"`
 	IndexedThrough uint64 `json:"indexed_through,omitempty"`
-	LatestFrom     string `json:"latest_from,omitempty"`
-	All            string `json:"all,omitempty"`
+	// The ref's recent changes not yet searchable here (§16.10's coverage row): a hit may be missing for them.
+	Uncovered  int    `json:"uncovered,omitempty"`
+	LatestFrom string `json:"latest_from,omitempty"`
+	All        string `json:"all,omitempty"`
 	// searched, or an exclusion's reason.
 	State string `json:"state"`
 }
@@ -949,7 +951,7 @@ func searchToolCoverageOf(progress *SearchProgress) []*SearchToolCoverage {
 	rows := make([]*SearchToolCoverage, 0, len(progress.Coverage)+len(progress.Excluded))
 	for _, coverage := range progress.Coverage {
 		rows = append(rows, &SearchToolCoverage{
-			RepoId: coverage.RepoId.String(), RefId: coverage.RefId.String(), IndexedThrough: coverage.IndexedThrough,
+			RepoId: coverage.RepoId.String(), RefId: coverage.RefId.String(), IndexedThrough: coverage.IndexedThrough, Uncovered: coverage.Uncovered,
 			LatestFrom: searchToolTime(coverage.LatestFrom), All: coverage.All, State: coverage.State,
 		})
 	}
