@@ -259,17 +259,7 @@ func (self *HarnessTerminalRenderer) Render(ctx context.Context, event *HarnessE
 		var status, detail string
 		if event.Decode("check", &status) {
 			event.Decode("checkDetail", &detail)
-			label := "Not checked"
-			switch status {
-			case "passed":
-				label = "Checked"
-			case "failed":
-				label = "Check failed"
-			}
-			if detail != "" {
-				label += ": " + HarnessSanitizeLine(detail)
-			}
-			self.noteWithLock(prefix, label)
+			self.noteWithLock(prefix, HarnessCheckText(status, detail))
 		}
 		var views []*HarnessThreadView
 		if event.Decode(harnessThreadsLeftOpenMember, &views) {

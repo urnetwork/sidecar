@@ -332,6 +332,8 @@ type harnessAgent struct {
 	attemptIdleAt time.Time
 	// The completed prompt's independent check. Never read another agent's live amplifier.
 	lastCheckPassed bool
+	// What the last prompt's check found, for the agent's card, under stateLock; its status is empty while a prompt runs.
+	lastCheck       harnessOutcome
 	lastTypedPassed bool
 	// A new session's prompt program this Harness drew, until its first version is recorded (program_session.go).
 	remoteChildren map[Id]harnessRemoteReference

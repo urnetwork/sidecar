@@ -296,6 +296,21 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 			}
 		}
 	}()
+	outcome := self.amplifier.checks
+	if end.stopReason != HarnessStopEnded && end.stopReason != HarnessStopCheckFailed {
+		outcome = harnessOutcome{}
+	}
+	if outcome.status == "" {
+		outcome.status = "none"
+	}
+	if end.stopReason != HarnessStopBackgrounded {
+		// before the agent reads idle, so its card never shows an ended run without its check
+		func() {
+			self.stateLock.Lock()
+			defer self.stateLock.Unlock()
+			self.lastCheck = outcome
+		}()
+	}
 	cut := self.cutShort(newMessages)
 	if end.stopReason != HarnessStopBackgrounded {
 		if err := self.settleChanges(context.WithoutCancel(ctx), !cut && end.stopReason == HarnessStopEnded); err != nil {
@@ -322,13 +337,6 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 		if waits := self.workActivity.resultWaits(); len(waits) != 0 {
 			ended.SetField("longWaits", waits)
 		}
-	}
-	outcome := self.amplifier.checks
-	if end.stopReason != HarnessStopEnded && end.stopReason != HarnessStopCheckFailed {
-		outcome = harnessOutcome{}
-	}
-	if outcome.status == "" {
-		outcome.status = "none"
 	}
 	ended.SetField("check", outcome.status)
 	if len(self.amplifier.parallel) > 0 {
