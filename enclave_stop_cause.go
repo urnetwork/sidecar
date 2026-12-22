@@ -180,6 +180,30 @@ func enclaveRecordedStopOf(entries []*RecordReadEntry, own func(writer Id) bool,
 	return recorded
 }
 
+// A host that knows why an enclave stopped, beside the view it shows of it.
+type enclaveStopExplainer interface {
+	explainStop(ctx context.Context, enclaveId Id, incarnation uint64, view *protocol.EnclaveView) EnclaveStopCause
+}
+
+var _ enclaveStopExplainer = (*EnclaveProvisioner)(nil)
+
+func (self *EnclaveProvisioner) explainStop(ctx context.Context, enclaveId Id, incarnation uint64, view *protocol.EnclaveView) EnclaveStopCause {
+	return self.stops.Stop(ctx, enclaveId, incarnation, view).Cause
+}
+
+// What a card shows of one incarnation: inspector's answer, with the cause of a stop where the host knows one and the
+// answer leaves it out.
+func enclaveInspect(ctx context.Context, inspector EnclaveInspector, enclaveId Id, incarnation uint64) (*EnclaveInspection, error) {
+	inspection, err := inspector.InspectEnclave(ctx, enclaveId, incarnation)
+	explainer, ok := inspector.(enclaveStopExplainer)
+	if err != nil || inspection == nil || inspection.StopCause != "" || !ok {
+		return inspection, err
+	}
+	explained := *inspection
+	explained.StopCause = string(explainer.explainStop(ctx, enclaveId, incarnation, inspection.View))
+	return &explained, ctx.Err()
+}
+
 // Has keeper answer each stop's cause where its observation leaves it out, and write the balance's to the record as it
 // keeps house. The keeper must not be in use yet. An observed failure stays as it is: its revocation and its restart
 // follow the provider's proof alone (EnclaveKeeper.Card).

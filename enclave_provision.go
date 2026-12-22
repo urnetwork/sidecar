@@ -109,18 +109,11 @@ func (self *Sidecar) InstallEnclaveProvisioner(source EnclaveProvisionSource, co
 func (self *EnclaveProvisioner) DeviceLifecycle() *EnclaveLifecycle { return self.lifecycle }
 
 // What the cards show of this device's enclave beside its saved settings: the broker's view of the incarnation the
-// settings name (EnclaveInspector), and why it stopped as this member's record and account say (EnclaveStopReader),
-// where the source does not. A broker that doesn't answer, or holds another incarnation, leaves the card its
+// settings name (EnclaveInspector). A broker that doesn't answer, or holds another incarnation, leaves the card its
 // settings alone, so one enclave between two incarnations never hides the others.
 func (self *EnclaveProvisioner) InspectEnclave(ctx context.Context, enclaveId Id, incarnation uint64) (*EnclaveInspection, error) {
 	if source, ok := self.EnclaveProvisionSource.(EnclaveInspector); ok {
-		inspection, err := source.InspectEnclave(ctx, enclaveId, incarnation)
-		if err != nil || inspection == nil || inspection.StopCause != "" {
-			return inspection, err
-		}
-		explained := *inspection
-		explained.StopCause = string(self.stops.Stop(ctx, enclaveId, incarnation, inspection.View).Cause)
-		return &explained, ctx.Err()
+		return source.InspectEnclave(ctx, enclaveId, incarnation)
 	}
 	view, err := self.client.Get(ctx, enclaveId)
 	if ctx.Err() != nil {
@@ -132,7 +125,7 @@ func (self *EnclaveProvisioner) InspectEnclave(ctx context.Context, enclaveId Id
 	if view.GetIncarnation() != incarnation {
 		return nil, ErrEnclaveSettingsUnavailable
 	}
-	return &EnclaveInspection{View: view, StopCause: string(self.stops.Stop(ctx, enclaveId, incarnation, view).Cause)}, ctx.Err()
+	return &EnclaveInspection{View: view}, nil
 }
 
 // One attempt. Keep credentials out of recoverable settings and receipts.

@@ -257,8 +257,8 @@ func TestEnclaveKeeperRecordsABalanceStop(t *testing.T) {
 	}
 }
 
-// A card of a stopped enclave carries the cause beside the broker's view, which has none.
-func TestEnclaveProvisionerInspectsTheStopCause(t *testing.T) {
+// The card of a stopped enclave carries the cause beside the broker's view, which has none; reading it writes nothing.
+func TestEnclaveCardShowsTheStopCause(t *testing.T) {
 	stops := newTestEnclaveStops(t)
 	body, err := proto.Marshal(stops.view)
 	if err != nil {
@@ -269,11 +269,18 @@ func TestEnclaveProvisionerInspectsTheStopCause(t *testing.T) {
 		func(*http.Request) (*http.Response, error) {
 			return testEnclaveClientReply(http.StatusOK, "application/x-protobuf", body), nil
 		})}
-	inspection, err := host.InspectEnclave(t.Context(), stops.target.EnclaveId, stops.target.Incarnation)
+	inspection, err := enclaveInspect(t.Context(), host, stops.target.EnclaveId, stops.target.Incarnation)
 	if err != nil || inspection.StopCause != string(EnclaveStopBalance) || !proto.Equal(inspection.View, stops.view) {
 		t.Fatalf("the card reads %+v %v", inspection, err)
 	}
 	if len(stops.writes) != 0 {
 		t.Fatalf("reading a card wrote %+v", stops.writes)
+	}
+	// a host that says a cause itself, and one that knows none, are shown as they answer
+	for _, cause := range []string{string(EnclaveStopPerson), ""} {
+		source := &testEnclaveInspection{observed: &EnclaveInspection{View: stops.view, StopCause: cause}}
+		if inspection, err := enclaveInspect(t.Context(), source, stops.target.EnclaveId, stops.target.Incarnation); err != nil || inspection.StopCause != cause {
+			t.Errorf("cause %q reads %+v %v", cause, inspection, err)
+		}
 	}
 }
