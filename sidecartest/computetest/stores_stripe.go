@@ -96,6 +96,8 @@ type fakeStripeCustomer struct {
 	created  int64
 	metadata map[string]string
 	deleted  bool
+	// in cents, below nothing for what Stripe owes the customer (stores_stripe_yearly.go)
+	balance int64
 }
 
 // One line of a session.
@@ -564,6 +566,7 @@ func (self *FakeStripe) renderCustomer(customer *fakeStripeCustomer) map[string]
 		"object":   "customer",
 		"created":  customer.created,
 		"metadata": customer.metadata,
+		"balance":  customer.balance,
 		"deleted":  customer.deleted,
 		"livemode": false,
 	}
