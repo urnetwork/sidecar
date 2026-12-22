@@ -62,7 +62,8 @@ func TestUrImportChanges(t *testing.T) {
 						Hosts:   []sidecar.ProgramImportHostChange{{Host: "packages.example", Added: true, Reason: "the setup names it"}},
 						Stop:    "The licence changed: MIT to Apache-2.0.", Licences: []sidecar.ProgramImportLicenceChange{{Folder: ".", Before: "MIT", After: "Apache-2.0"}}, NeedsLicenceReview: true, Digest: digest}, nil
 				case sidecar.DaemonMethodPackRemoval:
-					return &sidecar.ProgramImportRemoval{Name: "folding", Commit: before, Enclave: "enclave", Digest: digest}, nil
+					return &sidecar.ProgramImportRemoval{Name: "folding", Commit: before, Enclave: "enclave", Digest: digest,
+						Line: "This deletes the enclave and its snapshot. Your program history, branches and open pull requests stay."}, nil
 				case sidecar.DaemonMethodPackWarning:
 					return &sidecar.ProgramImportNotice{Withdrawal: sidecar.ProgramFeaturedDelisting{Name: "folding", Reason: "Unsafe script"}, Commit: before, Digest: digest}, nil
 				}

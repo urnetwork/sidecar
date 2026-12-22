@@ -209,6 +209,11 @@ func runUrImport(ctx context.Context, cli *urCli, options docopt.Opts) error {
 // Both a public link and a received reference use the same private
 // disclosures, displayed offer, terminal question and pinned Get.
 func confirmUrImport(ctx context.Context, cli *urCli, network string, review *sidecar.ProgramPackReview, asJson bool) error {
+	if review.Offer == nil {
+		// no provider, so nothing to ask: the review says why, and Get is closed
+		cli.printf("%s", urImportText(review))
+		return sidecar.ErrProgramImportUnavailable
+	}
 	if err := urImportNotices(ctx, cli, network, review.Offer); err != nil {
 		return err
 	}

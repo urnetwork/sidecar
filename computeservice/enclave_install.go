@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"maps"
 	"math"
 	"net/url"
@@ -132,33 +133,48 @@ func (self *enclaveBrokerInstallation) reachable(ctx context.Context) bool {
 // stored retail read. The cheapest price of another seller cannot be
 // used for an explicitly selected offer.
 func (self *enclaveBrokerInstallation) accepts(ctx context.Context, request *EnclaveLaunchRequest) bool {
+	return self.unaccepted(ctx, request) == nil
+}
+
+// Why this block does not accept request now, for its own log: a fixed
+// word and the cause of a read that failed. Nil where it accepts it.
+func (self *enclaveBrokerInstallation) unaccepted(ctx context.Context, request *EnclaveLaunchRequest) error {
 	if self == nil {
-		return true
+		return nil
 	}
 	engine := self.engine
 	if request == nil || request.Shape == nil || request.recheck == nil || ctx.Err() != nil ||
 		!engine.GroupLinked(ComputeMigrationGroupC1) || !engine.GroupLinked(ComputeMigrationGroupC2) || !engine.GroupLinked(ComputeMigrationGroupC3) {
-		return false
+		return errors.New("enclave launch: the request or the block is incomplete")
 	}
 	provider, err := engine.providers.Enabled(ctx, ComputeProviderIdCathedral)
-	if err != nil || provider != self.provider || !enclaveImageConfigured(self.provider.settings, request.Spec) {
-		return false
+	if err != nil || provider != self.provider {
+		return errors.Join(errors.New("enclave launch: the seller takes no new work"), err)
+	}
+	if !enclaveImageConfigured(self.provider.settings, request.Spec) {
+		return errors.New("enclave launch: the shape or image is not configured")
 	}
 	catalog, err := provider.Catalog(ctx)
 	if err != nil || catalog == nil || catalog.Provider != provider.Id() {
-		return false
+		return errors.Join(errors.New("enclave launch: the seller's catalog does not read"), err)
 	}
 	db, err := engine.Env().Db()
 	if err != nil || db == nil {
-		return false
+		return errors.Join(errors.New("enclave launch: no database"), err)
 	}
 	prices, err := NewComputePriceListSource(&ComputePriceListSourceArgs{
 		Db: db, Registry: engine.providers, Settings: self.settings, Clock: engine.clock,
 	})
-	if err != nil || !enclaveSellerTerms(ctx, prices, catalog, request.Shape, request.PricePerHourNanoUsd) {
-		return false
+	if err != nil {
+		return errors.Join(errors.New("enclave launch: the stored prices do not read"), err)
 	}
-	return request.recheck(ctx) == nil && ctx.Err() == nil
+	if !enclaveSellerTerms(ctx, prices, catalog, request.Shape, request.PricePerHourNanoUsd) {
+		return errors.New("enclave launch: the offer is not the seller's current machine and price")
+	}
+	if err := request.recheck(ctx); err != nil {
+		return errors.Join(errors.New("enclave launch: the launch no longer stands"), err)
+	}
+	return ctx.Err()
 }
 
 // Require one current CPU template and one matching unexpired stored
