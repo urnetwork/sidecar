@@ -15,8 +15,10 @@
 //	birth       an agent-only network with no device (§51.6): the broker draws the enclave's id and its first
 //	            incarnation's sidecar, the network's first device, keeps both on the row before anything launches, and
 //	            makes B from them, since no device can, so a retried call makes the same B; the agent's call, under its
-//	            key's idempotency key, is the authorization. Genesis, the keys and the recovery code are made inside
-//	            the enclave (mcpenclave.Authority), never here
+//	            key's idempotency key, is the authorization of exactly the launch it asks for, its enclave, provider,
+//	            shape, price and egress, which the orchestrator checks as it checks a person's approval
+//	            (enclave_approval.go). Genesis, the keys and the recovery code are made inside the enclave
+//	            (mcpenclave.Authority), never here
 //
 // Its life past the launch:
 //
@@ -51,6 +53,8 @@ import (
 	"fmt"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/protocol"
 )
@@ -74,6 +78,9 @@ var (
 
 // The disclosure an MCP enclave on Cathedral as offered needs first (sidecar.EnclaveCathedralDisclosureId).
 const McpEnclaveCathedralDisclosureId = sidecar.EnclaveCathedralDisclosureId
+
+// CanonicalAction's version for kind 19 (DESIGN-COMPUTE.md §16.3), whose fields a birth's action takes.
+const mcpEnclaveBirthActionVersion = 5
 
 // Whether a network holds a live Team plan (§51.8): server's Team subscription, a store's, or an x402 Team month
 // within its period. The account work's (server's Team billing).
@@ -294,14 +301,39 @@ func (self *McpEnclaveBroker) status(row *McpEnclaveRow, record *EnclaveRecord) 
 	return status
 }
 
-// The authorization a birth's agent call stands for: a deterministic approval id and effect key from the network, the
-// agent's client and its idempotency key, so a retried call is the same effect (enclaveLaunchMatches).
-func mcpEnclaveBirthAuthorization(networkId sidecar.Id, birthKey [sha256.Size]byte) *EnclaveAuthorization {
+// The authorization a birth's agent call stands for: an approval id from the network, the agent's client and its
+// idempotency key, and an effect key from those, B and the action (mcpEnclaveBirthAction), so a retried call is the
+// same effect (enclaveLaunchMatches) and a launch on other terms is none.
+func mcpEnclaveBirthAuthorization(networkId sidecar.Id, birthKey [sha256.Size]byte, bootstrap []byte, action []byte) *EnclaveAuthorization {
 	approval := sha256.Sum256(bytes.Join([][]byte{[]byte("urnetwork-mcp-enclave-birth-approval"), networkId.Bytes(), birthKey[:]}, nil))
-	effect := sha256.Sum256(bytes.Join([][]byte{[]byte("urnetwork-mcp-enclave-birth-effect"), networkId.Bytes(), birthKey[:]}, nil))
+	bootstrapSha256, actionSha256 := sidecar.EnclaveBootstrapSha256(bootstrap), sha256.Sum256(action)
+	effect := sha256.Sum256(bytes.Join([][]byte{[]byte("urnetwork-mcp-enclave-birth-effect"), networkId.Bytes(), birthKey[:],
+		bootstrapSha256[:], actionSha256[:]}, nil))
 	var approvalId sidecar.Id
 	copy(approvalId[:], approval[:len(approvalId)])
 	return &EnclaveAuthorization{ApprovalId: approvalId, Use: 0, EffectKey: effect}
+}
+
+// The exact effect a birth's agent call asks for: the clear fields a device signs for kind 19, with row's enclave and
+// the call's terms, which the orchestrator holds the launch to (enclave_approval.go). They carry no sealed detail, since
+// the network has no key to seal one before the enclave makes its Genesis, so no parser takes them for a person's
+// approval.
+func mcpEnclaveBirthAction(row *McpEnclaveRow, provider ComputeProviderId, birth *McpEnclaveBirth) ([]byte, error) {
+	mode, known := enclaveEgressEffect(birth.Egress)
+	if !known {
+		return nil, ErrMcpEnclaveInvalid
+	}
+	fields := &protocol.EnclaveFields{
+		EnclaveId: row.EnclaveId.Bytes(), Incarnation: row.Incarnation, Provider: string(provider),
+		Shape: birth.Shape.ShapeId, PricePerHour: uint64(birth.PricePerHourNanoUsd),
+	}
+	// no keeper restarts an agent-only network's enclave and the call names no reserve, so none is taken (§48.13)
+	if err := sidecar.SetEnclaveReserveChoice(fields, nil, false, false); err != nil {
+		return nil, err
+	}
+	return proto.MarshalOptions{Deterministic: true}.Marshal(&protocol.CanonicalAction{
+		Version: mcpEnclaveBirthActionVersion, Kind: uint32(sidecar.SidecarActionEnclaveCreate), EgressMode: mode, Enclave: fields,
+	})
 }
 
 // SHA-256 of a birth's agent call.
@@ -386,7 +418,7 @@ func (self *McpEnclaveBroker) Create(ctx context.Context, args *McpEnclaveCreate
 			return self.existing(ctx, row)
 		}
 		self.counted(created)
-		request, err = self.birthRequest(args.NetworkId, row, birth)
+		request, err = self.birthRequest(args.NetworkId, args.Provider, row, birth)
 		if err != nil {
 			return nil, err
 		}
@@ -426,8 +458,9 @@ func (self *McpEnclaveBroker) launched(ctx context.Context, ref EnclaveIncarnati
 	return row, ErrMcpEnclaveExists
 }
 
-// The launch a birth's row stands for: B made from the row's ids, so a retry makes the same bytes.
-func (self *McpEnclaveBroker) birthRequest(networkId sidecar.Id, row *McpEnclaveRow, birth *McpEnclaveBirth) (*EnclaveLaunchRequest, error) {
+// The launch a birth's row stands for: B made from the row's ids, so a retry makes the same bytes, under the exact
+// effect the agent's call asks for.
+func (self *McpEnclaveBroker) birthRequest(networkId sidecar.Id, provider ComputeProviderId, row *McpEnclaveRow, birth *McpEnclaveBirth) (*EnclaveLaunchRequest, error) {
 	role := protocol.EnclaveRole_ENCLAVE_ROLE_AGENTS
 	bootstrap, err := sidecar.NewEnclaveBootstrap(&sidecar.EnclaveBootstrapArgs{
 		EnclaveId: row.EnclaveId, Incarnation: row.Incarnation, NetworkId: networkId, Role: role,
@@ -437,11 +470,16 @@ func (self *McpEnclaveBroker) birthRequest(networkId sidecar.Id, row *McpEnclave
 	if err != nil {
 		return nil, err
 	}
+	action, err := mcpEnclaveBirthAction(row, provider, birth)
+	if err != nil {
+		return nil, err
+	}
 	bootstrapSha256 := sidecar.EnclaveBootstrapSha256(bootstrap)
 	return &EnclaveLaunchRequest{
 		NetworkId: networkId, SidecarId: row.SidecarId, Role: role, Egress: birth.Egress, Shape: birth.Shape,
 		PricePerHourNanoUsd: birth.PricePerHourNanoUsd, Tier: birth.Tier, AccountCpuMaxCount: birth.AccountCpuMaxCount,
-		Authorization: mcpEnclaveBirthAuthorization(networkId, row.BirthKey),
+		Authorization: mcpEnclaveBirthAuthorization(networkId, row.BirthKey, bootstrap, action), ApprovedAction: action,
+		birthKey: row.BirthKey,
 		Spec: &ComputeVmSpec{
 			EnclaveId: row.EnclaveId, Incarnation: row.Incarnation, ShapeId: birth.Shape.ShapeId,
 			ImageVersion: birth.ImageVersion, Bootstrap: bootstrap, BootstrapSha256: bootstrapSha256[:],

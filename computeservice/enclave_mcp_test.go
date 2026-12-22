@@ -409,6 +409,99 @@ func TestMcpEnclaveBirthInAnAgentOnlyNetwork(t *testing.T) {
 	}
 }
 
+// The broker's launch for an agent's birth in the scene's network, as Create makes it once the row is claimed.
+func (self *testMcpEnclaveScene) birthRequest(provider ComputeProviderId) *EnclaveLaunchRequest {
+	self.t.Helper()
+	birth := self.birthArgs("first").Birth
+	request, err := self.broker.birthRequest(self.request.NetworkId, provider, &McpEnclaveRow{
+		NetworkId: self.request.NetworkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1, SidecarId: sidecar.NewId(),
+		AgentOnly: true, BirthKey: mcpEnclaveBirthKey(birth),
+	}, birth)
+	if err != nil {
+		self.t.Fatal(err)
+	}
+	return request
+}
+
+// AGENT-7 (§51.6): the agent's call authorizes exactly the launch it asks for. On any other terms the orchestrator
+// refuses it as it refuses a launch past its approval: nothing is recorded, held, reserved or sent to a provider.
+func TestMcpEnclaveBirthIsExactlyItsCall(t *testing.T) {
+	changes := []string{"", "shape", "price", "provider", "egress", "enclave", "network", "call", "action", "month", "kept", "role"}
+	for _, change := range changes {
+		scene := newTestMcpEnclaveScene(t)
+		calls := []string{}
+		scene.orchestrator.monthly = &testEnclaveMonthReserve{calls: &calls}
+		holds := scene.orchestrator.firstHold.(*testEnclaveFirstHold)
+		formats := scene.orchestrator.settings.Enclave.Formats
+		request := scene.birthRequest(ComputeProviderIdCathedral)
+		switch change {
+		case "shape":
+			request.Shape = &ComputeProviderShape{ShapeId: "cpu-4", Label: sidecar.ComputeLabelNone}
+			request.Spec.ShapeId = "cpu-4"
+		case "price":
+			request.PricePerHourNanoUsd++
+		case "provider":
+			request = scene.birthRequest(ComputeProviderIdReference)
+		case "egress":
+			request.Egress = sidecar.EnclaveEgressNone
+		case "enclave":
+			ref := EnclaveIncarnation{NetworkId: request.NetworkId, EnclaveId: sidecar.NewEnclaveId(), Incarnation: 1}
+			request.Spec = testEnclaveLaunchSpec(t, ref, request.SidecarId, request.Role, formats)
+		case "network":
+			request.NetworkId = sidecar.NewId()
+			ref := EnclaveIncarnation{NetworkId: request.NetworkId, EnclaveId: request.Spec.EnclaveId, Incarnation: 1}
+			request.Spec = testEnclaveLaunchSpec(t, ref, request.SidecarId, request.Role, formats)
+		case "call":
+			request.birthKey = mcpEnclaveBirthKey(scene.birthArgs("second").Birth)
+		case "action":
+			request.ApprovedAction = nil
+		case "month":
+			request.ReserveMonth = new(true)
+		case "kept":
+			request.Kept = true
+		case "role":
+			request.Role = protocol.EnclaveRole_ENCLAVE_ROLE_INDEXER
+		}
+		record, err := scene.orchestrator.Create(t.Context(), request)
+		if change == "" {
+			if err != nil || record.State != enclaveCreating || scene.provider.createCount != 1 || len(calls) != 0 {
+				t.Fatalf("the call's own launch: %+v, %v, %d rooms, months %v", record, err, scene.provider.createCount, calls)
+			}
+			continue
+		}
+		if !errors.Is(err, ErrEnclaveInvalid) || len(scene.store.records) != 0 || scene.provider.createCount != 0 || holds.holds != 0 || len(calls) != 0 {
+			t.Errorf("another %s: %v, %d records, %d rooms, %d holds, months %v", change, err, len(scene.store.records), scene.provider.createCount, holds.holds, calls)
+		}
+	}
+}
+
+// §51.6 and §51.7: a network with a person starts its MCP enclave on that person's approval alone. A launch with none is
+// refused, and so is one that shows an agent's call in its place, which no parser takes as an approval.
+func TestMcpEnclaveWithAPersonNeedsTheirApproval(t *testing.T) {
+	scene := newTestMcpEnclaveScene(t)
+	scene.accounts.ready(scene.request.NetworkId, false)
+	birth := scene.birthRequest(ComputeProviderIdCathedral)
+	unapproved := *birth
+	unapproved.Authorization, unapproved.ApprovedAction, unapproved.birthKey = nil, nil, [sha256.Size]byte{}
+	call := *birth
+	call.birthKey = [sha256.Size]byte{}
+	named := call
+	approvalId := named.Authorization.ApprovalId
+	named.Authorization = &EnclaveAuthorization{
+		ApprovalId: approvalId, EffectKey: sidecar.ApprovalEffectKey(approvalId, sidecar.ApprovalActionId(approvalId, named.ApprovedAction)),
+	}
+	for name, launch := range map[string]*EnclaveLaunchRequest{"no approval": &unapproved, "an agent's call": &call, "a call keyed as an approval": &named} {
+		args := scene.launchArgs()
+		args.Launch = launch
+		if _, err := scene.broker.Create(t.Context(), args); !errors.Is(err, ErrEnclaveInvalid) {
+			t.Errorf("%s answered %v", name, err)
+		}
+	}
+	if len(scene.store.records) != 0 || scene.provider.createCount != 0 {
+		t.Fatalf("%d records and %d rooms with no approval", len(scene.store.records), scene.provider.createCount)
+	}
+}
+
 // §51.7 and AGENT-8 step 1 (Q-AG-19, D-AG-5): in a network with a person an idle MCP enclave stops after
 // IdleStopAfter, and its next session wakes it with the next incarnation while the session waits, answered starting
 // with Retry-After (K-141); an agent-only network's, idle for a day, keeps running.
