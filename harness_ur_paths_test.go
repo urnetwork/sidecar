@@ -65,6 +65,32 @@ func TestHarnessUrOpenOnlyListsFiles(t *testing.T) {
 	}
 }
 
+// HSTR-18. ur open takes a path or words: a path is matched as one, and words are looked for in the files' names.
+func TestHarnessUrOpenTellsWordsFromAPath(t *testing.T) {
+	world := newHarnessStrengthTestWorldWith(t, nil, map[string]*HarnessToolSpec{harnessToolUr: harnessToolSpecs[harnessToolUr]})
+	agent := world.agent(t, harnessStrengthTestWeakModel)
+	for command, want := range map[string]harnessFindArgs{
+		"open notes/week.md": {Pattern: "notes/week.md"},
+		"open week.md":       {Pattern: "week.md"},
+		"open '*.md'":        {Pattern: "*.md"},
+		"open odd":           {Query: "odd"},
+		"open release notes": {Query: "release notes"},
+	} {
+		args, err := json.Marshal(map[string]string{"command": command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		call, err := agent.urInvocation(t.Context(), harnessToolSpecs[harnessToolUr], args)
+		if err != nil {
+			t.Fatalf("%s: %v", command, err)
+		}
+		find := harnessFindArgs{}
+		if err := json.Unmarshal(call.args, &find); err != nil || find.Pattern != want.Pattern || find.Query != want.Query {
+			t.Errorf("%s asks find for %s: %v", command, call.args, err)
+		}
+	}
+}
+
 // HSTR-12. The shared source remains suitable for the installed skill. A weak run sees the command
 // spelling for benign actions, and the typed name at a boundary.
 func TestHarnessUrSkillUsesCommandsAndKeepsBoundaryNames(t *testing.T) {
@@ -204,5 +230,42 @@ func TestHarnessUrHarnessListTrust(t *testing.T) {
 	}
 	if _, err := list.arguments(t.Context(), nil, []string{"--untrusted", "trusted"}, nil, schema, 256); err == nil {
 		t.Fatal("unknown trust option was accepted")
+	}
+}
+
+// A find takes one glob or the words of a description, however many it is given, as the terminal's does.
+func TestHarnessUrFindGlobOrWords(t *testing.T) {
+	var find harnessUrCommand
+	for _, command := range harnessUrCommands() {
+		if command.name == "find" {
+			find = command
+		}
+	}
+	shape, ok := readHarnessToolSchemaJSON([]byte(harnessFindSchema))
+	if !ok {
+		t.Fatal("find's own schema does not read")
+	}
+	schema := compileHarnessToolSchema(shape)
+	for line, want := range map[string]string{
+		`ur find 'src/**/*.go'`:                        `{"pattern":"src/**/*.go"}`,
+		`ur find the tide table --path docs`:           `{"path":"docs","query":"the tide table"}`,
+		`ur find "the tide table" --everywhere`:        `{"everywhere":true,"query":"the tide table"}`,
+		`ur find tide table --pattern '*.md'`:          `{"pattern":"*.md","query":"tide table"}`,
+		`ur find --query "tide table" --sort=time`:     `{"query":"tide table","sort":"time"}`,
+		`ur find --limit 5 -- --odd name`:              `{"limit":5,"query":"--odd name"}`,
+		`ur find notes/week\ 1.md --untrusted=exclude`: `{"query":"notes/week 1.md","untrusted":"exclude"}`,
+	} {
+		words, err := harnessUrWords(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if args, err := find.arguments(t.Context(), nil, words[1:], nil, schema, 256); err != nil || string(args) != want {
+			t.Errorf("%s: %s, %v, want %s", line, args, err, want)
+		}
+	}
+	for _, words := range [][]string{{"tide", "--query", "table"}, {"*.md", "--query", "a", "--pattern", "b", "c"}} {
+		if args, err := find.arguments(t.Context(), nil, words, nil, schema, 256); err == nil {
+			t.Errorf("%q read as %s", words, args)
+		}
 	}
 }

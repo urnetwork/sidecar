@@ -576,6 +576,42 @@ func TestTlsListenRefusesAListenerWithNoCertificate(t *testing.T) {
 	})
 }
 
+// A second device of a network that publishes already registers moments after its first certificate is issued, while the
+// facts are from before it: they are read again for it, on Pro and on Community, at most once a FactsRereadInterval, and
+// a sidecar with a certificate reads nothing.
+func TestTlsListenReadsTheFactsAgainForANewCertificate(t *testing.T) {
+	for _, community := range []bool{false, true} {
+		scene := newTestTlsListenScene(t, nil)
+		if community {
+			scene = newTestTlsCommunityScene(t, &testTlsLiveNames{})
+		}
+		issued := scene.facts.Certs
+		before := *scene.facts
+		before.Certs = nil
+		scene.facts = &before
+		scene.load()
+		reads := scene.source.reads()
+		validate := func(want error, readCount int, when string) {
+			t.Helper()
+			if err := scene.hooks.ValidateListen(scene.ctx, scene.check); !errors.Is(err, want) {
+				t.Errorf("community %t, %s: %v", community, when, err)
+			}
+			if got := scene.source.reads() - reads; got != readCount {
+				t.Errorf("community %t, %s: %d reads, not %d", community, when, got, readCount)
+			}
+		}
+		validate(socketsservice.ErrSocketListenRefused, 1, "with no certificate")
+		after := before
+		after.Certs = issued
+		scene.source.set(scene.networkId, &after)
+		validate(socketsservice.ErrSocketListenRefused, 1, "issued within the interval")
+		scene.clock.Advance(socketsservice.DefaultTlsNamespaceSettings().FactsRereadInterval)
+		validate(nil, 2, "issued")
+		scene.clock.Advance(socketsservice.DefaultTlsNamespaceSettings().FactsRereadInterval)
+		validate(nil, 2, "held")
+	}
+}
+
 // An unknown fact refuses, never passes: an entry before the network's facts load answers undecided and asks a
 // worker for a read, a read that fails leaves it undecided, and once a read lands it is judged.
 func TestTlsListenAnswersUndecidedUntilItsFactsLoad(t *testing.T) {

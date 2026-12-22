@@ -67,9 +67,21 @@ func inferDisclosureCovered(acknowledged uint32, disclosure *ComputePolicyDisclo
 }
 
 // Whether the acknowledgments that cover the caller cover disclosure now, and whose they are. A plan's disclosure is
-// covered by its person's own alone, never by the network's.
+// covered by its person's own alone, never by the network's. Those last read may cover it while the store is away; only
+// those read now say that nothing does.
 func (self *inferSourceChecker) disclosureCovered(ctx context.Context, disclosure *ComputePolicyDisclosure) (bool, InferAcknowledgmentScope, error) {
-	set, err := self.sources.Acknowledgments.Covering(ctx)
+	if acks, keeps := self.sources.Acknowledgments.(inferAcknowledgmentsKept); keeps {
+		if covered, scope, err := self.disclosureCoveredBy(ctx, disclosure, acks.CoveringKept); err == nil && covered {
+			return true, scope, nil
+		}
+	}
+	return self.disclosureCoveredBy(ctx, disclosure, self.sources.Acknowledgments.Covering)
+}
+
+// disclosureCovered over one read of the acknowledgments.
+func (self *inferSourceChecker) disclosureCoveredBy(ctx context.Context, disclosure *ComputePolicyDisclosure,
+	covering func(context.Context) (*InferAcknowledgmentSet, error)) (bool, InferAcknowledgmentScope, error) {
+	set, err := covering(ctx)
 	if err != nil {
 		return false, "", err
 	}

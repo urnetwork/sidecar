@@ -55,3 +55,36 @@ func TestHarnessRubricIsolatedDelivery(t *testing.T) {
 		t.Fatalf("grading prompt %s, %v", data, err)
 	}
 }
+
+// HIMP-11. A paired mentor that fails a result grades the repaired one. Once a result passes, no delivery grade is left.
+func TestHarnessRubricMentorGradesRepairedResult(t *testing.T) {
+	router := newHarnessScriptedRouter(t, testInferRemoteEntry("engy", "glm-5.2", ComputeLabelA1, InferEffortHigh), testInferRemoteEntry("engy", "mentor", ComputeLabelA1, InferEffortHigh))
+	world := newHarnessTestWorld(t, router, nil, nil)
+	agent := world.agent(t, &HarnessAgentSpec{Mentor: "engy-mentor-high"}).(*harnessAgent)
+	log := harnessCollect(t, agent)
+	router.script(harnessTextCall("Ready."), harnessTextCall("PASS"))
+	if err := agent.Prompt(t.Context(), "Say when you are ready.", nil); err != nil {
+		t.Fatal(err)
+	}
+	log.until(t, HarnessEventAgentSettled)
+	// the grades below are the run's own, as those of a new item are
+	agent.stateLock.Lock()
+	agent.mentor.consults, agent.mentor.delivered, agent.mentor.changed = 0, false, false
+	agent.stateLock.Unlock()
+	router.script(harnessTextCall(testRubricAnswer("name,price", "price before plan", false)),
+		harnessTextCall(testRubricAnswer("name,plan", "columns in the requested order", true)))
+	for _, row := range []struct{ result, want string }{
+		{result: "name,price", want: "failed"},
+		{result: "name,plan", want: "passed"},
+		{result: "name,plan", want: "none"},
+	} {
+		checks := agent.amplifier.checks
+		if got := agent.withGrade(checks, agent.grade(t.Context(), row.result, row.result, checks)); got.status != row.want {
+			t.Fatalf("the mentor's grade of %q is %+v, want %s", row.result, got, row.want)
+		}
+	}
+	requests := router.made()
+	if len(requests) != 4 || requests[2].Model != "engy-mentor-high" || requests[3].Model != "engy-mentor-high" {
+		t.Fatalf("%d calls were made, want one grade of each result by the mentor", len(requests))
+	}
+}

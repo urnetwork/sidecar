@@ -420,7 +420,22 @@ func programStatusPlan(run *programStatusRun) *AgentWorkSnapshot {
 	return nil
 }
 
-// Fills a page's status, its shown run's plan, and each run's busy state, waits on the person and progress.
+// The devices none of the run's agents can be reached on, each once, in the projection's order.
+func programStatusUnreachable(run *programStatusRun, projection *AgentWorkRunProjection) []ProgramListPlace {
+	places := []ProgramListPlace{}
+	for _, id := range projection.OfflineDevices {
+		index := slices.IndexFunc(run.agents, func(agent *programLiveAgent) bool { return agent.place.SidecarId == id })
+		if 0 <= index {
+			place := run.agents[index].place
+			place.Running = 0
+			places = append(places, place)
+		}
+	}
+	return places
+}
+
+// Fills a page's status, its shown run's plan, the devices that run has and can't be reached on, and each run's busy
+// state, waits on the person and progress.
 func (self *ProgramList) pageStatus(read *programListRead, page *ProgramPage, program Id, agents []*programLiveAgent) {
 	if !read.agentsRead() {
 		return
@@ -435,6 +450,10 @@ func (self *ProgramList) pageStatus(read *programListRead, page *ProgramPage, pr
 	runs := programStatusRuns(mine)
 	selected := programStatusSelected(runs)
 	page.Work = programStatusPlan(selected)
+	if selected != nil {
+		projection := self.runProjection(read, program, selected, true)
+		page.Unreachable = programStatusUnreachable(selected, &projection)
+	}
 	for _, pageRun := range page.Runs {
 		index := slices.IndexFunc(runs, func(run *programStatusRun) bool { return run.runId == pageRun.RunId })
 		if pageRun.RunId == (Id{}) || index < 0 {
@@ -523,7 +542,7 @@ func programLocalAgentsOf(harness *Harness, sidecarId Id) []*ProgramLocalAgent {
 				}
 			}
 			local.RunId, local.Measured = runId, &member
-			local.charge = inner.completedProgramCharge()
+			local.charge, local.started = inner.completedProgramCharge(), inner.meterStarted()
 		}
 		agents = append(agents, local)
 	}

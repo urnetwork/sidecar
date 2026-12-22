@@ -857,6 +857,22 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 	}
 	defer instance.Close()
 
+	// where the local git tier keeps its trees: an ephemeral daemon's go with it, once every Sidecar has closed
+	gitStateDirectory := stateDirectory
+	if ephemeral {
+		directory, remove, err := openUrEphemeralGitDirectory(stateDirectory)
+		if err != nil {
+			log.Warningf("[ur]no directory for git's trees, so this daemon serves no local git tier: %s", err)
+		} else {
+			defer func() {
+				if err := remove(); err != nil {
+					log.Warningf("[ur]git's trees were not removed: %s", err)
+				}
+			}()
+		}
+		gitStateDirectory = directory
+	}
+
 	// every Sidecar this daemon starts, closed at its end
 	var runningLock sync.Mutex
 	runningSidecars := map[*sidecar.Sidecar]bool{}
@@ -867,6 +883,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 		closeCtx, cancel := context.WithTimeout(context.Background(), cli.settings.CloseTimeout)
 		defer cancel()
 		running.CloseAndWait(closeCtx)
+		if ephemeral {
+			// nothing of it is left to start again, so its client need not wait out its lease (§18.8)
+			if err := running.EndEphemeralClient(closeCtx); err != nil {
+				log.Warningf("[ur]the ephemeral client was not ended, its lease does: %s", err)
+			}
+		}
 	}
 	defer func() {
 		runningLock.Lock()
@@ -879,16 +901,17 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			closeSidecar(running)
 		}
 	}()
-	// each network's key and evs clients (daemon_clients.go), and, on a daemon whose state is on disk, its local git tier
-	// under <state>, run by the system git, each mount's hooks exec'ing this daemon's own ur git-hook
+	// each network's key and evs clients (daemon_clients.go), and its local git tier under <state>, an ephemeral daemon's
+	// in a directory of its own there (daemon_ephemeral_git.go), run by the system git, each mount's hooks exec'ing this
+	// daemon's own ur git-hook
 	urDaemonClients = &urDaemonClientsArgs{Log: log}
-	if !ephemeral {
+	if gitStateDirectory != "" {
 		gitPath, err := exec.LookPath("git")
 		if err == nil {
 			gitPath, err = filepath.Abs(gitPath)
 		}
 		if err == nil {
-			urDaemonClients.StateDirectory, urDaemonClients.GitPath = stateDirectory, gitPath
+			urDaemonClients.StateDirectory, urDaemonClients.GitPath = gitStateDirectory, gitPath
 		} else {
 			log.Warningf("[ur]no git found, so this daemon serves no local git tier: %s", err)
 		}
@@ -896,6 +919,12 @@ func runUrDaemon(ctx context.Context, cli *urCli, options docopt.Opts) (runErr e
 			urDaemonClients.HookCommand, urDaemonClients.HookEnvironment = urDaemonGitHookCommand(executable, cli.instance)
 		} else {
 			log.Warningf("[ur]this daemon cannot name its own ur, so its git tier takes no push: %s", err)
+		}
+		// a mount an earlier daemon served over http is served again, with no ur mount add
+		urDaemonClients.MountsLoaded = func(running *sidecar.Sidecar, mounts *sidecar.EvsMounts) {
+			if _, err := daemon.GitHttp().Serve(running, mounts); err != nil && !errors.Is(err, sidecar.ErrDaemonGitHttpNoMount) {
+				log.Warningf("[ur]git's http did not start: %s", err)
+			}
 		}
 	}
 	// §6.5's local engine, ur-engine's process client, and the pull its models come through: one for the instance, which

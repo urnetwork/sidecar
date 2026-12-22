@@ -166,7 +166,7 @@ func TestSearchEngineScopeAndExclusions(t *testing.T) {
 	deposit := repo("deposit", protocol.RepoKind_REPO_KIND_GENERAL)
 	deposit.Readable, deposit.DepositOnly = false, true
 	parked := repo("parked", protocol.RepoKind_REPO_KIND_VAULT)
-	parked.ConsentPending = true
+	parked.Readable, parked.ConsentPending = false, true
 	unreadable := repo("unreadable", protocol.RepoKind_REPO_KIND_GENERAL)
 	unreadable.Readable = false
 	off := repo("off", protocol.RepoKind_REPO_KIND_GENERAL)
