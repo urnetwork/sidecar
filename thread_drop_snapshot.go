@@ -515,7 +515,7 @@ func (self *threadDropSnapshot) captureTree(ctx context.Context, repo *GitReposi
 				}
 				copy(stat.Digest[:], hash.Sum(nil))
 				if t.What == ThreadWhatWorktree {
-					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: "Ignored, will be deleted without an archive"})
+					self.Loss.Files = append(self.Loss.Files, ThreadDropFile{Name: name, Size: info.Size(), State: threadDropIgnoredState})
 				}
 			} else {
 				remaining -= info.Size()

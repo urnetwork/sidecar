@@ -237,6 +237,9 @@ type Thread struct {
 	Found bool
 	// the check could not decide it (§36.10)
 	Unverified bool
+	// when the person dropped it from a device that does not hold its folder, the drop waiting for the one that does
+	// (§36.13's who, K-99), Unix milliseconds; 0 for none
+	DropMillis int64
 }
 
 // A deep copy.
@@ -574,6 +577,8 @@ func (self *Thread) validate(settings *ThreadSettings) error {
 		return refused("a closed state without its close")
 	case (self.State == ThreadStateOpen || self.State == ThreadStateFinishing) && self.Close != nil:
 		return refused("a close on a thread still open")
+	case self.DropMillis != 0 && (self.DropMillis < 0 || self.State != ThreadStateOpen || self.Kind != ThreadKindWork || self.Source.SidecarId == nil):
+		return refused("a waiting drop of anything but open work a device holds")
 	}
 	if self.Close != nil && (self.Close.By < ThreadCloserPerson || ThreadCloserUnknown < self.Close.By ||
 		self.Close.AtMillis == 0 || !threadTextValid(self.Close.Text, settings.WhyMaxCharCount) ||
@@ -619,6 +624,7 @@ func threadBodyOf(thread *Thread, replaces *Id) *protocol.ThreadBody {
 		DefaultChoice: thread.DefaultChoice,
 		Found:         thread.Found,
 		Unverified:    thread.Unverified,
+		DropMs:        thread.DropMillis,
 	}
 	if replaces != nil {
 		body.Replaces = bytes.Clone(replaces[:])
@@ -694,6 +700,7 @@ func threadFromBody(body *protocol.ThreadBody, settings *ThreadSettings) (*Threa
 		DefaultChoice:  body.GetDefaultChoice(),
 		Found:          body.GetFound(),
 		Unverified:     body.GetUnverified(),
+		DropMillis:     body.GetDropMs(),
 	}
 	for _, field := range []struct {
 		value []byte

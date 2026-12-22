@@ -39,6 +39,7 @@ type threadFinishPolicies struct {
 // A Sidecar.Authorize refusal cannot fall back to a hook.
 func (self *harnessThreads) installWorkHost() {
 	self.work.policy.local, _ = self.store.(threadFoldersLocal)
+	self.work.reader = threadRepositoryReader(self.store)
 	if host, ok := self.store.(*harnessSidecarThreads); ok {
 		self.work.member = func() ThreadFinishRunner {
 			return &threadMemberFinish{settings: host.settings, access: self.memberAccess}
@@ -47,6 +48,8 @@ func (self *harnessThreads) installWorkHost() {
 		self.work.policy.writer = host.practiceWriter
 		self.work.drops = &threadDrops{store: host.opened, resolve: host.archivePlace, local: host, clock: self.harness.clock, settings: host.settings,
 			files: &threadDropLocal{local: host, settings: host.settings, member: self.dropMemberAccess}, wake: make(chan struct{}, 1)}
+		self.work.drops.name, self.work.drops.asker = host.deviceName, host.dropAsker
+		self.work.drops.waiting = self.work.carryDrops
 		self.work.cancel = func(ctx context.Context, approvalId Id) error {
 			approver, err := host.sidecar.ApprovalApprover()
 			if err != nil {

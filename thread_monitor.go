@@ -201,7 +201,9 @@ func (self *ThreadMonitor) run() {
 			request.result <- err
 		case <-wake:
 			ctx, cancel := context.WithTimeout(self.ctx, self.store.Settings().EndCheckTimeout)
-			if !cleanup.IsZero() && !self.clock.Now().Before(cleanup) {
+			// a drop made on another device waits in the vault, and nothing here fires for it
+			swept := !self.nextFolder.IsZero() && !self.clock.Now().Before(self.nextFolder)
+			if self.drops != nil && (swept || !cleanup.IsZero() && !self.clock.Now().Before(cleanup)) {
 				cleanup = self.drops.nextCleanup(ctx)
 			}
 			if !digest.IsZero() && !self.clock.Now().Before(digest) {

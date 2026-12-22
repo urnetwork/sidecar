@@ -441,6 +441,8 @@ func (self *threadDecision) mark(ctx context.Context, state ThreadState, evidenc
 			return ErrThreadReviewChanged
 		}
 		t.State, t.Close = state, nil
+		// Finish, Drop or Restore here takes the place of a drop still waiting on another device
+		t.DropMillis = 0
 		t.ActivityMillis = max(t.ActivityMillis, now.UnixMilli())
 		if t.What != ThreadWhatPullRequest {
 			t.WaitsOn = ThreadWaitsOnPerson
