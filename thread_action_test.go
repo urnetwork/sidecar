@@ -207,7 +207,8 @@ func TestThreadFinishBatchChecksEveryBranchUnderOneApproval(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	clock := newHarnessTestClock()
-	store, _ := newThreadTestStore(clock)
+	store, log := newThreadTestStore(clock)
+	log.held = true
 	approvals := 0
 	runner := &threadRecordedRunner{calls: map[string][]string{}, started: make(chan string, 2), proceed: make(chan struct{}), fail: "second"}
 	h := &Harness{threads: &harnessThreads{store: store, work: threadWorkHost{runner: runner, approve: threadTestGate(&approvals)}}}

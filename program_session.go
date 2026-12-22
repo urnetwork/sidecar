@@ -666,13 +666,18 @@ var _ harnessPromptSessions = (*ProgramSession)(nil)
 // Whether programId is still only the record of a session's first prompt, as the Harness observed it: every session
 // draws a program (§29.5), so its id alone does not make a run unattended (§49.10). Nor does a plan kept in it since,
 // whose Go was the person's word on the plan and not on a program (§34.8). A definition the person has confirmed since,
-// an imported or derived one, and one that cannot be read are programs.
+// an imported or derived one, and one that cannot be read are programs. An id no version was ever recorded for is a
+// session whose prompts could not be recorded, as while the device's writer still spools, since every run of a program
+// starts from its recorded definition.
 func (self *ProgramSession) promptSession(ctx context.Context, programId Id) bool {
 	store, err := self.store()
 	if err != nil || store == nil {
 		return false
 	}
 	versions, err := store.versionPath(ctx, programId)
+	if errors.Is(err, ErrProgramNotFound) {
+		return store.neverRecorded(ctx, programId)
+	}
 	if err != nil {
 		return false
 	}

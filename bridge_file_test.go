@@ -377,6 +377,8 @@ type testBridgeFileGate struct {
 	approves     bool
 	standing     bool
 	signDecision func(*StoredCanonicalAction) *bridge.Signed
+	// what it answers an action no approver could be asked about, nil for none
+	refusal error
 	// runs that read tainted, and approvals whose request was filed tainted
 	taintedRuns      map[Id]bool
 	taintedApprovals map[Id]bool
@@ -391,11 +393,12 @@ func (self *testBridgeFileGate) Authorize(ctx context.Context, action *SidecarAc
 	}
 	call := testBridgeFileGateCall{kind: action.Kind, canonical: bytes.Clone(action.Canonical), runId: action.RunId, agentId: action.AgentId}
 	var tainted, standing, approves bool
+	var refusal error
 	func() {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		tainted = action.RunId != nil && self.taintedRuns[*action.RunId]
-		standing, approves = self.standing, self.approves
+		standing, approves, refusal = self.standing, self.approves, self.refusal
 	}()
 	see := func() {
 		self.stateLock.Lock()
@@ -407,6 +410,10 @@ func (self *testBridgeFileGate) Authorize(ctx context.Context, action *SidecarAc
 		effectRef, runErr := action.Effect.Run(ctx, nil)
 		action.Outcome = approvalOutcomeOfRun(effectRef, runErr, false)
 		return nil
+	}
+	if refusal != nil {
+		see()
+		return refusal
 	}
 	payload := sha256.Sum256(stored.Bytes)
 	if decision == nil && approves {
@@ -885,6 +892,58 @@ func TestBridgeExposeWithNoActiveGrantWaits(t *testing.T) {
 	}
 	if world.api.postCount() != 0 || len(world.records.routes(t)) != 0 {
 		t.Errorf("%d posts and %d entries while waiting", world.api.postCount(), len(world.records.routes(t)))
+	}
+}
+
+// A range another host routes is refused before anybody is asked, where both name no site or two sites; the hosts of
+// one site take it, as each other's replicas, and a range inside the other's is no overlap (D-BRIDGE-8).
+func TestBridgeExposeRefusesAnotherSitesRangeBeforeItAsks(t *testing.T) {
+	world := newTestBridgeFileWorld(t, false)
+	ctx := context.Background()
+	held := testBridgeRuleId("the laptop's range")
+	world.net.mustPost(world.laptop, bridge.SignedType_SIGNED_BRIDGE_ROUTE, world.net.bridgeRoute(world.laptop, held, testBridgeSubnet(testBridgePrefix(192, 168, 50, 0, 24), "lab")))
+	same, inside := netip.MustParsePrefix("192.168.50.0/24"), netip.MustParsePrefix("192.168.50.128/25")
+	for name, siteId := range map[string][]byte{"no site": nil, "another site": []byte("annex")} {
+		_, err := world.filer.Expose(ctx, world.mcp(), &BridgeRouteRequest{Prefixes: []netip.Prefix{same}, SiteId: siteId})
+		if !errors.Is(err, ErrBridgeFileRefused) || !strings.Contains(err.Error(), "name one site") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if world.api.postCount() != 0 || len(world.gate.seen()) != 0 || len(world.records.routes(t)) != 0 {
+		t.Errorf("the refusals posted %d, asked %d times and wrote %d entries", world.api.postCount(), len(world.gate.seen()), len(world.records.routes(t)))
+	}
+	for name, request := range map[string]*BridgeRouteRequest{
+		"the same site":           {Prefixes: []netip.Prefix{same}, SiteId: []byte("lab")},
+		"a range inside, no site": {Prefixes: []netip.Prefix{inside}},
+	} {
+		filed, err := world.filer.Expose(ctx, world.mcp(), request)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if rule := world.ledger().Rule(filed.RuleId); rule == nil || !rule.Active() {
+			t.Errorf("%s: %+v", name, rule)
+		}
+	}
+}
+
+// A range no rule of the policy lets anybody ask for is refused by its own name, an exit's as all of IPv4, with nothing
+// posted and no entry written.
+func TestBridgeExposeNamesTheRangeNoRuleTakes(t *testing.T) {
+	world := newTestBridgeFileWorld(t, false)
+	world.gate.refusal = ErrAclRequestNoMatch
+	for _, refused := range []*struct {
+		request *BridgeRouteRequest
+		names   string
+	}{
+		{request: &BridgeRouteRequest{Prefixes: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12")}}, names: "10.0.0.0/8, 172.16.0.0/12"},
+		{request: &BridgeRouteRequest{Exit: true}, names: "0.0.0.0/0"},
+	} {
+		if _, err := world.filer.Expose(context.Background(), world.confirmed(), refused.request); !errors.Is(err, ErrAclRequestNoMatch) || !strings.Contains(err.Error(), " "+refused.names+" ") {
+			t.Errorf("the refusal of %s: %v", refused.names, err)
+		}
+	}
+	if world.api.postCount() != 0 || len(world.records.routes(t)) != 0 {
+		t.Errorf("%d posts and %d entries of refused ranges", world.api.postCount(), len(world.records.routes(t)))
 	}
 }
 

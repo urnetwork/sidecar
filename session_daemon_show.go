@@ -146,7 +146,54 @@ func (self *Sidecar) HarnessShow(ctx context.Context, params *HarnessShowParams)
 			return nil, err
 		}
 	}
-	return HarnessShowReplyOf(view, params, rebuilt), nil
+	reply := HarnessShowReplyOf(view, params, rebuilt)
+	if self.RedactionsPersonal() {
+		list, err := self.Redactions()
+		if err != nil {
+			return nil, err
+		}
+		if err := reply.mask(list); err != nil {
+			return nil, err
+		}
+	}
+	return reply, nil
+}
+
+// Each value the person's list redacts as its marker: what was sealed before the redaction still holds it as written
+// (§37.9). An item that cannot be checked is withheld.
+func (self *HarnessShowReply) mask(list *RedactionList) error {
+	projection := scrubHistory{RedactionList: list}
+	shown := func(text string) (string, error) {
+		masked, _, err := projection.projectHistory([]byte(text))
+		return string(masked), err
+	}
+	for _, node := range self.Nodes {
+		if node.Item == "" {
+			continue
+		}
+		item, _, err := projection.projectHistoryJson([]byte(node.Item))
+		if err != nil {
+			node.Item, node.Invalid = "", err.Error()
+			continue
+		}
+		node.Item = string(item)
+	}
+	if self.Call == nil {
+		return nil
+	}
+	for _, message := range self.Call.Messages {
+		text, err := shown(message.Text)
+		if err != nil {
+			return err
+		}
+		message.Text = text
+		for index, call := range message.ToolCalls {
+			if message.ToolCalls[index], err = shown(call); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // The reply for view, the call's rebuild where one was asked, its text only where the caller prints to a terminal.
