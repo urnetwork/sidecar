@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"maps"
 	"math"
 	"slices"
