@@ -238,6 +238,17 @@ func (self *McpServer) taskAtHook(ctx context.Context, hello *sidecar.DaemonHell
 		reply.Kind, reply.Decision = "permission", answer
 		return reply
 	}
+	if active && route.Path != "app-server" && event.Kind == HookEventPermissionRequest && event.ToolServer != urMcpServerName {
+		// This harness takes no answer from ur, so the prompt waits at the
+		// session and the asking device is told where.
+		tool, input := hookPermissionPrompt(payload)
+		if tool != "" {
+			ctx, cancel := self.toldAfterHook(ctx)
+			defer cancel()
+			host.PermissionFor(ctx, relay, route.Session, route.Path, route.Active, tool, tool+"\n"+input, false)
+		}
+		return nil
+	}
 	if active && event.StopError != "" {
 		// The turn ended on an error of the plan the session runs on. The
 		// harness reads no answer here, so nothing is handed to it.
@@ -317,6 +328,20 @@ func (self *McpServer) toldAfterHook(ctx context.Context) (context.Context, cont
 	return context.WithTimeout(context.WithoutCancel(ctx), self.settings.Ingest.HookPathTimeout)
 }
 
+// A tool call ended in a session: the task that waited at its prompt goes on.
+func (self *McpServer) resumedAtHook(ctx context.Context, hello *sidecar.DaemonHello, network sidecar.Id, event *HookEvent) {
+	if event.Kind != HookEventPostToolUse || event.Unknown || event.Drifted || event.SessionId == "" {
+		return
+	}
+	host, relay, err := self.taskPeer(hello, network)
+	if err != nil {
+		return
+	}
+	ctx, cancel := self.toldAfterHook(ctx)
+	defer cancel()
+	host.Resumed(ctx, relay, event.SessionId)
+}
+
 // How a run ends whose turn failed with the harness's own error word, and the
 // limit it reports where the plan's own limit ended it.
 func hookTurnFailure(word string) (reason string, limit string) {
@@ -325,6 +350,24 @@ func hookTurnFailure(word string) (reason string, limit string) {
 		return "limit", word
 	}
 	return "failed", ""
+}
+
+// The tool and its input as a permission event names them, Copilot CLI's
+// spelling beside the others'.
+func hookPermissionPrompt(payload []byte) (tool string, input string) {
+	var request struct {
+		Tool      string          `json:"tool_name"`
+		Input     json.RawMessage `json:"tool_input"`
+		ToolName  string          `json:"toolName"`
+		ToolInput json.RawMessage `json:"toolArgs"`
+	}
+	if json.Unmarshal(payload, &request) != nil {
+		return "", ""
+	}
+	if request.Tool == "" {
+		request.Tool, request.Input = request.ToolName, request.ToolInput
+	}
+	return request.Tool, string(request.Input)
 }
 
 // Produce only the documented shape for this harness and matching event.

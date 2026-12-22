@@ -133,7 +133,8 @@ func (self *attachedVault) card(ctx context.Context, thread *AgentThreadRead, of
 					!card.Prompt.Relayed || !message.Created.Before(time.UnixMilli(card.Prompt.DeadlineMs)) {
 					return nil, errAttachedStale
 				}
-				card.Prompt = nil
+				// the session goes on with the answer it waited for
+				card.Prompt, card.State = nil, "started"
 			} else {
 				if message.From != msg.From {
 					return nil, errAttachedStale

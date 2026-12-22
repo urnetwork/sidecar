@@ -203,3 +203,21 @@ func TestAttachedHookTurnFailure(t *testing.T) {
 		t.Fatalf("a turn that ended by itself read as %+v, %v", event, err)
 	}
 }
+
+// The prompt of a harness that takes no answer from ur names the same tool and
+// input in either spelling, and nothing where it names no tool.
+func TestAttachedHookPermissionPrompt(t *testing.T) {
+	for _, payload := range []string{
+		`{"tool_name":"shell","tool_input":{"command":"make"}}`,
+		`{"toolName":"shell","toolArgs":{"command":"make"}}`,
+	} {
+		if tool, input := hookPermissionPrompt([]byte(payload)); tool != "shell" || input != `{"command":"make"}` {
+			t.Fatalf("%s names %q with %q", payload, tool, input)
+		}
+	}
+	for _, payload := range []string{`{}`, `[`} {
+		if tool, _ := hookPermissionPrompt([]byte(payload)); tool != "" {
+			t.Fatalf("%s names %q", payload, tool)
+		}
+	}
+}
