@@ -33,6 +33,29 @@ type testConnectionRepos struct {
 	deleted []Id
 	// what each write answers in place of landing, nil to land; guarded by the world's stateLock
 	writeErr error
+	// what each read of a repo answers in place of its file, nil for the file; guarded by the world's stateLock
+	readErr func(repoId Id) error
+}
+
+func (self *testConnectionRepos) readFile(ctx context.Context, repoId Id, path string, maxByteCount int) (*deviceSealFile, error) {
+	readErr := func() func(repoId Id) error {
+		self.world.stateLock.Lock()
+		defer self.world.stateLock.Unlock()
+		return self.readErr
+	}()
+	if readErr != nil {
+		if err := readErr(repoId); err != nil {
+			return nil, err
+		}
+	}
+	return self.testDeviceSealDevice.readFile(ctx, repoId, path, maxByteCount)
+}
+
+// Answers every read of the device by readErr, nil to read the files again.
+func (self *testConnectionRepos) failReads(readErr func(repoId Id) error) {
+	self.world.stateLock.Lock()
+	defer self.world.stateLock.Unlock()
+	self.readErr = readErr
 }
 
 func (self *testConnectionRepos) createRepo(ctx context.Context, memberId Id, confirmed bool) (Id, error) {

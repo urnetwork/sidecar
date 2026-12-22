@@ -589,7 +589,7 @@ func (self *planSigninCore) keep(ctx context.Context, got *planSigninAnswer) (*P
 		return &PlanSigninResult{Entry: entry, How: PlanSigninAgain}, false, nil
 	}
 	for range self.signin.settings.SignInSaveAttempts {
-		standing, err := store.Get(ctx, definition.Id)
+		standing, err := store.getSettled(ctx, definition.Id)
 		switch {
 		case errors.Is(err, ErrPlanNotConnected):
 			entry, err := self.save(ctx, got)
