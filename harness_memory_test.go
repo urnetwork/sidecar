@@ -157,3 +157,34 @@ func TestHarnessMemoryRedactsBeforeClipping(t *testing.T) {
 		}
 	}
 }
+
+// A prompt's checked work leaves one entry, whatever other replies the run's end check brings. The paired mentor's words
+// below its PASS are how the work was done, and the record's own facts are where no mentor gave any.
+func TestHarnessMemoryCheckedWork(t *testing.T) {
+	run, passed := NewId(), harnessOutcome{status: "passed", detail: "confirmed report.md"}
+	guard := &harnessAmplifier{checks: passed, files: map[string]bool{"report.md": true}}
+	memory := &harnessMemoryPrompt{task: harnessPersonMessage{id: "0a1b2c3d", text: "Write the weekly report"}}
+	template, ok := memory.checkedWork(run, guard, 1024)
+	if !ok || template.Kind != harnessMemorySuccess || template.Run != run || template.Source != memory.task.id || template.Text != memory.task.text ||
+		template.Why != passed.detail || template.How != "Verified 1 workspace files.\nreport.md" {
+		t.Fatalf("the template entry is %+v", template)
+	}
+	const approach = "Read numbers.csv first.\nThen fill report.md from it."
+	memory.approach = harnessMentorApproach("[Mentor large]\nPASS\n" + approach + "\n[/Mentor]")
+	if written, ok := memory.checkedWork(run, guard, 1024); !ok || written.How != approach || written.Why != passed.detail {
+		t.Fatalf("the mentor's entry is %+v", written)
+	}
+	for _, advice := range []string{"[Mentor large]\nPASS\n[/Mentor]", "[Mentor large]\nThe total is wrong.\n[/Mentor]"} {
+		if said := harnessMentorApproach(advice); said != "" {
+			t.Fatalf("%q says the work was done by %q", advice, said)
+		}
+	}
+	memory.kept = true
+	if again, ok := memory.checkedWork(run, guard, 1024); ok {
+		t.Fatalf("a second reply to one prompt left %+v", again)
+	}
+	guard.checks.status = "none"
+	if unchecked, ok := (&harnessMemoryPrompt{task: memory.task}).checkedWork(run, guard, 1024); ok {
+		t.Fatalf("unchecked work left %+v", unchecked)
+	}
+}
