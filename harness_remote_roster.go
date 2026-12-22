@@ -147,7 +147,7 @@ type RemoteHarnessList struct {
 // Resolve the current signed member without accepting one from a remote
 // command. CaptureMemberTeamScope rechecks enrollment and the signed head.
 func (self *Sidecar) RemoteHarnessList(ctx context.Context) (*RemoteHarnessList, error) {
-	list, _, _, err := self.remoteHarnessList(ctx, "")
+	list, _, _, err := self.remoteHarnessTargetsFor(ctx, "", Id{})
 	return list, err
 }
 
@@ -158,7 +158,7 @@ func (self *Sidecar) RemoteHarnessListForMember(ctx context.Context, expectedMem
 	if expectedMemberId == (Id{}) {
 		return nil, ErrMemberTeamScopeRefused
 	}
-	list, _, _, err := self.remoteHarnessListFor(ctx, "", expectedMemberId)
+	list, _, _, err := self.remoteHarnessTargetsFor(ctx, "", expectedMemberId)
 	return list, err
 }
 

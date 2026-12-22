@@ -378,11 +378,12 @@ func (self *MailClient) enabledForPlace(ctx context.Context) bool {
 	if api == nil {
 		return false
 	}
+	sequence := self.currentEnableSequence()
 	status, err := api.MailStatus(ctx)
 	if err != nil || status == nil {
 		return false
 	}
-	self.setNetworkEnabled(status.Enabled)
+	self.takeNetworkStatus(sequence, status)
 	return self.Enabled()
 }
 
@@ -591,8 +592,9 @@ func (self *MailClient) pass(run *mailComponentRun) bool {
 		return true
 	}
 	if binding.Api != nil {
+		sequence := self.currentEnableSequence()
 		if network, err := binding.Api.MailStatus(ctx); err == nil {
-			self.setNetworkEnabled(network.Enabled)
+			self.takeNetworkStatus(sequence, network)
 		}
 	}
 	self.passSmtp(run, binding)

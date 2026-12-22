@@ -31,6 +31,7 @@ type testUrMailClient struct {
 	displayNames []string
 	members      []string
 	enables      int
+	disables     int
 	// what filed the last enable's statements
 	filed sidecar.EvsFileStatementFunction
 	// an approval every create and remove waits on, while set
@@ -44,6 +45,13 @@ func (self *testUrMailClient) EnableFiledBy(ctx context.Context, fileStatement s
 	self.enables += 1
 	self.filed = fileStatement
 	return &sidecar.MailEnabled{EnabledTime: time.Date(2026, time.November, 14, 9, 0, 0, 0, time.UTC)}, nil
+}
+
+func (self *testUrMailClient) Disable(ctx context.Context) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.disables += 1
+	return nil
 }
 
 func (self *testUrMailClient) Status(ctx context.Context) (*sidecar.MailClientStatus, error) {
@@ -211,6 +219,14 @@ func TestUrMailEnableAndStatus(t *testing.T) {
 			t.Fatalf("enable answered %s: exit %d, %d enables", answer, code, client.enables)
 		}
 	}
+	for _, answer := range []string{"no", "yes"} {
+		stdout.Reset()
+		cli.openTty = func() (urTty, error) { return &testTty{lines: []string{answer}}, nil }
+		if code := cli.main(ctx, []string{"ur", "mail", "disable"}); code != urExitOk || client.enables != 1 ||
+			(client.disables == 1) != (answer == "yes") || strings.Contains(stdout.String(), "mail is off") != (answer == "yes") {
+			t.Fatalf("disable answered %s: exit %d, %d disables, printed %q", answer, code, client.disables, stdout.String())
+		}
+	}
 	stdout.Reset()
 	if code := cli.main(ctx, []string{"ur", "mail", "status"}); code != urExitOk {
 		t.Fatalf("status: exit %d", code)
@@ -234,12 +250,13 @@ func (self *testUrMailStatementTarget) mailStatements(network string) (sidecar.E
 	}, nil
 }
 
-// mail.enable is a Confirm method and brings the poster of its person's yes, since a daemon's evs client files nothing.
+// mail.enable and mail.disable are Confirm methods, and an enable brings the poster of its person's yes, since a daemon's
+// evs client files nothing.
 func TestUrMailEnableFilesByThePersonsYes(t *testing.T) {
 	client := &testUrMailClient{}
 	target := &testUrMailStatementTarget{testUrMailTarget: testUrMailTarget{client: client}}
 	for _, method := range urMailMethods(target) {
-		if method.Confirm != (method.Name == urMethodMailEnable) {
+		if method.Confirm != (method.Name != urMethodMailStatus) {
 			t.Errorf("%s: confirm %t", method.Name, method.Confirm)
 		}
 	}
