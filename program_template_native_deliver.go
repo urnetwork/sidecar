@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// What a delivery needs of the checkout's repository (DESIGN-COMPUTE §41.12, §41.23): one object by its id, and one
+// What a delivery needs of the checkout's repository (DESIGN-COMPUTE §41.12, §41.29): one object by its id, and one
 // branch of the template's own moved to a commit the Harness built. The guest judges nothing it carries. A pack holds
 // whole objects alone, each hashed as it is taken in, and evs applies the branch as it does any member's push, marked
 // tainted.

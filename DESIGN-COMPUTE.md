@@ -5795,6 +5795,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur harness continue <run> [--at <node>] [--model <name>] [--enclave <name>]` | continue or fork a run here, or in the person's enclave, which reads it from the vault, on its old model unless `--model` names another; with `--enclave`, refused to a caller with a harness process among its ancestors, and sent only once the person confirms on /dev/tty or in an app (§24.7) |
 | `ur program ls [--running\|--scheduled\|--favorites] [--json]`, `show <program>`, `run <program> [--input <k>=<v>] [--enclave <name>]`, `stop <program>` | §29.6: the person's programs; a program's agents, runs, schedule and shares; a run here or in the person's enclave; stop aborts its agents |
 | `ur program export <program> [--goal "<text>"] [--history] -o <file>.agentx`, `ur program import <file>.agentx`, `ur program trust <program>` | §29.7 to §29.9: the review sheet on /dev/tty first; import with its own review; trust after reading the instructions |
+| `ur program edit <program> [--agent=<name>]` | §29.13: rewrite what a program tells one of its agents, its entry agent unless named, in the person's editor on /dev/tty; saved after one yes there as a new version, whose schedule needs the person's approval again |
 | `ur program share <program> [--goal "<text>"] [--history]`, `unshare <share>\|--all`, `favorite <program> [--off]`, `schedule <program> <trigger> [--runner <device>]`, `unschedule <program>` | §29.10 to §29.12: share files kind 28 and prints the link; schedule files kind 29; from a harness's process each asks on /dev/tty |
 | `ur program templates [--json]` | §41.7: the gallery: each template with its id, version, languages, checks and default schedule |
 | `ur harness request --device=<device> [--for=<duration> \| --status]` | asks another member to let this person manage the agents on that device, or says where the request stands and, once granted, lists its agents by id and state (§7.10); read from /dev/tty and refused to a caller with a harness process among its ancestors; exits 1 until it is granted |
@@ -11319,6 +11320,8 @@ message ProgramAgentBody {
 ```
 
 A run names its program in its first session entry (29.5); a scheduled run's entries name its schedule; approvals, standing ones among them, are I-8's entries as any approval is (§7.7).
+
+**The person's edit of the instructions (2026-12-22).** A person may rewrite what a program of theirs tells one of its agents: `ur program edit <program> [--agent=<name>]` opens the text in their own editor on /dev/tty, shows the edit there and asks once; an app calls `SetInstructions`; and a program's page on ur.io sends `program_instructions`. One function saves all three. It takes the exact version the person read, refuses any other, and writes one new kind 58 version in which nothing but that agent's text differs: tools, models, budgets, trust, source and pins stay. It is the person's act, so no agent tool or MCP call reaches it, and a tagged sidecar and a caller with a harness process among its ancestors are refused. The manifest's hash changes with the text, so a standing approval no longer covers the program (29.10) and the answer says that its schedule waits. An edited copy of a template shows "changed from" its template (41.22). A program of kind `import` is refused: its text is its publisher's (§43.5). `InstructionsMaxByteCount` bounds one text.
 
 ### 29.14 Alternatives considered
 
@@ -17701,6 +17704,8 @@ The install is the person's act, never an agent's (Q-PROG-8): no tool and no MCP
 
 For evals, only the person’s separate `draft_model` selects a drafting recipient. Drafts start off. Show the additional maximum cost per run for drafting and held-out comparisons, the model, its label and its own required disclosure. Bind that `drafts` quote and choice to the preview, installed version and kind 29. A worker, reviewer, imported program or earlier acknowledgment conveys no drafting consent. Recheck the offer and recipient against current authority at confirmation and use. Check both budgets without integer wrap, including both reviewer holds for every agent. A changed or unavailable input requires fresh proof. Keep the configured size limits for requests, actions and text.
 
+**The first run starts by itself (2026-12-22).** The approval is the only act. The device that asked for it files the kind 59 entry once the approval is there, and does so only when a fresh review of the same request gives byte for byte the action the person approved; anything that changed since leaves that approval unused, and the person previews again. The runner sees the filed schedule and does the install under one signed claim, as 41.29 says. No device of the person's does any of it, and a repeated request, a restart or a second device starts nothing more.
+
 **A person's Run (QD-2149, TMPL-19).** Run on an installed template's page, `ur program run <template>` or the SDK's `Run` starts one run now. It takes no input and no deadline.
 
 ```text
@@ -18152,6 +18157,10 @@ moving     a template version moves its pins; a repository moves only through th
            checks:" pull request (41.22)
 ```
 
+**The pins in a version (2026-12-22).** A template's definition lists its tool artifacts: the tool and version of one of its checks, the platform, an https address, the SHA-256 of the exact bytes, whether those are one file, a tar.gz or a zip, and the commands it gives with the file behind each. `install/manifest.json` in the version's archive holds the list, so the version's own hash, the release's signature and the person's approval all cover it. A pin that names no check of its version, two pins for one check and platform, an address with a person's name in it or an unknown form refuse the version. Two templates of one release that give one tool and version different bytes prove neither. An installed version keeps the pins it was approved with after a later release moves them.
+
+A check whose version pins no artifact for the runner's platform has no known checksum. The preview names it, and neither the install nor a run goes ahead: nothing is fetched on trust and recorded afterwards. The six shipped templates pin no artifact yet, because cutting their pins needs each artifact downloaded and its signature checked once.
+
 The first release's pins, as of 2026-12-08; each version's checksum or signature is recorded in its template's `install/manifest.json` when the version is cut:
 
 | Language | Tools at the first release |
@@ -18327,6 +18336,33 @@ kept       a program keeps working on its version until the person updates it; a
 In the second pass, after entry 12, on what the current design builds: programs and schedules at M13a, the agents' enclave at M14 (M8 in the person's own cloud), the bench at M11, open threads (entry 4) and the picker (entry 12). In three steps: first the manifest's new fields, `.agentx`'s install files, the gallery, the preview, the one approval and the install's first run, with Guardrails and the CI gate in Go, TypeScript and JavaScript, Python and Rust; then the readers for every tool, the guard, pull requests with their tap, check health, mutation testing, property tests and fuzzing, and the dead-code sweep, with Swift and Kotlin; then the eval suite and the bench's template tasks, TT-1 to TT-12. Nothing in it waits on another company. A repository on a host the signed policy doesn't define yet gets its fixes as branches in EVS until a policy update adds the host.
 
 By inference it adds about 9.5 to 13.5 engineer-months: the manifest's fields, `.agentx`'s install and evals and the gallery's data 0.5 to 0.75; the detectors and installers for six languages, baselines through the readers among them, 2 to 3; the readers 1 to 1.5; the guard 0.75 to 1; pull requests, their tap and CI's state 0.5 to 0.75; check health 0.25 to 0.5; the six templates' contents, pins, licences and CI jobs 1.5 to 2; the eval suite 1.5 to 2; the bench's template tasks 0.75 to 1; and the apps' screens, the console and the CLI 0.75 to 1.
+
+### 41.29 The product's own provider (2026-12-22)
+
+`ProgramTemplateProvider` is what the gallery, the preview, the install and a run ask for a repository and a place to run. A provisioner that brings its own keeps it. Without one the product's own answers, on the member's devices and in their agents' enclave alike:
+
+```text
+repository  one of the member's own EVS repositories, by its id, read as that member; a repository on a git
+            host is refused with that reason until the enclave can read one (§36.8)
+access      the enclave writes with the standing the member gave it on that repository, as any device; a template
+            gives it none. Where it may not write, the preview says so and asks for that first
+base        the approval names the commit, the model and the runner. A main branch that moved, another pick of
+            model or a second or renamed enclave doesn't void it; a base that is no longer in main's history does
+checkout    a new directory in the agents' container for each install and each run, removed at its end. Every
+            check runs in a copy of its own, without the check reports the repository already held
+tools       fetched by the runner through the enclave's own egress, over https at every step, with no cookie and
+            no credential, held to the pinned SHA-256 before a byte is kept, unpacked only inside the tool's
+            own directory, and first on the check's search path; the runner's store keeps verified bytes alone
+branch      `ur/<template>/install` and `ur/<template>/...` in EVS, never another; a commit by the runner,
+            marked as the work of a run that read untrusted input. A path that is a link in the repository is
+            never written through
+```
+
+**The install.** Only the daemon in the approved enclave does it, as the runner of the filed schedule. It writes a kind 59 version that claims the run, whose id is computed from the approved entry, so that one approval has one install however often the daemon starts. It ends the claim as completed or stopped. That signed end is the one proof that a template is installed; the branch's trailers only repeat it for a person reading the commit. A daemon that stops in between takes the same claim up again. A host that can't be reached is tried again within `TemplateInstallTryCount`; any other refusal ends the install, and another try needs the person's approval again. The install takes none of the trigger's own occurrences. A device that asked waits `TemplateInstallWaitTimeout` for the end and then answers `running`.
+
+**A run.** The scheduler's claim is the authority; the provider opens the checkout at the default branch's head, runs the checks and keeps the finished tree on the runner by its schedule. Where evidence can't be collected here, the run says so and delivers nothing: a finished CI run on the repository's host, and a mutant's replay. So Guardrails can finish, and the other five templates stop with that reason.
+
+**Limits.** Each is a field of `ProgramSettings` whose name starts with `Template`: a tool's time, expanded size and entries, the store's size, a tree's files and bytes, the history read back, the time to stop, an install's time and tries.
 
 ## 42. Strong and weak harnesses: structure set per model by measurement
 
