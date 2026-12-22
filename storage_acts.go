@@ -7,6 +7,9 @@
 //
 //	SetStorageCache      the cache cap of a store another device holds: bytes, none or default, at once, since a
 //	                     cache only evicts clean content; kept in storage.state over Storage.CacheByteCount
+//	SetStorageKeepOffline
+//	                     a repo this device's cache of that store never evicts, or no longer keeps (DESIGN-UI.md's Keep
+//	                     offline), at once; StorageKeepsOffline answers it
 //	SetStorageCap        the held store's cap: bytes or none, the person's confirmed act on the store's holder alone
 //	DesignateStoreHolder the network's store indexer, an Owner's act (§7.9's store indexer): a daemon its store admits
 //	                     or the network's indexer enclave, by an IndexerSet with store (storage.designate's act)
@@ -57,6 +60,9 @@ const (
 const (
 	daemonStorageRefusedHosted    = "a hosted network's storage is URnetwork's: there is no cap to set here"
 	daemonStorageRefusedNotHolder = "only the device that holds the store sets its cap"
+	storageRefusedNoCache         = "this device keeps no cache of another device's store: what it holds stays here"
+	storageRefusedCacheRepo       = "no such repo on this network"
+	storageRefusedCacheClosed     = "this device's files are not open yet"
 	storageRefusedBackupHost      = "only a phone's island goes into its OS backup"
 	storageRefusedBackupIsland    = "only the island this phone holds goes into its OS backup"
 )
@@ -122,8 +128,64 @@ func (self *Sidecar) SetStorageCache(choice string, byteCount int64) error {
 	}); err != nil {
 		return err
 	}
+	if client := self.EvsClient(); client != nil {
+		record, err := self.storageStateRecord()
+		if err != nil {
+			return err
+		}
+		if err := client.SetCacheCap(record.cacheByteCount(self.storageSettings())); err != nil {
+			return err
+		}
+	}
 	self.StorageChanged()
 	return nil
+}
+
+// The client whose cache keeps repos offline: refused, as a *StorageRefusalError, where this device caches no other
+// device's store (§11.11) or its files are not open.
+func (self *Sidecar) storageCacheClient() (*EvsClient, error) {
+	if state := self.StorageStatus(); state.Mode != string(StorageModeNetwork) || state.HolderThis {
+		return nil, &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedNoCache}
+	}
+	client := self.EvsClient()
+	if client == nil {
+		return nil, &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedCacheClosed}
+	}
+	return client, nil
+}
+
+// Keeps a repo offline on this device, or stops (DESIGN-UI.md's Keep offline; §11.11's evict row): at once, since it
+// changes only what this device's cache may evict. Refused, as a *StorageRefusalError, where this device caches no
+// other device's store, and for a repo its verified state does not hold.
+func (self *Sidecar) SetStorageKeepOffline(repoId Id, keep bool) error {
+	client, err := self.storageCacheClient()
+	if err != nil {
+		return err
+	}
+	if keep {
+		state, err := self.configState()
+		if err != nil {
+			return err
+		}
+		if state.Repo(repoId) == nil {
+			return &StorageRefusalError{Code: StorageRefusalRefused, Message: storageRefusedCacheRepo}
+		}
+	}
+	if err := client.SetCacheKeepOffline(repoId, keep); err != nil {
+		return err
+	}
+	self.StorageChanged()
+	return nil
+}
+
+// Whether this device keeps a repo offline (SetStorageKeepOffline), refused where this device caches no other device's
+// store.
+func (self *Sidecar) StorageKeepsOffline(repoId Id) (bool, error) {
+	client, err := self.storageCacheClient()
+	if err != nil {
+		return false, err
+	}
+	return client.CacheKeptOffline(repoId)
 }
 
 // Sets the held store's cap: choice bytes or none (storage.cap), kept in storage.state and applied at once. A person's
