@@ -39,6 +39,13 @@ func (self *Sidecar) computeConfigSidecarNames(ctx context.Context) (map[Id]stri
 	return ConfigNames(table, state.Rows().GetSidecars(), state.TeamScopeLabels())
 }
 
+// See ApprovalDeviceNames.
+func (self *Sidecar) ApprovalDeviceNames(ctx context.Context) (map[Id]string, error) {
+	return self.computeConfigSidecarNames(ctx)
+}
+
+var _ ApprovalDeviceNames = (*Sidecar)(nil)
+
 // The email of each member the config's resolution names, from the verified head this device holds.
 func (self *Sidecar) configMemberEmails() map[Id]string {
 	emails := map[Id]string{}

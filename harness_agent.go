@@ -279,6 +279,8 @@ type harnessAgent struct {
 	paused *harnessPause
 	// Work plan reminders, restored before the agent opens and then owned by its turn loop.
 	workPlanReminder agentWorkPlanReminder
+	// What a mechanical summary says of the run (harness_summary_facts.go), restored and owned the same way.
+	summaryFacts harnessSummaryFacts
 	// Owned by the active prompt, including while it is parked.
 	reviewStart harnessReviewStart
 	reviewer    *harnessDeliveryReviewer
@@ -678,6 +680,7 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 		spends:           harnessRunBudgetBinds(resolution.Entry),
 		controls:         controls,
 		deadlineDefaults: deadlineDefaults,
+		summaryFacts:     harnessSummaryFacts{count: self.skillSettings.SummaryFactCount},
 		idle:             make(chan struct{}),
 		parent:           start.parent, step: start.step, paths: slices.Clone(start.paths),
 		restrictedProgram: start.restrictedProgram,

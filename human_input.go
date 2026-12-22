@@ -58,6 +58,9 @@ type HumanInputRequest struct {
 	// What the run calls the asking agent, for the dialog's own words alone (§37.15); empty where no agent asks. The
 	// authorization binds AgentId and never this, so the signed fields stay QD-2000's.
 	AgentName string `json:"-"`
+	// What the person calls the device that asks, for the run's record alone (§37.17); empty where the config's names
+	// are not held here. Unsigned, as AgentName is: the authorization binds DeviceId.
+	DeviceName string `json:"-"`
 	// The names this call asks for that the person has already saved, which a typed value cannot be saved over
 	// (CanSave). For the dialog's choices alone and unsigned, as AgentName is; the broker refuses that Save itself.
 	SavedNames []string `json:"-"`
@@ -135,9 +138,11 @@ type HumanInputBinding interface {
 // and byte limits. No vault support means Save and saved names are refused.
 type HumanInputSettings struct {
 	DeviceId Id
-	Host     HumanInputHost
-	Vault    HumanInputVault
-	Clock    Clock
+	// What the person calls the device now, empty where it is not known. Nil for a broker whose record keeps the id alone.
+	DeviceName func(context.Context) string
+	Host       HumanInputHost
+	Vault      HumanInputVault
+	Clock      Clock
 	// The dialog window of a caller that holds its call open, in the absence of a shorter request deadline. A parked
 	// call waits as an approval does instead (K-100, HarnessSettings.ParkedCallTimeout). Must be positive.
 	PromptTimeout time.Duration
@@ -419,6 +424,10 @@ func (self *HumanInput) resolve(ctx context.Context, request HumanInputRequest, 
 	request.Fields = nil
 	request.SavedNames = nil
 	request.DeviceId = self.settings.DeviceId
+	request.DeviceName = ""
+	if self.settings.DeviceName != nil {
+		request.DeviceName = self.settings.DeviceName(ctx)
+	}
 	request.RequestId = NewId()
 	now := self.settings.Clock.Now()
 	call, _ := HarnessCallFromContext(ctx)

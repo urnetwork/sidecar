@@ -40,42 +40,49 @@ var errMcpThreads = NewMcpError(McpCodeRefused, "a reviewed session folder and i
 
 // Read only already captured state. Neither a tool's cwd nor the relay hello can replace the recorded folder.
 func (self *Ingest) threadSource(networkId sidecar.Id, runId sidecar.Id) (sidecar.ThreadSource, bool) {
+	source, _, ok := self.threadSession(networkId, runId)
+	return source, ok
+}
+
+// The same with when the session began, Unix milliseconds.
+func (self *Ingest) threadSession(networkId sidecar.Id, runId sidecar.Id) (sidecar.ThreadSource, int64, bool) {
 	self.stateLock.Lock()
 	run := self.runs[restorePointKey{networkId: networkId, runId: runId}]
 	self.stateLock.Unlock()
 	if run == nil {
-		return sidecar.ThreadSource{}, false
+		return sidecar.ThreadSource{}, 0, false
 	}
 	run.runLock.Lock()
 	defer run.runLock.Unlock()
 	if run.state == nil || run.state.EndedMillis != 0 || run.networkId != networkId || run.runId != runId {
-		return sidecar.ThreadSource{}, false
+		return sidecar.ThreadSource{}, 0, false
 	}
 	session, ok := run.threadSessionWithLock(HookEventUserPrompt, "")
-	return session.Source, ok
+	return session.Source, run.state.StartedMillis, ok
 }
 
-func (self *McpServer) threadHost(call *McpCall) (*sidecar.Harness, sidecar.ThreadSource, error) {
+// The daemon's Harness, with the calling session's folder and when that session began.
+func (self *McpServer) threadHost(call *McpCall) (*sidecar.Harness, sidecar.ThreadSource, int64, error) {
 	empty := sidecar.ThreadSource{}
 	if call == nil || call.Session == nil || call.Session.server != self || call.RunId == (sidecar.Id{}) {
-		return nil, empty, errMcpThreads
+		return nil, empty, 0, errMcpThreads
 	}
 	self.stateLock.Lock()
-	resolve := self.threadSource
+	resolve := self.threadSession
 	self.stateLock.Unlock()
 	host, ok := call.Network.(ingestThreadHost)
 	if !ok || resolve == nil {
-		return nil, empty, errMcpThreads
+		return nil, empty, 0, errMcpThreads
 	}
-	source, ok := resolve(call.NetworkId, call.RunId)
+	source, startedMillis, ok := resolve(call.NetworkId, call.RunId)
 	if !ok {
-		return nil, empty, errMcpThreads
+		return nil, empty, 0, errMcpThreads
 	}
 	h, err := host.Harness()
 	if err != nil || h == nil {
-		return nil, empty, errMcpThreads
+		return nil, empty, 0, errMcpThreads
 	}
-	return h, source, nil
+	return h, source, startedMillis, nil
 }
 
 func init() {
@@ -85,7 +92,7 @@ func init() {
 			Access:      func(call *McpCall, in *mcpThreadList) ([]McpAccess, error) { return nil, nil },
 			Description: "List open threads and recently dropped work in this session's folder. An optional where narrows the folder.",
 		}, func(ctx context.Context, call *McpCall, in *mcpThreadList, result *McpResult) (*mcpThreadResult, error) {
-			h, source, err := server.threadHost(call)
+			h, source, _, err := server.threadHost(call)
 			if err != nil {
 				return nil, err
 			}
@@ -104,7 +111,7 @@ func init() {
 			Description: "File up to 20 open questions or pieces of work from this session. Only the person may finish or drop them.",
 			Access:      func(call *McpCall, in *mcpThreadFile) ([]McpAccess, error) { return nil, nil },
 		}, func(ctx context.Context, call *McpCall, in *mcpThreadFile, result *McpResult) (*mcpThreadResult, error) {
-			h, source, err := server.threadHost(call)
+			h, source, startedMillis, err := server.threadHost(call)
 			if err != nil {
 				return nil, err
 			}
@@ -113,7 +120,7 @@ func init() {
 				return nil, errMcpThreads
 			}
 			result.SetSource("open threads")
-			ids, err := h.FileSessionThreads(ctx, source, raw)
+			ids, err := h.FileSessionThreads(ctx, source, startedMillis, raw)
 			if err != nil {
 				return nil, errMcpThreads
 			}

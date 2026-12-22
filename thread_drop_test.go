@@ -284,6 +284,76 @@ func TestThreadDropArchivesBeforeRemovalAndRestoresWorktree(t *testing.T) {
 	}
 }
 
+// The scanner files an attached session's work in a repository whose folder nobody added, and the person drops it there.
+// A repository inside the session's, another beside it, and one a .git file only claims to be a worktree of are not the
+// session's.
+func TestThreadDropOfASessionsWork(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	added, repo, beside, linked, forged := filepath.Join(root, "added"), filepath.Join(root, "repo"), filepath.Join(root, "beside"),
+		filepath.Join(root, "linked"), filepath.Join(root, "forged")
+	inside := filepath.Join(repo, "inside")
+	for _, directory := range []string{added, forged} {
+		if err := os.Mkdir(directory, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, repository := range []string{repo, inside, beside} {
+		threadTestGit(t, root, "init", "-q", "-b", "main", repository)
+		threadTestWrite(t, repository, "file", "initial\n")
+		threadTestGit(t, repository, "add", "file")
+		threadTestGit(t, repository, "commit", "-q", "-m", "Initial")
+		for _, branch := range []string{"spike", "other"} {
+			threadTestGit(t, repository, "checkout", "-qb", branch, "main")
+			threadTestWrite(t, repository, "file", branch+"\n")
+			threadTestGit(t, repository, "commit", "-qam", branch)
+		}
+		threadTestGit(t, repository, "checkout", "-q", "main")
+	}
+	threadTestGit(t, repo, "worktree", "add", "-qb", "work", linked)
+	threadTestWrite(t, forged, ".git", "gitdir: "+filepath.Join(repo, ".git", "worktrees", "linked")+"\n")
+	for _, test := range []struct {
+		folder     string
+		repository string
+		branch     string
+		dropped    bool
+	}{
+		{folder: repo, repository: repo, branch: "spike", dropped: true},
+		{folder: linked, repository: repo, branch: "other", dropped: true},
+		{folder: forged, repository: repo, branch: "work"},
+		{folder: repo, repository: inside, branch: "spike"},
+		{folder: repo, repository: beside, branch: "spike"},
+	} {
+		h, store, _ := threadDropFixture(t, added)
+		oid, err := evsGitOidDecodeHex([]byte(strings.TrimSpace(threadTestGit(t, test.repository, "rev-parse", test.branch))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v := threadActionFixture(t, store, &Thread{Kind: ThreadKindWork, What: ThreadWhatUnmerged, Title: test.branch,
+			Source: ThreadSource{Kind: ThreadSourceSession, Harness: "claude", Session: "s1", Folder: test.folder},
+			Where:  ThreadWhere{Repository: test.repository, Branch: test.branch, Oid: &oid}})
+		choice := &ThreadChoice{Verb: ThreadDrop, Id: threadReviewId(v.Thread.Id)}
+		preview, err := h.PreviewThread(t.Context(), choice)
+		if !test.dropped {
+			if !errors.Is(err, ErrThreadFolderRefused) {
+				t.Fatalf("a session in %s may drop work of %s: %+v %v", test.folder, test.repository, preview, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("a session's own branch %s from %s: %v", test.branch, test.folder, err)
+		}
+		if err := h.ApplyThread(t.Context(), choice, preview.Digest, SidecarActConfirmed); err != nil {
+			t.Fatal(err)
+		}
+		if held := strings.TrimSpace(threadTestGit(t, test.repository, "branch", "--list", test.branch)); held != "" {
+			t.Fatalf("the dropped branch still stands: %q", held)
+		}
+	}
+}
+
 func TestThreadFinishConflictAndExactBranchDrop(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

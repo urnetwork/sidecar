@@ -6,7 +6,7 @@
 // every area emits through (HarnessEventSink).
 //
 // What it is built on are seams their owners fill: the router (INFER's), the context journal and its renderer (CTXH's
-// SessionJournal and harness-1, HarnessContextJournal, wired by HARN-M11-08), the sidecar skill and agent registration
+// SessionJournal and the Harness renderer, HarnessContextJournal, wired by HARN-M11-08), the sidecar skill and agent registration
 // (SKILL's, HarnessSkill), the run store and the gate, the approvals a waiting action watches, CTRUST's acknowledgment
 // store, BAL's purchase rights and kind 21's builder for the failure choice, and the host's foreground state on
 // phones. A seam left nil fails closed: no skill, no agent; no journal, no call, since a context that cannot be
@@ -541,6 +541,8 @@ type Harness struct {
 	host atomic.Pointer[harnessHostSlot]
 	// the check before every model call (DESIGN-COMPUTE §37.8; harness_scrub.go)
 	liveCheck *ScrubLiveCheck
+	// the list whose redactions the views follow (harness_shown.go)
+	shown harnessShownWatch
 	// the events a view reads after the fact, nil until a view first asks (harness_view_log.go)
 	view atomic.Pointer[harnessViewLog]
 	// held across one emission: never stateLock
@@ -781,6 +783,8 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 			}
 		}
 	}
+	// the observer had the event as written: the record masks its own copy as it seals
+	published = self.shownEvent(published)
 	if view := self.view.Load(); view != nil {
 		// The retained view's cursor follows the Harness's own stamps.
 		retained := *published
@@ -874,4 +878,5 @@ func (self *Harness) Close() {
 	self.hostSaves.Wait()
 	self.tokens.close()
 	self.subscribers.close()
+	self.shown.close()
 }
