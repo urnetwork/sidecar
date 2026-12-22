@@ -111,3 +111,19 @@ func TestUrRedactPossibleRead(t *testing.T) {
 		t.Fatal("wrong model caveat", line)
 	}
 }
+
+// A question and a value met again name their runs by their agents, and a run with no name by its id (SCRUB-3).
+func TestUrRedactionsNamesRuns(t *testing.T) {
+	first, again, unnamed := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	entry := &sidecar.RedactionEntry{Id: strings.Repeat("ab", 32), Rule: "github-pat", Class: sidecar.ScrubClassVendor,
+		State: sidecar.RedactionStateAsked, SeenAgainRunIds: []sidecar.Id{again, unnamed}}
+	cli, stdout, _ := newTestUrCli("")
+	printUrRedactions(cli, &sidecar.RedactionListView{Entries: []*sidecar.RedactionEntry{entry},
+		Asks:     []*sidecar.RedactionAsk{{Id: "run:" + first.String(), RunId: &first, EntryIds: []string{entry.Id}}},
+		RunNames: map[string]string{first.String(): "fix-login", again.String(): "tests-2"}})
+	for _, want := range []string{": 1 new secret in run fix-login: redact it from history?", "seen again in run tests-2, " + unnamed.String()} {
+		if !strings.Contains(stdout.String(), want) {
+			t.Errorf("the list does not say %q: %s", want, stdout)
+		}
+	}
+}

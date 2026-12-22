@@ -67,6 +67,55 @@ func TestScanSharedWriteTakesOnlyAKeptValue(t *testing.T) {
 	}
 }
 
+// The list names its runs by their agents, and a name the list redacts or a terminal acts on not at all
+// (DESIGN-COMPUTE §37.7's card and again rows; SCRUB-3).
+func TestRedactionsViewNamesItsRuns(t *testing.T) {
+	host, _, _ := testPinSession(t, Id{8})
+	list, err := host.Redactions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runs, err := host.Runs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := "blue-harbor-4417"
+	if _, err := list.Redact([]byte(secret)); err != nil {
+		t.Fatal(err)
+	}
+	value := []byte("token " + testScrubToken("ghp_", testScrubAlnum, 36, 94))
+	want := map[string]string{}
+	for _, name := range []string{"fix-login", "tests-2", "at " + secret, "bell\a", ""} {
+		runId := NewId()
+		if err := runs.Create(t.Context(), &RunFile{RunId: runId, Harness: HarnessRunHarnessName, AgentName: name}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := list.redactText(value, false, &RedactWhere{RunId: &runId, Place: sessionRedactPlace}, false, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		want[runId.String()] = runId.String()
+		if name == "fix-login" || name == "tests-2" {
+			want[runId.String()] = name
+		}
+	}
+	view, err := host.RedactionsView()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, name := range want {
+		runId, err := ParseId(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := view.RunName(runId); got != name {
+			t.Errorf("run %s reads as %q, want %q", id, got, name)
+		}
+	}
+	if len(view.RunNames) != 2 {
+		t.Errorf("the view names %d runs, want 2", len(view.RunNames))
+	}
+}
+
 // What this device has not read yet, its own runs' entries among it, is read
 // before a person is told how many places hold a value (HUMAN-2, SCRUB-10).
 // A vault that does not answer never makes the count look complete.

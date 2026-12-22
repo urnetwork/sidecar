@@ -78,6 +78,55 @@ func (self *Sidecar) attachRedactionsWithLock() {
 	}
 }
 
+// The list as the person reads it, with the names of its runs' agents (§37.7's card and again rows).
+func (self *Sidecar) RedactionsView() (*RedactionListView, error) {
+	list, err := self.Redactions()
+	if err != nil {
+		return nil, err
+	}
+	view, err := list.List()
+	if err != nil {
+		return nil, err
+	}
+	runs, err := self.Runs()
+	if err != nil {
+		// the ids still say which run each is
+		return view, nil
+	}
+	name := func(runId Id) {
+		run, err := runs.Get(runId)
+		if err != nil || run == nil || run.AgentName == "" {
+			return
+		}
+		// a name is a person's or a parent agent's words, so it may hold what the list keeps out of view, or what a
+		// terminal acts on
+		if strings.ContainsFunc(run.AgentName, func(r rune) bool { return !unicode.IsPrint(r) }) {
+			return
+		}
+		if clean, _, err := (scrubHistory{RedactionList: list}).projectHistory([]byte(run.AgentName)); err != nil || string(clean) != run.AgentName {
+			return
+		}
+		if view.RunNames == nil {
+			view.RunNames = map[string]string{}
+		}
+		view.RunNames[runId.String()] = run.AgentName
+	}
+	for _, ask := range view.Asks {
+		if ask.RunId != nil {
+			name(*ask.RunId)
+		}
+	}
+	for _, entry := range view.Entries {
+		if entry.FirstSeenRunId != nil {
+			name(*entry.FirstSeenRunId)
+		}
+		for _, runId := range entry.SeenAgainRunIds {
+			name(runId)
+		}
+	}
+	return view, nil
+}
+
 // Whether this sidecar is the person's own, so their list applies: false only where its standing config tags it.
 func (self *Sidecar) RedactionsPersonal() bool {
 	return !listenersSidecarTagged(self)

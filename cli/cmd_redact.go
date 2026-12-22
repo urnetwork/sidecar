@@ -250,12 +250,12 @@ func printUrRedactions(cli *urCli, view *sidecar.RedactionListView) {
 		open += 1
 		runName := ""
 		if ask.RunId != nil {
-			runName = ask.RunId.String()
+			runName = view.RunName(*ask.RunId)
 		}
 		cli.printf("question %s: %s\n", ask.Id, ask.CardTitle(runName))
 		for _, id := range ask.EntryIds {
 			if entry := entries[id]; entry != nil && entry.State == sidecar.RedactionStateAsked {
-				cli.printf("  %s\n", urRedactionLine(entry))
+				cli.printf("  %s\n", urRedactionLine(view, entry))
 			}
 		}
 	}
@@ -277,13 +277,13 @@ func printUrRedactions(cli *urCli, view *sidecar.RedactionListView) {
 	}
 	cli.printf(":\n")
 	for _, entry := range view.Entries {
-		cli.printf("  %s\n", urRedactionLine(entry))
+		cli.printf("  %s\n", urRedactionLine(view, entry))
 	}
 }
 
 // One entry as the person reads it: its id's first 12 characters, kind, state, surroundings masked, a vendor token's
-// last characters and where it went as written. Never the value.
-func urRedactionLine(entry *sidecar.RedactionEntry) string {
+// last characters, where it went as written and the other runs it was met in. Never the value.
+func urRedactionLine(view *sidecar.RedactionListView, entry *sidecar.RedactionEntry) string {
 	id := entry.Id
 	if 12 < len(id) {
 		id = id[:12]
@@ -309,7 +309,11 @@ func urRedactionLine(entry *sidecar.RedactionEntry) string {
 		line += "  " + urRedactionCaveat(caveat)
 	}
 	if 0 < len(entry.SeenAgainRunIds) {
-		line += fmt.Sprintf("  seen again in %d run(s)", len(entry.SeenAgainRunIds))
+		names := []string{}
+		for _, runId := range entry.SeenAgainRunIds {
+			names = append(names, view.RunName(runId))
+		}
+		line += "  seen again in run " + strings.Join(names, ", ")
 	}
 	return line
 }
