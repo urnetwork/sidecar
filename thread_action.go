@@ -424,16 +424,16 @@ func (self *Harness) ApplyThread(ctx context.Context, choice *ThreadChoice, dige
 	if decision.agent != nil || decision.sessions != nil {
 		return decision.applyContinue(ctx, self)
 	}
+	if choice.NotOpen {
+		_, err := decision.mark(ctx, ThreadStateDropped, ThreadEvidenceNotOpen, "Dropped: not a question")
+		return err
+	}
 	switch choice.Verb {
 	case ThreadRestore:
 		_, err = decision.mark(ctx, ThreadStateOpen, 0, "")
 	case ThreadDrop:
 		var dropped *ThreadVersion
-		evidence, text := ThreadEvidenceDropped, "Dropped"
-		if choice.NotOpen {
-			evidence, text = ThreadEvidenceNotOpen, "Dropped: not a question"
-		}
-		dropped, err = decision.mark(ctx, ThreadStateDropped, evidence, text)
+		dropped, err = decision.mark(ctx, ThreadStateDropped, ThreadEvidenceDropped, "Dropped")
 		if err == nil && decision.pull != nil {
 			return decision.pull.request(ctx, dropped.EntryId)
 		}
