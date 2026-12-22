@@ -260,6 +260,37 @@ func TestDirectoryDecideApprovalReachesItsRequester(t *testing.T) {
 	}
 }
 
+// A person who answered a request is asked it no more on that device, though its notice still reads pending until the
+// device's next sync reads the entry back; an admin who has not answered is asked still. A decision that stopped before
+// its entry leaves the request to be answered.
+func TestDirectoryDecideAsksNoMoreOnceAnswered(t *testing.T) {
+	env := newTestDecideEnv(t)
+	second := env.secondApprover()
+	filed := env.mustFile(env.requester, env.ask())
+	statements := env.statements[env.approver.writer.sidecarId]
+	statements.fileErr, statements.fileErrors = errors.New("the api did not answer"), 1
+	if _, err := env.decide(env.approver, filed.RequestId, true); err == nil {
+		t.Fatal("a decision whose statement was not filed came through")
+	}
+	if view := env.request(env.approver, filed.RequestId); view.State != sidecar.DirectoryRequestPending || !view.Decidable {
+		t.Fatalf("the request after a decision that stopped: %+v", view)
+	}
+	decided, err := env.decide(env.approver, filed.RequestId, true)
+	if err != nil || decided.Step < sidecar.DirectoryDecideStepEntry {
+		t.Fatalf("decided %+v, %v", decided, err)
+	}
+	if decided.Finished() {
+		t.Fatal("the notice was written before the entry was read back, so this test shows nothing")
+	}
+	if view := env.request(env.approver, filed.RequestId); view.State != sidecar.DirectoryRequestPending || view.Decidable {
+		t.Fatalf("the request on the device that answered it: %+v", view)
+	}
+	second.mustSync(t)
+	if view := env.request(second, filed.RequestId); !view.Decidable {
+		t.Fatalf("the request on an admin's device that has not answered: %+v", view)
+	}
+}
+
 // A kill after the RepoGrant is signed and journaled, before it is filed and before the entry: the resume files the
 // same bytes, signs nothing again, appends the entry and rewrites the notice. A kill after the entry, before the
 // rewrite: the resume rewrites alone.
