@@ -64,6 +64,44 @@ func TestProgramTemplateGuardDirectives(t *testing.T) {
 	}
 }
 
+// TMPL-4: a refusal names the directive as written with its rules, the one
+// thing the agent needs to undo it. A reason or a message is repository text,
+// and a refusal can reach a notification, so neither is repeated.
+func TestProgramTemplateGuardRefusalNamesRule(t *testing.T) {
+	file := "api/user.go"
+	guard := templateGuard{base: map[string]string{file: "parse()"}, suppressions: []string{"owner-skip"}}
+	for _, row := range []struct {
+		line string
+		want string
+	}{
+		{line: "parse() //nolint:errcheck", want: "//nolint:errcheck"},
+		{line: "parse() //nolint:errcheck,gosec // PRIVATE reason", want: "//nolint:errcheck,gosec"},
+		{line: "parse() //nolint:errcheck PRIVATE", want: "//nolint:errcheck"},
+		{line: "parse() //nolint // PRIVATE", want: "//nolint"},
+		{line: "// lint:ignore SA4006 PRIVATE reason", want: "// lint:ignore SA4006"},
+		{line: "// eslint-disable-next-line", want: "eslint-disable-next-line"},
+		{line: "// eslint-disable-next-line no-console, @scope/no-alert -- PRIVATE", want: "eslint-disable-next-line no-console, @scope/no-alert"},
+		{line: "import os  # noqa: F401", want: "# noqa: F401"},
+		{line: "x = y  # type: ignore[attr-defined]  # PRIVATE", want: "# type: ignore[attr-defined]"},
+		{line: "#[allow(dead_code)]", want: "#[allow(dead_code)]"},
+		{line: "#[allow(clippy::unwrap_used)]", want: "#[allow(clippy::unwrap_used)]"},
+		{line: `#[expect(unused, reason = "PRIVATE")]`, want: "#[expect(unused, reason)]"},
+		{line: `@SuppressWarnings("unchecked") // PRIVATE`, want: `@SuppressWarnings("unchecked")`},
+		{line: "// biome-ignore lint/suspicious/noExplicitAny: PRIVATE", want: "biome-ignore lint/suspicious/noExplicitAny"},
+		{line: `t.Skip("PRIVATE")`, want: "t.Skip"},
+		{line: `@pytest.mark.skip(reason="PRIVATE")`, want: "@pytest.mark.skip"},
+		{line: `#[ignore = "PRIVATE"]`, want: "#[ignore]"},
+		{line: "retries: 3", want: "retries"},
+		{line: "// owner-skip: gosec PRIVATE", want: "owner-skip: gosec"},
+	} {
+		err := guard.review(map[string]string{file: "parse()\n" + row.line})
+		want := "Refused: your change adds `" + row.want + "` at api/user.go:2. Fix the finding, or leave it and say why."
+		if err == nil || err.Error() != want {
+			t.Errorf("%q is refused with %v, want %s", row.line, err, want)
+		}
+	}
+}
+
 // Authorization covers the specific reviewed file, rule, reason and hunk.
 func TestProgramTemplateGuardGrant(t *testing.T) {
 	file := "api/user.go"
