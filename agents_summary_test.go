@@ -219,3 +219,39 @@ func TestTurnHookNotesStatusAndReminds(t *testing.T) {
 		t.Fatalf("after the turn's end: %s", read.Status.State)
 	}
 }
+
+// An agent that answers its reminder is not reminded again: its own summary resets the clock of the run whose agent has
+// the summary's card, though the run's agent id is another. A summary the Harness wrote for it resets nothing.
+func TestAgentsOwnSummaryEndsItsReminders(t *testing.T) {
+	env := newTestAgentStatusEnv(t)
+	world := env.world
+	card, err := env.laptop.Card(world.ctx, "fix")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := &harnessAgent{id: NewId(), name: "fix", statusCardId: card.Card.AgentId}
+	t.Cleanup(func() {
+		agentsHarnessTurnHook.stateLock.Lock()
+		defer agentsHarnessTurnHook.stateLock.Unlock()
+		delete(agentsHarnessTurnHook.agentIdClocks, agent.id)
+	})
+	clock := agentsHarnessTurnHook.summaryClock(agent, nil)
+	clock.Due()
+	if outcome := clock.TurnEnd(world.now()); !outcome.Remind {
+		t.Fatalf("a summary due asked for %+v", outcome)
+	}
+	write := func(source AgentSummarySource) {
+		t.Helper()
+		if err := env.laptop.WriteSummary(world.ctx, &AgentSummaryWrite{Name: "fix", Summary: &AgentSummary{Source: source, Text: "The limiter holds."}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(AgentSummarySourceHarness)
+	if _, reminders := clock.State(); reminders != 1 {
+		t.Fatalf("after the Harness's own summary the clock counts %d reminders, want 1", reminders)
+	}
+	write(AgentSummarySourceAgent)
+	if outcome := clock.TurnEnd(world.now()); outcome.Remind || outcome.Mechanical {
+		t.Fatalf("after the agent's own summary its next turn asked for %+v", outcome)
+	}
+}
