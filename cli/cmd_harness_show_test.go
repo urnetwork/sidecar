@@ -163,3 +163,28 @@ func TestUrHarnessShowRecordedSettings(t *testing.T) {
 		t.Fatalf("recorded settings %q", got)
 	}
 }
+
+// HSTR-4. The record names each call's model with the effort it was asked for, and the view says both, off a terminal
+// too, for the tree and for one call. A call whose body is not held says neither.
+func TestUrHarnessShowRecordedEffort(t *testing.T) {
+	view := &sidecar.SessionRunView{RunId: sidecar.NewId(), Calls: []*sidecar.SessionReadCall{
+		{Body: &protocol.ModelCallBody{Model: "chatgpt-gpt-6-luna-medium"}},
+		{Body: &protocol.ModelCallBody{Model: "chutes-qwen3.8-27b-tee-off"}},
+		{},
+	}}
+	printed := func(reply *urHarnessShowReply) string {
+		cli, stdout, _ := newTestUrCli("")
+		printUrHarnessShow(cli, reply)
+		return stdout.String()
+	}
+	tree := printed(sidecar.HarnessShowReplyOf(view, &urHarnessShowParams{}, nil))
+	if !strings.Contains(tree, "\ncall 1: chatgpt-gpt-6-luna-medium, effort medium\ncall 2: chutes-qwen3.8-27b-tee-off, effort off\n[the run's text") {
+		t.Errorf("the tree printed %q", tree)
+	}
+	for n, want := range map[int]string{1: "\nchatgpt-gpt-6-luna-medium, effort medium\n", 2: "\nchutes-qwen3.8-27b-tee-off, effort off\n", 3: ""} {
+		call := printed(sidecar.HarnessShowReplyOf(view, &urHarnessShowParams{Call: n}, &sidecar.SessionRebuilt{Check: sidecar.SessionCheckVerified, Renderer: "harness-1", Exact: true}))
+		if (want == "" && strings.Contains(call, "effort")) || !strings.Contains(call, want) {
+			t.Errorf("call %d printed %q, want %q", n, call, want)
+		}
+	}
+}

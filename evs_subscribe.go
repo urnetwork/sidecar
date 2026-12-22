@@ -142,6 +142,8 @@ type evsSubscriptionState struct {
 	// Earlier epochs' prefixes to delete once the current epoch's lease lands.
 	retiredEpochPrefixes map[uint64][]EvsTokenPath
 	callback             EvsRepoChangeFunction
+	// read from the store: an earlier process subscribed it, and nothing in this one hears it (storedOf)
+	stored bool
 }
 
 // Keeps the exact lease scope until the newer lease is confirmed.
@@ -494,7 +496,7 @@ func evsSubscriptionStateOf(repoId Id, record *evsSubscriptionRecord) (*evsSubsc
 	if err != nil {
 		return nil, refused
 	}
-	state := &evsSubscriptionState{id: id, repoId: repoId, paths: record.Paths, pathEpoch: record.PathEpoch}
+	state := &evsSubscriptionState{id: id, repoId: repoId, paths: record.Paths, pathEpoch: record.PathEpoch, stored: true}
 	if record.RefId != "" {
 		refId, err := ParseId(record.RefId)
 		if err != nil {
@@ -585,6 +587,32 @@ func (self *evsSubscriber) persist(repoId Id) error {
 		return err
 	}
 	return writer.Commit()
+}
+
+// One subscription an earlier process left in the store.
+type evsStoredSubscription struct {
+	id Id
+	// nil: every ref
+	refId *Id
+	paths []string
+}
+
+// repoId's subscriptions that came from the store: their leases stand at evs, and their callbacks ended with the
+// process that made them.
+func (self *evsSubscriber) storedOf(repoId Id) ([]*evsStoredSubscription, error) {
+	if err := self.load(); err != nil {
+		return nil, err
+	}
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	stored := []*evsStoredSubscription{}
+	for _, state := range self.subscriptions {
+		if state.stored && state.repoId == repoId {
+			stored = append(stored, &evsStoredSubscription{id: state.id, refId: state.refId, paths: slices.Clone(state.paths)})
+		}
+	}
+	slices.SortFunc(stored, func(a *evsStoredSubscription, b *evsStoredSubscription) int { return a.id.Cmp(b.id) })
+	return stored, nil
 }
 
 // See EvsRepo.Subscribe.

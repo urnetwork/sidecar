@@ -101,7 +101,7 @@ func (self *testHarnessAttributionBudgetHost) ComputeBudgetLeft(_ context.Contex
 	return nil, nil
 }
 
-// The turn's meter finds the host by the purchases the Harness was given.
+// Makes the host the Harness's purchases too, which is where the turn's meter reads the budget.
 func (self *testHarnessAttributionBudgetHost) MayBuy(context.Context) (bool, string, error) {
 	return false, "", nil
 }

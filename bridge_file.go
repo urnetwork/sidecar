@@ -246,12 +246,13 @@ type BridgeFilerArgs struct {
 	Grants *AclGrantFiler
 	// The head's compiled policy, whose route rules a route names (AclFollower's); nil, or a nil answer, names none.
 	AclLocal func() *AclLocalPolicy
-	// This device's config writer, nil, or a nil answer, where none runs: a share's accept and activation refuse, and
-	// SetBlock takes ConfirmedHeadWriter.
+	// This device's config writer, nil, or a nil answer, where none runs: SetBlock and a share's accept and activation
+	// take ConfirmedHeadWriter.
 	HeadWriter func() BridgeHeadWriter
 	// The writer a person's confirmed command saves a head through where no general one runs, a host's for confirmed
-	// saves alone, ur daemon's (ConfigClient.ConfirmedWriter), which SetBlock alone takes after HeadWriter: nil, or a
-	// nil answer, and with no HeadWriter either, SetBlock refuses.
+	// saves alone, ur daemon's (ConfigClient.ConfirmedWriter), which SetBlock and a share's accept and activation, each
+	// a person's confirmed command alone, take after HeadWriter: nil, or a nil answer, and with no HeadWriter either,
+	// they refuse.
 	ConfirmedHeadWriter func() BridgeHeadWriter
 	// Where route entries go; nil is the sidecar's record.
 	Records func() (RecordWriter, error)
@@ -2692,6 +2693,20 @@ func (self *BridgeFiler) pruneEgressMarkers() {
 	}
 }
 
+// The writer a person's confirmed command saves a head through: this device's general one, or where none runs its
+// host's for confirmed saves alone. Nil where neither does.
+func (self *BridgeFiler) confirmedWriter() BridgeHeadWriter {
+	for _, writers := range []func() BridgeHeadWriter{self.args.HeadWriter, self.args.ConfirmedHeadWriter} {
+		if writers == nil {
+			continue
+		}
+		if writer := writers(); writer != nil {
+			return writer
+		}
+	}
+	return nil
+}
+
 // The filer's store (BridgeFilerArgs.Store).
 func (self *BridgeFiler) store() (SidecarStore, error) {
 	if self.args.Store != nil {
@@ -2796,13 +2811,7 @@ func (self *BridgeFiler) SetBlock(ctx context.Context, origin *BridgeFileOrigin,
 	if request == nil || request.Cycle == request.Prefix.IsValid() {
 		return nil, fmt.Errorf("%w: cycle, or a block, not both", ErrBridgeFileRefused)
 	}
-	var writer BridgeHeadWriter
-	if self.args.HeadWriter != nil {
-		writer = self.args.HeadWriter()
-	}
-	if writer == nil && self.args.ConfirmedHeadWriter != nil {
-		writer = self.args.ConfirmedHeadWriter()
-	}
+	writer := self.confirmedWriter()
 	if writer == nil {
 		return nil, fmt.Errorf("%w: no config writer runs for this network on this device", ErrBridgeFileRefused)
 	}
