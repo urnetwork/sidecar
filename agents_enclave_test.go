@@ -202,6 +202,59 @@ func TestEnclaveAgentStartsWithoutARepo(t *testing.T) {
 	}
 }
 
+// An enclave's registration waits for a device of its sponsor to form its agent's repo's group, once:
+// with none awake the agent works without its repo, a later registration goes on with the repo the first one filed and
+// waits no more, and files no second one. The card names the repo once it is formed.
+func TestEnclaveAgentWaitsOnceForItsReposGroup(t *testing.T) {
+	world := newTestAgentCardsWorld(t)
+	laptop := world.client(world.laptop)
+	if _, err := laptop.Register(world.ctx, &AgentRegisterArgs{Name: "local", Harness: "ur 1.0"}); err != nil {
+		t.Fatal(err)
+	}
+	enclave := testConfigId("agents enclave whose person sleeps")
+	world.addIncarnation(enclave, &AgentsEnclave{TagIds: []Id{testConfigId("agents tag enclave")}, SponsorId: world.member})
+	device := world.creations[len(world.creations)-1]
+	if device.FormWaitCount != nil || device.ResumeRepoId != nil {
+		t.Fatalf("a person's device's creation: %+v", device)
+	}
+	world.noFormer = true
+	world.creations = nil
+	first, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"})
+	if err != nil || first.Card.AgentRepo != (Id{}) || first.InboxRepoId != (Id{}) {
+		t.Fatalf("the registration with no device awake: %+v, %v", first, err)
+	}
+	second, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"})
+	if err != nil || second.AgentId != first.AgentId || second.Card.AgentRepo != (Id{}) {
+		t.Fatalf("the second registration with no device awake: %+v, %v", second, err)
+	}
+	world.noFormer = false
+	third, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "builder", Harness: "ur 1.0"})
+	if err != nil || third.Card.AgentRepo == (Id{}) || third.InboxRepoId != third.Card.AgentRepo || world.agentRepos[third.InboxRepoId] != world.member {
+		t.Fatalf("the registration once a device formed the group: %+v, %v", third, err)
+	}
+	if len(world.creations) != 3 || len(world.agentRepoCreators) != 2 {
+		t.Fatalf("%d creations, %d agent repos", len(world.creations), len(world.agentRepoCreators))
+	}
+	for i, creation := range world.creations {
+		wantWaits := 0
+		if i == 0 {
+			wantWaits = world.settings.EnclaveRepoWaitCount
+		}
+		if creation.Kind != protocol.RepoKind_REPO_KIND_AGENT || *creation.OwnerMemberId != world.member || creation.FormWaitCount == nil || *creation.FormWaitCount != wantWaits ||
+			creation.FormWait != world.settings.EnclaveRepoWait {
+			t.Errorf("creation %d: %+v", i, creation)
+		}
+		if resumes := creation.ResumeRepoId != nil; resumes != (0 < i) || resumes && *creation.ResumeRepoId != third.InboxRepoId {
+			t.Errorf("creation %d resumes %v", i, creation.ResumeRepoId)
+		}
+	}
+	// another agent of the enclave gets a repo of its own
+	other, err := world.client(enclave).Register(world.ctx, &AgentRegisterArgs{Name: "tester", Harness: "ur 1.0"})
+	if err != nil || other.InboxRepoId == (Id{}) || other.InboxRepoId == third.InboxRepoId {
+		t.Fatalf("a second agent: %+v, %v", other, err)
+	}
+}
+
 // The person's message to an enclave's agent that has no repo of its own lands in the member's shared inbox and reaches
 // that agent alone, as trusted as in a repo of its own; the person's view shows it as no thread to every agent. Another
 // agent opens no thread to it, and answers it in one it opened.
