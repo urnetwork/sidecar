@@ -129,6 +129,15 @@ func (self *harnessEnclaveFiles) admit(ctx context.Context) error {
 // Removing an agent never removes a container's files.
 func (self *harnessEnclaveFiles) Close() error { return self.root.Close() }
 
+// The same root of the same container, with a folder and a descriptor of its own.
+func (self *harnessEnclaveFiles) again() (harnessContainerFiles, error) {
+	fd, err := unix.FcntlInt(self.root.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	return &harnessEnclaveFiles{role: self.role, service: self.service, root: os.NewFile(uintptr(fd), self.root.Name()), uid: self.uid, gid: self.gid, limit: self.limit}, nil
+}
+
 // Start every path at the folder the agent's commands run in.
 func (self *harnessEnclaveFiles) follow(folder string) {
 	self.stateLock.Lock()
