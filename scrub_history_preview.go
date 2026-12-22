@@ -1,5 +1,6 @@
 // The person's preview of local history (DESIGN-COMPUTE §37.10, §37.12).
-// A disclosure records an export's filters and format, never its file name.
+// A disclosure records an export's filters and format, or the entries a packet
+// opened and for whom, never a file's name.
 // A matching disclosure is evidence of a possible copy, never of a purge.
 package sidecar
 
@@ -20,11 +21,17 @@ type RedactionPlace struct {
 	AtMs    int64  `json:"at_ms"`
 }
 
-// A previous export by the id and time of its own disclosure.
+// A previous copy that left the vault, by the id and time of its own
+// disclosure: an export, or a packet of the entries it names.
 type RedactionExport struct {
-	DisclosureId Id                 `json:"disclosure_id"`
-	Format       RecordExportFormat `json:"format"`
-	AtMs         int64              `json:"at_ms"`
+	DisclosureId Id `json:"disclosure_id"`
+	// DisclosureBody.act: RecordDisclosureActExport, or a packet's or an opening's
+	Act uint32 `json:"act"`
+	// An export's format, 0 for a packet.
+	Format RecordExportFormat `json:"format"`
+	AtMs   int64              `json:"at_ms"`
+	// Whom a packet was made for, as the person typed it, less the value itself.
+	Recipient string `json:"recipient,omitempty"`
 }
 
 // Whether a destination could retain a copy, and the advice for a token.
@@ -43,7 +50,7 @@ func (self *RedactionEntry) Caveats() []RedactionCaveat {
 	for _, sent := range self.SentTo {
 		notice := "Redaction cannot recall this copy."
 		switch sent.Kind {
-		case "model":
+		case RedactionSentToModel:
 			// The wire labels are shared with legs that omit inference.
 			switch sent.Label {
 			case "local", "A1", "A2":
@@ -53,7 +60,9 @@ func (self *RedactionEntry) Caveats() []RedactionCaveat {
 			default:
 				notice = "Redaction cannot remove it from the provider's logs."
 			}
-		case "push":
+		case RedactionSentToHarness:
+			notice = "Redaction cannot remove it from the provider's logs."
+		case RedactionSentToPush:
 			notice = "A push may have left copies in other clones."
 		}
 		result = append(result, RedactionCaveat{Sent: sent, Notice: notice, Rotate: self.Class == ScrubClassVendor || self.Class == ScrubClassAlways})
@@ -64,20 +73,25 @@ func (self *RedactionEntry) Caveats() []RedactionCaveat {
 // A candidate place in a previous export. Keep just its filter fields
 // between pages, never the matched body or the original query.
 type scrubHistoryHit struct {
-	timeMs int64
-	runId  []byte
-	kind   RecordKind
+	entryId Id
+	timeMs  int64
+	runId   []byte
+	kind    RecordKind
 }
 
 // Tests the same half-open interval, kinds and run as RecordExportArgs.takes.
+// A packet names the entries it carries.
 func (self scrubHistoryHit) included(atMs int64, body *protocol.DisclosureBody) bool {
+	if body.GetAct() != RecordDisclosureActExport {
+		return slices.ContainsFunc(body.GetEntryIds(), func(entryId []byte) bool { return bytes.Equal(entryId, self.entryId[:]) })
+	}
 	return self.timeMs <= atMs && self.timeMs >= body.GetSinceMillis() &&
 		(body.GetUntilMillis() == 0 || self.timeMs < body.GetUntilMillis()) &&
 		(len(body.GetKinds()) == 0 || slices.Contains(body.GetKinds(), uint32(self.kind))) &&
 		(len(body.GetRunId()) == 0 || bytes.Equal(self.runId, body.GetRunId()))
 }
 
-// Only the filters are relevant, irrespective of an export's stated purpose.
+// Only the filters or the entries named are relevant, irrespective of a stated purpose.
 type scrubHistoryDisclosure struct {
 	export RedactionExport
 	body   *protocol.DisclosureBody
@@ -117,8 +131,14 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 		when := header.GetTimeMillis()
 		if entry.Kind() == RecordKindDisclosure {
 			body := &protocol.DisclosureBody{}
-			if proto.Unmarshal(entry.Body, body) == nil && body.GetAct() == RecordDisclosureActExport && body.GetBodies() {
-				exports = append(exports, scrubHistoryDisclosure{export: RedactionExport{DisclosureId: entry.EntryId, Format: RecordExportFormat(body.GetFormat()), AtMs: when}, body: body})
+			if proto.Unmarshal(entry.Body, body) == nil {
+				switch act := body.GetAct(); {
+				case act == RecordDisclosureActExport && body.GetBodies(), act == RecordDisclosureActPacket, act == RecordDisclosureActOpening:
+					exports = append(exports, scrubHistoryDisclosure{export: RedactionExport{
+						DisclosureId: entry.EntryId, Act: act, Format: RecordExportFormat(body.GetFormat()), AtMs: when,
+						Recipient: projection.historyName(body.GetRecipient()),
+					}, body: body})
+				}
 			}
 		}
 		_, count, err := projection.projectHistoryFields(entry.Kind(), entry.Body)
@@ -131,7 +151,7 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 			return
 		}
 		runId := header.GetRunId()
-		hits = append(hits, scrubHistoryHit{timeMs: when, runId: bytes.Clone(runId), kind: entry.Kind()})
+		hits = append(hits, scrubHistoryHit{entryId: entry.EntryId, timeMs: when, runId: bytes.Clone(runId), kind: entry.Kind()})
 		if len(runId) > 0 {
 			runs[string(runId)] = true
 		}
@@ -201,5 +221,6 @@ func (self *RedactionPreview) scanHistory(ctx context.Context, value []byte, set
 	self.PlacesCounted = complete
 	self.PlaceCount = len(hits)
 	self.RunCount = len(runs)
+	self.NeverLeft = complete && len(hits) != 0 && len(self.Exports) == 0 && len(self.Caveats) == 0 && !reads.unsettled()
 	return nil
 }

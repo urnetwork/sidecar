@@ -96,8 +96,13 @@ var authFeatureNames = []struct {
 }
 
 // Every bit the format names.
-const authFeaturesKnown = AuthFeatureAgentRepos | AuthFeatureComputePolicy | AuthFeatureListeners | AuthFeatureEnclaves |
-	AuthFeatureImplicitTagOwners
+func authFeaturesKnown() AuthFeature {
+	known := AuthFeature(0)
+	for _, entry := range authFeatureNames {
+		known |= entry.feature
+	}
+	return known
+}
 
 // The domain of the implicit fragments' rule ids, beside the implicit document's own (aclImplicitRuleId).
 const aclImplicitFeatureRuleDomain = "urnetwork-sidecar-v1/acl-implicit-feature-rule"
@@ -197,7 +202,7 @@ var authFeatureRegistrations = []*authFeatureRegistration{}
 // feature, a feature registered twice, or a fragment that does not parse or holds more than grants and requests is a
 // build error, which panics as registerComputeComponent does.
 func registerAuthFeature(feature AuthFeature, fragment []byte) {
-	if bits.OnesCount32(uint32(feature)) != 1 || feature&^authFeaturesKnown != 0 {
+	if bits.OnesCount32(uint32(feature)) != 1 || feature&^authFeaturesKnown() != 0 {
 		panic(fmt.Sprintf("authorization feature %d is not one feature", feature))
 	}
 	if slices.ContainsFunc(authFeatureRegistrations, func(registration *authFeatureRegistration) bool {
@@ -258,7 +263,7 @@ func (self *ConfigState) AuthFeatureOn(feature AuthFeature) bool {
 // at or past position, cannot say when the feature turned on and refuses.
 func (self *ConfigState) RequireAuthFeature(feature AuthFeature, position uint64) error {
 	switch {
-	case feature == 0 || feature&^authFeaturesKnown != 0:
+	case feature == 0 || feature&^authFeaturesKnown() != 0:
 		return fmt.Errorf("%w: %d names no feature", ErrAuthFeatureOff, feature)
 	case !self.AuthFeatureOn(feature):
 		return fmt.Errorf("%w: %s is not on at position %d", ErrAuthFeatureOff, feature, position)

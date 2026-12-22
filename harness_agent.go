@@ -58,6 +58,9 @@ type HarnessAgentSpec struct {
 	// The type is chosen by the person or the program, never inferred from a prompt.
 	Task   string
 	picked bool
+	// The folder a person's session was started in, as threadSessionFolder resolves it: its open threads are the
+	// agent's context (§36.14). It names no place the agent may write, and only the person's own command sets it.
+	Folder string
 	// A single advisory upon opening an allowed row below the recommendation threshold.
 	pickWarning string
 	// Restricts a prompt to reads until the person accepts the plan.
@@ -189,6 +192,8 @@ type harnessAgent struct {
 	refinement        *InferCatalogResolution
 	refinementStarted bool
 	refinedText       string
+	// The cap a person raised this run to; 0 before a raise.
+	raisedRunNanoUsd  atomic.Uint64
 	restrictedProgram bool
 	deadline          harnessDeadlineState
 	delivery          harnessDelivery
@@ -211,10 +216,14 @@ type harnessAgent struct {
 	reviewBase atomic.Pointer[harnessReviewBase]
 	// the end check's state for the prompt in progress (harness_thread_check.go), touched only on the run's goroutine
 	threadCheck harnessThreadCheck
-	toolSet     *harnessToolSet
-	subscribers *harnessSubscribers
-	workEvents  harnessWorkEvents
-	maxTurns    int
+	// what its children's end checks left for its own, and whether that check is still to come (harness_thread_children.go),
+	// both under stateLock and both a root's alone
+	childThreads     []*harnessChildThreads
+	childThreadsOpen bool
+	toolSet          *harnessToolSet
+	subscribers      *harnessSubscribers
+	workEvents       harnessWorkEvents
+	maxTurns         int
 	// ends with the agent
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
@@ -597,9 +606,17 @@ func (self *Harness) startAgent(ctx context.Context, spec *HarnessAgentSpec, sta
 	if err != nil {
 		return nil, err
 	}
-	runArgs := &HarnessRunArgs{harness: self, RunId: runId, AgentId: agentId, Program: program, AgentName: spec.Name, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
+	// a prompt program's definition names its agents as they registered, and any other names the agent its caller asked for
+	definedName := spec.Name
+	if newPromptProgram || definedName == "" {
+		definedName = name
+	}
+	runArgs := &HarnessRunArgs{harness: self, RunId: runId, AgentId: agentId, Program: program, AgentName: definedName, Runs: self.runs, Gate: self.gate, Approvals: self.approvals,
 		AutoVerdicts: self.autoVerdicts, Emit: self.Emit, TaintReasons: start.taintReasons, Marks: start.marks,
 		billingAgentId: registration.billingAgentId, AffinityRunId: self.affinityRunIdOf(start, start.parentHead)}
+	if start.parent != nil {
+		runArgs.Launch = &RunLaunch{ParentRunId: start.parent.run.Id(), Name: name, Model: resolution.Name, Profile: string(profile), Tools: toolCeiling}
+	}
 	if spec.Asker != nil {
 		// a subagent starts tainted, whatever its asker's own taint, and its file names who asked (§51.11)
 		runArgs.Asker = spec.Asker.clone()
@@ -835,13 +852,13 @@ func (self *harnessAgent) journalStart(ctx context.Context, skillText, standingI
 // fit on its own leaves no partial system. A journal that cannot check takes them as they are written.
 func (self *harnessAgent) checkSystemEntries(entries []*HarnessPiEntry, continued bool) error {
 	checker, canCheck := self.harness.journal.(interface {
-		checkSystemItem(entry *HarnessPiEntry, continued bool) error
+		checkSystemItem(runId Id, entry *HarnessPiEntry, continued bool) error
 	})
 	if !canCheck {
 		return nil
 	}
 	for _, entry := range entries {
-		if err := checker.checkSystemItem(entry, continued); err != nil {
+		if err := checker.checkSystemItem(self.run.Id(), entry, continued); err != nil {
 			return err
 		}
 		continued = false
@@ -936,12 +953,13 @@ func (self *harnessAgent) journalNode(ctx context.Context, entry *HarnessPiEntry
 
 // Writes a node while leaving the active path at its current leaf.
 func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessPiEntry, parentRunId *Id, untrusted bool, sender string, tool *HarnessJournalTool) error {
+	self.rememberMentions(ctx, entry)
 	marks, err := self.run.Marks()
 	if err != nil {
 		// a run whose marks do not read journals every mark
 		marks = harnessMarkAll
 	}
-	node := &HarnessJournalNode{names: self.workspaceNames(),
+	node := &HarnessJournalNode{names: self.workspaceNames(), session: self.name,
 		RunId:       self.run.Id(),
 		AgentId:     self.id,
 		Entry:       entry,
@@ -1253,11 +1271,11 @@ func (self *harnessAgent) startRunWithLock() (context.Context, error) {
 
 // Marks the agent idle once its run settled.
 func (self *harnessAgent) endRun() {
-	waiting := self.harness.parked.waitsForApproval(self)
+	waits, until := self.settledWait()
 	self.stateLock.Lock()
-	if head := self.keepParkedHeadWithLock(waiting); head != nil {
+	if head := self.keepParkedHeadWithLock(waits != ""); head != nil {
 		// before idle closes, which a close of the agent waits for ahead of these workers
-		self.parkedWorkers.Go(func() { self.harness.renewWhileParked(self, head) })
+		self.parkedWorkers.Go(func() { self.harness.renewWhileParked(self, head, waits, until) })
 	}
 	if self.cancelRun != nil {
 		self.cancelRun()

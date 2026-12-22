@@ -8,9 +8,9 @@
 //
 //   - exactly one JSON object in valid UTF-8, nothing after it;
 //   - every member name exactly one this file declares at its place, matched by its bytes, none twice in an object,
-//     and no null anywhere a value is declared. The search, services, plans and support lines keep their raw JSON
-//     byte for byte inside the verified document. Each raw line follows the same names-once, depth, size and count
-//     rules. The clients decode their own lines (§21.5, §25.4, §28.10 and §30.4).
+//     and no null anywhere a value is declared. The search, services, plans, support and enclaves lines keep their raw
+//     JSON byte for byte inside the verified document. Each raw line follows the same names-once, depth, size and count
+//     rules. The clients decode their own lines (§21.5, §25.4, §28.10, §30.4 and enclave_policy_line.go).
 //   - integers written as integers, within their type; the depth, each object's and array's count, each string's
 //     length and the whole document's size bounded by AttestSettings, which the pipeline that builds a policy reads
 //     too (ATTEST-M12-02);
@@ -153,6 +153,10 @@ type ComputePolicy struct {
 	// strictly (support_sources.go); nil where the policy carries none, and then no message is posted. A device posts
 	// to the newest policy's host whatever that policy's not_after (ComputePolicyStore.SupportLine).
 	Support json.RawMessage `json:"support,omitempty"`
+	// Where Cathedral's rooms run and the images they boot (§5.4's Room policy, QD-1698), as the raw JSON the document
+	// holds, which ParseEnclavePolicyLine decodes strictly (enclave_policy_line.go); nil where the policy carries none,
+	// and then no room is made.
+	Enclaves json.RawMessage `json:"enclaves,omitempty"`
 	// The cumulative signed bench counts used with this release's own prices.
 	Tags *PickerResults `json:"tags,omitempty"`
 	// The withdrawals each device matches on its own, even after expiry (§43.14).

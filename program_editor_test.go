@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/urnetwork/sidecar/protocol"
 )
 
 // A scripted peer reached only with an exact catalog selection.
@@ -32,6 +34,7 @@ type testProgramEditor struct {
 	fixture    *testProgramExport
 	controller *ProgramExport
 	router     *harnessScriptedRouter
+	harness    *Harness
 	model      ProgramEditorReview
 	versions   map[Id]*programExportSource
 	args       ProgramEditorArgs
@@ -75,6 +78,7 @@ func newTestProgramEditor(t *testing.T) *testProgramEditor {
 		return world.history, nil
 	}
 	scripts := newHarnessTestWorld(t, world.router, nil, &HarnessArgs{Router: &testProgramEditorRouter{harnessScriptedRouter: world.router}})
+	world.harness = scripts.harness
 	exporter.runEditor = func(ctx context.Context, review *ProgramEditorReview, tools *programEditorTools) error {
 		return scripts.harness.runProgramEditor(ctx, review, tools, func(args *HarnessArgs) bool { return true })
 	}
@@ -272,6 +276,51 @@ func TestProgramEditorNoHistory(t *testing.T) {
 	}
 	if _, err := world.controller.Decide(t.Context(), &ProgramEditorDecision{Proposal: preview.Proposal, Decision: "accept"}, true); err == nil {
 		t.Fatal("accepted discarded version")
+	}
+}
+
+// The skill whose first registration makes the agent's repo in the network's signed config.
+type testProgramEditorSkill struct {
+	HarnessSkill
+	register func()
+}
+
+func (self *testProgramEditorSkill) Register(ctx context.Context, registration *HarnessAgentRegistration) (string, error) {
+	self.register()
+	return self.HarnessSkill.Register(ctx, registration)
+}
+
+// The config moves twice under a held review. The editor's own registration leaves the review standing, and a later
+// change made by anyone still ends it.
+func TestProgramEditorRegistrationMovesTheConfig(t *testing.T) {
+	world := newTestProgramEditor(t)
+	fixed := world.controller.read
+	world.controller.read = func(ctx context.Context, id Id) (*programExportSource, error) {
+		source, err := fixed(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		scope, err := world.fixture.host.CaptureMemberTeamScope(ctx, world.fixture.net.ownerMemberId)
+		if err != nil {
+			return nil, err
+		}
+		current := *source
+		current.scope = scope
+		return &current, nil
+	}
+	before := world.fixture.scope
+	world.harness.skill = &testProgramEditorSkill{HarnessSkill: world.harness.skill, register: func() {
+		// the fixture's config has no agent repos turned on, and a repo of any kind moves it
+		testConsentRowsRepo(world.fixture.net, world.fixture.net.owner, "program editor agent", protocol.RepoKind_REPO_KIND_GENERAL)
+	}}
+	preview := world.proposal(t)
+	if before.Current() {
+		t.Fatal("the registration left the config where the review was read")
+	}
+
+	testConsentRowsRepo(world.fixture.net, world.fixture.net.owner, "another repo", protocol.RepoKind_REPO_KIND_GENERAL)
+	if _, err := world.controller.Decide(t.Context(), &ProgramEditorDecision{Proposal: preview.Proposal, Decision: "accept"}, true); err == nil || world.saved != 0 {
+		t.Fatalf("a proposal was accepted under a config nobody reviewed: %v, %d saved", err, world.saved)
 	}
 }
 

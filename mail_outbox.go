@@ -181,18 +181,6 @@ func mailOutboxSendIdOfReader(message io.Reader) (Id, bool) {
 	return sendId, err == nil
 }
 
-// Whether standing lets the network send internet mail (the file header's standing row).
-func mailOutboxStandingAllows(status *AbuseStatus) bool {
-	if status == nil || !status.Verified {
-		return false
-	}
-	switch status.Standing {
-	case AbuseStandingStandard, AbuseStandingTrusted, AbuseStandingRestricted:
-		return true
-	}
-	return false
-}
-
 // Writes args' entry at o/<h>/<effect_key>, created only if absent (see the file header). ErrMailOutboxStanding for a
 // network that may send no internet mail; any other error leaves the entry unwritten or, where the write's answer was
 // lost, maybe written, which a Queue under the same key settles.

@@ -18,7 +18,8 @@ import (
 
 const urThreadsUsage = `  ur threads [--network=<net>]
   ur threads finish (<id> | --all [--repo=<dir>]) [--network=<net>]
-  ur threads (drop | restore) <id> [--network=<net>]
+  ur threads drop <id> [--not-a-question] [--network=<net>]
+  ur threads restore <id> [--network=<net>]
   ur threads (add | remove) <dir> [--network=<net>]
   ur threads folders [--network=<net>]`
 
@@ -39,7 +40,13 @@ func urThreadsLines(review *sidecar.ThreadReview) []string {
 	for _, group := range review.Groups {
 		lines = append(lines, fmt.Sprintf("%s (%d)", urThreadText(group.Name), len(group.Rows)))
 		for _, row := range group.Rows {
-			label := urThreadText(row.Title)
+			label, reports := urThreadText(row.Title), ""
+			if row.Kind == "problem" {
+				label = "Problem: " + label
+				if reports = fmt.Sprintf("%d reports", len(row.ProblemRunIds)); len(row.ProblemRunIds) == 1 {
+					reports = "1 report"
+				}
+			}
 			if row.Untrusted {
 				label = "[untrusted] " + label
 			}
@@ -52,7 +59,7 @@ func urThreadsLines(review *sidecar.ThreadReview) []string {
 			}
 			where := strings.TrimSpace(strings.Join([]string{row.Repository, row.Branch, row.Worktree}, " "))
 			details := []string{}
-			for _, word := range []string{row.Next, where, age, row.Source, row.Closed} {
+			for _, word := range []string{row.Next, where, strings.Join(row.Marks(), " · "), reports, age, row.Source, row.Closed} {
 				if text := urThreadText(word); text != "" {
 					details = append(details, text)
 				}
@@ -98,7 +105,7 @@ func runUrThreads(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		return nil
 	case on("finish") || on("drop") || on("restore"):
 		id, _ := options.String("<id>")
-		choice := &sidecar.ThreadChoice{Id: id, All: on("--all")}
+		choice := &sidecar.ThreadChoice{Id: id, All: on("--all"), NotOpen: on("--not-a-question")}
 		for _, verb := range []string{sidecar.ThreadFinish, sidecar.ThreadDrop, sidecar.ThreadRestore} {
 			if on(verb) {
 				choice.Verb = verb

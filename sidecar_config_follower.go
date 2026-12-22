@@ -145,8 +145,8 @@ func DefaultSidecarConfigFollowerSettings() *SidecarConfigFollowerSettings {
 
 // What a follower runs on beyond its Sidecar.
 type SidecarConfigFollowerArgs struct {
-	// This host's device may propose Genesis on an empty log (§7.9's Bootstrap). At api only a top-level client may,
-	// and api checks its owner's membership; a device client's child, as an app's sidecar is, makes its own island's.
+	// This host's device may propose Genesis on an empty log (§7.9's Bootstrap), an app's sidecar too. At api only the
+	// network owner's may, which api checks.
 	BootstrapFirstOwner bool
 	// The config repo's head reader through evs: each base's head is checked by it, and the acl follower's local
 	// policy and the bridge's compile read heads through it. Nil holds every base withheld.
@@ -565,6 +565,22 @@ func (self *SidecarConfigFollower) CurrentConfigKey(ctx context.Context) (*EvsRe
 		return nil, err
 	}
 	return self.args.Gkm.EnsureWritable(ctx, repoId)
+}
+
+// A channel closed once this device's keychain next takes a generation of the network's config repo, armed before the
+// caller looks at the one it holds. It never closes where the key client gives no such signal, or before the network's
+// state stands.
+func (self *SidecarConfigFollower) ConfigKeyTaken() <-chan struct{} {
+	joiner, ok := self.args.Gkm.(GkmConfigJoiner)
+	if !ok {
+		return nil
+	}
+	configRepoId, ok := aclFollowerConfigRepoId(self.VerifiedState())
+	if !ok {
+		return nil
+	}
+	_, taken := joiner.RepoKeyHeld(configRepoId)
+	return taken
 }
 
 // The config repo's key of generation, from the key client: nil before the follower stands, with no key client, and for

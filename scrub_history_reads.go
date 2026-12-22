@@ -3,10 +3,16 @@
 // are outside that path. Runs can join across pages and on another device,
 // so keep only identifiers, edges and masked destination metadata until the
 // local scan ends. No model or harness takes a request from this reader.
+//
+// An attached harness's own model read whatever its hooks and transcript
+// hold (§37.13). A match whose record cannot say that the text stayed on
+// the person's devices leaves that unsettled, never denied.
 package sidecar
 
 import (
 	"context"
+	"encoding/json"
+	"slices"
 
 	"google.golang.org/protobuf/proto"
 
@@ -38,6 +44,16 @@ type scrubHistoryReads struct {
 	parts    map[Id][]scrubHistoryNode
 	blobs    []Id
 	calls    []scrubHistoryCall
+	// Each run's harness, when the entries a capture writes, and ur's own Harness beside its session, first held a match,
+	// and the runs whose model calls name their own model, as the gateway's do.
+	harnesses map[Id]string
+	captured  map[Id]int64
+	called    map[Id]bool
+	// Calls to a model that is not local, by run, whose context the record does not hold.
+	unread map[Id]bool
+	// Runs with a match, and whether a match stands where the text may have left with nothing naming where to.
+	matched  map[Id]bool
+	mayLeave bool
 }
 
 // Each preview owns its evidence, separate from the person's list.
@@ -47,7 +63,78 @@ func newScrubHistoryReads() *scrubHistoryReads {
 		copies:   map[scrubHistoryNode][]scrubHistoryNode{},
 		children: map[scrubHistoryNode][]scrubHistoryNode{},
 		parts:    map[Id][]scrubHistoryNode{},
+
+		harnesses: map[Id]string{},
+		captured:  map[Id]int64{},
+		called:    map[Id]bool{},
+		unread:    map[Id]bool{},
+		matched:   map[Id]bool{},
 	}
+}
+
+// Whether a recorded message only received its text: the person's line or a
+// tool's result. A tool call may have carried its arguments anywhere.
+func scrubHistoryStays(item []byte) bool {
+	var entry struct {
+		Message struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(item, &entry) != nil {
+		return false
+	}
+	switch entry.Message.Role {
+	case "user", "toolResult":
+		return true
+	case "assistant":
+		var blocks []struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(entry.Message.Content, &blocks) != nil {
+			return false
+		}
+		for _, block := range blocks {
+			if block.Type != "text" && block.Type != "thinking" {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// Notes a match in a run's captured entries at its earliest.
+func (self *scrubHistoryReads) capture(run Id, atMs int64) {
+	if at, ok := self.captured[run]; !ok || atMs < at {
+		self.captured[run] = atMs
+	}
+}
+
+// The runs whose captured entries hold a match and that ur's own Harness did not run: its session and its calls say the
+// same of a run of its own.
+func (self *scrubHistoryReads) attached() []Id {
+	runs := []Id{}
+	for run := range self.captured {
+		if self.harnesses[run] != HarnessRunHarnessName {
+			runs = append(runs, run)
+		}
+	}
+	slices.SortFunc(runs, Id.Cmp)
+	return runs
+}
+
+// Whether some match may have left without a record that names where to.
+func (self *scrubHistoryReads) unsettled() bool {
+	if self.mayLeave {
+		return true
+	}
+	for run := range self.matched {
+		if self.unread[run] {
+			return true
+		}
+	}
+	return slices.ContainsFunc(self.attached(), func(run Id) bool { return self.harnesses[run] == "" })
 }
 
 // A model or provider name can itself contain the person's query.
@@ -65,9 +152,29 @@ func (self *scrubHistoryReads) collect(entry *RecordReadEntry, projection scrubH
 	header := entry.Header.Header
 	run, err := IdFromBytes(header.GetRunId())
 	if err != nil {
+		self.mayLeave = self.mayLeave || matched
 		return
 	}
+	if matched {
+		self.matched[run] = true
+		switch entry.Kind() {
+		case RecordKindContext, RecordKindTranscript, RecordKindToolCall, RecordKindHookEvent:
+			self.capture(run, header.GetTimeMillis())
+		case RecordKindSessionEntry:
+			body := &protocol.SessionEntryBody{}
+			self.mayLeave = self.mayLeave || proto.Unmarshal(entry.Body, body) != nil || !scrubHistoryStays(body.GetItem())
+		case RecordKindModelCall:
+			// its own destination says where it went
+		default:
+			self.mayLeave = true
+		}
+	}
 	switch entry.Kind() {
+	case RecordKindContext:
+		body := &protocol.ContextBody{}
+		if proto.Unmarshal(entry.Body, body) == nil && body.GetHarness() != "" {
+			self.harnesses[run] = body.GetHarness()
+		}
 	case RecordKindSessionBlob:
 		if !matched {
 			return
@@ -120,9 +227,14 @@ func (self *scrubHistoryReads) collect(entry *RecordReadEntry, projection scrubH
 		}
 	case RecordKindModelCall:
 		body := &protocol.ModelCallBody{}
-		if proto.Unmarshal(entry.Body, body) != nil || body.GetContext() == nil || body.GetRoute() == "local" {
+		if proto.Unmarshal(entry.Body, body) != nil || body.GetRoute() == "local" {
 			return
 		}
+		if body.GetContext() == nil {
+			self.unread[run] = true
+			return
+		}
+		self.called[run] = true
 		label := "none"
 		if body.GetRoute() == "tee" {
 			label = body.GetAttestation().GetLabel()
@@ -197,7 +309,7 @@ func scrubHistoryDestinationOf(sent RedactionSentTo) scrubHistoryDestination {
 // A copied item contributes its own content alone. An input inherits its
 // parents, while the separate system message contributes just itself.
 func (self *scrubHistoryReads) appendCaveats(ctx context.Context, preview *RedactionPreview, value []byte, settings *ScrubSettings) error {
-	if len(self.calls) == 0 {
+	if len(self.calls) == 0 && len(self.captured) == 0 {
 		return nil
 	}
 	for _, blob := range self.blobs {
@@ -219,6 +331,20 @@ func (self *scrubHistoryReads) appendCaveats(ctx context.Context, preview *Redac
 			entry.Class = candidate.class
 			break
 		}
+	}
+	noted := map[Id]bool{}
+	for _, caveat := range preview.Caveats {
+		if caveat.Sent.Kind == RedactionSentToHarness && caveat.Sent.RunId != nil {
+			// the capture noted this session as it happened
+			noted[*caveat.Sent.RunId] = true
+		}
+	}
+	for _, run := range self.attached() {
+		if self.harnesses[run] == "" || self.called[run] || noted[run] {
+			continue
+		}
+		entry.SentTo = []RedactionSentTo{*RedactionSentToOwnModel(self.harnesses[run], run, self.captured[run])}
+		preview.Caveats = append(preview.Caveats, entry.Caveats()...)
 	}
 	live := map[scrubHistoryDestination]bool{}
 	for _, caveat := range preview.Caveats {

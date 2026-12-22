@@ -9,11 +9,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"path"
-	"strings"
 	"sync"
 )
 
-// A path opens directly. Words open a list of readable candidates.
+// A path opens directly. Words open a list of readable candidates. A run's
+// node and the place of one of its links select the file a mention is of.
 // Only a separate, explicit restore can reopen a dropped draft.
 type FileOpenArgs struct {
 	Host      string `json:"host,omitempty"`
@@ -23,6 +23,9 @@ type FileOpenArgs struct {
 	DraftId   string `json:"draft_id,omitempty"`
 	Restore   bool   `json:"restore,omitempty"`
 	NamesOnly bool   `json:"names_only,omitempty"`
+	Run       string `json:"run,omitempty"`
+	Node      string `json:"node,omitempty"`
+	Link      int    `json:"link,omitempty"`
 }
 
 // What the person's UI can show before opening the editor.
@@ -37,6 +40,9 @@ type FileCard struct {
 	ReadOnly       string   `json:"read_only,omitempty"`
 	Why            string   `json:"why,omitempty"`
 	DraftIds       []string `json:"draft_ids,omitempty"`
+	// A mention's file that is no more: when it was removed, and the last version its repo keeps.
+	DeletedSeconds int64  `json:"deleted_seconds,omitempty"`
+	Version        uint64 `json:"version,omitempty"`
 	// The media type of a file that is no text, such as an image, whose card shows its kind and size alone.
 	Kind string `json:"kind,omitempty"`
 }
@@ -81,25 +87,39 @@ func (self *Sidecar) fileCard(ctx context.Context, agentId, name, why string, se
 // Paths resolve exactly. A folder's children are newest first. A word
 // query returns no more than the configured number of complete cards.
 func (self *Sidecar) FileCards(ctx context.Context, args FileOpenArgs) (*FileCardResult, error) {
-	return self.fileCards(ctx, args, false)
+	return self.fileCards(ctx, self.fileHostArgs(args), false)
 }
 
 // FileCards, or with alone only what the session's workspace holds, for a person on another device (§39.18).
 func (self *Sidecar) fileCards(ctx context.Context, args FileOpenArgs, alone bool) (*FileCardResult, error) {
 	settings := DefaultFileEditorSettings()
 	result := &FileCardResult{Cards: []*FileCard{}}
-	if (args.Path == "") == (strings.TrimSpace(args.Query) == "") {
+	if !args.SelectsCard() || args.Node != "" && (alone || args.Host != "") {
 		return nil, errHarnessDesignNotAllowed
+	}
+	if args.Node != "" {
+		card, err := self.fileMentionCard(ctx, args)
+		if err != nil {
+			return nil, err
+		}
+		result.Cards = append(result.Cards, card)
+		return result, nil
 	}
 	if args.Host != "" {
 		if args.AgentId != "" {
 			return nil, errHarnessDesignNotAllowed
 		}
 		host, err := self.fileSession(args.Host)
+		if err == nil {
+			result, err = (&fileRemoteTarget{owner: self, host: host, settings: settings}).cards(ctx, args)
+		}
+		if args.Path != "" && errors.Is(err, ErrFileHostAway) {
+			return fileAwayCard(args.Host, args.Path)
+		}
 		if err != nil {
 			return nil, err
 		}
-		return (&fileRemoteTarget{owner: self, host: host, settings: settings}).cards(ctx, args)
+		return result, nil
 	}
 	query := FileFindArgs{Query: args.Query, Limit: settings.CardCount}
 	if args.NamesOnly {
@@ -203,9 +223,12 @@ type FileFolderEventSource func(SidecarStore, string, string, *FileFindSettings,
 
 // An enrolled device's active editor handles.
 type fileEditors struct {
-	nativeFolder   FileFolderEventSource
-	watchFolder    func(string, func(string)) (func(), error)
-	hosts          map[string]*fileSessionHost
+	nativeFolder FileFolderEventSource
+	watchFolder  func(string, func(string)) (func(), error)
+	hosts        map[string]*fileSessionHost
+	hostDevices  map[string]Id
+	// The host of each agent the person attached to elsewhere, kept past its link.
+	hostAgents     map[Id]string
 	draftClaims    fileDraftClaims
 	recoveryOnce   sync.Once
 	recoveryWake   func()
@@ -293,6 +316,7 @@ func (self *Sidecar) FileOpen(ctx context.Context, args FileOpenArgs) (*FileEdit
 		return nil, errHarnessDesignNotAllowed
 	}
 	settings := DefaultFileEditorSettings()
+	args = self.fileHostArgs(args)
 	route := fileSaveRoute{Host: args.Host, AgentId: args.AgentId}
 	target, err := self.fileRouteTarget(route, args.Path, settings)
 	if err != nil {

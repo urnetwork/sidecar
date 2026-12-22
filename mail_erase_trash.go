@@ -11,6 +11,10 @@
 // of that month was written. That can only make a shred later: by as long as the month's flags kept changing after
 // the trash, and not at all once they rest. The shredding device's own clock is trusted for now.
 //
+// Each device that administers a mailbox or a group repo calls it from its ingest, at its first pass and once a day
+// after (MailIngestSettings.TrashInterval), so a message leaves its trash whichever of them is on. Two that meet are
+// safe: each reads the erasure ref first, and an ERASE of keys gone already counts as done.
+//
 // On every leg but the extension's.
 
 package sidecar
@@ -54,7 +58,7 @@ func (self *MailEraser) ShredTrash(ctx context.Context) (*MailTrashShred, error)
 		}
 	}
 	slices.Sort(months)
-	now := self.clock.Now()
+	now := self.trashClock.Now()
 	for _, month := range months {
 		due, waiting, err := self.trashDue(ctx, month, now)
 		shred.Waiting += waiting
