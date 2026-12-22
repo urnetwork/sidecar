@@ -4,6 +4,9 @@ package computetest
 
 import (
 	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +22,48 @@ import (
 	"github.com/urnetwork/sidecar"
 	"github.com/urnetwork/sidecar/sidecartest"
 )
+
+// A process that reads its roots once is given these fakes' before either is made, so the root a seed names must be the
+// one the fake of that seed serves under.
+func TestFakeGitHostRootFirst(t *testing.T) {
+	const seed = "root first"
+	host := newTestGitHost(t, &FakeGitHostArgs{Seed: seed})
+	provider, err := NewFakeInferenceProvider(&FakeInferenceProviderArgs{Seed: seed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(provider.Close)
+	for _, served := range []struct {
+		service FakeTlsService
+		host    string
+		dial    func(ctx context.Context, network string, address string) (net.Conn, error)
+	}{
+		{service: FakeTlsServiceGitHost, host: FakeGitHostName, dial: host.DialContext},
+		{service: FakeTlsServiceProvider, host: provider.Host(), dial: provider.DialContext},
+	} {
+		for _, named := range []string{seed, "another seed"} {
+			root, err := FakeTlsRootPem(named, served.service)
+			if err != nil {
+				t.Fatal(err)
+			}
+			roots := x509.NewCertPool()
+			if !roots.AppendCertsFromPEM(root) {
+				t.Fatal("no root in the PEM")
+			}
+			raw, err := served.dial(t.Context(), "tcp", served.host+":443")
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn := tls.Client(raw, &tls.Config{ServerName: served.host, RootCAs: roots, MinVersion: tls.VersionTLS13})
+			err = conn.HandshakeContext(t.Context())
+			raw.Close()
+			unknown := x509.UnknownAuthorityError{}
+			if named == seed && err != nil || named != seed && !errors.As(err, &unknown) {
+				t.Fatal(served.service, named, err)
+			}
+		}
+	}
+}
 
 // The people and the repository most of these tests share.
 const (
