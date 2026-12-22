@@ -40,7 +40,7 @@ var followed = []uint32{
 	unix.SYS_SETUID, unix.SYS_SETGID, unix.SYS_SETREUID, unix.SYS_SETREGID, unix.SYS_SETRESUID, unix.SYS_SETRESGID, unix.SYS_SETFSUID, unix.SYS_SETFSGID, unix.SYS_SETGROUPS, unix.SYS_GETSOCKOPT,
 }
 
-// Those that read the wall clock, followed where the computer's differs.
+// Those that read a clock, followed where the computer's differ.
 var followedClock = []uint32{unix.SYS_CLOCK_GETTIME, unix.SYS_GETTIMEOFDAY}
 
 func becomeProgram(clock bool, program string, argv []string) {
