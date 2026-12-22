@@ -1345,9 +1345,8 @@ func agentsMemberRepos(ctx context.Context, client *AgentsClient, place *agentsP
 }
 
 // Every message addressed to name (agentsAddressedTo) in the member's repos, by repo, thread and (seq, id), each
-// thread stopping at its close; only those its record has not taken where unread. SKILL-M11-05's Untaken reads the
-// agent's own inbox and the agents repo alone, which misses a reply in a thread the agent opened in another agent's
-// repo, so the inbox reads every repo of the member.
+// thread stopping at its close; only those its record has not taken where unread. Every repo of the member is read, since
+// a reply stands in the repo its thread was opened in, which may be another agent's.
 func (self *AgentsTools) inboxMessages(ctx context.Context, client *AgentsClient, name AgentName, unread bool) ([]*AgentMessageRead, error) {
 	place, err := client.placeWithRepo()
 	if err != nil {

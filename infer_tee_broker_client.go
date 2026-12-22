@@ -160,7 +160,7 @@ func newSidecarInferTeeBroker(sidecar *Sidecar, settings *InferSettings) inferTe
 		Catalog: func() (inferTeeCatalogVersions, error) {
 			return sidecar.inferRemoteCatalog()
 		},
-		Clock: sidecar.clock,
+		Clock: sidecar.inferClock(),
 		Log:   sidecar.log,
 	})
 	if err != nil {

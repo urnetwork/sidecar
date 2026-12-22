@@ -129,6 +129,10 @@ func (self *Sidecar) NewHumanInput(host HumanInputHost) (*HumanInput, error) {
 	settings.Host = host
 	settings.DeviceId = me.SidecarId
 	settings.Clock = vault.store.clock
+	if harness := self.settings.Harness; harness != nil && harness.clock != nil {
+		// a prompt lasts by the time of the run that asks (SetClockForTest)
+		settings.Clock = harness.clock
+	}
 	settings.Vault = vault
 	return NewHumanInput(settings)
 }

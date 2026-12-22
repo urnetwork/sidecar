@@ -303,7 +303,7 @@ type harnessParkedDeadlineKey struct{}
 // its call alone. Streams already decoding finish before the next boundary.
 // Journal writes must finish their durable append or return their own error.
 func (self *harnessAgent) waitLimit(ctx context.Context, wait *HarnessWait, interrupt func(error)) (<-chan struct{}, *harnessTimedAction) {
-	if ctx.Value(harnessParkedDeadlineKey{}) != nil || wait.Cause == HarnessWaitApproval {
+	if ctx.Value(harnessParkedDeadlineKey{}) != nil || ctx.Value(harnessCheckoutSaveKey{}) != nil || wait.Cause == HarnessWaitApproval {
 		return nil, nil
 	}
 	switch wait.Row {

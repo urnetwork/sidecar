@@ -54,3 +54,36 @@ func TestShareFrozenFileRendersTheSameBytes(t *testing.T) {
 		t.Fatalf("a render at the review's expiry: %d bytes, %v", len(data), err)
 	}
 }
+
+// A person's approved share meets the device's own keychain write, as its first push to a new repository makes one, and
+// waits it out: the write says nothing of the person or the program, and a refusal here would spend the approval on "the
+// effect did not happen". A write that outlasts ReviewCheckTimeout is refused.
+func TestShareFrozenFileWaitsForAKeychainWrite(t *testing.T) {
+	fixture := newTestProgramExport(t, true, nil)
+	fixture.clock.firesWaits = true
+	review, _ := fixture.review(t, testProgramDefinition())
+	gate := fixture.scope.keychain.persistLock
+	// one check begun with the write held, once it has set its bound
+	check := func() <-chan bool {
+		t.Helper()
+		gate.Lock()
+		waits, _ := fixture.clock.waitCount.Get()
+		checked := make(chan bool, 1)
+		go func() { checked <- review.current(t.Context()) }()
+		fixture.clock.awaitWaitCount(waits + 1)
+		return checked
+	}
+
+	checked := check()
+	gate.Unlock()
+	if !<-checked {
+		t.Fatal("a keychain write that ended refused the share")
+	}
+
+	checked = check()
+	fixture.clock.Advance(fixture.host.settings.Program.ReviewCheckTimeout)
+	if <-checked {
+		t.Fatal("the share went on while the keychain write was held")
+	}
+	gate.Unlock()
+}

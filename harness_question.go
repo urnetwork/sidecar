@@ -525,7 +525,7 @@ func (self *harnessQuestions) watchAnswer(agent *harnessAgent, wait *harnessQues
 	ctx := agent.workContext(agent.lifeCtx)
 	resume := harnessObserveWorkWait(ctx, wait.request.RunId, wait.request.AgentId,
 		"waiting for an answer", AgentWorkAttentionQuestion, wait.request.Id.String())
-	agent.parkedWorkers.Go(func() {
+	agent.goWaking(func() {
 		// the question outlives its run and the run's limit, still answerable (§35.9, §36.6)
 		answer, err := self.awaitResolution(context.WithValue(ctx, harnessParkedDeadlineKey{}, true), wait, HarnessWaitHoldsCall)
 		resume()

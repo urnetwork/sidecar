@@ -192,7 +192,7 @@ func harnessProgramProblems(versions []*ThreadVersion, program Id) []*HarnessThr
 // Attach only the bounded problem descriptions to the entry agent's context. They remain
 // quoted observations, outside the program instructions and never part of a permission.
 func (self *harnessAgent) journalProgramProblems(ctx context.Context) error {
-	if self.spec.Program == nil || self.promptProgram != nil || self.parent != nil || self.harness.threads == nil {
+	if !self.programRun() || self.parent != nil || self.harness.threads == nil {
 		return nil
 	}
 	store := self.harness.threads.store

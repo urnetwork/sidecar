@@ -7,6 +7,7 @@ package sidecar
 import (
 	"context"
 	"crypto/sha256"
+	"fmt"
 )
 
 // Reject imports, new versions, standing work and selected entries.
@@ -92,7 +93,10 @@ func (self *Harness) childProgram(ctx context.Context, offer *harnessChildOffer,
 		return nil, ErrHarnessRpcRefused
 	}
 	view, err := client.Card(ctx, offer.ParentName)
-	if err != nil || view == nil || view.AgentCardRead == nil || view.Card == nil ||
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrHarnessRpcRefused, err)
+	}
+	if view == nil || view.AgentCardRead == nil || view.Card == nil ||
 		view.Card.AgentId != offer.Card || view.Card.Name != offer.ParentName || view.Card.IsRetired() ||
 		view.Card.SidecarId != peer || view.WriterSidecarId != peer || view.Version == 0 || view.Version != view.Newest || len(view.PassedOver) != 0 {
 		return nil, ErrHarnessRpcRefused
