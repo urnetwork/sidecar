@@ -591,9 +591,12 @@ func (self *EvsClient) placeRepo(ctx context.Context, args *EvsCreateRepoArgs) (
 // Places a repo whose RepoCreate is filed. The place call is the first to need the admin scope that entry gives its
 // filer, which api's gate may not hold yet, as STATEMENT_MISSING says evs's does not.
 func (self *EvsClient) placeFiledRepo(ctx context.Context, repoId Id) error {
-	return self.Repo(repoId).callFreshAdmin(ctx, evsPlaceCall(repoId), func(err error) bool {
-		return errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused
-	})
+	return self.Repo(repoId).callFreshAdmin(ctx, evsPlaceCall(repoId), evsPlaceLagging)
+}
+
+// Whether a place's refusal is api's gate not holding the repo's RepoCreate yet.
+func evsPlaceLagging(err error) bool {
+	return errors.Is(err, errEvsNoServiceToken) && sidecarServiceTokenRefusalOf(err).scopeRefused
 }
 
 // A lifecycle call, one of the first to need the admin scope that an entry just filed gives this device: what lagging

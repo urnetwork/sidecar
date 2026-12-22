@@ -55,6 +55,16 @@ func (self *storageMigrationRun) place(ctx context.Context, repo *SidecarMigrati
 	if self.keys == nil && groups == nil {
 		return fmt.Errorf("%w: no source for the whole move's GKM objects", ErrStorageMigrationIncomplete)
 	}
+	if self.mergeAccess != nil && self.mergeAccess.CreateRepo != nil {
+		// the destination places no repo its own log does not name (§7.9's merge row)
+		if err := self.mergeAccess.CreateRepo(ctx, self.migration.MigrationId, repo.RepoId); err != nil {
+			if errors.Is(err, ErrConfigRefused) || errors.Is(err, errStorageMergeRepoDiffers) || errors.Is(err, errStorageMergePresence) {
+				// nothing was copied, cut or freed: this repo waits, the others go on
+				return &storageMigrateClashError{reason: SidecarMigrationClashRefused, err: err}
+			}
+			return err
+		}
+	}
 	call := evsPlaceCall(repo.RepoId)
 	id := evsUrlId(self.migration.MigrationId)
 	if self.mergeAccess != nil {
@@ -62,7 +72,8 @@ func (self *storageMigrationRun) place(ctx context.Context, repo *SidecarMigrati
 	} else {
 		call.path += "?migration=" + id
 	}
-	if err := self.destination.Repo(repo.RepoId).callLifecycle(ctx, call); err != nil {
+	// a merge's RepoCreate was filed just now, which a hosted store's gate may not hold yet
+	if err := self.destination.Repo(repo.RepoId).callFreshAdmin(ctx, call, evsPlaceLagging); err != nil {
 		return err
 	}
 	if self.keys != nil {
