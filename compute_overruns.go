@@ -417,7 +417,8 @@ type computeOverrunNotice struct {
 }
 
 // Coalesce duplicate refreshes and throttle accepted providers to one notice
-// per UTC day. The event carries no account, model, agent or charge details.
+// per UTC day, whose first read after a start leaves out the days before it.
+// The event carries no account, model, agent or charge details.
 func (self *ComputeClient) observeOverruns(view *ComputeOverrunsView, networkId Id) {
 	notices := []SidecarEvent{}
 	paused := []string{}
@@ -429,7 +430,7 @@ func (self *ComputeClient) observeOverruns(view *ComputeOverrunsView, networkId 
 			self.overrunNotices = map[string]computeOverrunNotice{}
 		}
 		for _, p := range view.Providers {
-			last := self.overrunNotices[p.Provider]
+			last, known := self.overrunNotices[p.Provider]
 			if p.Revision < last.revision {
 				if slices.Contains(self.pausedProviders, p.Provider) {
 					paused = append(paused, p.Provider)
@@ -452,7 +453,8 @@ func (self *ComputeClient) observeOverruns(view *ComputeOverrunsView, networkId 
 					if p.State == "kept" {
 						day := time.UnixMilli(last.latestMs).UTC().Format(time.DateOnly)
 						if day != last.keptDay && item.SettleTimeMs > p.AnswerTimeMs {
-							notify = true
+							// a device that starts again can't tell what it showed on an earlier day, so it says nothing of one
+							notify = known || day == self.clock.Now().UTC().Format(time.DateOnly)
 							last.keptDay = day
 						}
 					} else if p.Open {

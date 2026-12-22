@@ -71,3 +71,32 @@ func TestComputeOverrunAnswerLiftsThePauseHere(t *testing.T) {
 		t.Fatalf("an older answer lifted a pause: %v", client.pausedProviders)
 	}
 }
+
+// A device that starts again holds no cursor. Its first read says nothing of a kept provider's overrun on an earlier day,
+// tells of one from today, and the next overrun notifies as before.
+func TestComputeOverrunKeptIsNotToldAgainAfterAStart(t *testing.T) {
+	clock := newTestComputeClock()
+	// noon
+	now := clock.Now()
+	for _, step := range []struct {
+		name    string
+		settled time.Duration
+		notices int
+	}{{name: "yesterday", settled: -13 * time.Hour, notices: 0}, {name: "today", settled: -time.Hour, notices: 1}} {
+		host := &testComputeHost{events: make(chan SidecarEvent, 10)}
+		client := &ComputeClient{host: host, clock: clock}
+		item := &ComputeOverrunItem{Provider: 3, ChargeId: NewId(), SettleTimeMs: now.Add(step.settled).UnixMilli()}
+		status := &ComputeProviderStatus{Provider: "saygm", State: "kept", Revision: 3, AnswerTimeMs: now.Add(-48 * time.Hour).UnixMilli()}
+		view := &ComputeOverrunsView{CanAnswer: true, Providers: []*ComputeProviderStatus{status}, Overruns: []*ComputeOverrunItem{item}}
+		network := NewId()
+		client.observeOverruns(view, network)
+		if len(host.events) != step.notices {
+			t.Errorf("an overrun of %s raised %d notices at a start, want %d", step.name, len(host.events), step.notices)
+		}
+		item.ChargeId, item.SettleTimeMs = NewId(), now.Add(24*time.Hour).UnixMilli()
+		client.observeOverruns(view, network)
+		if len(host.events) != step.notices+1 {
+			t.Errorf("after %s's, the next day's overrun left %d notices, want %d", step.name, len(host.events), step.notices+1)
+		}
+	}
+}
