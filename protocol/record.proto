@@ -486,6 +486,7 @@ message Coverage {                          // at run end, or after 10 min idle 
   repeated SeqRange bodies_dropped = 8;     // DESIGN-COMPUTE §24.5, §24.10: the writer's seqs in this log whose
                                             // session bodies its spool dropped, gap spool_drop, ascending, apart
   FileCounts files = 9;                     // absent where the run found, opened and saved nothing
+  PrivateCounts private = 10;               // V: absent where the run met no such value and asked for none
 }
 message FileCounts {                        // DESIGN-COMPUTE §39.21: a run's finds, and what the person did with the
                                             // files they opened from it. Counts alone: never a path, a word of a
@@ -502,6 +503,25 @@ message FileFindCount {
                                             // order; 0 a pattern's match, one by history alone, or no result
   bool linked = 2;                          // whether a link from history served one of the results (§39.8)
   uint64 count = 3;
+}
+message PrivateCounts {                     // DESIGN-COMPUTE §37.22: what a run met of the person's secrets and asked them
+                                            // for. Counts and rules' names alone: never a value, its hash or marker, a
+                                            // field's label or where a value went
+  repeated PrivateValueCount values = 1;    // each kind once, by its name, ascending
+  uint64 own_redacted = 2;                  // of the redacted ones, those of ur's formats and private keys, never asked
+                                            // about
+  uint64 fills = 3; uint64 fills_kept_back = 4;  // markers whose value went to its own service in a call, and markers
+                                            // a call was made without
+  uint64 inputs_asked = 5;                  // stand-ins the person was asked to fill: answered, declined or waiting
+  uint64 inputs_answered = 6;
+  uint64 inputs_declined = 7;               // cancelled, not answered in time, or answered for a call that had changed
+  uint64 values_in_logs = 8;                // results of calls given a private value that still held it on their way to
+                                            // the record. Always 0; another number is a fault of ur's
+}
+message PrivateValueCount {                 // the different values of one kind that a run met, each counted once
+  string kind = 1;                          // the rule that found them (§37.5)
+  uint64 found = 2; uint64 asked = 3;       // asked: those the person was asked about, answered or not
+  uint64 redacted = 4; uint64 kept = 5;     // as they stood at the entry
 }
 message SeqRange { uint64 first = 1; uint64 last = 2; }   // first <= last, from 1
 message RetentionPolicy {                   // Signed (purpose record-entry) by the log's admin

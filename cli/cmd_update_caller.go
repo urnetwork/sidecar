@@ -2,19 +2,22 @@
 // rollback and --yes are refused to a caller with a harness process among its ancestors, as `ur install --yes` and
 // `ur redact` are (§38.9), so an agent's shell can neither answer the question nor stand in for it.
 //
-// The rule is the daemon's, the one every other person-only method uses: its run store names each harness process its
-// hooks reported, and the daemon reads the caller's ancestry from the pid the socket gives it, which the caller cannot
-// set. ur update asks the instance's daemon through update.caller, without starting one; a daemon that answers
-// decides. With no daemon answering (none runs, it runs another release, it hosts no network yet, or its keychain is
-// locked, as after ten idle minutes, so its run store is shut) the process names decide: any ancestor named as a
-// harness program in HarnessProcessNames is one. An ancestry that cannot be read refuses, the closed reading. --check
-// and --dry-run change nothing and are never refused.
+// Two things name a harness process, and either refuses. The daemon's run store knows each one its hooks reported, whatever
+// its program is called, and the daemon reads the caller's ancestry from the pid the socket gives it, which the caller
+// cannot set; ur update asks the instance's daemon through update.caller, without starting one. And an ancestor named as a
+// harness program in HarnessProcessNames is one: the daemon asked may know nothing of it, since a harness ur is not set up
+// in reports no run, a hook may have found the daemon busy, and the caller picks which instance and network answers. With
+// no daemon answering (none runs, it runs another release, it hosts no network yet, or its keychain is locked, as after
+// ten idle minutes, so its run store is shut) the names decide alone, and then a runtime a harness may run on counts too
+// (HarnessRuntimeNames). An ancestry that cannot be read refuses, the closed reading. --check and --dry-run change nothing
+// and are never refused.
 
 package main
 
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -55,16 +58,28 @@ func urUpdateCallerMethods(target urDaemonTarget) []*sidecar.DaemonMethod {
 	}}
 }
 
-// Whether a harness process is among this process's ancestors: the daemon's answer, else the process names.
+// Whether a harness process is among this process's ancestors: a run the daemon knows, else the process names.
 func urUpdateUnderHarness(ctx context.Context, cli *urCli, settings *urUpdateSettings) (bool, error) {
-	if under, answered := urUpdateDaemonSays(ctx, cli, settings); answered {
-		return under, nil
+	under, answered := urUpdateDaemonSays(ctx, cli, settings)
+	if under {
+		return true, nil
 	}
 	ancestors, err := sidecar.ProcessAncestors(sidecar.SystemProcessTable(), cli.pid, settings.CallerAncestorDepthCount)
 	if err != nil {
 		return true, nil
 	}
-	return urUpdateHarnessNamed(ancestors, settings.HarnessProcessNames), nil
+	return urUpdateHarnessNamed(ancestors, urUpdateHarnessNames(settings, answered)), nil
+}
+
+// The names that read as a harness: beside a daemon's answer, those of the harness programs alone, since a person's own
+// terminal may run on the same runtime as a harness does, as an editor's remote server does on node.
+func urUpdateHarnessNames(settings *urUpdateSettings, answered bool) []string {
+	if !answered {
+		return settings.HarnessProcessNames
+	}
+	return slices.DeleteFunc(slices.Clone(settings.HarnessProcessNames), func(name string) bool {
+		return slices.Contains(settings.HarnessRuntimeNames, name)
+	})
 }
 
 // The instance's daemon's answer to update.caller, and whether one answered. No daemon is started for it.

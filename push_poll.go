@@ -103,6 +103,8 @@ type SidecarSyncCore struct {
 type SidecarSyncCoreDevice struct {
 	SidecarId Id
 	MemberId  Id
+	// The invite it joined by, nil for none.
+	InviteId *Id
 }
 
 // The sidecars a core answer lists as lacking a feature the services implement (DESIGN-COMPUTE §16.6's turn on row).
@@ -135,6 +137,7 @@ type sidecarSyncCoreReply struct {
 type sidecarSyncCoreDeviceReply struct {
 	SidecarId string `json:"sidecar_id"`
 	MemberId  string `json:"member_id"`
+	InviteId  string `json:"invite_id"`
 }
 
 // The named devices as the client reads them: an entry with an id that does not parse is dropped, since it names
@@ -150,7 +153,11 @@ func (self *sidecarSyncCoreReply) memberDevices() []SidecarSyncCoreDevice {
 		if sidecarErr != nil || memberErr != nil {
 			continue
 		}
-		devices = append(devices, SidecarSyncCoreDevice{SidecarId: sidecarId, MemberId: memberId})
+		device := SidecarSyncCoreDevice{SidecarId: sidecarId, MemberId: memberId}
+		if inviteId, err := ParseId(entry.InviteId); err == nil {
+			device.InviteId = &inviteId
+		}
+		devices = append(devices, device)
 	}
 	return devices
 }

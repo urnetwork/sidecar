@@ -242,10 +242,11 @@ type testSupportHost struct {
 	agentReaders func(scope string, version uint32) (supportReaderPair, error)
 	stateLock    sync.Mutex
 	approved     bool
-	declined     bool
-	requests     []*SidecarAction
-	lookups      map[SidecarActionKind]SidecarEffectLookup
-	drafts       []*RecordDraft
+	// what the gate answers once the person said no, nil while they have not
+	declined error
+	requests []*SidecarAction
+	lookups  map[SidecarActionKind]SidecarEffectLookup
+	drafts   []*RecordDraft
 	// the decisions an approved use spends, each a Signed as stored, which the effect runs under; nil runs it under no
 	// spend, as a standing grant does
 	spendDecisions [][]byte
@@ -276,8 +277,8 @@ func (self *testSupportHost) Authorize(ctx context.Context, action *SidecarActio
 	approved, declined, decisions, spendAction := self.approved, self.declined, self.spendDecisions, self.spendAction
 	self.stateLock.Unlock()
 	switch {
-	case declined:
-		return errors.New("declined")
+	case declined != nil:
+		return declined
 	case !approved:
 		return &ApprovalPendingError{ApprovalId: Id{0x27}}
 	}
@@ -825,6 +826,46 @@ func TestSupportOutwardMessagesFileKind27(t *testing.T) {
 		}
 		if c.name == "a file's" && len(world.service.attachments) != 1 {
 			t.Fatalf("%s: %d attachments", c.name, len(world.service.attachments))
+		}
+	}
+}
+
+// A message its person refused, by a denial or by cancelling its request, leaves the outbox with its files and shows in
+// no list, though the gate goes on refusing it; a resumed run's repeat of the call is answered declined and kept nowhere.
+func TestSupportDeclinedMessageLeavesTheOutbox(t *testing.T) {
+	for _, declined := range []error{ErrApprovalDenied, ErrApprovalCancelled} {
+		world := newTestSupportWorld(t)
+		args := world.taintedArgs("the build log is attached", "call-d")
+		args.Logs = true
+		args.Files = []*SupportFile{{Name: "build.log", Data: []byte("step 3 failed\n")}}
+		sent, err := world.send(args)
+		if err != nil || sent.Outcome != SupportOutcomeApprovalPending {
+			t.Fatalf("the message its person is asked about: %+v, %v", sent, err)
+		}
+		if files := world.outboxFiles(sent.ClientRef); len(files) != 3 {
+			t.Fatalf("the waiting message's files: %v", files)
+		}
+
+		world.host.declined = fmt.Errorf("%w: approval %s", declined, sent.ApprovalId)
+		world.pass()
+		if files := world.outboxFiles(sent.ClientRef); len(files) != 0 {
+			t.Fatalf("%v: the outbox keeps %v", declined, files)
+		}
+		if stubs, err := world.client.List(&SupportListArgs{}); err != nil || len(stubs) != 0 {
+			t.Fatalf("%v: the list is %+v, %v", declined, stubs, err)
+		}
+
+		again := world.taintedArgs("the build log is attached", "call-d")
+		repeated, err := world.send(again)
+		if err != nil || repeated.Outcome != SupportOutcomeDeclined || repeated.ClientRef != sent.ClientRef || repeated.ApprovalId != nil {
+			t.Fatalf("%v: the repeated call: %+v, %v", declined, repeated, err)
+		}
+		if outbox := world.outbox(); len(outbox) != 0 {
+			t.Fatalf("%v: after the repeat the outbox lists %+v", declined, outbox)
+		}
+		world.pass()
+		if posts := world.service.snapshot(); len(posts) != 0 {
+			t.Fatalf("%v: %d posts of a refused message", declined, len(posts))
 		}
 	}
 }

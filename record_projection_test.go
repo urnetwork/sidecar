@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -451,6 +452,60 @@ func TestRunCoverageRows(t *testing.T) {
 	page, err = projection.Coverage(t.Context(), &sidecar.RecordCoverageArgs{RunId: &runs[2]})
 	if err != nil || len(page.Rows) != 1 || !page.Rows[0].Open {
 		t.Fatalf("one run: %+v, %v", page, err)
+	}
+}
+
+// A session no hook has bound is tainted from its first call: its coverage reads untrusted on the device that wrote it,
+// withheld until the reader takes the taint, and still names itself this device's. The member's other device's does not.
+func TestRunCoverageOfThisDevice(t *testing.T) {
+	world := newTestRecordWorld(t)
+	device, otherDevice := world.device(true), world.device(true)
+	record, other := device.open(), otherDevice.open()
+	untold, bound, open := sidecar.NewId(), sidecar.NewId(), sidecar.NewId()
+	world.runs.StartRun(bound)
+	world.runs.StartRun(open)
+	coverage := func(runId sidecar.Id, harness string, source string) *sidecar.RecordDraft {
+		draft := testRecordDraftAt(sidecar.RecordKindCoverage, &runId, world.clock.Now().UnixMilli(), &protocol.Coverage{
+			RunId: runId.Bytes(), Harness: harness, Version: "2.1", Sources: []string{source},
+		})
+		draft.Source = sidecar.RecordSourceObserved
+		return draft
+	}
+	testRecordAppend(t, record, coverage(untold, "codex", sidecar.RecordCoverageSourceMcp))
+	testRecordAppend(t, other, coverage(bound, "claude", sidecar.RecordCoverageSourceHooks))
+	testRecordAppend(t, other, testRecordNote(&open, "open"))
+	for _, flushed := range []*sidecar.SidecarRecord{record, other} {
+		if err := flushed.Flush(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	projection := testRecordProjection(t, record, 64)
+	taints := 0
+	args := &sidecar.RecordCoverageArgs{Taint: func() error {
+		taints += 1
+		return nil
+	}}
+	for _, untrusted := range []bool{false, true} {
+		args.Untrusted = untrusted
+		page, err := projection.Coverage(t.Context(), args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(page.Rows) != 3 || page.Tainted != untrusted || (taints == 1) != untrusted {
+			t.Fatalf("untrusted %t: %d rows, tainted %t, %d taints", untrusted, len(page.Rows), page.Tainted, taints)
+		}
+		for _, row := range page.Rows {
+			if row.Local != (row.RunId == untold) {
+				t.Errorf("untrusted %t: whose the row is: %+v", untrusted, row)
+			}
+			if row.RunId != untold {
+				continue
+			}
+			if row.Trust != sidecar.RecordTrustUntrusted || row.Stub == untrusted || (row.Harness == "codex") != untrusted ||
+				!slices.Equal(row.Sources, []string{sidecar.RecordCoverageSourceMcp}) {
+				t.Errorf("untrusted %t: the untold session: %+v", untrusted, row)
+			}
+		}
 	}
 }
 
