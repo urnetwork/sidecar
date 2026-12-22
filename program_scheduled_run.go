@@ -87,6 +87,8 @@ type ProgramScheduleResult struct {
 	RunId   Id
 	// A template run's own result, nil for any other occurrence.
 	Template *ProgramTemplateRunResult
+	// A person's Run, which leaves the trigger's time alone.
+	personal bool
 }
 
 // One stable view of all schedules, including signed records still in the
@@ -272,6 +274,13 @@ func (self *ProgramScheduler) prepare(ctx context.Context, scheduleId Id) (Id, e
 	return head.entryId, nil
 }
 
+// Whether a schedule's catch-up and pause windows are ones this device runs under.
+func (self *ProgramSettings) scheduleWindows(body *protocol.ProgramScheduleBody) bool {
+	catchUp := time.Duration(body.GetCatchUpMinutes()) * time.Minute
+	pause := time.Duration(body.GetPauseLimitMinutes()) * time.Minute
+	return self.CatchUpMin <= catchUp && catchUp <= self.CatchUpMax && self.PauseLimitMin <= pause && pause <= self.PauseLimitMax
+}
+
 // Recompute the due time from verified history. Calls on the same device
 // serialize this read and the signed claim with every program publication.
 // The returned body belongs to the immutable view, outside the lock.
@@ -313,11 +322,10 @@ func (self *ProgramScheduler) claim(ctx context.Context, scheduleId Id, expected
 	if err != nil {
 		return nil, nil, err
 	}
-	catchUp := time.Duration(body.GetCatchUpMinutes()) * time.Minute
-	pause := time.Duration(body.GetPauseLimitMinutes()) * time.Minute
-	if catchUp < settings.CatchUpMin || catchUp > settings.CatchUpMax || pause < settings.PauseLimitMin || pause > settings.PauseLimitMax {
+	if !settings.scheduleWindows(body) {
 		return nil, nil, ErrProgramScheduleRefused
 	}
+	catchUp := time.Duration(body.GetCatchUpMinutes()) * time.Minute
 	switch {
 	case now.UnixMilli() > times.due.Add(max(catchUp, settings.ScheduleStartGrace)).UnixMilli():
 		result.Outcome = ProgramScheduleSkippedLate
@@ -428,7 +436,7 @@ func (self *ProgramScheduler) finishOnce(ctx context.Context, scheduleId Id, res
 			return err
 		}
 		times := trigger.occurrences(time.UnixMilli(activation.writtenMillis), time.UnixMilli(head.body.GetLastTimeMillis()), clockOrReal(self.Clock).Now())
-		if !times.due.IsZero() {
+		if !times.due.IsZero() && !result.personal {
 			terminal.Due = times.due
 			result.Missed = true
 		}
@@ -458,6 +466,11 @@ func (self *ProgramScheduler) RunDue(ctx context.Context, scheduleId Id) (*Progr
 	if err != nil || result.Outcome != ProgramScheduleRunning {
 		return result, err
 	}
+	return self.runClaimed(ctx, scheduleId, result, activation)
+}
+
+// Runs what this runner claimed and writes its end, whether its timer claimed it or a person's Run did.
+func (self *ProgramScheduler) runClaimed(ctx context.Context, scheduleId Id, result *ProgramScheduleResult, activation *programScheduleVersion) (*ProgramScheduleResult, error) {
 	start, err := self.checked(ctx, scheduleId, result, activation)
 	if err == nil {
 		origin := start.origin()

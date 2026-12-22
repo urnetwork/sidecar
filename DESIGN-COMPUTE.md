@@ -17475,6 +17475,29 @@ The install is the person's act, never an agent's (Q-PROG-8): no tool and no MCP
 
 For evals, only the person’s separate `draft_model` selects a drafting recipient. Drafts start off. Show the additional maximum cost per run for drafting and held-out comparisons, the model, its label and its own required disclosure. Bind that `drafts` quote and choice to the preview, installed version and kind 29. A worker, reviewer, imported program or earlier acknowledgment conveys no drafting consent. Recheck the offer and recipient against current authority at confirmation and use. Check both budgets without integer wrap, including both reviewer holds for every agent. A changed or unavailable input requires fresh proof. Keep the configured size limits for requests, actions and text.
 
+**A person's Run (QD-2149, TMPL-19).** Run on an installed template's page, `ur program run <template>` or the SDK's `Run` starts one run now. It takes no input and no deadline.
+
+```text
+asked      by the person alone, each time: the app's confirmed button, or a yes on /dev/tty, which the CLI asks for a
+           template whether or not --enclave names one; never by an agent, a model, a tool or a schedule
+where      in the enclave the active schedule names, over the person's own attested management link and the
+           `launch_agent` command that any program run in an enclave uses; --enclave with another name is refused.
+           The device says first what it can read itself: not installed yet, a run going on, the day's runs used
+           up, or an enclave that isn't there to ask, which starts nothing
+claim      the enclave's runner proves the approval, the version and the link again and appends one kind 59 running
+           claim. The claim's run id is the first 16 bytes of the SHA-256 of "ur template personal run", a zero byte
+           and, each after its length in one byte, the schedule, the program, the entry it replaces, the runner, the
+           approval and the manifest. So one Run follows one entry, and anyone who replays the history tells a
+           person's Run from a timer's. A claim that leaves the last occurrence's time alone under any other run id,
+           or beside a run still going, refuses the history, as on an older reader every such claim does
+clock      neither the claim nor its end moves `last_time_millis`; an occurrence that comes due during the run is
+           skipped as during any run, and the skip is what moves it
+count      it is one of the day's runs, by its claim's signed date
+after      the scheduled run's own path from the claim on: the same approval, pins, budgets, isolation, results and
+           delivery. The answer names the enclave, the run and the schedule, and no agent, since the checks come
+           first; what it came to stands in the schedule's history (41.8). A lost answer is not sent again
+```
+
 ### 41.8 A run: detect, check, fix, deliver
 
 Every run of a template, scheduled or started by the person, does the same. Its steps are the Harness's code wherever they can be:

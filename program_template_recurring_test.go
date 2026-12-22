@@ -47,6 +47,90 @@ func TestProgramTemplateVaultNoGenericLaunch(t *testing.T) {
 	}
 }
 
+// Records what a Run hands its enclave launcher.
+type testTemplateLauncher struct {
+	runs  int
+	other int
+}
+
+func (self *testTemplateLauncher) runProgramInEnclave(context.Context, *ProgramVersion, *ProgramRunArgs) (*ProgramRunResult, error) {
+	self.other++
+	return nil, ErrProgramRunNotBuilt
+}
+
+func (self *testTemplateLauncher) runTemplateInEnclave(_ context.Context, version *ProgramVersion, _ *ProgramRunArgs) (*ProgramRunResult, error) {
+	self.runs++
+	return &ProgramRunResult{Program: version.Program.Id}, nil
+}
+
+// Only a person's plain Run reaches the template's own route. A schedule, a receiving host, an input and a deadline
+// are still refused, and none of them falls through to an ordinary program's (QD-2149).
+func TestProgramTemplatePersonalRoute(t *testing.T) {
+	version, _ := testTemplateHealthVersion(t)
+	launcher := &testTemplateLauncher{}
+	run, err := NewProgramRun(&ProgramRunSources{
+		enclave: launcher,
+		Program: func(context.Context, Id) (*ProgramVersion, error) { return version, nil },
+		Harness: func() (*Harness, error) {
+			t.Error("a template reached this device's Harness")
+			return nil, ErrProgramRunNotBuilt
+		},
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := &ProgramRunArgs{Program: version.Program.Id, Confirmed: true}
+	if result, err := run.Start(t.Context(), args); err != nil || result.Program != version.Program.Id || launcher.runs != 1 {
+		t.Fatalf("the person's Run came to %+v %v", result, err)
+	}
+	if _, err := run.Start(t.Context(), &ProgramRunArgs{Program: version.Program.Id}); !errors.Is(err, ErrProgramConfirmationRequired) {
+		t.Fatalf("ran unconfirmed: %v", err)
+	}
+	for name, refused := range map[string]*ProgramRunArgs{
+		"input":    {Program: version.Program.Id, Confirmed: true, Inputs: map[string]string{"goal": "all"}},
+		"deadline": {Program: version.Program.Id, Confirmed: true, Deadline: time.UnixMilli(1)},
+		"receiver": {Program: version.Program.Id, Confirmed: true, recheck: func(context.Context) error { return nil }},
+	} {
+		if _, err := run.Start(t.Context(), refused); !errors.Is(err, ErrProgramTemplateUnavailable) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	scheduled := context.WithValue(t.Context(), approvalScheduleContextKey{}, &programScheduledRun{})
+	if _, err := run.Start(scheduled, args); !errors.Is(err, ErrProgramTemplateUnavailable) {
+		t.Errorf("a schedule: %v", err)
+	}
+	if launcher.runs != 1 || launcher.other != 0 {
+		t.Fatalf("%d template routes, %d ordinary ones", launcher.runs, launcher.other)
+	}
+}
+
+// The enclave's answer names the claim under the template's own schedule and no agent, and an ordinary program's names
+// its agent and no schedule.
+func TestProgramTemplateRunAnswer(t *testing.T) {
+	version, _ := testTemplateHealthVersion(t)
+	template := version.Program
+	schedule, other := template.Template.Selection.ScheduleId, NewId()
+	ordinary := testRunProgram(true)
+	for _, c := range []struct {
+		program *Program
+		result  ProgramRunResult
+		started bool
+	}{
+		{program: template, result: ProgramRunResult{Name: "Guardrails", Run: NewId(), Schedule: &schedule}, started: true},
+		{program: template, result: ProgramRunResult{Name: "Guardrails", Run: NewId()}},
+		{program: template, result: ProgramRunResult{Name: "Guardrails", Run: NewId(), Schedule: &other}},
+		{program: template, result: ProgramRunResult{Name: "Guardrails", Schedule: &schedule}},
+		{program: template, result: ProgramRunResult{Name: "Guardrails", Run: NewId(), Schedule: &schedule, Agent: NewId()}},
+		{program: ordinary, result: ProgramRunResult{Name: "lead", Run: NewId(), Agent: NewId(), Model: "example-model"}, started: true},
+		{program: ordinary, result: ProgramRunResult{Name: "lead", Run: NewId(), Agent: NewId(), Model: "example-model", Schedule: &schedule}},
+		{program: ordinary, result: ProgramRunResult{Name: "lead", Run: NewId(), Model: "example-model"}},
+	} {
+		if started := c.result.startedOf(c.program); started != c.started {
+			t.Errorf("%s: %+v reads as started %t", c.program.Name, c.result, started)
+		}
+	}
+}
+
 // Match duplicate diagnostics as a multiset per rule. Keep the window
 // distinct from the full text, including in the presence of paused rules.
 func TestProgramTemplateVaultReportedFindings(t *testing.T) {
