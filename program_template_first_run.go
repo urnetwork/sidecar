@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// A template's first run, which its approval starts by itself (DESIGN-COMPUTE §41.7, §41.23). The approved enclave sees
+// A template's first run, which its approval starts by itself (DESIGN-COMPUTE §41.7, §41.29). The approved enclave sees
 // the new schedule entry, claims it once in the schedule's own signed history and does the install, with no model. Its
 // end stands there as any other run's does, and is the install's receipt on every device of the member:
 //

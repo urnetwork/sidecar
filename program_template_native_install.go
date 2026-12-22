@@ -1,7 +1,7 @@
 //go:build !ios_extension && !sidecar_http
 
 // The first run's checkout in the approved enclave, and the same install as the member's other devices see it (§41.7,
-// §41.23). The enclave writes one branch of the template's own in the member's repository, ur/<template>/install or
+// §41.29). The enclave writes one branch of the template's own in the member's repository, ur/<template>/install or
 // update, and nothing else: main stays as it is until the person takes the branch.
 package sidecar
 

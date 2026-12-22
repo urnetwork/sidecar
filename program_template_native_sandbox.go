@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// A template's checkout in the agents' container (DESIGN-COMPUTE §41.10, §41.23). Each install and each run has a new
+// A template's checkout in the agents' container (DESIGN-COMPUTE §41.10, §41.29). Each install and each run has a new
 // directory there, removed as it closes:
 //
 //	bin     the release's pinned commands, first on every check's PATH

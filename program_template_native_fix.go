@@ -1,6 +1,6 @@
 //go:build !ios_extension && !sidecar_http
 
-// A run's agent (DESIGN-COMPUTE §41.8, §41.23): it works in the run's own checkout in the agents' container, and the
+// A run's agent (DESIGN-COMPUTE §41.8, §41.29): it works in the run's own checkout in the agents' container, and the
 // tree it leaves is what the checks then read.
 package sidecar
 
