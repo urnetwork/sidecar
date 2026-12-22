@@ -165,6 +165,30 @@ func TestUpdateDaemonRestartsWithin24Hours(t *testing.T) {
 	}
 }
 
+// A unit stops the daemon as soon as it is asked, often while the command that asked is still ending, and the stop ends
+// that command: the daemon ends as any stopped one does, not with an error that its unit would count as a failure.
+func TestUpdateDaemonStoppedByItsUnitWhileItAsks(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	restarts := &testUpdateRestarts{quiet: true}
+	args := restarts.args(true, false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	asked := 0
+	args.Run = func(runCtx context.Context, argv []string) ([]byte, error) {
+		asked += 1
+		cancel()
+		<-runCtx.Done()
+		return nil, errors.New("signal: killed")
+	}
+	job := newTestUpdateJob(t, world, sidecartest.NewFakeClock(world.clock), args)
+	world.installScript(testUpdateNew)
+	job.step(ctx)
+	if _, stops := restarts.counts(); asked != 1 || stops != 0 {
+		t.Fatalf("the unit was asked %d times, and the daemon ended itself %d times", asked, stops)
+	}
+}
+
 // `ur update --restart now` restarts each of the person's daemons that started before it at once, whatever is open:
 // an auto-spawned one ends, and one run by hand keeps its release, saying so; a daemon started after it does nothing.
 func TestUpdateRestartNowRestartsAtOnce(t *testing.T) {
@@ -206,6 +230,44 @@ func TestUpdateRestartNowRestartsAtOnce(t *testing.T) {
 	laterJob.step(ctx)
 	if _, stops := later.counts(); stops != 0 {
 		t.Fatal("a daemon started after --restart now restarted")
+	}
+}
+
+// UPD-9: a daemon whose next check was drawn long before draws it again at its first look after `ur update --daily on`,
+// so the check comes within the day the command names, not once the time it had drawn has come.
+func TestUpdateDaemonChecksWithinTheDayAfterDailyOn(t *testing.T) {
+	world := newTestUpdateWorld(t, testUpdateOld)
+	world.installScript(testUpdateOld)
+	world.promote(testUpdateNew, 1, testUpdateStart.Add(-time.Hour), false)
+	// the last minute of whatever is drawn from
+	world.host.random = func(n int64) int64 { return n - 1 }
+	clock := sidecartest.NewFakeClock(world.clock)
+	job := newTestUpdateJob(t, world, clock, (&testUpdateRestarts{}).args(true, false))
+	ctx := context.Background()
+	job.step(ctx)
+	clock.Advance(world.readState().NextCheckAt.Sub(clock.Now()))
+	job.step(ctx)
+	drawn := world.readState().NextCheckAt
+	if reads := testUpdateStatementReads(world.urio.recorded()); reads != 1 || drawn.Sub(clock.Now()) <= world.settings.CheckPeriod {
+		t.Fatalf("after %d checks the next is drawn for %s, at %s", reads, drawn, clock.Now())
+	}
+
+	for _, setting := range []string{"off", "on"} {
+		if code, _, stderr := world.update(nil, "--daily", setting); code != urExitOk {
+			t.Fatalf("--daily %s: %d %q", setting, code, stderr)
+		}
+	}
+	on := clock.Now()
+	clock.Advance(world.settings.WatchInterval)
+	job.step(ctx)
+	again := world.readState().NextCheckAt
+	if again.IsZero() || again.After(on.Add(world.settings.CheckPeriod+world.settings.WatchInterval)) {
+		t.Fatalf("the checks were turned on at %s, and the next is drawn for %s", on, again)
+	}
+	clock.Advance(again.Sub(clock.Now()))
+	job.step(ctx)
+	if reads := testUpdateStatementReads(world.urio.recorded()); reads != 2 {
+		t.Fatalf("the daemon read latest.json %d times by %s, want a second time", reads, clock.Now())
 	}
 }
 

@@ -342,7 +342,7 @@ func mcpImportCall(ctx context.Context, call *McpCall, network McpToolNetwork, s
 		call.Session.server.binder == nil || call.Taint(ctx, sidecar.RunTaintEnclaveContainer) != nil || !call.Tainted() {
 		return nil, errMcpImportHeld
 	}
-	ctx, err := scope.AdmitCall(ctx, call.NetworkId, call.RunId, mcpCallAgentId(call), name, args, write, private)
+	ctx, err := scope.AdmitCall(sidecar.WithProgramImportWait(ctx, mcpCallTimeOf(ctx).pause), call.NetworkId, call.RunId, mcpCallAgentId(call), name, args, write, private)
 	if err != nil {
 		return nil, errMcpImportHeld
 	}
@@ -460,10 +460,12 @@ func mcpRunTool[In, Out any](
 		if uses > 1 {
 			return nil, nil, false, errMcpImportHeld
 		}
-		ctx, err = mcpImportCall(ctx, call, network, scope, spec.Name, arguments, spec.Tier != McpTierRead || spec.MayAct, private)
+		// a refused call answers no context, and the floor's last check above still reads with this one
+		admitted, err := mcpImportCall(ctx, call, network, scope, spec.Name, arguments, spec.Tier != McpTierRead || spec.MayAct, private)
 		if err != nil {
 			return nil, nil, false, err
 		}
+		ctx = admitted
 		now = catalog.clock.Now()
 		for _, access := range accesses {
 			if check, installed := network.Allow(access.Action, access.Resource, now); !installed || !check.Allowed {

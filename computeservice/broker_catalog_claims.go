@@ -84,19 +84,30 @@ func computeCatalogClaims(row *protocol.InferCatalogModel, offer *ComputeProvide
 }
 
 // An hourly prune can remove stale seller claims, never add a new offer or
-// reprice the existing version. Return nil when nothing needs to change.
+// reprice the existing version. An excluded place, the row's or the one the
+// seller names now, stays on it: without a place the device would use it.
+// Return nil when nothing needs to change.
 func computeCatalogStaleClaims(row *protocol.InferCatalogModel, offer *ComputeProviderModel, provider *sidecar.ComputePolicyProvider, gammaNanoUsd int64, args *computeCatalogBuildArgs) *protocol.InferCatalogModel {
-	if row.GetKind() != protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE ||
-		row.GetWeights() == "" && row.GetHolder() == "" && row.GetCustodian() == "" && row.GetRegion() == "" && len(row.GetTiers()) <= 1 {
+	if row.GetKind() != protocol.InferCatalogModelKind_INFER_CATALOG_MODEL_KIND_TEE {
 		return nil
 	}
 	current := proto.Clone(row).(*protocol.InferCatalogModel)
 	current.Weights, current.Holder, current.Custodian, current.Region = "", "", "", ""
 	computeCatalogClaims(current, offer, provider, gammaNanoUsd, args)
+	place := ""
+	for _, claim := range []string{current.GetRegion(), row.GetRegion()} {
+		if sidecar.InferTeePlaceExcluded(claim) {
+			place = claim
+		}
+	}
+	if place == "" && row.GetWeights() == "" && row.GetHolder() == "" && row.GetCustodian() == "" && row.GetRegion() == "" && len(row.GetTiers()) <= 1 ||
+		proto.Equal(current, row) {
+		return nil
+	}
+	current.Weights, current.Holder, current.Custodian, current.Region = "", "", "", place
+	current.Tiers = current.Tiers[:1]
 	if proto.Equal(current, row) {
 		return nil
 	}
-	current.Weights, current.Holder, current.Custodian, current.Region = "", "", "", ""
-	current.Tiers = current.Tiers[:1]
 	return current
 }

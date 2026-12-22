@@ -198,6 +198,10 @@ type SidecarSettings struct {
 	// kill or a lost answer leaves it pending, retried with the same bytes (§5.6's sign row, §5.9). 7 days, §7.9's
 	// most, a reading: §5.6 sets none shorter, and a cosign at k > 1 needs the whole of it.
 	StatementTimeout time.Duration
+	// How much of §7.9's 7 days a statement leaves for this device's clock having been set forward since api's last
+	// answer: 1 min, §7.4's window, since api takes no request whose proof reads its clock further off. Without it, the
+	// first statement after such a step is dated past the 7 days and refused. Zero leaves nothing.
+	StatementClockMargin time.Duration
 	// How long a person's act on their keys waits, once it landed, for this device's own log to hold it, so the list
 	// they read next shows it: 10 s, a reading. A log that takes longer, its store out of reach say, follows on its
 	// own, and the act stands. Non-positive is the default.
@@ -688,8 +692,9 @@ type SidecarTlsSettings struct {
 // §5.5's agent subkeys (identity_agent.go): each agent registration's Ed25519 subkey, which the daemon holds and
 // signs sealed provenance with, under a certificate its identity key signs (QD-159).
 type SidecarAgentSubkeySettings struct {
-	// How long a new subkey's certificate runs: 30 days, §5.5's v1 most. A value past MaxLifetime mints at
-	// MaxLifetime.
+	// How long a new subkey's certificate runs: 29 days, a day under §5.5's v1 most. An entry keeps the time it was
+	// captured, which is before the mint of the subkey that signs it when it is its agent's first, and a reader counts
+	// MaxLifetime from that time. At MaxLifetime itself, which a longer value mints at, no such entry verifies.
 	Lifetime time.Duration
 	// The format's bound, which signer and reader share: a certificate runs at most 30 days (§5.5), so a reader
 	// attributes nothing to one whose not_after lies further than this past the entry it rides in, whatever its
@@ -726,7 +731,7 @@ func DefaultSidecarSigningKeySettings() *SidecarSigningKeySettings {
 // A fresh value each call.
 func DefaultSidecarAgentSubkeySettings() *SidecarAgentSubkeySettings {
 	return &SidecarAgentSubkeySettings{
-		Lifetime:    30 * 24 * time.Hour,
+		Lifetime:    29 * 24 * time.Hour,
 		MaxLifetime: 30 * 24 * time.Hour,
 		RenewBefore: 24 * time.Hour,
 	}
@@ -1461,6 +1466,7 @@ func DefaultSidecarSettings() *SidecarSettings {
 		ApiClockMaxRoundTrip:       30 * time.Second,
 		ApiClockRetryShift:         5 * time.Second,
 		StatementTimeout:           7 * 24 * time.Hour,
+		StatementClockMargin:       time.Minute,
 		ActFollowTimeout:           10 * time.Second,
 		PendingRemoveRetryInterval: 30 * time.Second,
 	}

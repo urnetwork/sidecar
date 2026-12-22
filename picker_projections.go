@@ -209,6 +209,9 @@ func (self *PickerTag) evidence(changed string) string {
 	return line
 }
 
+// The day of the prices the tag counts at, as a person writes it.
+func (self *PickerTag) PriceDay() string { return pickerDay(self.PriceDate, self.PriceDate) }
+
 // A bench's day as a person writes it, with its year only where the release's prices are of another.
 func pickerDay(date string, priceDate string) string {
 	day, err := time.Parse(time.DateOnly, date)

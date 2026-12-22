@@ -61,7 +61,7 @@ func (self *harnessAgent) threadsEndCheck(ctx context.Context, newMessages *[]*H
 		return false
 	}
 	settings := threads.store.Settings()
-	checkCtx, cancel := context.WithTimeout(ctx, settings.EndCheckTimeout)
+	checkCtx, cancel := context.WithTimeout(threadRunContext(ctx, settings), settings.EndCheckTimeout)
 	defer cancel()
 	gathered := self.threadsGather(checkCtx, *newMessages, false)
 	if self.controls.RequireAsks.enabled(!self.weakHarness()) && !self.threadCheck.followUpSent && self.filesThreads() {
@@ -101,7 +101,8 @@ func (self *harnessAgent) threadsLeftOpen(newMessages []*HarnessPiMessage, end *
 	case HarnessStopBackgrounded:
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), threads.store.Settings().EndCheckTimeout)
+	settings := threads.store.Settings()
+	ctx, cancel := context.WithTimeout(threadRunContext(context.Background(), settings), settings.EndCheckTimeout)
 	defer cancel()
 	return self.threadsFile(ctx, self.threadsGather(ctx, newMessages, true))
 }
@@ -133,7 +134,7 @@ func (self *harnessAgent) threadsNextMessage(ctx context.Context, origin *Harnes
 		return
 	}
 	store := self.harness.threads.store
-	checkCtx, cancel := context.WithTimeout(ctx, store.Settings().EndCheckTimeout)
+	checkCtx, cancel := context.WithTimeout(threadRunContext(ctx, store.Settings()), store.Settings().EndCheckTimeout)
 	defer cancel()
 	versions, err := store.List(checkCtx)
 	if err != nil && versions == nil {

@@ -72,6 +72,9 @@ type CloudVmStatus struct {
 	State       string `json:"state"`
 	MachineType string `json:"machine_type"`
 	DataDiskGiB int64  `json:"data_disk_gib"`
+	// Why the cloud stopped the VM, in its own words (DESIGN.md §18's CloudSetup: a stop the cloud made); empty for a
+	// VM that runs, one the person stopped, and a stop the cloud says nothing of.
+	Reason string `json:"reason,omitempty"`
 }
 
 // A device's identity the cloud trusts for a stack (D-ENC-21): its stack CA certificate, public, and that
@@ -124,6 +127,13 @@ type CloudInviteReplacer interface {
 // for the next incarnation. An adapter without it creates no enclave kind: the wizard refuses before anything is made.
 type CloudVmDeleter interface {
 	DeleteVm(ctx context.Context, stack *CloudStackResources) error
+}
+
+// An adapter whose create makes a stack in parts, so one the cloud refused half way, for its quota or its billing, has
+// left some: GCP's network, disk and identities, the disk billed. It deletes them where no VM of the stack is found,
+// each already gone counting as deleted (DESIGN-UI CL6's "Delete what was made").
+type CloudPartialStackDeleter interface {
+	DeletePartialStack(ctx context.Context, stackId Id, region string) error
 }
 
 // A place the setup sign-in lets a stack go: a GCP project, and whether billing is on there, nil where it was not read.

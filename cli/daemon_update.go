@@ -67,8 +67,6 @@ type urDaemonUpdate struct {
 	changedAt time.Time
 	// the daemon has restarted, or said it keeps its release
 	restarted bool
-	// when the daily check needs its next step
-	dailyNext time.Time
 }
 
 // The job of a daemon of cli's, nil where there is none: a system other than Linux, or a build from source, which
@@ -156,8 +154,9 @@ func (self *urDaemonUpdate) restart(ctx context.Context, reason string) {
 			runCtx, cancel := context.WithTimeout(ctx, self.updater.settings.RestartCommandTimeout)
 			output, err := self.args.Run(runCtx, argv)
 			cancel()
-			if err == nil {
-				// the unit stops this daemon and starts it again on the release it names
+			if err == nil || ctx.Err() != nil {
+				// the unit stops this daemon and starts it again on the release it names. It may stop it before the
+				// command has ended, which ends the command too: that is the restart asked for, and no failure
 				log.Infof("[ur]restarting through the unit: %s", reason)
 				return
 			}
@@ -172,7 +171,7 @@ func (self *urDaemonUpdate) restart(ctx context.Context, reason string) {
 	}
 }
 
-// One step: the restart's look, then the daily check where its time has come. Answers when to step again.
+// One step: the restart's look, then the daily check's, which checks where its time has come. Answers when to step again.
 func (self *urDaemonUpdate) step(ctx context.Context) time.Time {
 	now := self.clock.Now()
 	if !self.restarted {
@@ -184,17 +183,16 @@ func (self *urDaemonUpdate) step(ctx context.Context) time.Time {
 	// Add restores the monotonic reading lost by truncating or persisting a drawn minute.
 	scheduleNow := self.startedAt.Add(now.Sub(self.startedAt))
 	next := now.Add(self.updater.settings.WatchInterval)
-	if self.dailyNext.IsZero() || !scheduleNow.Before(self.dailyNext) {
-		step := self.updater.dailyStepAt(ctx, scheduleNow)
-		if step.err != nil {
-			self.args.Log.Warningf("[ur]the daily update check: %s", step.err)
-		} else if step.checked && self.args.Log.V(1).Enabled() {
-			self.args.Log.Infof("[ur]the daily update check passed")
-		}
-		self.dailyNext = step.next
+	// at every look, not only at the time drawn: `ur update --daily on` leaves the next check to be drawn again within
+	// the day, and the time this daemon last drew may be two days off
+	daily := self.updater.dailyStepAt(ctx, scheduleNow)
+	if daily.err != nil {
+		self.args.Log.Warningf("[ur]the daily update check: %s", daily.err)
+	} else if daily.checked && self.args.Log.V(1).Enabled() {
+		self.args.Log.Infof("[ur]the daily update check passed")
 	}
-	if !self.dailyNext.IsZero() && self.dailyNext.Sub(scheduleNow) < self.updater.settings.WatchInterval {
-		next = now.Add(self.dailyNext.Sub(scheduleNow))
+	if !daily.next.IsZero() && daily.next.Sub(scheduleNow) < self.updater.settings.WatchInterval {
+		next = now.Add(daily.next.Sub(scheduleNow))
 	}
 	return next
 }

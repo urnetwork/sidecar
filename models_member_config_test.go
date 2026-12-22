@@ -732,7 +732,8 @@ func TestHarnessConfigReadKeptWhileStoreSlow(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if read.Version == 2 {
+		// the store answers in time again, so no read is left beside the calls
+		if read.Version == 2 && !store.isSlow() {
 			break
 		}
 	}
@@ -752,5 +753,75 @@ func TestHarnessConfigReadKeptWhileStoreSlow(t *testing.T) {
 	store.keepFile(file, older, writeCount)
 	if kept, _, _ := store.keptFile(place, file); kept.Version != 3 {
 		t.Fatalf("a read begun before the write replaced it: %+v", kept)
+	}
+}
+
+// A file a run goes on without, its memory, holds a prompt no longer than a kept file's read does where this device has
+// never read it (D-PAR-10): the read goes on beside the prompt and a later one has the file. Once the store has answered
+// one file late, no call waits for another until it answers in time.
+func TestHarnessConfigOptionalFileWhileStoreSlow(t *testing.T) {
+	world := newTestMemberConfigWorld(t)
+	newStore := func(slow *testMemberConfigSlowVault, wait time.Duration) (*MemberHarnessConfig, *memberHarnessConfigPlace) {
+		settings := *world.settings
+		settings.ConfigReadWaitTimeout = wait
+		store, err := NewMemberHarnessConfig(&MemberHarnessConfigArgs{
+			Self:      func() (Id, error) { return world.phone, nil },
+			Authority: func() (MemberHarnessConfigAuthority, error) { return world.authority, nil },
+			Vault:     func(Id) MemberHarnessConfigVault { return slow },
+			Lifetime:  t.Context(),
+			Settings:  &settings,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		place, _, err := store.place()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store, place
+	}
+
+	slow := &testMemberConfigSlowVault{testMemberConfigVault: world.vault, answers: make(chan struct{}), asked: make(chan struct{}, 8)}
+	store, place := newStore(slow, time.Millisecond)
+	for range 5 {
+		if read, err := store.readKeptFileAt(t.Context(), place, harnessMemoryPath, true); !errors.Is(err, errHarnessConfigLate) || read != nil {
+			t.Fatalf("a memory the store has not given: %+v, %v", read, err)
+		}
+	}
+	if asks := slow.askCount.Load(); asks != 1 || !store.isSlow() {
+		t.Fatalf("the store was asked %d times for one file, known slow: %t", asks, store.isSlow())
+	}
+	close(slow.answers)
+	for {
+		read, err := store.readKeptFileAt(t.Context(), place, harnessMemoryPath, true)
+		if err == nil {
+			if read.Source != MemberHarnessConfigSourceMissing {
+				t.Fatalf("the memory read beside the prompt: %+v", read)
+			}
+			break
+		}
+		if !errors.Is(err, errHarnessConfigLate) {
+			t.Fatal(err)
+		}
+	}
+
+	// an hour's wait would show: a store known slow is waited for by no call
+	world.vault.put(world.laptop, []byte(`{"version":1,"models":{"default":"first"}}`))
+	slow = &testMemberConfigSlowVault{testMemberConfigVault: world.vault, asked: make(chan struct{}, 8)}
+	store, place = newStore(slow, time.Hour)
+	if read, err := store.ReadKept(t.Context()); err != nil || read.Version != 1 {
+		t.Fatalf("the first read: %+v, %v", read, err)
+	}
+	slow.answers = make(chan struct{})
+	func() {
+		store.stateLock.Lock()
+		defer store.stateLock.Unlock()
+		store.slow = true
+	}()
+	if read, err := store.ReadKept(t.Context()); err != nil || read.Version != 1 {
+		t.Fatalf("a kept file of a store known slow: %+v, %v", read, err)
+	}
+	if _, err := store.readKeptFileAt(t.Context(), place, harnessMemoryPath, true); !errors.Is(err, errHarnessConfigLate) {
+		t.Fatalf("a memory of a store known slow: %v", err)
 	}
 }

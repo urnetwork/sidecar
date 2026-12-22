@@ -328,12 +328,12 @@ func TestConsentedDeviceAdmitsItsMembersDevice(t *testing.T) {
 }
 
 // An authority whose log takes one signature for another member's device.
-type testAdmissionAuthority struct {
+type testAdmitsAloneAuthority struct {
 	*testActAuthority
 	admits func(signerId Id, sidecarId Id, memberId Id) bool
 }
 
-func (self *testAdmissionAuthority) AdmitsAlone(signerId Id, sidecarId Id, memberId Id) bool {
+func (self *testAdmitsAloneAuthority) AdmitsAlone(signerId Id, sidecarId Id, memberId Id) bool {
 	return self.admits(signerId, sidecarId, memberId)
 }
 
@@ -361,7 +361,7 @@ func TestAnAdminsDeviceAdmitsAnotherMembersDevice(t *testing.T) {
 		if row.readOnly {
 			world.authority.sidecars[signerId].Row.Capabilities = uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_READ_ONLY)
 		}
-		t.Cleanup(world.sidecar.InstallAuthority(&testAdmissionAuthority{testActAuthority: world.authority, admits: func(signer Id, sidecarId Id, member Id) bool {
+		t.Cleanup(world.sidecar.InstallAuthority(&testAdmitsAloneAuthority{testActAuthority: world.authority, admits: func(signer Id, sidecarId Id, member Id) bool {
 			return row.admits && signer == signerId && sidecarId == newDevice && member == memberId
 		}}))
 		approvalId, err := world.sidecar.OpenAdmission(&SidecarAdmissionRequest{SidecarId: newDevice, MemberId: memberId, IdentityPublicKey: bytes.Repeat([]byte{9}, bridge.SigningPublicKeySize)})

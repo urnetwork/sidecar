@@ -28,8 +28,8 @@
 // and counted, and never reaches the stream (stream_peer.go).
 //
 // A stream keeps its epoch itself, so it outlives HelloCacheTimeout and any ending of the gate's record while its
-// session's epoch holds: only a moved epoch asks for a Hello. Edge streams run no Hello and are not held
-// (stream_edge.go).
+// session's epoch holds: only a moved epoch asks for a Hello. One opened to end with its session ends when connect
+// reports that the peer lost it (rpc_peer_session.go). Edge streams run no Hello and are not held (stream_edge.go).
 
 package sidecar
 

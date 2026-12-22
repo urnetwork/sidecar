@@ -145,7 +145,8 @@ func (self *harnessAgent) detectLoop(calls []*HarnessPiToolCall) []harnessRepeat
 
 // Offers the normal model failure choice. No attached person means no retry.
 func (self *harnessAgent) guardStop(ctx context.Context, reason, explanation string) *harnessRunEnd {
-	retry, end := self.failureChoice(ctx, &InferError{Code: InferErrorEngineFailed, Model: self.currentModel(), Message: explanation})
+	// the question names the stop's own reason: no engine failed
+	retry, end := self.failureChoice(ctx, &InferError{Code: InferErrorCode(reason), Model: self.currentModel(), Message: explanation})
 	if retry {
 		self.progress.stalled = 0
 		self.amplifier.calls = nil

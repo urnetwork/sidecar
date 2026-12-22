@@ -193,6 +193,12 @@ type HarnessBudgetRaiser interface {
 	BudgetRaise(ctx context.Context, raise *HarnessBudgetRaise) (*HarnessAuthorizeRequest, error)
 }
 
+// A raiser that knows the cap an agent is held to for raise's period, though the agent was opened with no budget of its
+// own: the default every agent has (§16.4). 0 where the device holds none.
+type HarnessBudgetCaps interface {
+	BudgetCap(ctx context.Context, raise *HarnessBudgetRaise) (uint64, error)
+}
+
 // Whether the app is in the foreground (§6.5, §20.7): on a phone, agents answer only then, and pause at an item
 // boundary when the app leaves. A desktop's is always.
 type HarnessForeground interface {
