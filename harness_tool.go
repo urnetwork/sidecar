@@ -182,6 +182,8 @@ type HarnessCall struct {
 	taught        HarnessTeacherPack
 	parseGates    bool
 	commandSyntax bool
+	// The Harness's own fixed command, run as a prompt opens (harnessOpeningKey).
+	opening bool
 	// the O tier's gate outcome, set by the before-hook before Execute
 	outcome *SidecarOutcome
 	// The tier the call resolved to, "" before it resolves; with gated, the native evidence context_edit reads of

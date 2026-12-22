@@ -88,6 +88,31 @@ func TestThreadSessionHereScopesAndMarksContext(t *testing.T) {
 	}
 }
 
+// A repository's linked worktree is listed with it wherever it stands (THR-4), and nothing else comes in by a worktree:
+// not another repository's under the folder, and not one of no repository beside it.
+func TestThreadScopeTakesARepositorysWorktrees(t *testing.T) {
+	const root = "/home/dana/src/app"
+	for _, row := range []struct {
+		name   string
+		where  ThreadWhere
+		scoped bool
+	}{
+		{name: "the repository", where: ThreadWhere{Repository: root}, scoped: true},
+		{name: "its worktree inside", where: ThreadWhere{Repository: root, Worktree: root + "/try"}, scoped: true},
+		{name: "its worktree in a temporary folder", where: ThreadWhere{Repository: root, Worktree: "/tmp/ur-try/app"}, scoped: true},
+		{name: "another repository's worktree here", where: ThreadWhere{Repository: "/home/dana/src/other", Worktree: root + "/other"}, scoped: false},
+		{name: "a worktree of no repository elsewhere", where: ThreadWhere{Worktree: "/tmp/ur-try/app"}, scoped: false},
+		{name: "a folder whose name begins alike", where: ThreadWhere{Repository: root + "-other"}, scoped: false},
+	} {
+		if scoped := threadScoped(&Thread{Kind: ThreadKindWork, What: ThreadWhatWorktree, Where: row.where}, root); scoped != row.scoped {
+			t.Errorf("%s: in the folder's threads %t", row.name, scoped)
+		}
+	}
+	if threadScoped(&Thread{Kind: ThreadKindWork, What: ThreadWhatWorktree, Where: ThreadWhere{Repository: root}}, "") {
+		t.Error("a run with no folder lists a repository")
+	}
+}
+
 // A store whose device reads the repository's host, as a member's does.
 type threadPullStore struct {
 	*ThreadStore
