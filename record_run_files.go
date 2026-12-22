@@ -37,6 +37,7 @@ type RunFindCount struct {
 	Count  uint64 `json:"count"`
 }
 
+// A copy that shares no find with the original; nil for nil.
 func (self *RunFileCounts) clone() *RunFileCounts {
 	if self == nil {
 		return nil
@@ -46,6 +47,7 @@ func (self *RunFileCounts) clone() *RunFileCounts {
 	return &cloned
 }
 
+// Orders by tier, and in one tier the finds that are not linked first.
 func compareRunFindCount(a, b RunFindCount) int {
 	linked := func(count RunFindCount) int {
 		if count.Linked {

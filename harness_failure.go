@@ -169,7 +169,7 @@ func (self *harnessAgent) pickLocal(ctx context.Context) error {
 
 // The raise of the agent's budget for the period that ran out.
 func (self *harnessAgent) budgetRaise(failure *InferError) *HarnessBudgetRaise {
-	return &HarnessBudgetRaise{RunId: self.run.Id(), AgentId: self.id, Budget: self.spec.Budget, Period: failure.Period,
+	return &HarnessBudgetRaise{RunId: self.run.Id(), AgentId: self.id, Budget: self.currentBudget(), Period: failure.Period,
 		billingAgentId: self.run.billingAgentId}
 }
 
@@ -195,6 +195,13 @@ func (self *harnessAgent) raiseBudget(ctx context.Context, failure *InferError) 
 	if request.Kind != SidecarActionComputeBudgetRaise {
 		return fmt.Errorf("%w: a budget raise of kind %d", ErrSidecarActionInvalid, request.Kind)
 	}
-	_, err = self.run.Authorize(ctx, request)
-	return err
+	outcome, err := self.run.Authorize(ctx, request)
+	if err != nil {
+		return err
+	}
+	budget := request.Action.Action.GetBudget()
+	if outcome != nil && outcome.State == ApprovalOutcomeDone && ComputeBudgetPeriod(budget.GetPeriod()) == ComputeBudgetPeriodRun {
+		self.raiseRunBudget(budget.GetAmount())
+	}
+	return nil
 }

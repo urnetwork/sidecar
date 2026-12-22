@@ -166,31 +166,25 @@ func (self *harnessAgent) laterCall(tool HarnessTool, args []byte) bool {
 	if reading.Revision == 0 {
 		return false
 	}
-	if !reading.FirstReady.IsZero() || self.spec != nil && self.spec.laterStep {
+	if self.laterWork(reading) {
 		return true
 	}
 	plan, _ := self.run.work.deadlinePlan()
 	if plan == nil {
 		return false
 	}
-	first, later := false, false
 	keys := harnessCallKeys(tool, args)
 	for _, step := range plan.Steps {
-		if step.State != AgentWorkDoing {
+		if step.State != AgentWorkDoing || step.Pass != AgentWorkLater {
 			continue
 		}
-		if step.Pass != AgentWorkLater {
-			first = true
-			continue
-		}
-		later = true
 		for _, name := range step.Makes {
 			if _, matches := harnessCallsConflict(keys, []HarnessToolKey{harnessWorkspaceKey(name, true)}); matches {
 				return true
 			}
 		}
 	}
-	return later && !first
+	return false
 }
 
 // A native entry on a side branch remains outside the model's context.

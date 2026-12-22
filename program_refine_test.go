@@ -121,7 +121,7 @@ func TestProgramRefineCopiedProbesAndOneDelivery(t *testing.T) {
 		t.Fatal("incorrect refinement evidence or overlay")
 	}
 	tainted := world.router.tainted()
-	if !agent.Run().Tainted() || len(tainted) != len(requests) || slices.Contains(tainted[2:], false) {
+	if !agent.Run().Tainted() || len(tainted) != len(requests) || slices.Contains(tainted, false) {
 		t.Fatalf("model calls lost taint: %v", tainted)
 	}
 	// The four simulated tool responses had recorded zero cost. The other eight
@@ -231,6 +231,27 @@ func TestProgramRefineDeclineKeepsPlainWorker(t *testing.T) {
 	}
 	if refusal.calls != 1 || len(world.router.made()) != 0 || agent.run.Tainted() || agent.refinedText != "" {
 		t.Fatalf("declined raise: %d asks, %d extra calls", refusal.calls, len(world.router.made()))
+	}
+}
+
+// A budget short of refining's cost is asked for once, and the raise the person approves pays for the refinement: the
+// reference run and both improver sessions are called.
+func TestProgramRefineApprovedRaiseRefines(t *testing.T) {
+	world, raiser := newHarnessRunBudgetRaiseWorld(t)
+	// Sixteen calls at their worst case fit twice this cap and not the cap itself.
+	agent := world.agent(t, &HarnessAgentSpec{Budget: &HarnessBudget{Id: NewId(), RunNanoUsd: 9 * harnessRunBudgetTestWorstCase}}).(*harnessAgent)
+	model, err := world.harness.modelEntry(t.Context(), agent.currentModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent.refinement = model
+	world.router.script(harnessTextCall("Drafted."), harnessTextCall("no edit"), harnessTextCall("no edit"), harnessTextCall("no edit"), harnessTextCall("no edit"))
+	var messages []*HarnessPiMessage
+	if err := agent.programAttempts(t.Context(), "Draft release notes.", &messages); err != nil {
+		t.Fatal(err)
+	}
+	if len(raiser.raises) != 1 || len(world.router.made()) != 5 {
+		t.Fatalf("an approved raise: %d asks, %d refinement calls", len(raiser.raises), len(world.router.made()))
 	}
 }
 
