@@ -2165,7 +2165,7 @@ func TestTeePathAcceptsAnAnswerThatSealedZeroUsage(t *testing.T) {
 	}
 	clear := world.provider("teeone").clearUsage
 	charge := (clear.InputTokens + clear.OutputTokens) * 1000
-	want := InferUsage{ChargeNanoUsd: charge, ProviderChargeNanoUsd: charge}
+	want := InferUsage{catalogVersion: testTeeCatalogVersion, ChargeNanoUsd: charge, ProviderChargeNanoUsd: charge}
 	usages := testTeeEventsOf(events, InferEventUsage)
 	if len(usages) != 1 || *usages[0].Usage != want {
 		t.Fatal("the usage event did not carry the sealed zero counts and the broker's charge")
