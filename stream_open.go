@@ -48,6 +48,9 @@ type StreamOpenRequest struct {
 	// The open means a pre-admission target, which a peer holding D-PROTO-25's restricted session may take:
 	// toward such a peer an open without it is refused PERMISSION_DENIED here (rpc_restricted.go).
 	Restricted bool
+	// The stream ends when connect reports that the peer lost its session with this client, as a peer that restarted
+	// did (rpc_peer_session.go): for a stream its caller opens again at no loss, and would wait on for good.
+	EndsWithSession bool
 }
 
 // Opens a stream to clientId and waits for its answer, until ctx ends and at most DefaultCallTimeout. An
@@ -238,6 +241,7 @@ func (self *Subprotocol) startStreamOpen(ctx context.Context, peerId connect.Id,
 	stream.identity = identity
 	stream.clientPublicKey = clientPublicKey
 	stream.session = session
+	stream.endsWithSession = request.EndsWithSession
 	stream.target = request.Target
 	stream.delivery = newStorageHttpDelivery(stream, request.EarlyData)
 	stream.metadata = request.Metadata
