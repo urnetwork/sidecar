@@ -80,7 +80,15 @@ func (self *harnessWatchSender) subscribe(ctx context.Context, cmd *HarnessRpcCo
 	}
 	life, cancel := context.WithCancel(ctx)
 	self.cancel, self.options = cancel, opts
-	reply, err := NewHarnessRpcSuccess(cmd.Id, cmd.Type, nil)
+	var data any
+	if cmd.Type == HarnessRpcManageSubscribe {
+		start := &harnessWatchStart{From: map[string]uint64{}}
+		for id, seq := range next {
+			start.From[id.String()] = seq
+		}
+		data = start
+	}
+	reply, err := NewHarnessRpcSuccess(cmd.Id, cmd.Type, data)
 	if err != nil {
 		return err
 	}

@@ -1,9 +1,9 @@
 // ur hook <harness> (§16.7, D-MCP-5): a harness runs this at each hook event, its payload on stdin, and it passes the
 // payload to the daemon (hello mode hook, method hook.event) and exits 0, within Ingest.HookExitTimeout, or, for a
-// PreToolUse naming paths, once the daemon holds them, within Ingest.HookPathTimeout, or, at the end of a session's
-// turn, once the daemon has handed over a waiting task, within Ingest.HookTaskTimeout. It fails open: with no daemon it
-// starts one for the next event and exits at once, and a daemon that does not answer in time is passed over, since a
-// lapse taints the run (hook_coverage.go) where a failed hook would stop the person's work.
+// PreToolUse naming paths, once the daemon holds them, within Ingest.HookPathTimeout, or, at the end of the turn of a
+// session the daemon already has a task for, once the task is handed over, within Ingest.HookTaskTimeout. It fails
+// open: with no daemon it starts one for the next event and exits at once, and a daemon that does not answer in time is
+// passed over, since a lapse taints the run (hook_coverage.go) where a failed hook would stop the person's work.
 //
 // Claude Code and Codex may print a verified save summary on UserPromptSubmit or one admitted task reply.
 // For Grok Build's beforeMCPExecution it prints permission ask for ur's outward tools from the catalog built
@@ -107,7 +107,12 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 				if event.Kind == mcp.HookEventPermissionRequest && harness == "claude" {
 					deadline = start.Add(ingest.PermissionHookTimeout)
 				} else if mcp.HookTakesTask(event) {
-					deadline = start.Add(ingest.HookTaskTimeout)
+					if urHookTaskWaits(ctx, cli, harness, event.SessionId, start.Add(min(ingest.HookTaskAskTimeout, ingest.HookExitTimeout))) {
+						deadline = start.Add(ingest.HookTaskTimeout)
+					} else {
+						// no task is asked for, so none is signed for a hook that has left
+						params.Attached = nil
+					}
 				}
 			}
 			if event.Kind == mcp.HookEventPreToolUse && 0 < len(event.Paths) {
@@ -167,6 +172,27 @@ func runUrHook(ctx context.Context, cli *urCli, options docopt.Opts) error {
 		}
 	}
 	return nil
+}
+
+// Whether the daemon has a task for session, whose turn has ended. It asks on a connection of its own, so a daemon that
+// does not say by deadline costs the event only that time: then, as for a refusal or no daemon, there is no task.
+func urHookTaskWaits(ctx context.Context, cli *urCli, harness string, session string, deadline time.Time) bool {
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	socketPath, err := cli.socketPath(cli.instance)
+	if err != nil {
+		return false
+	}
+	hello := cli.hello(sidecar.DaemonModeHook)
+	hello.Harness = harness
+	client, err := cli.dialDaemon(ctx, socketPath, hello)
+	if err != nil {
+		return false
+	}
+	defer client.Close()
+	var reply *mcp.HookTaskReply
+	request := &mcp.HookEventParams{Attached: &mcp.HookTaskRequest{Version: 1, Ask: true, Session: session}}
+	return client.Call(ctx, mcp.McpHookMethod, request, false, &reply) == nil && reply.Waits(session)
 }
 
 // A call's failure as stderr says it: a refusal's code alone, since a message may hold what the daemon read.

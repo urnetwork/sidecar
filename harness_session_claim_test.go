@@ -147,6 +147,37 @@ func TestSessionClaimRenewalAndTakeover(t *testing.T) {
 	}
 }
 
+// A continue refused because another device holds the run says which one, and an expired claim refuses nothing.
+func TestSessionContinueNamesTheHolder(t *testing.T) {
+	ctx, runId := t.Context(), NewId()
+	writer, first, second := testSessionClaimPair(t, runId)
+	lease, err := first.acquire(ctx, runId)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.release()
+	continues := &SessionContinue{harness: &Harness{sessionClaims: second}}
+	holder := writer.world.signer.sidecarId
+	state, holding, err := continues.liveness(ctx, NewId(), runId)
+	if err != nil || state != AgentStateWorking || holding != holder {
+		t.Fatalf("the held run reads %q of %s: %v", state, holding, err)
+	}
+	work := &sessionContinueWork{plan: &SessionContinuePlan{Act: SessionContinueActContinue, Live: true, LiveState: state}, holder: holding}
+	var held *SessionClaimHeldError
+	if err := work.refused(); !errors.Is(err, ErrSessionContinueLive) || !errors.As(err, &held) || held.Holder != holder ||
+		!strings.Contains(err.Error(), "device:"+holder.String()) {
+		t.Fatalf("the refusal does not name the holder: %v", err)
+	}
+	work.plan.Act = SessionContinueActFork
+	if err := work.refused(); err != nil {
+		t.Fatalf("a fork was refused for the holder: %v", err)
+	}
+	second.clock.(*harnessTestClock).Advance(second.settings.SessionClaimDuration)
+	if _, holding, _ := continues.liveness(ctx, Id{}, runId); holding != (Id{}) {
+		t.Fatalf("an expired claim still names %s", holding)
+	}
+}
+
 // A claimant can never pass off a byte-valid claim in someone else's name.
 func TestSessionClaimRejectsMalformedOrForgedHolder(t *testing.T) {
 	runId := NewId()

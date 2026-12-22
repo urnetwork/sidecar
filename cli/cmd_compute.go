@@ -705,6 +705,8 @@ func runUrComputeBudgetRaise(ctx context.Context, cli *urCli, options docopt.Opt
 		if result.Outcome != sidecar.ComputeBudgetRaisePending || result.ApprovalId == nil {
 			return fmt.Errorf("the raise answered %q", result.Outcome)
 		}
+		// the polls ask about this approval, so a denial ends the command instead of asking the person again
+		params.ApprovalId = result.ApprovalId
 		if !prompted {
 			cli.printf("approval pending: run ur approve %s on an approval-capable device; waiting\n", result.ApprovalId)
 			prompted = true

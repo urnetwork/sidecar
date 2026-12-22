@@ -396,6 +396,8 @@ type InferCatalogEntry struct {
 	Search *InferSearchEndpoint `json:"search,omitempty"`
 	// Why this device may not use it; empty when it may.
 	Unavailable string `json:"unavailable,omitempty"`
+	// The rule of the router's check that refused it, where one did. The person's lists show it (InferModelsEntry).
+	refusedBy ComputeModelRule
 	// The signed remote selection. Never part of a catalog's JSON.
 	policyModel *inferCatalogPolicyModel
 }

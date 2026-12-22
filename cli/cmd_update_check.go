@@ -596,9 +596,9 @@ func (self *urUpdater) download(ctx context.Context, address string, name string
 	if err != nil {
 		return err
 	}
-	count, err := io.Copy(file, io.LimitReader(response.Body, size+1))
+	over, err := urUpdateCopy(file, response.Body, size)
 	closeErr := file.Close()
-	if size < count {
+	if over {
 		os.Remove(path)
 		return stopped()
 	}
@@ -610,6 +610,18 @@ func (self *urUpdater) download(ctx context.Context, address string, name string
 		return fmt.Errorf("cannot download %s: %w", name, err)
 	}
 	return nil
+}
+
+// Copies body to file, never past size: whether body holds more is read, and not written.
+func urUpdateCopy(file io.Writer, body io.Reader, size int64) (bool, error) {
+	if _, err := io.Copy(file, io.LimitReader(body, size)); err != nil {
+		return false, err
+	}
+	count, err := io.ReadFull(body, make([]byte, 1))
+	if errors.Is(err, io.EOF) {
+		err = nil
+	}
+	return 0 < count, err
 }
 
 // path's SHA-256 against sum and its size against size.

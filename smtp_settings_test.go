@@ -33,6 +33,7 @@ func TestDefaultSmtpSenderSettingsMatchDesign(t *testing.T) {
 		DkimAnswerLookupTimeout: 15 * time.Second,
 		DkimAnswerRetryInterval: 10 * time.Minute,
 		DkimServeRetryTimeout:   5 * time.Second,
+		DkimServeHoldTimeout:    5 * time.Minute,
 		DkimExpireTimeout:       7 * 24 * time.Hour,
 		// DESIGN-DETAILS 3.2.8
 		HeaderHeadMaxByteCount:  720,

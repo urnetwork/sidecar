@@ -358,6 +358,40 @@ func TestSshKeySigningDuringRegistration(t *testing.T) {
 	}
 }
 
+// DUE-21 and DUE-24. A check of a member's scope holds the enrollment for a moment, and a link that opens meanwhile
+// reads and uses its key once the check is done.
+func TestSshKeySigningWaitsOutACheck(t *testing.T) {
+	device, _, _, _ := newTestSshRegistration(t)
+	keys := testSshComponent(t, device)
+	signer, err := keys.Signer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, use := range map[string]func() error{
+		"the signer":  func() error { _, err := keys.Signer(); return err },
+		"a signature": func() error { _, err := signer.Sign(nil, []byte("synthetic SSH signature during a check")); return err },
+	} {
+		device.enrollLock.Lock()
+		used := make(chan error, 1)
+		go func() { used <- use() }()
+		// The use holds the signing lock while it waits for the check.
+		for keys.signingLock.TryLock() {
+			keys.signingLock.Unlock()
+			select {
+			case err := <-used:
+				device.enrollLock.Unlock()
+				t.Fatalf("%s did not wait for the check: %v", name, err)
+			default:
+				runtime.Gosched()
+			}
+		}
+		device.enrollLock.Unlock()
+		if err := <-used; err != nil {
+			t.Fatalf("%s after the check: %v", name, err)
+		}
+	}
+}
+
 // A reply lost after the server applied the signed registration leaves the exact bytes for a retry. The local
 // follower starts behind the committed entry, so it cannot satisfy that retry by reading the local row.
 func TestSshKeyRegistrationRetriesExactPendingBytes(t *testing.T) {

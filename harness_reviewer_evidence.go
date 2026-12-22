@@ -253,10 +253,17 @@ func (self *harnessAgent) reviewDirectory() string {
 }
 
 // Pins the checkout before the worker's first turn. A container with no repository has no diff, and a run whose
-// grant holds no commands changes no checkout.
-func (self *harnessAgent) pinReviewCheckout(ctx context.Context) {
+// grant holds no commands changes no checkout. A later item starts in its own copy, which closes before the prompt
+// ends, so its reviewer keeps the pin and the request of the reviewer before it for the turns after that.
+func (self *harnessAgent) pinReviewCheckout(ctx context.Context, before *harnessDeliveryReviewer) {
 	reviewer := self.reviewer
 	if reviewer == nil || self.profile != HarnessProfileEnclave {
+		return
+	}
+	if self.laterCheckout() {
+		if before != nil {
+			reviewer.checkout, reviewer.request = before.checkout, before.task.Task.Request
+		}
 		return
 	}
 	if !harnessHoldsRepository(self.harness.container) {
@@ -269,6 +276,15 @@ func (self *harnessAgent) pinReviewCheckout(ctx context.Context) {
 	if tree, err := harnessCheckoutOid(raw); err == nil {
 		reviewer.checkout = &harnessReviewCheckout{directory: self.reviewDirectory(), tree: tree}
 	}
+}
+
+// Back from a later item's copy to the prompt's own checkout, where the delivery is the first pass again: the person's
+// request, and the files that pass wrote. What the item wrote is only in its copy and on its branch.
+func (self *harnessAgent) leaveLaterReview() {
+	if reviewer := self.reviewer; reviewer != nil && reviewer.request != "" {
+		reviewer.task.Task.Request, reviewer.request = reviewer.request, ""
+	}
+	self.amplifier.files = maps.Clone(self.delivery.first)
 }
 
 // The tree the current delivery is compared with: the one pinned, or in a later pass's own clone (§35.7) the commit

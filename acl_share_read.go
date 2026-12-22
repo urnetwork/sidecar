@@ -53,7 +53,7 @@ func (self *AclEngine) ReadRequiresReceipt(repoId Id, now time.Time) AclShareRea
 		return AclShareRead{AclDecision: aclDeny(AclReasonNoState)}
 	}
 	state := installed.state
-	access := state.EvsAccess(installed.self, repoId, AclTokenAudienceEvs, time.UnixMilli(self.checkMs(now)))
+	access := state.EvsAccess(installed.self, repoId, AclTokenAudienceEvs, time.UnixMilli(self.checkRepoMs(state, installed.self, now)))
 	if !access.Rights.Has(AclEvsRead) {
 		// a deposit alone reads nothing; with no rights the access says why
 		decision := access.AclDecision
