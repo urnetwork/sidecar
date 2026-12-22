@@ -30,8 +30,8 @@
 //	          30 days from the balance where available covers them, else none: the enclave runs on the balance as one
 //	          with no month. On a tier each renewal reserves the indexer enclave's month from its grant for the tier's
 //	          own period (compute_tier_reserve.go), and a month this makes for it within that period ends with it.
-//	          MonthReserveWarning (3 days) before, a month that renews and that available can't cover
-//	          owes its notice to the billing contacts once, and a hint to the network's devices, which show "<name>'s
+//	          MonthReserveWarning (3 days) before, a month that renews and that available can't cover, a renewing
+//	          tier's grant counted, owes its notice to the billing contacts once, and a hint to the network's devices, which show "<name>'s
 //	          next month needs $4.32" with the upsell sheet behind it (ComputeEnclaveReserveRenewRun)
 //	defaults  on for the network's indexer enclave and an enclave with a keeper, off for an agents' enclave started for
 //	          a task; the caller that prepares a start decides, and the start's approval (kind 19) names it
@@ -654,6 +654,10 @@ func computeEnclaveReserveWarn(env operator.Env, ctx context.Context, settings *
 	if err != nil {
 		return false, err
 	}
+	renewal, err := computeTierRenewalBy(env, ctx, settings, reserve.NetworkId, *reserve.PeriodEnd)
+	if err != nil {
+		return false, err
+	}
 	owed := false
 	err = db.Tx(ctx, func(tx operator.DbTx) error {
 		owed = false
@@ -668,7 +672,7 @@ func computeEnclaveReserveWarn(env operator.Env, ctx context.Context, settings *
 		if err != nil {
 			return err
 		}
-		month, err := computeEnclaveReserveNextInTx(env, ctx, tx, settings, open, available)
+		month, err := computeEnclaveReserveNextInTx(env, ctx, tx, settings, open, available, renewal)
 		if err != nil || month == nil {
 			return err
 		}
