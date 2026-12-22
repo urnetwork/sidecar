@@ -275,52 +275,64 @@ func (self *MailClient) sendResult(ctx context.Context, sendId Id) (*SmtpSendRes
 		return nil, err
 	}
 	for _, effectKey := range outboxKeys {
-		file, err := mailbox.ReadOutbox(ctx, effectKey)
-		switch {
-		case errors.Is(err, ErrSmtpMailboxNotFound), errors.Is(err, ErrMailOutboxFileInvalid):
-			continue
-		case err != nil:
+		message, err := self.outboxSend(ctx, mailbox, memberDeviceKey, effectKey)
+		if err != nil {
 			if unread == nil {
 				unread = err
 			}
 			continue
 		}
-		// the entry's message hashed from the blob it was read into, which goes back once verified: only its
-		// envelope is read on
-		verified, err := verifySmtpOutboxEntry(file, memberDeviceKey)
-		file.Close()
-		if err != nil && !errors.Is(err, ErrSmtpOutboxEntryRefused) {
-			if unread == nil {
-				unread = err
-			}
-			continue
+		if message != nil && message.SendId == sendId {
+			return outboxSendResult(ctx, mailbox, effectKey, message)
 		}
-		if err != nil || verified.Message.SendId != sendId {
-			// an entry no consented device of the member signed names none of the member's sends
-			continue
-		}
-		// a host may have written its outcomes since the records were read, or written them naming no send
-		_, outcomes, err := mailbox.ReadSendOutcomes(ctx, effectKey)
-		switch {
-		case err == nil:
-			return &SmtpSendResult{EffectKey: effectKey, Domains: outcomes}, nil
-		case !errors.Is(err, ErrSmtpMailboxNotFound):
-			return nil, err
-		}
-		result := &SmtpSendResult{EffectKey: bytes.Clone(effectKey), Domains: []*SmtpDomainOutcome{}}
-		for _, recipient := range verified.Message.Recipients {
-			_, domain, ok := SplitSmtpEnvelopeAddress(recipient)
-			if !ok || slices.ContainsFunc(result.Domains, func(outcome *SmtpDomainOutcome) bool { return outcome.Domain == domain }) {
-				continue
-			}
-			result.Domains = append(result.Domains, &SmtpDomainOutcome{Domain: domain, Outcome: SmtpOutcomeQueued, UpdateTime: verified.Message.CreateTime})
-		}
-		return result, nil
 	}
 	if unread != nil {
 		return nil, unread
 	}
 	return nil, ErrMailSendUnknown
+}
+
+// The message of the o/ entry under effectKey, its envelope alone to read on: nil for an entry that is gone, is not of
+// its format, or that no consented device of the member signed, which names none of the member's sends.
+func (self *MailClient) outboxSend(ctx context.Context, mailbox *mailSmtpMailbox, memberDeviceKey func(sidecarId Id) []byte, effectKey []byte) (*SmtpOutboundMessage, error) {
+	file, err := mailbox.ReadOutbox(ctx, effectKey)
+	if errors.Is(err, ErrSmtpMailboxNotFound) || errors.Is(err, ErrMailOutboxFileInvalid) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	// the entry's message hashed from the blob it was read into, which goes back once verified
+	verified, err := verifySmtpOutboxEntry(file, memberDeviceKey)
+	file.Close()
+	if errors.Is(err, ErrSmtpOutboxEntryRefused) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return verified.Message, nil
+}
+
+// The outcomes of the o/ entry under effectKey, whose message outboxSend answered: its or/ record's, which a host may
+// have written since the records were read or written naming no send, else queued at each of its domains.
+func outboxSendResult(ctx context.Context, mailbox *mailSmtpMailbox, effectKey []byte, message *SmtpOutboundMessage) (*SmtpSendResult, error) {
+	_, outcomes, err := mailbox.ReadSendOutcomes(ctx, effectKey)
+	if err == nil {
+		return &SmtpSendResult{EffectKey: effectKey, Domains: outcomes}, nil
+	}
+	if !errors.Is(err, ErrSmtpMailboxNotFound) {
+		return nil, err
+	}
+	result := &SmtpSendResult{EffectKey: bytes.Clone(effectKey), Domains: []*SmtpDomainOutcome{}}
+	for _, recipient := range message.Recipients {
+		_, domain, ok := SplitSmtpEnvelopeAddress(recipient)
+		if !ok || slices.ContainsFunc(result.Domains, func(outcome *SmtpDomainOutcome) bool { return outcome.Domain == domain }) {
+			continue
+		}
+		result.Domains = append(result.Domains, &SmtpDomainOutcome{Domain: domain, Outcome: SmtpOutcomeQueued, UpdateTime: message.CreateTime})
+	}
+	return result, nil
 }
 
 // The send watch on a client (the file header's watch, last read and baseline rows). Safe for concurrent use.

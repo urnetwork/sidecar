@@ -24,3 +24,8 @@ func (self *EvsRepo) Mount(ctx context.Context, args *EvsMountArgs) (*EvsMountIn
 func (self *EvsRepo) WriteAtTip(ctx context.Context, args *EvsWriteAtTipArgs) (*EvsWriteAtTipResult, error) {
 	return self.writeAtTipBundled(ctx, args)
 }
+
+// None: head mode has no checkout of a repo's.
+func evsMountFolder(client *EvsClient, repoId Id) string {
+	return ""
+}

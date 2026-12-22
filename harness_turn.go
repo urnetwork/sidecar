@@ -76,6 +76,12 @@ func (self *harnessAgent) runPrompt(ctx context.Context, input *harnessInput) {
 	defer self.endRun()
 	// a run can end before its prompt is journaled
 	defer self.leaveInbox(ctx, []*harnessQueued{{origin: input.origin, text: input.text, wake: true, inbox: input.inbox}})
+	if !input.wake {
+		// the items of the prompt before end with it, on its own clock
+		if err := self.leaveLaterItems(ctx); err != nil {
+			self.harness.log.Warningf("[harness]a later item was not put aside: %v", err)
+		}
+	}
 	self.startDeadline(input)
 	finishReports := self.reportHosts(ctx)
 	defer finishReports()
@@ -267,6 +273,12 @@ func (self *harnessAgent) settle(ctx context.Context, newMessages []*HarnessPiMe
 	}
 	if end.stopReason != HarnessStopBackgrounded && self.delivery.laterActive != 0 {
 		if err := self.finishLater(context.WithoutCancel(ctx), "", true); err != nil {
+			end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
+		}
+	}
+	// Children go on with their items beside a run that ended by itself with time left, and wake it as each ends.
+	if end.stopReason != HarnessStopBackgrounded && (end.stopReason != HarnessStopEnded || self.deadlineSnapshot(self.harness.clock.Now()).Phase == "stop") {
+		if err := self.leaveLaterItems(ctx); err != nil {
 			end = &harnessRunEnd{stopReason: HarnessStopError, errorMessage: err.Error()}
 		}
 	}
@@ -568,7 +580,11 @@ func (self *harnessAgent) turns(ctx context.Context, newMessages *[]*HarnessPiMe
 				if end := self.beforeDeadlineCall(ctx, newMessages); end != nil {
 					return end
 				}
-				if err := self.startReadySteps(ctx); err != nil {
+				err := self.settleLaterItems(ctx)
+				if err == nil {
+					err = self.startReadySteps(ctx)
+				}
+				if err != nil {
 					if ctx.Err() != nil {
 						return self.aborted()
 					}
@@ -1069,10 +1085,8 @@ func (self *harnessAgent) prepareTurnCall(ctx context.Context) (*harnessTurnCall
 		return nil, refused, nil
 	}
 	// the run's affinity, so a retry goes where the call before it went, and the tools it may call where the head
-	// lists more (harness_cache_affinity.go)
-	if self.controls.Effort != "" {
-		request.Reasoning = string(resolution.Effort)
-	}
+	// lists more (harness_cache_affinity.go). The effort stays in the model's name, measured or not: a field the render
+	// did not hash would part the request from its receipt, and the record would lose the call (§24.6)
 	self.bindRequest(request)
 	deferred := self.deferLoadedTools(request, resolution)
 	self.stateLock.Lock()
@@ -1126,6 +1140,10 @@ func (self *harnessAgent) call(ctx context.Context, applyPending bool) (*Harness
 		return nil, nil, err
 	}
 	defer engine.completed(false)
+	if engine == nil {
+		// the device has nothing of its own to do for this call
+		defer self.helpWhileWaiting(ctx)()
+	}
 	var lastToken time.Time
 	// the run's budget admits the call's worst case before anything is sent (harness_run_budget.go)
 	hold, refused := self.admitRunBudget(resolution)
