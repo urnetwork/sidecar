@@ -213,6 +213,12 @@ func (self *harnessAgent) withGrade(checks harnessOutcome, grade *harnessGrade) 
 	return verdict
 }
 
+// The grade of report and evidence on the checks the run has so far.
+func (self *harnessAgent) judge(ctx context.Context, report, evidence string) harnessOutcome {
+	checks := self.amplifier.checks
+	return self.withGrade(checks, self.grade(ctx, report, evidence, checks))
+}
+
 // One isolated call, charged to the current run. A paired mentor's review
 // is this call and consumes its reserved delivery slot. Missing allowance
 // cannot certify a result. The grader is told what the run's own checks found.

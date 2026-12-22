@@ -722,20 +722,24 @@ func (self *harnessTurnReceipt) writes(entry *HarnessPiEntry) bool {
 
 // Accepts only the original signed append of the answer extending the submitted logical request's input: the request
 // dispatched is the one rendered, and the output is recorded whole, a large part kept in blobs (never omitted) and
-// checked against the item as the Harness wrote it.
+// checked against the item as the Harness wrote it, but where the record keeps a value of it out as a marker.
 func (self *harnessTurnReceipt) takeAppend(journal *harnessSessionJournal, store *SessionJournal, node *HarnessJournalNode, sessionNode *SessionNode, output *SessionJournaled) {
 	if self.journal != journal || self.store == nil || self.store != store || self.context == nil || !self.ended ||
 		node.RunId != self.runId || node.AgentId != self.agentId || sessionNode.ParentKey != self.inputKey ||
 		!self.dispatchedAsRendered() ||
 		output == nil || output.Key != node.Entry.Id() || output.NodeId == (Id{}) || !harnessSealedSessionEntry(output.Entry) ||
-		output.Entry.LogId != self.vault || output.Redactions != 0 || output.Stubs != 0 || output.SameAs != nil {
+		output.Entry.LogId != self.vault || output.Stubs != 0 || output.SameAs != nil {
 		return
 	}
 	if !self.writes(node.Entry) {
 		return
 	}
 	item, err := CanonicalJson(sessionNode.Item)
-	if err != nil || !sessionItemWhole(item, output.Item, output.Parts) || sessionItemSha256(output.Item) != output.ItemSha256 ||
+	whole := sessionItemWhole(item, output.Item, output.Parts)
+	if 0 < output.Redactions {
+		whole = harnessMarkedNodeHeld(output)
+	}
+	if err != nil || !whole || sessionItemSha256(output.Item) != output.ItemSha256 ||
 		sessionChainSha256(self.inputChain[:], output.ItemSha256[:]) != output.ChainSha256 {
 		return
 	}

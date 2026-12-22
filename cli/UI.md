@@ -349,6 +349,12 @@ ur admin settings --feature=<feature> [--network=<name>]
   that would pause until they update, and on a yes the Confirm method `admin.settings.feature` files the bit into the
   head's ServiceSettings, which the daemon refuses as it refuses the other options, a harness ancestor included. The
   apps' prompt calls the same method in remote mode.
+- `--feature=implicit_tag_owners` is a review (DESIGN §7.9 and §8.8; QD-1754, QD-1801). It prints the config head's
+  tags, those an Owner's or Admin's device could then admit a device with by itself while the network keeps no policy
+  document, and those it leaves to their own authorizers, from `admin.settings.tags`. On a yes to exactly those, the
+  Confirm method `admin.settings.tags.activate` names the review and seals the inventory into the head's
+  ServiceSettings. Tags that changed since they were shown are refused. The seal is for those tags alone, so the
+  command asks again where the feature is on.
 
 ## ur admin scopes (§7.9, §12.5, §13.8)
 

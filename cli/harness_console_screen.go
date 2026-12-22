@@ -14,11 +14,13 @@ import (
 
 // One attended view, its active run and the terminal's current input focus.
 type urHarnessLiveScreen struct {
-	fileCommand    string
-	settings       urHarnessConsoleSettings
-	view           *urHarnessView
-	input          urHarnessConsoleInputView
-	transcript     *urHarnessConsoleTranscript
+	fileCommand string
+	settings    urHarnessConsoleSettings
+	view        *urHarnessView
+	input       urHarnessConsoleInputView
+	transcript  *urHarnessConsoleTranscript
+	// A renderer of the run's events into the transcript that has shown none yet.
+	newRenderer    func() *sidecar.HarnessTerminalRenderer
 	scrollback     urHarnessConsoleScrollback
 	direction      int
 	pending        string

@@ -181,7 +181,7 @@ func TestAdminMembersRemoveDeniesThenSigns(t *testing.T) {
 		t.Fatalf("a no: exit %d, %d runs, %d signs", code, len(*runs), len(target.signs))
 	}
 	shown := tty.written.String()
-	for _, want := range []string{memberId.String(), deviceId.String(), agentId.String(), repoId.String(), "autogroup:admin", "the signed MemberRevoke is the removal"} {
+	for _, want := range []string{memberId.String(), deviceId.String(), agentId.String(), repoId.String(), "autogroup:admin", sidecar.MemberRemovalNotice, "the signed MemberRevoke is the removal"} {
 		if !strings.Contains(shown, want) {
 			t.Errorf("the plan does not show %q:\n%s", want, shown)
 		}
@@ -253,6 +253,11 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 		switch command.Path {
 		case "/network/idp":
 			return `{"idp_id":"` + sidecar.NewId().String() + `"}`
+		case "/network/sso-required":
+			if strings.Contains(string(command.Body), "true") {
+				return `{"sso_required":true,"changed":true}`
+			}
+			return `{"sso_required":false,"changed":true}`
 		case "/network/domain-add":
 			return `{"domain":{"domain":"corp.example","txt_name":"_urnetwork-challenge.corp.example","txt_value":"challenge-value","verified":false}}`
 		case "/network/domain-verify":
@@ -279,6 +284,8 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 	}{
 		{args: []string{"ur", "admin", "idp", "add", "--issuer=https://idp.example", "--client-id=synthetic-client"}, method: "POST", path: "/network/idp",
 			body: map[string]any{"issuer": "https://idp.example", "client_id": "synthetic-client", "client_auth": "private_key_jwt"}},
+		{args: []string{"ur", "admin", "idp", "require"}, method: "POST", path: "/network/sso-required", body: map[string]any{"required": true}},
+		{args: []string{"ur", "admin", "idp", "optional", "--device"}, method: "POST", path: "/network/sso-required", body: map[string]any{"required": false}, device: true},
 		{args: []string{"ur", "admin", "domains", "add", "corp.example"}, method: "POST", path: "/network/domain-add", body: map[string]any{"domain": "corp.example"}},
 		{args: []string{"ur", "admin", "domains", "verify", "corp.example", "--device"}, method: "POST", path: "/network/domain-verify", body: map[string]any{"domain": "corp.example"}, device: true},
 		{args: []string{"ur", "admin", "domains", "remove", "corp.example"}, method: "POST", path: "/network/domain-remove", body: map[string]any{"domain": "corp.example"}},
@@ -321,6 +328,8 @@ func TestAdminIdpDomainAndAuditCommandsAreOneTokensCommand(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
+		"the team takes only its IdP's sign-ins from now on",
+		"the team takes its members' other sign-ins again",
 		"publish TXT _urnetwork-challenge.corp.example with the value challenge-value",
 		"corp.example is verified",
 		"removed corp.example",

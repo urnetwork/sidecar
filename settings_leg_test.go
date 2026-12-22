@@ -60,6 +60,8 @@ func TestMobileEvsSettingsMatchDesign(t *testing.T) {
 	want.MapUploadCount = 2
 	want.MapperMobile = true
 	want.SubscribeBackground = false
+	want.NamesCacheByteCount = 32 * 1024 * 1024
+	want.NamesCacheWhere = "on this phone"
 	if *settings != *want {
 		t.Errorf("%+v, want %+v", *settings, *want)
 	}

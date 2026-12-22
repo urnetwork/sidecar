@@ -317,8 +317,15 @@ func (self *Harness) threadDecision(ctx context.Context, choice *ThreadChoice) (
 		return decision, decision.leftover(self, choice)
 	}
 	if t.Kind == ThreadKindWork && t.What == ThreadWhatPullRequest {
-		if choice.Verb == ThreadFinish || t.Unverified || v.Pending || t.Where.PullRequest == "" {
+		if choice.Verb == ThreadFinish || t.Unverified || t.Where.PullRequest == "" {
 			return nil, ErrThreadNeedsOwner
+		}
+		if v.Pending {
+			landed, err := store.land(ctx, t.Id, v.EntryId)
+			if err != nil {
+				return nil, err
+			}
+			v, t, decision.version = landed, landed.Thread, landed
 		}
 		if choice.Verb == ThreadRestore {
 			decision.preview.Lines = append(decision.preview.Lines, "Reopen this thread without changing the pull request on its host.")

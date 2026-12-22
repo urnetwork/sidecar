@@ -145,8 +145,8 @@ func recordKindDirectory(kind RecordKind) (directoryOnly bool, coordination bool
 }
 
 // Whether this record is written only to the member's own vault stream (DESIGN-COMPUTE §29.13): a program's kinds,
-// and §36.5's open threads, which the person's own devices alone write and no deposit or team record carries
-// (D-THR-14).
+// and §36.5's open threads, which the person's own devices and enclaves alone write and no deposit or team record
+// carries (D-THR-1, D-THR-14).
 func recordProgramKind(kind RecordKind) bool {
 	switch kind {
 	case RecordKindProgram, RecordKindProgramSchedule, RecordKindProgramShare, RecordKindThread:
@@ -165,6 +165,25 @@ func recordProgramVault(auth RecordAuthView, sidecarId Id) (Id, bool) {
 	return vaultId, ok && !recordIsTeamLog(auth, vaultId) && auth.Consented(vaultId, sidecarId) && auth.Writes(vaultId, sidecarId)
 }
 
+// The vault this sidecar keeps its person's open threads in: the member's own on their devices, and the owner's on their
+// agents' enclave, by the grant of its admission that its runs are recorded under (§36.18, D-THR-1; recordVaultWriter).
+func recordThreadVault(auth RecordAuthView, sidecarId Id) (Id, bool) {
+	if vaultId, ok := recordProgramVault(auth, sidecarId); ok {
+		return vaultId, true
+	}
+	_, vaultId, ok := recordProgramRunnerVault(auth, sidecarId)
+	return vaultId, ok
+}
+
+// The vault stream a record of recordProgramKind's kinds goes to from this sidecar: a program's from the member's
+// devices alone, an open thread's from their enclaves too.
+func recordOwnStreamVault(auth RecordAuthView, sidecarId Id, kind RecordKind) (Id, bool) {
+	if kind == RecordKindThread {
+		return recordThreadVault(auth, sidecarId)
+	}
+	return recordProgramVault(auth, sidecarId)
+}
+
 // The routes of a draft of kind from this sidecar, by section 6.3 in this network's mode: errRecordUnrouted, wrapped,
 // when its vault takes nothing now and the kind needs it, so the writer spools; a refusal for a kind no log here takes.
 func recordRoutesFor(auth RecordAuthView, sidecarId Id, kind RecordKind, teamOnly bool) (*recordRoutes, error) {
@@ -172,7 +191,7 @@ func recordRoutesFor(auth RecordAuthView, sidecarId Id, kind RecordKind, teamOnl
 		return nil, ErrRecordRouteReceipt
 	}
 	if recordProgramKind(kind) {
-		vaultId, ok := recordProgramVault(auth, sidecarId)
+		vaultId, ok := recordOwnStreamVault(auth, sidecarId, kind)
 		if !ok || teamOnly {
 			return nil, fmt.Errorf("%w: %s requires the member's own vault stream", ErrRecordRouteNoLog, kind)
 		}
