@@ -256,7 +256,7 @@ func (self *inferRouter) local(ctx context.Context) *InferCatalog {
 }
 
 // The catalog before the checks: the local view, joined with the remote catalog's entries where there is one. A remote
-// catalog that fails or is refused leaves the local view, saying why no remote entry is offered.
+// catalog that fails, is refused or lists no model leaves the local view, saying why no remote entry is offered.
 func (self *inferRouter) brokerCatalog(ctx context.Context) *InferCatalog {
 	local := self.local(ctx)
 	switch {
@@ -272,6 +272,9 @@ func (self *inferRouter) brokerCatalog(ctx context.Context) *InferCatalog {
 	joined, err := local.Join(entries)
 	if err != nil {
 		return inferCatalogWithRemoteUnavailable(local, "the remote catalog was refused: "+err.Error())
+	}
+	if !slices.ContainsFunc(entries, (*InferCatalogEntry).remote) {
+		return inferCatalogWithRemoteUnavailable(joined, "the remote catalog lists no model")
 	}
 	return joined
 }
@@ -919,6 +922,15 @@ type sidecarInfer struct {
 	shares *inferCacheShareBook
 }
 
+// The clock the device's model calls read, from a machine's evidence and first token to a cache's lifetime: the device's,
+// always, outside a test.
+func (self *Sidecar) inferClock() Clock {
+	if infer := self.settings.Infer; infer != nil && infer.clock != nil {
+		return infer.clock
+	}
+	return self.clock
+}
+
 // The router over sidecar's settings and log, with every registered remote path and the remote catalog built for it.
 // Reads nothing of the network: each path and the checks read what they need at use.
 func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
@@ -932,7 +944,7 @@ func newSidecarInfer(sidecar *Sidecar) (*sidecarInfer, error) {
 	args := &inferRouterArgs{
 		Settings:      settings,
 		Log:           sidecar.log,
-		Clock:         sidecar.clock,
+		Clock:         sidecar.inferClock(),
 		RemotePaths:   newInferRemotePaths(sidecar, settings, inferRemotePathRegistrations),
 		Checker:       newInferSidecarChecker(sidecar, settings),
 		Usage:         shares.count,

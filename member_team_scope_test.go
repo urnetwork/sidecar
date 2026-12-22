@@ -61,6 +61,29 @@ func TestMemberTeamScopeRefusesAnAdvancedHead(t *testing.T) {
 	}
 }
 
+// DUE-19 to DUE-25. The enrollment a scope pinned stands under a later head and beside a keychain write, for the links
+// opened with it, and ends with this device's own admission.
+func TestMemberTeamScopeStandsUnderALaterHead(t *testing.T) {
+	core, net := newTestRemoteHarnessRoster(t)
+	scope, err := core.CaptureMemberTeamScope(t.Context(), net.member)
+	if err != nil || scope.standing() != net.log.State() {
+		t.Fatalf("a current scope doesn't stand: %v", err)
+	}
+	net.admitRemoteHarnessDevice("tablet")
+	scope.keychain.persistLock.Lock()
+	current, state := scope.Current(), scope.standing()
+	scope.keychain.persistLock.Unlock()
+	if current || state == nil || state != net.log.State() {
+		t.Fatalf("under a later head and a busy keychain the scope is current %t and stands under %v", current, state)
+	}
+	net.mustPost(net.owner, bridge.SignedType_SIGNED_SUSPEND, &bridge.Suspend{
+		Header: net.header(), Subject: net.sponsorDevice.sidecarId.Bytes(), SuspendId: testConfigId("scope suspension").Bytes(),
+	})
+	if scope.standing() != nil {
+		t.Fatal("the scope stands though this device is suspended")
+	}
+}
+
 // A locked instance, terminated generation or dead config cannot authorize a cached result.
 func TestMemberTeamScopeRefusesRetiredAuthority(t *testing.T) {
 	for _, test := range []struct {
@@ -77,7 +100,7 @@ func TestMemberTeamScopeRefusesRetiredAuthority(t *testing.T) {
 	} {
 		core, replica, net, scope := newTestMemberTeamScope(t)
 		test.retire(core, replica)
-		if scope.Current() {
+		if scope.Current() || scope.standing() != nil {
 			t.Fatalf("%s left the old scope current", test.name)
 		}
 		if result, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId); result != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
@@ -97,7 +120,7 @@ func TestMemberTeamScopeRefusesDuringGenesisAlarm(t *testing.T) {
 			if follower.Client() != scope.client {
 				t.Fatal("the callback ran after the original standing client was removed")
 			}
-			if scope.Current() {
+			if scope.Current() || scope.standing() != nil {
 				t.Fatal("the committed scope survived a genesis refusal during its alarm")
 			}
 		}
@@ -165,7 +188,7 @@ func TestMemberTeamScopePinsTheCommittedKeychainRecord(t *testing.T) {
 	if err := core.instance.secrets(net.networkId, sidecarCoreSecretsNamespace).Delete(sidecarIdentityRecordName); err != nil {
 		t.Fatal(err)
 	}
-	if scope.Current() {
+	if scope.Current() || scope.standing() != nil {
 		t.Fatal("a former record still authorized publication")
 	}
 	if result, err := core.CaptureMemberTeamScope(t.Context(), net.ownerMemberId); result != nil || !errors.Is(err, ErrMemberTeamScopeRefused) {
@@ -395,5 +418,42 @@ func TestMemberTeamScopeRequiresTheMatchingSignedBinding(t *testing.T) {
 				t.Fatalf("%s authorized a new scope: %v, %v", kind, current, err)
 			}
 		}()
+	}
+}
+
+// Each lock the check reads, held by other work: Current refuses at once, and SettledCurrent answers for the scope once
+// that work lets go. A scope that no longer stands is refused with nothing waited for.
+func TestMemberTeamScopeSettlesPastEachHeldLock(t *testing.T) {
+	core, _, _, scope := newTestMemberTeamScope(t)
+	for name, lock := range map[string]sync.Locker{
+		"enrollment":          &core.enrollLock,
+		"instance operation":  &core.instance.operationLock,
+		"instance":            &core.instance.stateLock,
+		"keychain write":      scope.keychain.persistLock,
+		"keychain":            &scope.keychain.stateLock,
+		"member replica":      &core.memberReplicaLock,
+		"sidecar":             &core.stateLock,
+		"authorities":         &core.authorities.stateLock,
+		"config follower":     &scope.follower.stateLock,
+		"follower's standing": &scope.follower.state.stateLock,
+		"config log":          &scope.log.stateLock,
+	} {
+		lock.Lock()
+		err := scope.withCurrent(nil)
+		var busy *memberTeamScopeBusy
+		if scope.Current() || !errors.As(err, &busy) || !errors.Is(err, ErrMemberTeamScopeRefused) {
+			lock.Unlock()
+			t.Fatalf("with the %s lock held the check answered %v", name, err)
+		}
+		settled := make(chan bool, 1)
+		go func() { settled <- scope.SettledCurrent(t.Context()) }()
+		lock.Unlock()
+		if !<-settled {
+			t.Fatalf("the scope did not settle once the %s lock was let go", name)
+		}
+	}
+	core.generationRefused(scope.owner.identity.Generation)
+	if scope.SettledCurrent(t.Context()) {
+		t.Fatal("a scope whose generation ended settled as current")
 	}
 }

@@ -67,6 +67,7 @@ func TestHarnessPlanReviewStopped(t *testing.T) {
 	for _, method := range []HarnessUiKind{HarnessUiSelect, HarnessUiInput} {
 		router := newHarnessScriptedRouter(t)
 		world := newHarnessTestWorld(t, router, map[string]*HarnessToolSpec{AgentToolWorkPlan: harnessToolSpecs[AgentToolWorkPlan]}, nil)
+		t.Cleanup(func() { world.clock.Advance(time.Second) })
 		agent := world.agent(t, &HarnessAgentSpec{Name: "planner"})
 		t.Cleanup(world.harness.UiBroker().AttachPerson(agent.Run().Id()))
 		log := harnessCollect(t, agent)

@@ -407,6 +407,29 @@ func (self *SidecarConfigFollower) Status() SidecarConfigFollowerStatus {
 	return status
 }
 
+// Whether this device waits for its admission: a joining device's rows-only pass (QD-817) read the network's log, and
+// the log admits no such sidecar. It is what `ur login` tells the person beside SafetyNumber, so it answers false while
+// nothing is read yet, once the log admits the device and only the config repo's key is still to come, and once the
+// follower stands, refused or closed.
+func (self *SidecarConfigFollower) AwaitsAdmission() bool {
+	identity := self.sidecar.Identity()
+	if identity == nil {
+		return false
+	}
+	self.stateLock.Lock()
+	client, state := self.client, self.state.Value()
+	self.stateLock.Unlock()
+	if client == nil || state != SidecarConfigFollowerCatchingUp {
+		return false
+	}
+	log := client.unconfirmed.Load()
+	if log == nil {
+		return false
+	}
+	read := log.State()
+	return read != nil && read.SidecarRow(identity.SidecarId) == nil
+}
+
 // The client, once the follower stands; nil before, after a refusal and once closed.
 func (self *SidecarConfigFollower) Client() *ConfigClient {
 	self.stateLock.Lock()
@@ -750,11 +773,19 @@ func (self *SidecarConfigFollower) bindRecordWithRetry(client *ConfigClient) (fu
 	return nil, false
 }
 
-// The anchor, asked again at a doubling interval while the keychain is locked or api serves no genesis to trust. The
-// follower's error once it has ended, a retry's wait taken as it ended included, so no anchor is asked for, recorded
-// on first use or followed past the end.
+// The anchor, asked again at a doubling interval while the keychain is locked or api serves no genesis to trust, and at
+// once when the store in use changes or opens, since an island's own Genesis waits for its store alone. The follower's
+// error once it has ended, a retry's wait taken as it ended included, so no anchor is asked for, recorded on first use
+// or followed past the end.
 func (self *SidecarConfigFollower) anchorWithRetry(networkId Id) (*SidecarAnchor, error) {
-	wait := self.settings.AnchorRetryInterval
+	storeChanged := make(chan struct{}, 1)
+	defer self.sidecar.AddStoreListener(func(*StorageStoreHandle) {
+		select {
+		case storeChanged <- struct{}{}:
+		default:
+		}
+	})()
+	wait, said := self.settings.AnchorRetryInterval, ""
 	for {
 		release, err := self.sidecar.awaitWorkItem(self.ctx)
 		if err != nil {
@@ -767,18 +798,23 @@ func (self *SidecarConfigFollower) anchorWithRetry(networkId Id) (*SidecarAnchor
 			return anchor, err
 		}
 		self.moveTo(SidecarConfigFollowerAnchoring, err.Error())
-		if self.log.V(1).Enabled() {
+		// each new reason once: a device that stays unanchored is otherwise silent about what it waits for
+		if reason := err.Error(); reason != said || self.log.V(1).Enabled() {
+			said = reason
 			self.log.Infof("[config]%s no anchor yet, asking again in %s: %v", networkId, wait, err)
 		}
+		next := min(2*wait, self.settings.AnchorRetryMaxInterval)
 		select {
 		case <-self.ctx.Done():
 		case <-self.clock.After(wait):
+		case <-storeChanged:
+			next = self.settings.AnchorRetryInterval
 		}
-		// select takes either of its ready cases at random: the wait taken as the follower ended answers the end
+		// select takes any of its ready cases at random: the wait taken as the follower ended answers the end
 		if err := self.ctx.Err(); err != nil {
 			return nil, err
 		}
-		wait = min(2*wait, self.settings.AnchorRetryMaxInterval)
+		wait = next
 	}
 }
 
@@ -823,6 +859,11 @@ func (self *SidecarConfigFollower) anchor(networkId Id) (*SidecarAnchor, error) 
 func (self *SidecarConfigFollower) trustFirstUse(networkId Id) error {
 	ctx, cancel := context.WithTimeout(self.ctx, self.settings.AnchorReadTimeout)
 	defer cancel()
+	if self.args.BootstrapFirstOwner {
+		if err := self.sidecar.learnStorageMode(ctx); err != nil {
+			return err
+		}
+	}
 	source, err := self.sidecar.firstUseStore(networkId)
 	if err != nil {
 		return err

@@ -672,12 +672,8 @@ func (self *EnclaveGuest) Boot(ctx context.Context) error {
 	if self.args.Join == nil {
 		return fmt.Errorf("%w: nothing joins the network after enrollment (ENC-M14-15's enclave mode)", ErrEnclaveBootFailed)
 	}
-	_, room := self.args.Quoter.(EnclaveGuestUnattested)
-	if _, ok := self.args.Quoter.(*EnclaveGuestUnattested); ok {
-		room = true
-	}
 	joined := &EnclaveGuestJoined{
-		room:            room && bootstrap.GetCloud() == "",
+		room:            self.unattested() && bootstrap.GetCloud() == "",
 		BootstrapBytes:  bytes.Clone(bootstrapBytes),
 		Bootstrap:       proto.Clone(bootstrap).(*protocol.EnclaveBootstrap),
 		SidecarId:       sidecarId,
@@ -691,6 +687,15 @@ func (self *EnclaveGuest) Boot(ctx context.Context) error {
 		return fmt.Errorf("%w: join: %w", ErrEnclaveBootFailed, err)
 	}
 	return nil
+}
+
+// Whether the image's unit chose to answer without a TEE's evidence (EnclaveGuestUnattested).
+func (self *EnclaveGuest) unattested() bool {
+	switch self.args.Quoter.(type) {
+	case EnclaveGuestUnattested, *EnclaveGuestUnattested:
+		return true
+	}
+	return false
 }
 
 // Takes B as read: its one encoding, the enclave and broker the room's environment named where B came from the broker
@@ -873,7 +878,8 @@ func (self *EnclaveGuest) challenge(ctx context.Context, nonce, exchange []byte,
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrEnclaveGuestQuote, err)
 	}
-	if quote == nil || len(quote.Evidence) == 0 {
+	if quote == nil || len(quote.Evidence) == 0 && (exchange != nil || !self.unattested()) {
+		// a room answers its keys alone, and binds no session to a TEE it does not have
 		return nil, ErrEnclaveGuestQuote
 	}
 	if self.settings.Formats.EvidenceMaxByteCount < len(quote.Evidence) {

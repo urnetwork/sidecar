@@ -1,4 +1,4 @@
-//go:build !ios_extension && !sidecar_http
+//go:build !js && !ios_extension && !sidecar_http
 
 // A later release must not stop, relabel or overwrite what a person already
 // runs (§41.22), and offers a model only what the bench measured (§41.20).

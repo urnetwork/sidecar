@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/urnetwork/sidecar"
@@ -26,7 +27,8 @@ func (self *urInstallSkills) addRows(ctx context.Context, cli *urCli, list *urIn
 		return nil
 	}
 	menu, err := openUrSkillConsole(ctx, &urHarnessView{cli: cli, person: true, network: self.network})
-	if err != nil {
+	// a skill with no price can't be got, so the checklist offers none
+	if err != nil || slices.ContainsFunc(menu.rows, func(card sidecar.ProgramImportCard) bool { return card.PricePerHour == 0 }) {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -45,7 +47,7 @@ func (self *urInstallSkills) addRows(ctx context.Context, cli *urCli, list *urIn
 			return sidecar.ErrProgramImportChanged
 		}
 		id := "featured:" + skill.Name
-		label := fmt.Sprintf("%s · %s · %s/hour · %s", skill.Category, skill.Name, urProgramBudgetUsd(card.PricePerHour), skill.Summary)
+		label := fmt.Sprintf("%s · %s · %s · %s", skill.Category, skill.Name, urSkillPrice(card), skill.Summary)
 		row := urHarnessChoice{binary: id, label: sidecar.HarnessSanitizeLine(label)}
 		if i == 0 {
 			row.section = "Featured skills, each in its own enclave"

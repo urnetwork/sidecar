@@ -365,6 +365,20 @@ func (self *PrivacyCapture) ItemCount(class PrivacyClass) int {
 	return count
 }
 
+// The bodies recorded under name, in the order they were taken, for a case that reads what a server was sent beside the
+// scan. What a source answers at each scan, and what a scan streams, is not among them.
+func (self *PrivacyCapture) Bodies(class PrivacyClass, name string) [][]byte {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	bodies := [][]byte{}
+	for _, item := range self.items {
+		if item.Class == class && item.Name == name && item.Open == nil {
+			bodies = append(bodies, item.Body)
+		}
+	}
+	return bodies
+}
+
 func (self *PrivacyCapture) snapshot() []*PrivacyItem {
 	var items []*PrivacyItem
 	var sources []func() []*PrivacyItem

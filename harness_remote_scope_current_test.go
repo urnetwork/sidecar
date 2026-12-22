@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/urnetwork/sidecar/protocol"
 	"github.com/urnetwork/sidecar/protocol/bridge"
@@ -46,54 +47,30 @@ func TestRemoteHarnessesTargetsShareCurrentScope(t *testing.T) {
 		opened.scope != a.scope || opened.scopeLock != a.scopeLock {
 		t.Fatal("opening a copy replaced its scope", err)
 	}
+	// DUE-17 to DUE-20. Another write of this device, or a check on another host, holds what the scope reads for a
+	// moment. That refuses no link: the check waits for it, but not for ever.
+	core.settings = DefaultSidecarSettings()
+	for _, lock := range []interface {
+		Lock()
+		Unlock()
+	}{&core.enrollLock, &core.stateLock, a.scope.keychain.persistLock} {
+		core.settings.Ssh.ScopeBusyTimeout = time.Millisecond
+		lock.Lock()
+		busy := a.currentScope()
+		core.settings.Ssh.ScopeBusyTimeout = time.Hour
+		answered, checking := make(chan bool, 1), make(chan struct{})
+		go func() {
+			close(checking)
+			answered <- a.currentScope()
+		}()
+		<-checking
+		lock.Unlock()
+		if busy || !<-answered {
+			t.Fatal("a check of a busy scope answered while it was busy, or refused it afterwards")
+		}
+	}
 	net.mustPost(first, bridge.SignedType_SIGNED_KEY_REVOKE, &protocol.KeyRevoke{Header: net.header(), KeyId: key.KeyId})
 	if a.currentScope() || b.currentScope() || opened.currentScope() {
 		t.Fatal("the original scope survived a signed revocation")
-	}
-}
-
-// A person's live list names this device's own unconfirmed configuration, which asking again answers, and leaves a
-// denied grant a bare refusal, which asking again doesn't.
-func TestRemoteHarnessesRefusalNamesUnconfirmedScope(t *testing.T) {
-	core, net := testRemoteHarnessController(t)
-	device := net.admitRemoteHarnessDevice("desktop")
-	net.registerRemoteHarnessKey(device, "desktop", bridge.KeyPurpose_KEY_PURPOSE_SSH)
-	denied, held := false, false
-	header := &HarnessAttachHeader{SidecarId: net.sponsorDevice.sidecarId, Mode: HarnessAttachModeCarried, Origin: HarnessPersonOrigin()}
-	detach, err := core.InstallRemoteHarnessHost(RemoteHarnessHost{
-		Observe: func(context.Context, RemoteHarnessTarget) (*RemoteHarnessObservation, error) {
-			return &RemoteHarnessObservation{Allowed: true, Answered: true}, nil
-		},
-		Manage: func(context.Context, RemoteHarnessTarget) (*HarnessRemoteSessionArgs, error) {
-			caller, receiver := NewHarnessAttachPipe(header, nil)
-			t.Cleanup(func() { receiver.Close() })
-			if !denied {
-				// an enrollment holds this lock while it writes, which the scope check never waits for
-				core.enrollLock.Lock()
-				held = true
-			}
-			return &HarnessRemoteSessionArgs{Link: caller, Authorize: func(context.Context, HarnessAttachLink, Id) error {
-				if denied {
-					return ErrHarnessRpcRefused
-				}
-				return nil
-			}}, nil
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer detach()
-	list, err := core.RemoteHarnessSnapshot(t.Context(), "", true)
-	if !held {
-		t.Fatalf("the live list never opened the device: %v", err)
-	}
-	core.enrollLock.Unlock()
-	if list != nil || !errors.Is(err, ErrMemberTeamScopeRefused) || !errors.Is(err, ErrHarnessRpcRefused) {
-		t.Fatalf("the unconfirmed configuration was refused with %v", err)
-	}
-	denied = true
-	if list, err := core.RemoteHarnessSnapshot(t.Context(), "", true); list != nil || !errors.Is(err, ErrHarnessRpcRefused) || errors.Is(err, ErrMemberTeamScopeRefused) {
-		t.Fatalf("the denied grant was refused with %v", err)
 	}
 }

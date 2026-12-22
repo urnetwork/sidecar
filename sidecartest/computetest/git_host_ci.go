@@ -80,6 +80,8 @@ type FakeGitCiResult struct {
 	Title       string
 	Summary     string
 	Annotations []*FakeGitAnnotation
+	// What needs.<job>.outputs.<name> reads in the jobs that need this one.
+	Outputs map[string]string
 }
 
 // One step as the workflow file writes it.
@@ -115,8 +117,9 @@ type FakeGitCiJob struct {
 	Env map[string]string
 	// What else the file says of the job, by key, the workflow's defaults among it.
 	Other map[string]any
-	// Its needs' outcomes by job id.
-	Needs map[string]string
+	// Its needs' outcomes by job id, and the outputs of each.
+	Needs       map[string]string
+	NeedOutputs map[string]map[string]string
 	// 1 for a run's first.
 	Attempt int
 
@@ -410,9 +413,10 @@ type fakeGitCiRun struct {
 
 type fakeGitCiJobState struct {
 	check *fakeGitCheck
-	// whether it or a job it waited for failed, set before done
-	failed bool
-	done   chan struct{}
+	// whether it or a job it waited for failed, and its outputs, set before done
+	failed  bool
+	outputs map[string]string
+	done    chan struct{}
 }
 
 // A check run on a commit: a CI job's, or one an outside party posted.
@@ -578,18 +582,38 @@ func (self *FakeGitHost) startRun(repository *fakeGitRepository, trigger *fakeGi
 
 // How things stand where a condition is judged: in a job, the jobs it needs; in a step, the steps before it.
 type fakeGitCiStanding struct {
-	event  string
-	needs  map[string]string
+	job    *FakeGitCiJob
 	passed bool
 	failed bool
 }
 
-// What a condition compares: github.event_name or needs.<job>.result, with a string.
-var fakeGitCiCompares = regexp.MustCompile(`^(github\.event_name|needs\.[A-Za-z0-9_-]+\.result)\s*(==|!=)\s*'([^']*)'$`)
+// What a condition compares: a value of the job's (FakeGitCiJob.value) with a string.
+var fakeGitCiCompares = regexp.MustCompile(`^([A-Za-z0-9_.-]+)\s*(==|!=)\s*'([^']*)'$`)
+
+// What a need is asked for.
+var fakeGitCiNeed = regexp.MustCompile(`^needs\.([A-Za-z0-9_-]+)\.(?:result|outputs\.([A-Za-z0-9_-]+))$`)
+
+// What name reads in the job: github.event_name, needs.<job>.result or needs.<job>.outputs.<name>, a job that didn't
+// pass having no outputs. False for any other, a job it doesn't need, and an output that job's script never gave.
+func (self *FakeGitCiJob) value(name string) (string, bool) {
+	if name == "github.event_name" {
+		return self.Event, true
+	}
+	need := fakeGitCiNeed.FindStringSubmatch(name)
+	if need == nil {
+		return "", false
+	}
+	result, ok := self.Needs[need[1]]
+	if need[2] == "" || !ok {
+		return result, ok
+	}
+	output, ok := self.NeedOutputs[need[1]][need[2]]
+	return output, ok || result != FakeGitCiSuccess
+}
 
 // Whether a job's or a step's if lets it run: success(), failure(), always(), cancelled(), true, false and a comparison
-// of the event or a need's result, each of which ! may turn and && joins. One that asks for no status waits for success
-// too. Nothing here is ever cancelled. Any other condition is ErrFakeGitUnscripted.
+// of one of the job's values, each of which ! may turn and && joins. One that asks for no status waits for success too.
+// Nothing here is ever cancelled. Any other condition is ErrFakeGitUnscripted.
 func fakeGitCiCondition(condition string, standing *fakeGitCiStanding) (bool, error) {
 	condition = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(condition), "${{"), "}}"))
 	goes, asked := true, false
@@ -613,9 +637,9 @@ func fakeGitCiCondition(condition string, standing *fakeGitCiStanding) (bool, er
 			if compared == nil || turned {
 				return false, fmt.Errorf("%w: a condition %q", ErrFakeGitUnscripted, condition)
 			}
-			value := standing.event
-			if need, ok := strings.CutPrefix(compared[1], "needs."); ok {
-				value = standing.needs[strings.TrimSuffix(need, ".result")]
+			value, ok := standing.job.value(compared[1])
+			if !ok {
+				return false, fmt.Errorf("%w: %q in a condition %q", ErrFakeGitUnscripted, compared[1], condition)
 			}
 			holds = (value == compared[3]) == (compared[2] == "==")
 		}
@@ -707,7 +731,7 @@ func (self *FakeGitHost) runJob(repository *fakeGitRepository, run *fakeGitCiRun
 	job := &FakeGitCiJob{
 		Event: run.trigger.event, Branch: run.trigger.branch, Commit: run.trigger.commit, Pull: run.trigger.pull,
 		Workflow: run.run.Workflow, WorkflowName: run.run.Name, Job: id, Name: state.check.job.Name, If: named.If.Value, Steps: named.Steps,
-		Needs: map[string]string{}, Attempt: state.check.job.Attempt, host: self, repository: repository, since: run.trigger.before, Env: maps.Clone(run.file.Env),
+		Needs: map[string]string{}, NeedOutputs: map[string]map[string]string{}, Attempt: state.check.job.Attempt, host: self, repository: repository, since: run.trigger.before, Env: maps.Clone(run.file.Env),
 		Other: map[string]any{},
 	}
 	if run.file.Defaults != nil {
@@ -722,7 +746,7 @@ func (self *FakeGitHost) runJob(repository *fakeGitRepository, run *fakeGitCiRun
 	if job.Pull != 0 {
 		job.Base = self.pullView(repository, self.pullNumbered(repository, job.Pull)).Base
 	}
-	standing := &fakeGitCiStanding{event: job.Event, needs: job.Needs, passed: true}
+	standing := &fakeGitCiStanding{job: job, passed: true}
 	for _, need := range fakeGitCiStrings(&named.Needs) {
 		<-run.jobs[need].done
 		conclusion := func() string {
@@ -730,7 +754,7 @@ func (self *FakeGitHost) runJob(repository *fakeGitRepository, run *fakeGitCiRun
 			defer self.stateLock.Unlock()
 			return run.jobs[need].check.job.Conclusion
 		}()
-		job.Needs[need] = conclusion
+		job.Needs[need], job.NeedOutputs[need] = conclusion, maps.Clone(run.jobs[need].outputs)
 		standing.passed = standing.passed && conclusion == FakeGitCiSuccess
 		standing.failed = standing.failed || run.jobs[need].failed
 	}
@@ -739,7 +763,7 @@ func (self *FakeGitHost) runJob(repository *fakeGitRepository, run *fakeGitCiRun
 		if conclusion == "" {
 			conclusion = FakeGitCiSuccess
 		}
-		state.failed = standing.failed || conclusion == FakeGitCiFailure
+		state.failed, state.outputs = standing.failed || conclusion == FakeGitCiFailure, maps.Clone(result.Outputs)
 		now := self.now()
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()

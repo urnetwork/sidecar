@@ -246,6 +246,37 @@ func TestHarnessDeadlineRefactorNeedsCoveredLines(t *testing.T) {
 	}
 }
 
+// DUE-28. Past the first pass its files are later items' alone, and an item
+// changes them in its own copy with any tool. The refusal of a stray edit held
+// for the items' own edits too, so in an enclave only commands could do them.
+func TestHarnessDeadlineLaterItemEditsItsCopy(t *testing.T) {
+	run := newTestGateRun(t, map[string]string{"login.py": testGateCode, "test_login.py": testGateTests})
+	run.world.router.script(
+		harnessToolsCall([3]string{"plan", AgentToolWorkPlan, testGatePlan(t, false)}),
+		harnessToolsCall(testGateWrite(t, "fix", [2]string{"login.py", strings.Replace(testGateCode, "    return 500", "    return 200", 1)})),
+		harnessToolsCall([3]string{"done", AgentToolWorkPlan, testGatePlan(t, true)}),
+		harnessTextCall("The login is fixed."),
+	)
+	harnessPromptIdle(t, run.agent, "Make the login tests pass")
+	if results := run.results(t); len(results) != 1 || results[0].Stage != "delivered" {
+		t.Fatalf("delivered %+v", results)
+	}
+	edit := func() error { return run.agent.deadlineTool(HarnessToolTierWrite, &HarnessToolSpec{Name: "edit"}, nil) }
+	if err := edit(); err == nil || !strings.Contains(err.Error(), "take the next later item") {
+		t.Fatalf("a stray edit was refused as %v", err)
+	}
+	if err := run.agent.openCheckout(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := edit(); err != nil {
+		t.Fatalf("a later item's edit of its own copy was refused: %v", err)
+	}
+	run.agent.closeCheckout(t.Context())
+	if err := edit(); err == nil {
+		t.Fatal("an edit after the item was let through")
+	}
+}
+
 // Go's own profile names a file under its module and a block by its corners.
 func TestHarnessGoLinesRun(t *testing.T) {
 	run := harnessGoLinesRun("example.com/app\nexample.com/app/web/login.go:3.30,5.2 1 2\nexample.com/app/web/login.go:5.2,7.3 1 0\nexample.com/other/x.go:1.1,2.2 1 1\n")

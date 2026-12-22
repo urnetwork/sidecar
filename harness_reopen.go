@@ -42,7 +42,9 @@ type harnessOpenRun struct {
 	PlanFirst     bool   `json:"plan_first,omitempty"`
 	SingleAttempt bool   `json:"single_attempt,omitempty"`
 	// Person-approved options survive a restart. An imported tool command cannot supply them.
-	Mentor                  string         `json:"mentor,omitempty"`
+	Mentor string `json:"mentor,omitempty"`
+	// The agent's card switches Mentor. A record without it keeps its pairing until the next run.
+	CardMentor              bool           `json:"card_mentor,omitempty"`
 	MentorLabelAcknowledged bool           `json:"mentor_label_acknowledged,omitempty"`
 	Fallback                string         `json:"fallback,omitempty"`
 	Test                    string         `json:"test,omitempty"`
@@ -62,9 +64,11 @@ type harnessOpenRun struct {
 	// continuation's continued run (harness_cache_affinity.go); a record without it reopens on the run's own.
 	AffinityRunId *Id `json:"affinity_run_id,omitempty"`
 	// The run's program (§29.5), and whether it is a new session's prompt program this Harness drew, whose first
-	// version a reopened run's next prompt writes where none stands yet (program_session.go).
+	// version a reopened run's next prompt writes where none stands yet (program_session.go). The second mark goes once
+	// that version stands, and the third stays, so the run never becomes a program's (harness_long_run.go).
 	Program       *Id                   `json:"program,omitempty"`
 	PromptProgram bool                  `json:"prompt_program,omitempty"`
+	FiledProgram  bool                  `json:"filed_program,omitempty"`
 	PendingPrompt *harnessPendingPrompt `json:"pending_prompt,omitempty"`
 
 	// Slots spent before their reminder messages reach the vault.
@@ -320,10 +324,10 @@ func (self *Harness) openRunStarted(agent *harnessAgent) {
 		return
 	}
 	run := &harnessOpenRun{AgentId: agent.id, Task: agent.spec.Task, PlanFirst: agent.spec.PlanFirst, SingleAttempt: agent.spec.SingleAttempt, StatusCardId: agent.statusCardId, RunId: agent.run.Id(), Name: agent.name, Model: agent.currentModel(),
-		Mentor: agent.pairedMentor(), MentorLabelAcknowledged: agent.spec.MentorLabelAcknowledged, Fallback: agent.spec.Fallback, Test: agent.spec.Test,
+		Mentor: agent.pairedMentor(), CardMentor: agent.cardMentor, MentorLabelAcknowledged: agent.spec.MentorLabelAcknowledged, Fallback: agent.spec.Fallback, Test: agent.spec.Test,
 		Profile: agent.profile, Tools: slices.Clone(agent.spec.Tools), Budget: agent.spec.Budget, MaxTurnCount: agent.spec.MaxTurnCount,
 		Depth: agent.depth, BillingAgentId: agent.run.billingAgentId, Program: harnessProgramCopy(agent.spec.Program),
-		PromptProgram: agent.promptProgram != nil}
+		PromptProgram: agent.promptProgram != nil, FiledProgram: agent.filedProgram}
 	if agent.parent != nil {
 		parentId := agent.parent.id
 		run.Parent = &parentId
@@ -576,7 +580,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 	if err := self.addMentor(ctx, spec, resolution, toolSet, skillText); err != nil {
 		return nil, err
 	}
-	runArgs := &HarnessRunArgs{harness: self, RunId: open.RunId, AgentId: open.AgentId, Runs: self.runs, Gate: self.gate,
+	runArgs := &HarnessRunArgs{harness: self, RunId: open.RunId, AgentId: open.AgentId, Program: open.Program, AgentName: open.Name, Runs: self.runs, Gate: self.gate,
 		Approvals: self.approvals, AutoVerdicts: self.autoVerdicts, Emit: self.Emit, billingAgentId: open.BillingAgentId}
 	if open.AffinityRunId != nil {
 		runArgs.AffinityRunId = *open.AffinityRunId
@@ -619,6 +623,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		harness:      self,
 		id:           open.AgentId,
 		statusCardId: open.StatusCardId,
+		cardMentor:   open.CardMentor,
 		name:         open.Name,
 		spec:         spec,
 		profile:      profile,
@@ -637,6 +642,7 @@ func (self *Harness) reopen(ctx context.Context, open *harnessOpenRun) (*harness
 		systemNodeId: systemKey,
 		leafNodeId:   leafKey,
 		meter:        harnessRestoreMeter(originals),
+		filedProgram: open.FiledProgram || open.PromptProgram,
 
 		strengthPatchSections: strengthSections,
 		toolsLoad:             toolsLoad,

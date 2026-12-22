@@ -40,6 +40,15 @@ func (self *HarnessRemoval) Close() {
 	}
 }
 
+// An install whose seal has no ownership record of its own, so nothing tells ur's writes from the person's. One such
+// seal refuses the whole uninstall it is part of (QD-1810).
+var ErrHarnessUnowned = errors.New("harness install has no first-write ownership record")
+
+// The refusal names the seal's file, which is what the person looks for, and why its record does not serve.
+func harnessUnownedError(seal *HarnessSeal, state string, reason string) error {
+	return fmt.Errorf("%w: %w: %s: %s", ErrHarnessConfig, ErrHarnessUnowned, seal.path(state), reason)
+}
+
 // The source of the executable and template is the checked seal, even after ur has moved.
 // Earlier selections in this scope are expected to have finished when the plan is written.
 func PlanHarnessRemoval(args *HarnessUninstallArgs, project string, earlier []string) (*HarnessRemoval, error) {
@@ -157,8 +166,14 @@ func (self *HarnessRemoval) prepare(adapter harnessInstallAdapter, earlier []str
 		}
 	}
 	digest, err := harnessInstallSealDigest(seal)
-	if err != nil || self.edits == nil || self.edits.Seal != digest {
-		return harnessConfigError("no matching first-write record for %s", seal.Harness)
+	if err != nil {
+		return err
+	}
+	if self.edits == nil {
+		return harnessUnownedError(self.seal, args.StateDirectory, "the record is missing")
+	}
+	if self.edits.Seal != digest {
+		return harnessUnownedError(self.seal, args.StateDirectory, "the record describes another install")
 	}
 	hashes := NewHarnessConfigHashes(&HarnessConfigHashesArgs{StateDirectory: args.StateDirectory, Ingest: args.Ingest})
 	self.files.template, err = hashes.templateOf(seal)

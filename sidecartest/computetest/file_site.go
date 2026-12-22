@@ -10,7 +10,8 @@
 //	           the test did not script: it answers 501 and Err returns ErrFakeFileUnscripted, naming each
 //	log        Requests holds every request as received, with its headers, what answered it and how many bytes left
 //	faults     AddFault withholds, breaks, swaps, cuts, pads, holds or never ends the answers it matches, a number of
-//	           times or always; Acted counts the answers it changed, so a test shows its fault reached the reader
+//	           times or always. A fault takes only an answer it changes, so Acted shows it reached the reader: one that
+//	           would leave the answer as it was, a missing file withheld or a cut past the end, neither counts nor stops
 //	reach      in process, Client and DialContext; for a real program, Listen on an address of the test's own (a hosts
 //	           file then names it) or Proxy, a CONNECT proxy for HTTPS_PROXY, each trusting RootPem alone
 //
@@ -52,7 +53,7 @@ var (
 	ErrFakeFileUnbounded = errors.New("computetest: a reader did not stop at an endless answer")
 )
 
-// What a fault does to an answer (identifiers).
+// What a fault does to an answer (identifiers). Those that change a body act on a GET alone, since a HEAD has none.
 type FakeFileFaultKind string
 
 const (
@@ -159,12 +160,44 @@ func (self *FakeFileFault) Release() {
 	}
 }
 
-// Whether the fault takes this answer, counting it.
-func (self *FakeFileFault) take(address string) bool {
+// Whether the fault makes the answer to a request another one: file is what the site would serve, location where it
+// would redirect, and neither is a 404.
+func (self *FakeFileFault) changes(method string, file *FakeFile, location string) bool {
+	switch self.Kind {
+	case FakeFileHeld:
+		return true
+	case FakeFileWithheld:
+		return file != nil || location != ""
+	case FakeFileStatus:
+		return self.Status != http.StatusNotFound || file != nil || location != ""
+	case FakeFileRedirected:
+		return location != self.Location
+	}
+	if method != http.MethodGet {
+		return false
+	}
+	switch self.Kind {
+	case FakeFileSwapped:
+		return file == nil || !bytes.Equal(file.Body, self.Body)
+	case FakeFileEndless, FakeFilePadded:
+		return true
+	case FakeFileBroken:
+		return file != nil && 0 < len(file.Body)
+	case FakeFileCut, FakeFileShort:
+		return file != nil && self.At < int64(len(file.Body))
+	}
+	return false
+}
+
+// Whether the fault takes the answer to a request for address, counting it.
+func (self *FakeFileFault) take(address string, method string, file *FakeFile, location string) bool {
 	if self.Address != address {
 		if matched, err := path.Match(self.Address, address); err != nil || !matched {
 			return false
 		}
+	}
+	if !self.changes(method, file, location) {
+		return false
 	}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
@@ -354,7 +387,8 @@ func (self *FakeFileSite) Addresses() []string {
 	return addresses
 }
 
-// Adds fault, the newest first in line, and answers it for Acted and Release.
+// Adds fault, the newest first in line, and answers it for Acted and Release. One that could change no answer is
+// refused.
 func (self *FakeFileSite) AddFault(fault *FakeFileFault) (*FakeFileFault, error) {
 	if fault == nil || fault.Address == "" || fault.Count < 0 || fault.At < 0 || fault.ByteCount < 0 {
 		return nil, fmt.Errorf("%w: a fault with no address, or a negative count", ErrFakeFileArgs)
@@ -362,9 +396,16 @@ func (self *FakeFileSite) AddFault(fault *FakeFileFault) (*FakeFileFault, error)
 	if _, err := path.Match(fault.Address, ""); err != nil {
 		return nil, fmt.Errorf("%w: the pattern %q", ErrFakeFileArgs, fault.Address)
 	}
+	if fault.arrived != nil {
+		return nil, fmt.Errorf("%w: a fault added before, whose count goes on", ErrFakeFileArgs)
+	}
 	switch fault.Kind {
-	case FakeFileWithheld, FakeFileStatus, FakeFileBroken, FakeFileSwapped, FakeFileEndless, FakeFilePadded, FakeFileCut,
-		FakeFileShort, FakeFileHeld:
+	case FakeFileWithheld, FakeFileStatus, FakeFileBroken, FakeFileSwapped, FakeFileEndless, FakeFileCut, FakeFileShort,
+		FakeFileHeld:
+	case FakeFilePadded:
+		if fault.ByteCount == 0 {
+			return nil, fmt.Errorf("%w: a file padded with nothing", ErrFakeFileArgs)
+		}
 	case FakeFileRedirected:
 		if fault.Location == "" {
 			return nil, fmt.Errorf("%w: a redirect to nowhere", ErrFakeFileArgs)
@@ -445,17 +486,23 @@ func (self *FakeFileSite) receive(request *http.Request) (*FakeFileRequest, *Fak
 	received.Index = len(self.requests)
 	self.requests = append(self.requests, received)
 	absent := slices.ContainsFunc(self.absentPrefixes, func(prefix string) bool { return strings.HasPrefix(address, prefix) })
+	file, location := self.files[address], self.redirects[address]
 	// a fault acts only on what the site would answer, so one never counts a request nothing was scripted for
-	if self.files[address] == nil && self.redirects[address] == "" && !absent {
-		return received, nil, "", false, nil
+	if (file == nil && location == "" && !absent) || !fakeFileMethod(request.Method) {
+		return received, file, location, absent, nil
 	}
 	for _, fault := range slices.Backward(self.faults) {
-		if fault.take(address) {
+		if fault.take(address, request.Method, file, location) {
 			received.Fault = fault.Kind
-			return received, self.files[address], self.redirects[address], absent, fault
+			return received, file, location, absent, fault
 		}
 	}
-	return received, self.files[address], self.redirects[address], absent, nil
+	return received, file, location, absent, nil
+}
+
+// Whether the site answers a method at all.
+func fakeFileMethod(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead
 }
 
 // Notes what a request was answered with.
@@ -472,7 +519,7 @@ func (self *FakeFileSite) serveHttp(w http.ResponseWriter, r *http.Request) {
 		self.answered(request, status, 0)
 		http.Error(w, message, status)
 	}
-	if (file == nil && location == "" && !absent) || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+	if (file == nil && location == "" && !absent) || !fakeFileMethod(r.Method) {
 		err := fmt.Errorf("%w: %s %s", ErrFakeFileUnscripted, r.Method, request.Address())
 		self.problem(err)
 		fail(http.StatusNotImplemented, err.Error())
@@ -502,7 +549,7 @@ func (self *FakeFileSite) serveHttp(w http.ResponseWriter, r *http.Request) {
 		case FakeFileSwapped, FakeFileEndless, FakeFilePadded:
 			// these stand where no file is too: a statement no holder made, or an answer that never ends
 			if file == nil {
-				file = &FakeFile{}
+				file, location = &FakeFile{}, ""
 			}
 		}
 	}
@@ -618,8 +665,8 @@ func (self *FakeFileSite) Hosts() []string {
 	return self.server.hosts()
 }
 
-// Serves the same hosts at address too, 127.0.0.9:443 for a program whose hosts file names it there.
-func (self *FakeFileSite) Listen(address string) (net.Addr, error) {
+// A listener at an address of this machine's own loopback, where no other machine reaches it.
+func fakeFileListen(address string) (net.Listener, error) {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrFakeFileArgs, err)
@@ -627,7 +674,12 @@ func (self *FakeFileSite) Listen(address string) (net.Addr, error) {
 	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
 		return nil, fmt.Errorf("%w: %s is not a loopback address", ErrFakeFileArgs, address)
 	}
-	listener, err := net.Listen("tcp", address)
+	return net.Listen("tcp", address)
+}
+
+// Serves the same hosts at address too, 127.0.0.9:443 for a program whose hosts file names it there.
+func (self *FakeFileSite) Listen(address string) (net.Addr, error) {
+	listener, err := fakeFileListen(address)
 	if err != nil {
 		return nil, err
 	}
@@ -645,7 +697,7 @@ func (self *FakeFileSite) Listen(address string) (net.Addr, error) {
 // Starts a CONNECT proxy at address (127.0.0.1:0 takes any port) that reaches the site's hosts alone, and answers its
 // http:// address for HTTPS_PROXY. Connects lists the hosts asked of it.
 func (self *FakeFileSite) Proxy(address string) (string, error) {
-	listener, err := net.Listen("tcp", address)
+	listener, err := fakeFileListen(address)
 	if err != nil {
 		return "", err
 	}

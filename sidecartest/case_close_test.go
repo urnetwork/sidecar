@@ -583,6 +583,33 @@ func TestCaseCloseRecordTakesOneEntryADeviceWritesOnItsOwnTime(t *testing.T) {
 	}
 }
 
+func TestCaseCloseRecordHoldsNothingOnlyWhereTheCaseSaysWhy(t *testing.T) {
+	verified := func(ctx context.Context) error { return nil }
+	run := &CaseRecordEntry{Kind: "run", Key: "1", Verify: verified}
+	card := &CaseRecordEntry{Kind: "card", Key: "phone", Verify: verified}
+	for _, check := range []struct {
+		name    string
+		reason  string
+		entries []*CaseRecordEntry
+		readErr error
+		wants   []string
+	}{
+		{"nothing there", "another person's", nil, nil, nil},
+		{"a card on its own time", "another person's", []*CaseRecordEntry{card}, nil, nil},
+		{"a run there", "another person's", []*CaseRecordEntry{run}, nil, []string{"holds [run 1], want []"}},
+		{"it did not read", "another person's", nil, errors.New("no route"), []string{"did not read: no route"}},
+		{"no reason", "", nil, nil, []string{"looked at no vault entries the case made"}},
+	} {
+		recorder := caseCloseOf(t, caseTestSettings(), CaseCheckRecord, func(caseClose *CaseClose) {
+			record := caseClose.Records().Add("vault", func(ctx context.Context) ([]*CaseRecordEntry, error) { return check.entries, check.readErr })
+			record.HoldsNothing(check.reason)
+			record.MayHold("card", "a device writes its card when it is idle")
+			caseClose.TurnOn(CaseCheckRecord)
+		})
+		requireCaseErrors(t, check.name, recorder, check.wants...)
+	}
+}
+
 func TestCaseCloseRecordHoldsTheOrderTheEvidenceAndNothingElse(t *testing.T) {
 	verified := func(ctx context.Context) error { return nil }
 	for _, check := range []struct {
@@ -801,6 +828,34 @@ func TestCaseCloseLeftoversFindsEachKindOfThingLeft(t *testing.T) {
 		} else {
 			requireCaseErrors(t, check.name, recorder, check.want)
 		}
+	}
+}
+
+func TestCaseCloseLeftoversTakesASharedWorkerOnlyAtRest(t *testing.T) {
+	for _, check := range []struct {
+		name   string
+		shared *CaseSharedGoroutine
+		want   []string
+	}{
+		{"at rest", &CaseSharedGoroutine{Frame: "sidecartest.caseTestParked", Rest: "chan receive", Reason: "a worker"}, nil},
+		{"anywhere", &CaseSharedGoroutine{Frame: "sidecartest.caseTestParked", Reason: "a worker"}, nil},
+		{"still at work", &CaseSharedGoroutine{Frame: "sidecartest.caseTestParked", Rest: "select", Reason: "a worker"}, []string{"1 left, goroutine"}},
+		{"another's", &CaseSharedGoroutine{Frame: "sidecartest.anotherWorker", Rest: "chan receive", Reason: "a worker"}, []string{"1 left, goroutine"}},
+	} {
+		settings := caseTestLeftoversSettings(t)
+		settings.Leftovers.SharedGoroutines = append(settings.Leftovers.SharedGoroutines, check.shared)
+		started, release := make(chan struct{}), make(chan struct{})
+		recorder := caseCloseOf(t, settings, CaseCheckLeftovers, func(caseClose *CaseClose) {
+			go caseTestParked(started, release)
+			<-started
+			caseClose.TurnOn(CaseCheckLeftovers)
+		})
+		close(release)
+		requireCaseErrors(t, check.name, recorder, check.want...)
+	}
+	waited := "goroutine 7 [chan receive, 2 minutes]:\nmodel.worker()"
+	if shared := (&CaseSharedGoroutine{Frame: "model.worker", Rest: "chan receive"}); !shared.owns(waited) {
+		t.Error("a worker that has waited for minutes is not at rest")
 	}
 }
 

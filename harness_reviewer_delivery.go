@@ -257,6 +257,11 @@ func (self *harnessAgent) reviewDispatch(ctx context.Context, request *InferRequ
 	if err != nil {
 		return err
 	}
+	ctx, engine, err := self.engineLease(ctx, expected)
+	if err != nil {
+		return err
+	}
+	defer engine.completed(false)
 	self.run.bindInferRequest(request)
 	request.affinity = nil
 	request = self.liveCheckRequest(request, expected)
@@ -270,7 +275,7 @@ func (self *harnessAgent) reviewDispatch(ctx context.Context, request *InferRequ
 	if err != nil {
 		return err
 	}
-	self.relayInferenceWork(ctx, events, "reviewing the result", "K-6", receive)
+	self.relayInferenceWork(ctx, events, "reviewing the result", "K-6", engine.observing(receive))
 	return nil
 }
 

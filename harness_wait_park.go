@@ -73,6 +73,8 @@ type harnessParkedError struct {
 	Dialog     *HarnessUiRequest
 	ApprovalId Id
 	Kind       SidecarActionKind
+	// the action presented for the approval
+	Action *StoredCanonicalAction
 	// the request's not_after, zero where it names none
 	NotAfter time.Time
 }
@@ -218,6 +220,8 @@ type harnessParkedCall struct {
 	tool      HarnessTool
 	toolCall  *HarnessPiToolCall
 	human     *harnessHumanPrompt
+	// the action its approval was asked for, nil without one
+	action *StoredCanonicalAction
 }
 
 // Every agent's parked calls.
@@ -364,6 +368,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 			ToolName: toolCall.Name, Row: row, WaitingOn: waitingOn,
 			ApprovalId: parked.ApprovalId, ParkedAt: now, Expires: expires},
 		agent: agent, spec: spec, tool: tool, toolCall: toolCall, dialog: parked.Dialog, human: call.human, tier: call.tier,
+		action: parked.Action,
 	}
 	if call.run.schedule != nil && parked.Kind == SidecarActionDeliveryReview && call.reviewRequired &&
 		call.review != nil && call.review.review != nil && parked.ApprovalId != (Id{}) {
@@ -384,7 +389,7 @@ func (self *harnessParkedCalls) park(agent *harnessAgent, call *HarnessCall, spe
 			self.withdrawLater(entry)
 		}
 	}
-	agent.parkedWorkers.Go(func() { self.watch(entry) })
+	agent.goWaking(func() { self.watch(entry) })
 
 	answer := struct {
 		Parked    Id     `json:"parked"`
@@ -599,6 +604,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 	entry.answer = nil
 	if entry.view.ApprovalId != (Id{}) {
 		call.announcedApprovals = []Id{entry.view.ApprovalId}
+		call.parkedAction = entry.action
 	}
 	// Fresh authority and version checks still precede job admission. Keep a
 	// resumed dialog synchronous until its original interaction is complete.
@@ -697,6 +703,7 @@ func (self *harnessParkedCalls) remake(ctx context.Context, entry *harnessParked
 			entry.view.ChangedFrom = &was
 		}
 		entry.view.ApprovalId = parked.ApprovalId
+		entry.action = parked.Action
 		entry.view.WaitingOn = waitingOn
 		if !parked.NotAfter.IsZero() && parked.NotAfter.Before(entry.view.Expires) {
 			entry.view.Expires = parked.NotAfter

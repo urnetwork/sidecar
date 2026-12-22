@@ -11,6 +11,7 @@ import (
 	"math"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -36,7 +37,7 @@ func newTestHarnessCrossing(t *testing.T) (*HarnessRun, *testHarnessCrossingRole
 	view := &harnessCrossingView{owner: &Sidecar{}, guest: NewId(), sponsor: NewId(), mode: EnclaveEgressNone,
 		pin: &bridge.AuthPin{}, enclave: &protocol.EnclaveFields{EnclaveId: NewId().Bytes(), Name: "studio", Provider: "ur", Shape: "cpu-1", Incarnation: 2}}
 	role := &testHarnessCrossingRole{testHarnessBashContainer: newTestHarnessBashContainer(), view: view}
-	harness := &Harness{container: role}
+	harness := &Harness{container: role, clock: RealClock{}}
 	_, runs, _ := newTestRunStoreOn(t, NewSidecarMemoryBackend())
 	run, err := NewHarnessRun(t.Context(), &HarnessRunArgs{harness: harness, RunId: NewId(), AgentId: NewId(), Runs: runs})
 	if err != nil {
@@ -89,6 +90,61 @@ func TestHarnessPrivateCrossingReachAndMarks(t *testing.T) {
 	if execs, _ := role.started(); len(execs) != 0 {
 		t.Fatal("started a command")
 	}
+}
+
+// Holds the crossings that read its evidence until the test lets them go.
+type testHarnessHeldCrossingRole struct {
+	*testHarnessCrossingRole
+	open chan struct{}
+}
+
+func (self *testHarnessHeldCrossingRole) crossingView(ctx context.Context) (*harnessCrossingView, error) {
+	<-self.open
+	return self.testHarnessCrossingRole.crossingView(ctx)
+}
+
+// PAR-5. A response's commands start together, so one that comes while another
+// takes its mark waits for its turn and is refused only for its own crossing.
+func TestHarnessPrivateCrossingTurns(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx := t.Context()
+		run, role, _ := newTestHarnessCrossing(t)
+		if err := run.Mark(ctx, HarnessMarkPrivate); err != nil {
+			t.Fatal(err)
+		}
+		held := &testHarnessHeldCrossingRole{testHarnessCrossingRole: role, open: make(chan struct{})}
+		run.harness.container = held
+		const callCount = 9
+		ends := make(chan error, callCount)
+		for range callCount {
+			go func() { ends <- run.Taint(ctx, harnessContainerTaint) }()
+			// the first has the turn before the next comes
+			synctest.Wait()
+		}
+		// one more, whose own call ends before its turn comes
+		stopped, stop := context.WithCancel(ctx)
+		gone := make(chan error, 1)
+		go func() { gone <- run.Mark(stopped, HarnessMarkPrivate) }()
+		synctest.Wait()
+		if len(ends) != 0 || len(gone) != 0 {
+			t.Fatalf("%d calls ended while one held the turn", len(ends)+len(gone))
+		}
+		stop()
+		if err := <-gone; !errors.Is(err, context.Canceled) {
+			t.Fatalf("the stopped call ended with %v", err)
+		}
+		close(held.open)
+		for range callCount {
+			if err := <-ends; err != nil {
+				t.Fatalf("a call was refused for another's turn: %v", err)
+			}
+		}
+		// each still answers for itself
+		role.view = nil
+		if err := run.Taint(ctx, harnessContainerTaint); !errors.Is(err, ErrConnectionPrivateContainer) {
+			t.Fatalf("a crossing with no evidence passed: %v", err)
+		}
+	})
 }
 
 // Build verified-shaped record nodes entirely on this test's synthetic data.

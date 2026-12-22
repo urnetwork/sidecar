@@ -35,6 +35,7 @@ import (
 	"reflect"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
@@ -410,6 +411,17 @@ type EvsCreateRepoArgs struct {
 	LabelMac []byte
 	// A person confirmed the creating command on /dev/tty or in an app's UI (§5.8).
 	Confirmed bool
+	// Files this create's statements in place of EvsClientArgs.FileStatement, nil for the client's own: a daemon's
+	// client files nothing by itself, and a command a person confirmed brings Sidecar.ConfirmedStatements.
+	FileStatement EvsFileStatementFunction
+}
+
+// What files the create's statements: its own, or the client's, nil for neither.
+func (self *EvsCreateRepoArgs) statements(client *EvsClient) EvsFileStatementFunction {
+	if self.FileStatement != nil {
+		return self.FileStatement
+	}
+	return client.args.FileStatement
 }
 
 // Uses the explicit inbox role when set, falling back to the legacy group-inbox flag.
@@ -448,7 +460,7 @@ func (self *EvsClient) CreateRepo(ctx context.Context, args *EvsCreateRepoArgs) 
 	if !aclRepoLabelMacFits(args.Kind, args.LabelMac) {
 		return nil, fmt.Errorf("%w: a keyed label on an agent repo alone, of %d bytes", errInvalidSettings, AgentRepoLabelMacByteCount)
 	}
-	if self.args.FileStatement == nil {
+	if args.statements(self) == nil {
 		return nil, ErrEvsNoStatementPoster
 	}
 	if args.Kind == protocol.RepoKind_REPO_KIND_LISTENERS {
@@ -533,7 +545,7 @@ func (self *EvsClient) checkRepoAuthFeatureOn(feature AuthFeature) error {
 func (self *EvsClient) placeRepo(ctx context.Context, args *EvsCreateRepoArgs) (Id, error) {
 	if args.ResumeRepoId != nil {
 		repoId := *args.ResumeRepoId
-		return repoId, self.Repo(repoId).callLifecycle(ctx, evsPlaceCall(repoId))
+		return repoId, self.placeFiledRepo(ctx, repoId)
 	}
 	for retryCount := 0; ; retryCount += 1 {
 		repoId := NewEvsRepoId()
@@ -541,14 +553,40 @@ func (self *EvsClient) placeRepo(ctx context.Context, args *EvsCreateRepoArgs) (
 			repoId = *args.proposedRepoId
 		}
 		create := &protocol.RepoCreate{RepoId: repoId.Bytes(), Kind: args.Kind, Inbox: args.inboxRole(), LabelMac: bytes.Clone(args.LabelMac)}
-		if err := self.args.FileStatement(ctx, bridge.SignedType_SIGNED_REPO_CREATE, create); err != nil {
+		if err := args.statements(self)(ctx, bridge.SignedType_SIGNED_REPO_CREATE, create); err != nil {
 			return Id{}, fmt.Errorf("evs: RepoCreate: %w", err)
 		}
-		err := self.Repo(repoId).callLifecycle(ctx, evsPlaceCall(repoId))
+		err := self.placeFiledRepo(ctx, repoId)
 		if args.proposedRepoId != nil || !IsEvsRepoPlaced(err) || self.settings.RepoPlacedRetryCount <= retryCount {
 			return repoId, err
 		}
 		self.log.Warningf("[evs]repo %s is placed by another creator: creating under another id", repoId)
+	}
+}
+
+// Places a repo whose RepoCreate is filed. The place call is the first to need the admin scope that entry gives its
+// filer, which api's gate may not hold yet, as STATEMENT_MISSING says evs's does not: the exchange's invalid_scope goes
+// again ReadRetryWait apart until ExchangeScopeWaitTimeout has passed since the first, the last try at its end (QD-1226).
+func (self *EvsClient) placeFiledRepo(ctx context.Context, repoId Id) error {
+	// the end of the scope's wait, zero while no exchange refused it
+	var scopeWaitEnd time.Time
+	for {
+		err := self.Repo(repoId).callLifecycle(ctx, evsPlaceCall(repoId))
+		if !errors.Is(err, errEvsNoServiceToken) || !sidecarServiceTokenRefusalOf(err).scopeRefused {
+			return err
+		}
+		now := self.clock.Now()
+		if scopeWaitEnd.IsZero() {
+			scopeWaitEnd = now.Add(self.settings.ExchangeScopeWaitTimeout)
+		}
+		if !now.Before(scopeWaitEnd) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ClockAfterAt(self.clock, earlierTime(scopeWaitEnd, now.Add(self.settings.ReadRetryWait))):
+		}
 	}
 }
 

@@ -742,6 +742,9 @@ func TestSmtpSenderHoldsAHostedDomainsFirstSendUntilItsZoneServesTheSelector(t *
 		world.tls.clock.Advance(held.RetryAfter)
 	}
 	checkHeld("neither name server serves the selector")
+	served = []string{"v=spf1 -all"}
+	checkHeld("the zone's wildcard answers for the selector")
+	served = nil
 	servedErr = sidecar.ErrMailRecordsApproval
 	checkHeld("one name server serves the selector")
 

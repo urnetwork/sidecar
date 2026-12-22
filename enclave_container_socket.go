@@ -181,6 +181,8 @@ type EnclaveContainerSocketHost interface {
 	// A JSON-RPC dispatcher for hello's session through the daemon's methods: each request line answered, nil for a
 	// notification.
 	RpcSession(hello *DaemonHello) func(ctx context.Context, line []byte) []byte
+	// Whether the container is an import's, any of whose tool calls may wait for the person's decision (K-126).
+	Import() bool
 }
 
 // The enclave's daemon as the socket's host, acting in networkId.
@@ -201,6 +203,12 @@ func (self *enclaveContainerDaemonHost) Runs() (*RunStore, error) {
 		return nil, ErrSidecarStoreLocked
 	}
 	return hosted.Runs()
+}
+
+// Read on each call, since an import's enclave learns what it is after its socket opens.
+func (self *enclaveContainerDaemonHost) Import() bool {
+	hosted, ok := self.daemon.SidecarForNetwork(self.networkId)
+	return ok && hosted.ProgramImportWrites() != nil
 }
 
 // The daemon's registered mcp mode, which cli/ injects.
@@ -694,6 +702,8 @@ type enclaveContainerMcpWriter struct {
 	pending   []byte
 	// the release of each call in flight, by its id's key
 	releases map[string]func()
+	// the keys of the calls in flight that gave up their hold until their answers
+	parked map[string]bool
 
 	// one line at a time to the caller
 	writeLock sync.Mutex
@@ -737,6 +747,7 @@ func (self *enclaveContainerMcpWriter) Write(p []byte) (int, error) {
 		if json.Unmarshal(line, message) == nil && message.Method == "" {
 			key = message.idKey()
 		}
+		self.unpark(key)
 		// every answer is a tainted run's before it reaches the caller
 		if _, err := self.socket.taintCaller(self.ctx, self.caller); err != nil {
 			self.releaseKey(key)
@@ -767,6 +778,28 @@ func (self *enclaveContainerMcpWriter) hold(key string, release func()) {
 	}
 }
 
+// Lets go of a call's order while the person may be deciding it, so the harness's hooks and other calls go on.
+func (self *enclaveContainerMcpWriter) park(key string) {
+	self.releaseKey(key)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	self.parked[key] = true
+}
+
+// Takes a parked call's order again for its answer, so no hook opens a run between the answer's taint and the answer.
+func (self *enclaveContainerMcpWriter) unpark(key string) {
+	parked := func() bool {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		parked := self.parked[key]
+		delete(self.parked, key)
+		return parked
+	}()
+	if parked {
+		self.hold(key, self.socket.lockCall(self.caller.Harness))
+	}
+}
+
 // Releases a call in flight: at its answer, or its cancellation.
 func (self *enclaveContainerMcpWriter) releaseKey(key string) {
 	if key == "" {
@@ -777,6 +810,7 @@ func (self *enclaveContainerMcpWriter) releaseKey(key string) {
 		defer self.stateLock.Unlock()
 		release := self.releases[key]
 		delete(self.releases, key)
+		delete(self.parked, key)
 		return release
 	}()
 	if release != nil {
@@ -826,7 +860,7 @@ func (self *enclaveContainerMcpStream) Write(p []byte) (int, error) {
 // to the daemon's mcp mode; each answer tainted again before it goes on.
 func (self *EnclaveContainerSocket) serveMcp(ctx context.Context, caller *EnclaveContainerCaller, hello *DaemonHello, reader *bufio.Reader, conn net.Conn) error {
 	pipeReader, pipeWriter := io.Pipe()
-	writer := &enclaveContainerMcpWriter{socket: self, ctx: ctx, caller: caller, conn: conn, releases: map[string]func(){}}
+	writer := &enclaveContainerMcpWriter{socket: self, ctx: ctx, caller: caller, conn: conn, releases: map[string]func(){}, parked: map[string]bool{}}
 	defer writer.releaseAll()
 	served := make(chan error, 1)
 	go func() {
@@ -879,6 +913,11 @@ func (self *EnclaveContainerSocket) serveMcp(ctx context.Context, caller *Enclav
 					}
 				}
 				continue
+			}
+			// before the server has the call, whose answer may come at once; an import's call checks its run itself,
+			// before and after the person decides (program_import_writes.go)
+			if key != "" && message.Method == enclaveContainerMcpToolsCall && self.host.Import() {
+				writer.park(key)
 			}
 			if _, err := pipeWriter.Write(append(line, '\n')); err != nil {
 				writer.releaseKey(key)

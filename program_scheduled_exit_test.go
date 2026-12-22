@@ -325,9 +325,34 @@ func TestScheduledChildDisclosureStopLeavesTheRunGoing(t *testing.T) {
 		Model: harnessTestModel, DisclosureId: "inference:none", DisclosureVersion: 2, Message: "acknowledge first"}}
 	world := newHarnessTestWorld(t, nil, nil, nil)
 	run, entry := testScheduledExitAgent(t, world, 10*harnessRunBudgetTestWorstCase)
-	run.models["helper"] = harnessTestModel
-	run.reviewers["helper"] = ProgramStandingReviewer{Choice: "none"}
-	log := harnessCollect(t, entry)
+	// the approval names the entry's model and disclosure for the child as well: a run whose terms are not its
+	// approval's is refused whole
+	start, err := run.refresh(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper := start.Approval.Agents[1]
+	*helper = *start.Approval.Agents[0]
+	helper.Name = "helper"
+	run.models[helper.Name], run.reviewers[helper.Name], run.disclosures[helper.Name] = helper.Model, helper.Reviewer, *helper
+	// a child's events reach its parent's listeners too, and this waits for the entry's own end
+	log := &harnessEventLog{events: make(chan *HarnessEvent, 4096)}
+	t.Cleanup(entry.Subscribe(func(event *HarnessEvent) {
+		if event.Agent == entry.Id().String() {
+			log.events <- event
+		}
+	}))
+	t.Cleanup(func() {
+		if t.Failed() {
+			for i, request := range world.router.made() {
+				words := []string{}
+				for _, message := range request.Messages[max(0, len(request.Messages)-3):] {
+					words = append(words, message.Text())
+				}
+				t.Logf("request %d of %s ends with %q", i+1, request.Model, words)
+			}
+		}
+	})
 	// the idle entry hears the child's end and answers from it
 	world.router.script(refused, harnessTextCall("The helper stopped. Its half is left undone."), refused)
 	child, err := world.harness.Launch(run.bind(t.Context()), entry.Id(), &HarnessLaunchSpec{Name: "helper", Model: harnessTestModel,

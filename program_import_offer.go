@@ -59,8 +59,27 @@ func (self *Sidecar) ImportModelPrice(ctx context.Context, model string) (Progra
 	}, nil
 }
 
+// See ApprovalImportPrices.
+func (self *Sidecar) ApprovalImportPrice(ctx context.Context, model string) (string, error) {
+	price, err := importModelPrice(ctx, self, model)
+	if err != nil {
+		return "", err
+	}
+	return price.Text() + " per million tokens", nil
+}
+
+// The model's rates with every digit, as an enclave's is (EnclavePriceText): in cents, a small model's cached input
+// would show as free. One with no cached rate shows two.
+func (self ProgramImportModelPrice) Text() string {
+	cached := ""
+	if 0 < self.CachedInputNanoUsdPerMillion {
+		cached = EnclavePriceText(uint64(self.CachedInputNanoUsdPerMillion)) + " cached input, "
+	}
+	return EnclavePriceText(uint64(self.InputNanoUsdPerMillion)) + " input, " + cached + EnclavePriceText(uint64(self.OutputNanoUsdPerMillion)) + " output"
+}
+
 // Refuse missing prices before displaying a machine-only quote.
-func importModelPrice(ctx context.Context, gate ProgramImportGate, model string) (ProgramImportModelPrice, error) {
+func importModelPrice(ctx context.Context, gate any, model string) (ProgramImportModelPrice, error) {
 	reader, ok := gate.(ProgramImportPriceReader)
 	if !ok || model == "" {
 		return ProgramImportModelPrice{}, ErrProgramImportUnavailable

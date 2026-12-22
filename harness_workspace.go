@@ -329,6 +329,12 @@ type harnessContainerFiles interface {
 	admit(ctx context.Context) error
 }
 
+// Files whose paths start at the folder the agent's commands run in, once it
+// has one, as a plan's outputs and git's names do.
+type harnessFolderFiles interface {
+	follow(folder string)
+}
+
 // A confined write publishes the descriptor's result before returning.
 // The container's filesystem enforces its volume limit. Edits and writes
 // are also bounded by the single-file cap used for the tool's reads.
@@ -345,4 +351,15 @@ func (self *harnessWorkspace) saveContainerFile(held string, data, expected []by
 	}
 	self.names.publishFile(held, data, info.ModTime(), info)
 	return nil
+}
+
+// Starts the file tools' paths in folder of the container, and lists its files again. A workspace on this machine's own
+// disk has no such folder.
+func (self *harnessWorkspace) followFolder(folder string) error {
+	files, ok := self.container.(harnessFolderFiles)
+	if !ok {
+		return nil
+	}
+	files.follow(folder)
+	return self.rescanNames(".")
 }

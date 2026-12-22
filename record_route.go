@@ -83,13 +83,24 @@ func recordVaultRoute(auth RecordAuthView, sidecarId Id) (*recordRoute, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: the author has no vault", errRecordUnrouted)
 	}
-	if auth.Consented(vaultId, sidecarId) && auth.Writes(vaultId, sidecarId) {
+	if recordVaultWriter(auth, vaultId, sidecarId) {
 		return &recordRoute{logId: vaultId}, nil
 	}
 	if auth.Deposits(vaultId, sidecarId) && !auth.ReceiptOnly(vaultId, sidecarId) {
 		return &recordRoute{logId: vaultId, deposit: true}, nil
 	}
 	return nil, fmt.Errorf("%w: the vault takes nothing from this sidecar", errRecordUnrouted)
+}
+
+// Whether the sidecar writes its own stream in vaultId as one of the owner's devices do: a consented one, or the owner's
+// agents' enclave by the grant of its admission, which records its runs there (DESIGN-COMPUTE §11.4, §24.5). That grant
+// is no device's consent, and confers none of the owner's authority.
+func recordVaultWriter(auth RecordAuthView, vaultId Id, sidecarId Id) bool {
+	if auth.Consented(vaultId, sidecarId) {
+		return auth.Writes(vaultId, sidecarId)
+	}
+	_, sponsorVaultId, ok := recordProgramRunnerVault(auth, sidecarId)
+	return ok && sponsorVaultId == vaultId
 }
 
 // Section 5.2's path of a stream's nth entry, n from 1 (plan-RECORD-stream-names#4): e/<n div 4,194,304>/<(n div

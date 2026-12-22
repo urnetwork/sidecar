@@ -17,6 +17,10 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
+// The TXT every network's zone holds at its wildcard (§12.7), so the answer for a selector the zone does not hold: no key
+// of another device's, and nothing a person approves the replacing of. A burner's first selector always meets it.
+const mailZoneWildcardTxt = "v=spf1 -all"
+
 // The authority for hosted names, never the public recursive resolver.
 type mailKeyLookup func(context.Context, string, uint16) ([]string, error)
 
@@ -32,7 +36,7 @@ func (self *SmtpDkimKeys) customAnswer(ctx context.Context, answers *SmtpDkimDom
 	if answers.Doh == nil {
 		return "", nil, ErrSmtpDkimSelectorUnanswered
 	}
-	for _, selector := range []string{record.Selector + ".ur", record.Selector} {
+	for _, selector := range []string{record.Selector + smtpDkimDelegatedSuffix, record.Selector} {
 		name := SmtpDkimKeyName(selector, record.Domain)
 		answer, ok := smtpDohLookup(ctx, answers.Doh, self.clock, self.settings.DkimAnswerLookupTimeout, dnsmessage.TypeTXT, name)
 		if !ok {
@@ -51,7 +55,7 @@ func (self *SmtpDkimKeys) customAnswer(ctx context.Context, answers *SmtpDkimDom
 		}
 		return selector, records, nil
 	}
-	return record.Selector + ".ur", nil, nil
+	return record.Selector + smtpDkimDelegatedSuffix, nil, nil
 }
 
 // Report only a hosted selector under the network itself to the public
@@ -95,6 +99,9 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 	}
 	if !custom || a.zone != "" {
 		values, err = a.authority(ctx, SmtpDkimKeyName(selector, domain), uint16(dnsmessage.TypeTXT))
+		if len(values) == 1 && values[0] == mailZoneWildcardTxt {
+			values = nil
+		}
 	}
 	// Check a custom domain's delegated selector only after its hosted
 	// target is right. An external CNAME is the domain admin's to change.
@@ -148,7 +155,8 @@ func (self *SmtpDkimKeys) checkWithPublishLock(ctx context.Context, record *smtp
 }
 
 // Every signing path, including a rotation failure falling back to the old
-// key, rechecks service. The preamble and keychain retain the raw selector.
+// key, rechecks service. The keychain and the published row keep the raw selector; the preamble and both signatures
+// carry the name the domain answers (Z5).
 func (self *SmtpDkimKeys) checkedPinWithPublishLock(ctx context.Context, record *smtpDkimRecord) (*SmtpDkimSelector, error) {
 	selector, _, err := self.checkWithPublishLock(ctx, record, &mailRecordRepair{})
 	if err != nil {

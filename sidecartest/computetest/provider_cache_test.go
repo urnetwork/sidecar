@@ -379,3 +379,31 @@ func TestFakePrefixCacheReadsAToolResultsInnerMarker(t *testing.T) {
 		t.Fatalf("the next call read %d tokens of the %d written", second.ReadTokenCount, first.WriteTokenCount)
 	}
 }
+
+// A marker is no part of what it marks wherever it stands in its block. The device writes a block's members in their
+// names' order, so a marker comes before the text, and the next request sends the same block without it.
+func TestFakePrefixCacheReadsABlockWhoseMarkerCameFirst(t *testing.T) {
+	const marker = `"cache_control":{"type":"ephemeral"}`
+	text := `"text":"` + strings.Repeat("a synthetic line of the notes. ", 400) + `","type":"text"`
+	for _, marked := range []string{marker + "," + text, text + "," + marker} {
+		cache, err := NewFakePrefixCache(DefaultFakePrefixCacheSettings(FakePrefixCacheMessages), sidecartest.NewFakeClock(sidecartest.DefaultClockStart()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		key := FakePrefixCacheKey{Account: "k_p"}
+		body := func(blocks string) []byte {
+			return []byte(`{"messages":[{"content":[` + blocks + `],"role":"user"}],"model":"fake-frontier"}`)
+		}
+		first, err := cache.Observe(key, body("{"+marked+"}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := cache.Observe(key, body("{"+text+"},{"+marker+`,"text":"next","type":"text"}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first.WriteTokenCount == 0 || second.ReadTokenCount != first.WriteTokenCount {
+			t.Fatalf("the next call read %d tokens of the %d written by a block sent as {%.40s", second.ReadTokenCount, first.WriteTokenCount, marked)
+		}
+	}
+}

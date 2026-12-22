@@ -87,3 +87,34 @@ func TestHarnessEnclaveRoleSettings(t *testing.T) {
 		t.Fatal("superseded guest")
 	}
 }
+
+// DUE-27. The daemon's role forwards commands to the container it serves, so a
+// repository in that container is looked for as in any other. Asking the role
+// itself left every enclave without its repository's tests, checks and later
+// checkouts, since the role is no container.
+func TestHarnessEnclaveRoleHoldsServedRepository(t *testing.T) {
+	role := &enclaveHarnessRole{}
+	if harnessHoldsRepository(role) {
+		t.Fatal("an unstarted enclave holds a repository")
+	}
+	for _, item := range []struct {
+		container HarnessContainer
+		holds     bool
+	}{
+		{container: newTestHarnessBashContainer()},
+		{container: &EnclaveContainer{}, holds: true},
+	} {
+		service := &enclaveHarnessService{ctx: t.Context(), container: item.container, mark: func() {}, check: func(context.Context) error { return nil }}
+		stop, err := role.start(service)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if held := harnessHoldsRepository(role); held != item.holds {
+			t.Fatalf("a role over %T holds a repository: %t", item.container, held)
+		}
+		stop()
+	}
+	if harnessHoldsRepository(role) {
+		t.Fatal("a stopped enclave holds a repository")
+	}
+}

@@ -67,7 +67,10 @@ type testLocalSubagent struct {
 	runId     sidecar.Id
 	progress  []*sidecar.HarnessSubagentProgress
 	steers    []string
-	stopped   bool
+	// the run each steer came from
+	steerRunIds []sidecar.Id
+	stopped     bool
+	ended       bool
 }
 
 func (self *testLocalSubagent) RunId() sidecar.Id {
@@ -92,18 +95,25 @@ func (self *testLocalSubagent) Wait(ctx context.Context, timeout time.Duration) 
 	return &copied, nil
 }
 
-func (self *testLocalSubagent) Steer(ctx context.Context, text string, followUp bool) error {
+func (self *testLocalSubagent) Steer(ctx context.Context, steer *sidecar.HarnessSubagentSteer) error {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	if self.stopped {
 		return sidecar.ErrHarnessSubagentInvalid
 	}
 	mode := "steer:"
-	if followUp {
+	if steer.FollowUp {
 		mode = "follow_up:"
 	}
-	self.steers = append(self.steers, mode+text)
+	self.steers = append(self.steers, mode+steer.Text)
+	self.steerRunIds = append(self.steerRunIds, *steer.RunId)
 	return nil
+}
+
+func (self *testLocalSubagent) Ended() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.stopped || self.ended
 }
 
 func (self *testLocalSubagent) Stop() {
@@ -230,8 +240,9 @@ func TestHarnessRunHandsATaskToSidecarsHarness(t *testing.T) {
 	acted := &mcpHarnessRunActOut{}
 	env.data("harness_run_steer", map[string]any{"run": out.Run, "text": "only the security fixes"}, acted)
 	env.data("harness_run_steer", map[string]any{"run": out.Run, "text": "then the rest", "mode": "follow_up"}, acted)
-	if run := env.subagents.runs[0]; len(run.steers) != 2 || run.steers[0] != "steer:only the security fixes" || run.steers[1] != "follow_up:then the rest" {
-		t.Fatalf("the steers: %v", run.steers)
+	if run := env.subagents.runs[0]; len(run.steers) != 2 || run.steers[0] != "steer:only the security fixes" || run.steers[1] != "follow_up:then the rest" ||
+		run.steerRunIds[0] != env.runId || run.steerRunIds[1] != env.runId {
+		t.Fatalf("the steers: %v from %v", run.steers, run.steerRunIds)
 	}
 	env.data("harness_run_wait", map[string]any{"run": out.Run}, waited)
 	if waited.State != sidecar.HarnessSubagentDone || !strings.Contains(waited.Result, "the summary") ||
@@ -296,6 +307,113 @@ func TestHarnessRunRefusesBeforeAnythingStarts(t *testing.T) {
 	}
 	if len(env.subagents.started) != 0 {
 		t.Fatalf("a refused run started: %d", len(env.subagents.started))
+	}
+}
+
+// AGENT-29's step 3: a model the network can't use is refused naming the rule that refuses it, in this release's own
+// words, and nothing starts.
+func TestHarnessRunNamesWhyAModelIsRefused(t *testing.T) {
+	env := newTestHarnessRunEnv(t)
+	for _, refused := range []struct {
+		cause *sidecar.InferError
+		leads string
+		names string
+	}{
+		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleFloor)}, leads: "model_refused: ", names: "assurance floor"},
+		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleProvider)}, leads: "model_refused: ", names: "provider"},
+		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleTeeOnly)}, leads: "model_refused: ", names: "TEE only"},
+		{cause: &sidecar.InferError{Code: sidecar.InferErrorModelRefused, Reason: string(sidecar.ComputeModelRuleAllow)}, leads: "model_refused: ", names: "allowed models"},
+		{cause: &sidecar.InferError{Code: sidecar.InferErrorTeeUnverified}, leads: "model_refused: ", names: "verified"},
+		{cause: &sidecar.InferError{Code: sidecar.InferErrorServiceModel}, leads: "service_model: ", names: "limited use"},
+	} {
+		refused.cause.Message = "secret-policy-words"
+		env.subagents.refused["remote-model"] = &sidecar.HarnessLaunchError{Code: sidecar.HarnessLaunchModelRefused, Message: refused.cause.Message, Err: refused.cause}
+		response := env.refusal("harness_run", map[string]any{"harness": "ur", "model": "remote-model", "task": "t"})
+		if response.Error.Code != McpCodeRefused || !strings.HasPrefix(response.Error.Message, refused.leads) ||
+			!strings.Contains(response.Error.Message, refused.names) || strings.Contains(response.Error.Message, "secret-") {
+			t.Errorf("%s by %q: %d %s", refused.cause.Code, refused.cause.Reason, response.Error.Code, response.Error.Message)
+		}
+	}
+	if len(env.subagents.started) != 0 {
+		t.Fatalf("a refused run started: %d", len(env.subagents.started))
+	}
+}
+
+// What a subagent read restricts whoever reads its words (DESIGN-COMPUTE §25.10): a private run's result marks its
+// asker's run first, and a limited_use one's reaches no session whose model calls the router does not check.
+func TestHarnessRunWaitCarriesTheRunsMarks(t *testing.T) {
+	env := newTestHarnessRunEnv(t)
+	start := func(marks sidecar.HarnessMark) string {
+		out := &mcpHarnessRunOut{}
+		env.data("harness_run", map[string]any{"harness": "ur", "model": "local:scripted", "task": "read the mail"}, out)
+		run := env.subagents.runs[len(env.subagents.runs)-1]
+		run.progress = []*sidecar.HarnessSubagentProgress{{State: sidecar.HarnessSubagentDone, Result: "canary-words", Marks: marks}}
+		return out.Run
+	}
+	marksOf := func() sidecar.HarnessMark {
+		names, err := env.network.runs.Marks(env.runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return sidecar.HarnessMarkOf(names)
+	}
+	waited := &mcpHarnessRunWaitOut{}
+	env.data("harness_run_wait", map[string]any{"run": start(0)}, waited)
+	if !strings.Contains(waited.Result, "canary-words") || marksOf() != 0 {
+		t.Fatalf("an unmarked run's result %q left the asker marked %v", waited.Result, marksOf().Names())
+	}
+	env.data("harness_run_wait", map[string]any{"run": start(sidecar.HarnessMarkPrivate)}, waited)
+	if !strings.Contains(waited.Result, "canary-words") || marksOf() != sidecar.HarnessMarkPrivate {
+		t.Fatalf("a private run's result %q left the asker marked %v", waited.Result, marksOf().Names())
+	}
+	response := env.refusal("harness_run_wait", map[string]any{"run": start(sidecar.HarnessMarkPrivate | sidecar.HarnessMarkLimitedUse)})
+	if response.Error.Code != McpCodeRefused || !strings.HasPrefix(response.Error.Message, "service_model: ") ||
+		strings.Contains(response.Error.Message, "canary-words") || strings.Contains(string(response.Error.Data), "canary-words") {
+		t.Fatalf("a limited_use run's result, to a session off the gateway: %+v", response.Error)
+	}
+}
+
+// A daemon full of runs drops the ended ones, those read first and then the oldest, and refuses a run before it starts
+// only while every place is a run's at work.
+func TestHarnessRunsKeepTheirPlacesForWork(t *testing.T) {
+	runs := &mcpHarnessRuns{maxCount: 3, runs: map[string]*mcpHarnessRun{}}
+	started := 0
+	add := func(runId string, subagent *testLocalSubagent) error {
+		_, err := runs.add(func() (string, *mcpHarnessRun, error) {
+			started += 1
+			return runId, &mcpHarnessRun{local: subagent}, nil
+		})
+		return err
+	}
+	working, endedFirst, endedRead := &testLocalSubagent{}, &testLocalSubagent{ended: true}, &testLocalSubagent{ended: true}
+	for _, run := range []struct {
+		runId    string
+		subagent *testLocalSubagent
+	}{{"working", working}, {"ended-first", endedFirst}, {"ended-read", endedRead}} {
+		if err := add(run.runId, run.subagent); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runs.finish(runs.runs["ended-read"])
+	for _, step := range []struct {
+		runId string
+		gone  string
+	}{{"second", "ended-read"}, {"third", "ended-first"}} {
+		if err := add(step.runId, &testLocalSubagent{}); err != nil || runs.runs[step.gone] != nil || runs.runs["working"] == nil || len(runs.runs) != 3 {
+			t.Fatalf("%s took the place of none of the ended runs, want %s's: %v, %v", step.runId, step.gone, runs.runs, err)
+		}
+	}
+	if err := add("fourth", &testLocalSubagent{}); err != errMcpHarnessRunFull || started != 5 {
+		t.Fatalf("a run past a daemon full of work: %v, %d started", err, started)
+	}
+	// a start that failed gives its place back
+	runs.finish(runs.runs["working"])
+	refused := sidecar.ErrHarnessSubagentInvalid
+	if _, err := runs.add(func() (string, *mcpHarnessRun, error) { return "", nil, refused }); err != refused {
+		t.Fatal(err)
+	}
+	if err := add("fifth", &testLocalSubagent{}); err != nil {
+		t.Fatalf("the place of a start that failed: %v", err)
 	}
 }
 

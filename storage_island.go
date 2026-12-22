@@ -46,6 +46,12 @@ func (self *Sidecar) StorageIslandFirstUse() bool {
 	return identity != nil && *holderId == identity.SidecarId
 }
 
+// Whether this device is its own island's one config writer: a confirmed policy, as START-1's address needs, has no
+// other device to be saved on (MemberReplica.ConfirmedAclConfigRef).
+func (self *Sidecar) holdsOwnIsland() bool {
+	return self.StorageIslandFirstUse()
+}
+
 // Whether this device may make a network's Genesis at first use (§7.9's Bootstrap). At api only a top-level client may
 // (base 1's check), so a device client's child, as an app's sidecar is, waits there for the network's first device. On
 // its own island it is that device: the local row has each untagged member device make its own, and no other could.
@@ -55,14 +61,15 @@ func (self *Sidecar) firstUseMakesGenesis() bool {
 
 // The handle a first-use bootstrap posts its Genesis and base 1 through, with whether the store is an island. On
 // hosted it is today's (api); on Community it must be this device's own island, peer-authenticated in process, and
-// anything else is refused: a Community Genesis never goes to api.
+// anything else is refused: a Community Genesis never goes to api. A mode not known yet is refused too, though
+// StorageMode reads it hosted.
 func (self *Sidecar) storageBootstrapIsIsland(handle *StorageStoreHandle) (bool, error) {
 	if _, active := self.storeTracker().activeSelection(handle.selection, false); !active {
 		return false, ErrStorageMoveUnnamed
 	}
 	ref := handle.Ref()
 	if ref.Mode == StorageModeHosted || ref.Mode == "" {
-		if self.StorageMode() != StorageModeHosted {
+		if mode, _, _ := self.knownStorageModeAndHolder(); mode != StorageModeHosted {
 			return false, ErrStorageIslandNotOwn
 		}
 		return false, nil

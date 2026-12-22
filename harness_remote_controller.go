@@ -8,7 +8,7 @@ package sidecar
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"slices"
 	"sync"
 )
@@ -66,7 +66,7 @@ func (self *Sidecar) ManageRemoteHarness(ctx context.Context, name string) (*Har
 // The host binds the transport to the current target and admission. A
 // detached binding must not authorize a later operation.
 func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, sessionId Id) (*HarnessRemoteSession, error) {
-	list, targets, host, err := self.remoteHarnessList(ctx, name)
+	list, targets, host, err := self.remoteHarnessTargets(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -92,6 +92,32 @@ func (self *Sidecar) openRemoteHarness(ctx context.Context, name string, session
 		opened.targetName = holder
 	}
 	return opened, nil
+}
+
+// Read the list to open one of its targets. A configuration that arrives
+// meanwhile refuses the whole list, which is then read under the new one. So
+// does a lock other work holds for a moment, which is waited for.
+func (self *Sidecar) remoteHarnessTargets(ctx context.Context, name string) (*RemoteHarnessList, map[string]RemoteHarnessTarget, *RemoteHarnessHost, error) {
+	for {
+		var client *ConfigClient
+		if authority, ok := self.authority().(*ConfigAuthority); ok && authority != nil && self.settings != nil {
+			client = authority.client
+		}
+		var before *ConfigState
+		if client != nil {
+			sshFollowConfig(ctx, client, self.settings.Ssh)
+			before = client.State()
+		}
+		list, targets, host, err := self.remoteHarnessList(ctx, name)
+		var busy *memberTeamScopeBusy
+		if errors.As(err, &busy) && busy.wait(ctx) == nil {
+			continue
+		}
+		if !errors.Is(err, ErrMemberTeamScopeRefused) || ctx.Err() != nil || client == nil ||
+			!sshFollowConfig(ctx, client, self.settings.Ssh) && client.State() == before {
+			return list, targets, host, err
+		}
+	}
 }
 
 // Open only an authorized and answering target.
@@ -120,11 +146,8 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 	if target.scopeLock == nil {
 		target.scopeLock = new(sync.Mutex)
 	}
-	if host == nil || ctx.Err() != nil {
+	if host == nil || ctx.Err() != nil || !target.standing() {
 		return nil, ErrRemoteHarnessUnavailable
-	}
-	if !target.currentScope() {
-		return nil, fmt.Errorf("%w: %w", ErrRemoteHarnessUnavailable, ErrMemberTeamScopeRefused)
 	}
 	component, err := sidecarComputeComponent[remoteHarnessComponent](self, remoteHarnessComponentName)
 	if err != nil || component.current() != host {
@@ -153,12 +176,9 @@ func (self *Sidecar) openRemoteHarnessChecked(ctx context.Context, host *RemoteH
 		if caller != target.CallerId || authorize == nil {
 			return ErrHarnessRpcRefused
 		}
-		if ctx.Err() != nil || component.current() != host ||
+		if ctx.Err() != nil || component.current() != host || !target.standing() ||
 			sshJoinedRun(link) != (Id{}) && !sshJoinTargetMatches(link, target) {
 			return ErrHarnessRpcRefused
-		}
-		if !target.currentScope() {
-			return errHarnessRemoteScope
 		}
 		if check != nil && check(ctx) != nil {
 			return ErrHarnessRpcRefused
