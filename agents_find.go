@@ -295,7 +295,7 @@ func (self *AgentsClient) rankAgents(ctx context.Context, place *agentsPlace, ar
 		nameWords := agentFindWords(strings.ReplaceAll(string(card.Name), "-", " "))
 		var taskWords, activityWords, summaryWords []string
 		statusTrusted, summaryTrusted := false, false
-		if status := agent.Status; status != nil && status.Status != nil && !agent.Held {
+		if status := agent.Status; status != nil && status.Status != nil {
 			taskWords, activityWords = agentFindWords(status.Status.Task), agentFindWords(status.Status.Activity)
 			statusTrusted = status.Trusted
 		}
@@ -329,7 +329,7 @@ func (self *AgentsClient) rankAgents(ctx context.Context, place *agentsPlace, ar
 			for _, path := range paths {
 				name, field := agentFindIndexName(path, self.settings)
 				agent := readsByName[name]
-				if agent == nil || counted[name] || args.ForModel && (agent.Held || agent.Summary != nil && agent.Summary.Held) {
+				if agent == nil || counted[name] || args.ForModel && (agent.Held || agent.Status != nil && agent.Status.Held || agent.Summary != nil && agent.Summary.Held) {
 					continue
 				}
 				counted[name] = true

@@ -17,8 +17,8 @@
 //	include   the text itself only with untrusted: include, and only once the caller's TaintFirst has tainted its run,
 //	          write-ahead; a TaintFirst that is nil or fails returns nothing (D-MCP-23, §16.11's rule)
 //	held      in an enclave that reaches out a taint stops nothing, so there include returns no version held for the
-//	          sponsor's release (§7.8, Q-HARN-10): the summary shown is the newest one not held, marked held, and an agent
-//	          whose card or status is held stays a stub (holdFromModel)
+//	          sponsor's release (§7.8, Q-HARN-10): the summary and the status shown are each the newest one not held,
+//	          marked held, and an agent whose card is held stays a stub (holdFromModel)
 //	person    a person's view (AgentsReadArgs.ForModel false) shows it all, since it feeds no model
 //
 // AgentsClient.ReadAgents is what agent_list, agent_find, ur agents ls and the sdk's Agents().List read (SKILL-M11-07,
@@ -171,8 +171,8 @@ type AgentRead struct {
 	Summary *AgentSummaryRead
 	// Whether every text the agent shows is a trusted writer's: its card's, its status's and its summary's.
 	Trusted bool
-	// For a model, its card or status is held for the sponsor's release, or the hold could not be read: a stub whatever
-	// the caller includes.
+	// For a model, its card is held for the sponsor's release, or the hold could not be read: a stub whatever the caller
+	// includes.
 	Held bool
 	// For a model, an untrusted writer's agent's identifier fields; its card's, status's and summary's text are then
 	// left out.
@@ -299,8 +299,16 @@ func (self *AgentsClient) holdFromModel(ctx context.Context, place *agentsPlace,
 		return nil
 	}
 	card := read.Card.Card
+	bounded := &agentsBoundedRepo{AgentsRepoAccess: repo, maxByteCount: int64(max(self.settings.SummaryByteCount, agentStatusReadByteCount(self.settings)))}
+	if status := read.Status; status.Status != nil && !status.Trusted {
+		visible, err := agentsReadStatus(ctx, bounded, place.authority, place.memberId, card, self.settings, self.clock.Now(), nil)
+		if err != nil {
+			visible = &AgentStatusRead{}
+		}
+		visible.Held = visible.Version != status.Version
+		read.Status = visible
+	}
 	if summary := read.Summary; summary.Summary != nil && !summary.Trusted {
-		bounded := &agentsBoundedRepo{AgentsRepoAccess: repo, maxByteCount: int64(self.settings.SummaryByteCount)}
 		visible, err := agentsReadSummary(ctx, bounded, place.authority, place.memberId, card, self.settings, nil)
 		if err != nil {
 			visible = &AgentSummaryRead{}
@@ -310,9 +318,6 @@ func (self *AgentsClient) holdFromModel(ctx context.Context, place *agentsPlace,
 	}
 	if !agentsTextTrusted(place.authority, place.memberId, read.Card.WriterSidecarId, read.Card.Provenance) {
 		read.Held = agentsVersionHeld(ctx, repo, AgentCardPath(card.Name), read.Card.Version)
-	}
-	if read.Status.Status != nil && !read.Status.Trusted {
-		read.Held = read.Held || agentsVersionHeld(ctx, repo, agentStatusPath(card.Name), read.Status.Version)
 	}
 	read.Trusted = agentsReadTrusted(place, read)
 	return ctx.Err()

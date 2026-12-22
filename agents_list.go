@@ -89,8 +89,8 @@ type AgentListEntry struct {
 	SummaryAge int64             `json:"summary_age_seconds,omitempty"`
 	// agent or harness: who wrote the summary's words (§20.6).
 	SummarySource string `json:"summary_source,omitempty"`
-	// A newer summary is held for the person's release, which only the model's text says.
-	summaryHeld bool
+	// A newer status or summary is held for the person's release, which only the model's text says.
+	statusHeld, summaryHeld bool
 	// Whether every text of the agent is a writer's IC-12 trusts.
 	Trusted bool `json:"trusted"`
 	// A model's view of an untrusted writer's agent.
@@ -172,9 +172,8 @@ func agentListEntryOf(read *AgentRead, now time.Time) *AgentListEntry {
 			entry.Run = agentCardIdText(status.Status.RunId)
 		}
 	}
-	if summary := read.Summary; summary != nil {
-		entry.summaryHeld = summary.Held
-	}
+	entry.statusHeld = read.Status != nil && read.Status.Held
+	entry.summaryHeld = read.Summary != nil && read.Summary.Held
 	if summary := read.Summary; summary != nil && summary.Summary != nil {
 		entry.Summary, entry.SummarySource = summary.Summary.Text, string(summary.Summary.Source)
 		entry.SummaryAge = agentListSeconds(now.Sub(summary.Time))
@@ -305,6 +304,9 @@ func agentListEntryText(agent *AgentListEntry) string {
 	}
 	if agent.Check.Told() {
 		lines = append(lines, "  last run: "+agent.Check.Text())
+	}
+	if agent.statusHeld {
+		lines = append(lines, "  a newer status is held until your person releases it")
 	}
 	if agent.Summary != "" {
 		source := ""

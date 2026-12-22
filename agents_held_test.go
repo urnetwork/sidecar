@@ -2,8 +2,8 @@
 
 // The agents tools behind the hold (§7.8's EVS door, Q-HARN-10, §20.4's agents' enclave): in an enclave that reaches out,
 // what a tainted run wrote to the agents repo reaches no model there before the sponsor's release, untrusted: include or
-// not. The model sees the newest summary not held, marked held, and an agent whose status is held as its stub; the
-// person's view shows all of it, and a hold that cannot be read holds.
+// not. The model sees the newest status and summary not held, marked held; the person's view shows all of it, and a hold
+// that cannot be read holds.
 
 package sidecar
 
@@ -96,7 +96,7 @@ func TestAgentsToolsKeepHeldTextFromAnEnclavesModel(t *testing.T) {
 		if strings.Contains(text, canary) || strings.Count(text, mark) != 1 || fix.Stub != nil || !fix.Trusted || !strings.Contains(fix.Summary, "the bucket's refill") {
 			t.Errorf("untrusted %q reads fix as %+v:\n%s", untrusted, fix, text)
 		}
-		if helper.Stub == nil || !strings.Contains(text, "1 agents' text is held") {
+		if helper.Stub != nil || !helper.Trusted || helper.Activity == canary || strings.Count(text, "a newer status is held until your person releases it") != 1 {
 			t.Errorf("untrusted %q reads helper as %+v:\n%s", untrusted, helper, text)
 		}
 	}
@@ -134,7 +134,7 @@ func TestAgentsToolsKeepHeldTextFromAnEnclavesModel(t *testing.T) {
 	}
 
 	held.err = ErrHarnessHoldUnavailable
-	if agents, text := list("include"); strings.Contains(text, canary) || testAgentListEntry(agents, "helper").Stub == nil {
+	if agents, text := list("include"); strings.Contains(text, canary) || testAgentListEntry(agents, "helper").Activity != "" {
 		t.Errorf("behind a hold that cannot be read:\n%s", text)
 	}
 	held.err = nil
