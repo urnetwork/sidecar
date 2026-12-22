@@ -171,6 +171,9 @@ func (self ProgramImportWrite) card(digest ProgramSha256, secrets SafetySecretMa
 		}
 		payload = self.Arguments
 	}
+	if self.Private {
+		payload = fmt.Appendf(bytes.Clone(payload), "\nWhat this reads is your private data. It goes into %s's container, which reaches the internet.", self.Name)
+	}
 	text := fmt.Sprintf("%s • %s\n%s\nReview %s\n%s", self.Name, self.Operation, payload, NewId(), digest.String())
 	send := &protocol.SendFields{TargetMemberId: self.Execution.MemberId.Bytes(), TargetAgentId: self.Execution.AgentId.Bytes(), Text: text}
 	encoded, err := proto.MarshalOptions{Deterministic: true}.Marshal(send)

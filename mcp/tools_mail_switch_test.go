@@ -26,25 +26,32 @@ import (
 // The refusal's words every off answer carries.
 const testMcpMailOffWords = "mcp_mail is off"
 
-// Both enclave roles are refused by the MCP admission check. A normal member device can use the person's switch.
+// Both enclave roles are refused by the MCP admission check, but for a dedicated import's own enclave. A normal member
+// device can use the person's switch.
 func TestEnclaveMcpAdmissionRefusesMailAndCalendars(t *testing.T) {
 	memberId := sidecar.NewId()
 	tagIds := [][]byte{sidecar.EnclaveTagAtom().Bytes(), sidecar.EnclaveIdTagAtom(sidecar.NewId()).Bytes()}
 	cases := []struct {
 		name string
 		row  *bridge.SidecarRow
-		want error
+		// the daemon is a dedicated import's
+		imported bool
+		want     error
 	}{
 		{name: "agents incarnation", row: &bridge.SidecarRow{
 			TagIds: tagIds, MemberId: memberId.Bytes(), Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE),
 		}, want: errMcpMailCalendarEnclave},
+		{name: "import's incarnation", imported: true, row: &bridge.SidecarRow{
+			TagIds: tagIds, MemberId: memberId.Bytes(), Capabilities: uint32(bridge.SidecarCapability_SIDECAR_CAPABILITY_ENCLAVE),
+		}},
 		{name: "indexer incarnation", row: &bridge.SidecarRow{TagIds: tagIds}, want: errMcpMailCalendarEnclave},
+		{name: "indexer incarnation as an import", imported: true, row: &bridge.SidecarRow{TagIds: tagIds}, want: errMcpMailCalendarEnclave},
 		{name: "member device", row: &bridge.SidecarRow{MemberId: memberId.Bytes()}},
 		{name: "revoked device", row: &bridge.SidecarRow{MemberId: memberId.Bytes(), RevokedAt: 1}, want: errMcpMailSwitchUnavailable},
 		{name: "unverified", want: errMcpMailSwitchUnavailable},
 	}
 	for _, c := range cases {
-		if got := mcpMailCalendarAdmissionCheck(c.row); !errors.Is(got, c.want) {
+		if got := mcpMailCalendarAdmissionCheck(c.row, c.imported); !errors.Is(got, c.want) {
 			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
 		}
 	}
