@@ -114,10 +114,12 @@ func DefaultFakePrefixCacheSettings(form FakePrefixCacheForm) *FakePrefixCacheSe
 	}
 }
 
-// Where a call landed: the instance that served it and the account it was made from. The scope picks one.
+// Where a call landed: the instance that served it and the account it was made from. The scope picks one, and Model,
+// where a provider serves several, splits it, as no model reads another's cache.
 type FakePrefixCacheKey struct {
 	Instance string
 	Account  string
+	Model    string
 }
 
 // What one call read and wrote, in tokens. InputTokenCount is all the call's input, the others parts of it.
@@ -228,6 +230,9 @@ func (self *FakePrefixCache) scopeKey(key FakePrefixCacheKey, routingKey string)
 	scope := "account:" + key.Account
 	if self.settings.Scope == FakePrefixCacheScopeInstance {
 		scope = "instance:" + key.Instance
+	}
+	if key.Model != "" {
+		scope += "|model:" + key.Model
 	}
 	if self.settings.RoutingKeyScoped && routingKey != "" {
 		scope += "|key:" + routingKey
@@ -376,7 +381,8 @@ func (self *FakePrefixCache) observeExplicitWithLock(request *fakePrefixCacheReq
 	return entries
 }
 
-// Drops every entry key's scope holds, as load evicts them; a routing key's split scopes go with it.
+// Drops every entry key's scope holds, as load evicts them; the scopes a model or a routing key splits it into go with
+// it.
 func (self *FakePrefixCache) Evict(key FakePrefixCacheKey) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()

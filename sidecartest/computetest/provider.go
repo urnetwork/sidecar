@@ -41,6 +41,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -220,11 +221,16 @@ const (
 
 // One scripted answer to one accepted call.
 type FakeInferenceTurn struct {
+	// Text the request's body holds, so calls made at once each take their own turn: the first turn left whose text
+	// the body holds answers it. Empty answers any call.
+	Match string
 	// The model id the provider serves and reports: empty serves the declared one; an alias of it, or another
 	// model's id, for the mismatch cases (§6.6).
 	ServedModel string
 	// The answer's text deltas, in order; a non-streaming answer joins them.
 	Deltas []string
+	// The tools a streamed answer calls after its text, each whole; an empty id takes one of the call's own.
+	ToolCalls []*ScriptedToolCall
 	// The usage the provider counts and bills.
 	Usage *FakeInferenceUsage
 	// An error answer in place of a call: 400, 402, 429, 500 or 503 with ErrorBody, nothing billed. 0: an answer.
@@ -276,6 +282,8 @@ type FakeInferenceCall struct {
 	BodySha256 []byte
 	Method     string
 	Target     string
+	// The API its path speaks.
+	Api sidecar.InferApiForm
 	// The model the request declared, and the one that served.
 	DeclaredModel string
 	ServedModel   string
@@ -329,8 +337,10 @@ type FakeInferenceProviderArgs struct {
 	Host string
 	// Its gamma netuid as the policy records it; 0 takes the kind's (engy's 53, SayGM's 28).
 	Netuid uint32
-	// The method and path pairs the policy pins and the fake serves its calls on; empty takes POST
-	// /v1/chat/completions.
+	// The APIs it speaks, each on its own path (provider_forms.go); empty takes Chat Completions.
+	Apis []sidecar.InferApiForm
+	// The method and path pairs the policy pins and the fake serves its calls on; empty takes POST on each of its
+	// APIs' paths, /v1/chat/completions for Chat Completions. A path that is no API's speaks Chat Completions.
 	Targets []*sidecar.ComputePolicyDirectTarget
 	// Its models; empty takes one synthetic model.
 	Models []*FakeInferenceModel
@@ -339,6 +349,11 @@ type FakeInferenceProviderArgs struct {
 	// A prompt cache of the provider's own (provider_cache.go): where set, each call's input, cache reads and writes
 	// come from it, read from the request's bytes, and the scripted turn gives only the output. Nil for none.
 	Cache *FakePrefixCache
+	// The cache of each API of a provider that speaks several, before Cache: each keeps its entries per model.
+	Caches map[sidecar.InferApiForm]*FakePrefixCache
+	// Answers a call the script holds no turn for, by the request it made; nil, or a nil turn, leaves it unscripted.
+	// Called outside the provider's lock.
+	Respond func(call *FakeInferenceCall) *FakeInferenceTurn
 }
 
 // See the file header.
@@ -354,6 +369,8 @@ type FakeInferenceProvider struct {
 	receiptKey     ed25519.PrivateKey
 	https          *fakeHttpsServer
 	cache          *FakePrefixCache
+	caches         map[sidecar.InferApiForm]*FakePrefixCache
+	respond        func(call *FakeInferenceCall) *FakeInferenceTurn
 
 	stateLock sync.Mutex
 	models    []*FakeInferenceModel
@@ -415,7 +432,17 @@ func NewFakeInferenceProvider(args *FakeInferenceProviderArgs) (*FakeInferencePr
 	}
 	targets := args.Targets
 	if len(targets) == 0 {
-		targets = []*sidecar.ComputePolicyDirectTarget{{Method: http.MethodPost, Path: "/v1/chat/completions"}}
+		apis := args.Apis
+		if len(apis) == 0 {
+			apis = []sidecar.InferApiForm{sidecar.InferApiChatCompletions}
+		}
+		for _, api := range apis {
+			path, err := FakeInferenceApiPath(api)
+			if err != nil {
+				return nil, err
+			}
+			targets = append(targets, &sidecar.ComputePolicyDirectTarget{Method: http.MethodPost, Path: path})
+		}
 	}
 	models := args.Models
 	if len(models) == 0 {
@@ -447,6 +474,8 @@ func NewFakeInferenceProvider(args *FakeInferenceProviderArgs) (*FakeInferencePr
 		receiptKey:     ed25519.NewKeyFromSeed(fakeBytes(seed, "provider receipt key", ed25519.SeedSize)),
 		https:          https,
 		cache:          args.Cache,
+		caches:         maps.Clone(args.Caches),
+		respond:        args.Respond,
 		models:         slices.Clone(models),
 		senders:        map[string]*FakeBtauthSigner{},
 		balances:       map[string]int64{},
@@ -636,6 +665,14 @@ func (self *FakeInferenceCall) copyWithLock() *FakeInferenceCall {
 
 // Its prompt cache, nil for none.
 func (self *FakeInferenceProvider) Cache() *FakePrefixCache {
+	return self.cache
+}
+
+// The cache its calls on api use: that API's own where it has one, else Cache.
+func (self *FakeInferenceProvider) CacheOf(api sidecar.InferApiForm) *FakePrefixCache {
+	if cache, ok := self.caches[api]; ok {
+		return cache
+	}
 	return self.cache
 }
 
