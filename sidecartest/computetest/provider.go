@@ -628,8 +628,8 @@ func (self *FakeInferenceProvider) AddBalance(hotkey string, microUsd int64) {
 	self.balances[hotkey] += microUsd
 }
 
-// Calls listener with the hotkey and micro-USD of each call debited from now on, before the call reads as ended and its
-// answer is whole, on the goroutine that served it and with no lock held. A call that cost nothing is not told.
+// Calls listener with the hotkey and micro-USD of each call debited from now on, the TEE half's (ServeTee) among them,
+// before its answer is whole, on the goroutine that served it and with no lock held. A call that cost nothing is not told.
 func (self *FakeInferenceProvider) OnCharged(listener func(hotkey string, chargeMicro int64)) {
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
