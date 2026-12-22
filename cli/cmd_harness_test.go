@@ -3,10 +3,13 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -31,8 +34,12 @@ type testUrHarnessDaemon struct {
 	closeReply      any
 	closeError      error
 	holdCloseEvents bool
-	replies         chan *sidecar.HarnessEventsReply
-	called          chan testUrHarnessCall
+	// the seq a prompt starts after, as the daemon answers it
+	promptAfter uint64
+	// the agent runs, so a prompt is refused and only a steer is taken
+	running atomic.Bool
+	replies chan *sidecar.HarnessEventsReply
+	called  chan testUrHarnessCall
 
 	stateLock sync.Mutex
 	calls     []testUrHarnessCall
@@ -100,7 +107,14 @@ func (self *testUrHarnessDaemon) register(daemon *sidecar.Daemon) {
 			return self.agent, nil
 		}),
 		answered(sidecar.HarnessDaemonMethodPrompt, func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
-			return &sidecar.HarnessPromptReply{Disposition: sidecar.HarnessPromptStarted, Untrusted: !call.Confirmed}, nil
+			params := &sidecar.HarnessPromptParams{}
+			if err := json.Unmarshal(call.Params, params); err != nil {
+				return nil, err
+			}
+			if self.running.Load() && params.Mode == sidecar.HarnessPromptModePrompt {
+				return nil, sidecar.ErrHarnessAgentRunning
+			}
+			return &sidecar.HarnessPromptReply{Disposition: sidecar.HarnessPromptStarted, Untrusted: !call.Confirmed, After: self.promptAfter}, nil
 		}),
 		{Name: sidecar.HarnessDaemonMethodEvents, Handler: func(ctx context.Context, call *sidecar.DaemonCall) (any, error) {
 			self.record(sidecar.HarnessDaemonMethodEvents, call)
@@ -241,6 +255,62 @@ func TestUrHarnessJsonPassesEventsRaw(t *testing.T) {
 	}
 	if strings.Contains(stdout.String(), "unknown run") {
 		t.Fatal("the view's own lines reached stdout under --json")
+	}
+}
+
+// The view waits for the prompt it sent, not for an earlier one its first poll replays, whichever of the prompt's answer
+// and its agent_settled comes first; and a line goes as a prompt while such a replay is halfway through an earlier turn.
+func TestUrHarnessWaitsForItsOwnPromptToSettle(t *testing.T) {
+	fake := newTestUrHarnessDaemon()
+	fake.promptAfter = 4
+	daemon := startTestUrDaemon(t, shortTestDirectory(t), fake.register)
+	cli, _, _ := newTestUrCli(daemon.socketPath)
+	ctx := t.Context()
+	event := func(eventType string, seq int) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"type":"%s","agent":"%s","seq":%d}`, eventType, fake.agent.Agent, seq))
+	}
+	open := func() *urHarnessView {
+		return &urHarnessView{cli: cli, agent: fake.agent, settled: make(chan struct{}, 1)}
+	}
+	send := func(view *urHarnessView) {
+		t.Helper()
+		if _, err := view.line(ctx, urHarnessInputLine{text: "And then?"}, &sidecar.HarnessCloseReply{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	view := open()
+	view.show(ctx, event("agent_start", 1))
+	send(view)
+	view.show(ctx, event("agent_settled", 4))
+	if !view.awaitingSettle() {
+		t.Fatal("an earlier turn's end ended the wait for the prompt the view sent")
+	}
+	view.show(ctx, event("agent_start", 5))
+	view.show(ctx, event("agent_settled", 8))
+	if view.awaitingSettle() {
+		t.Fatal("the view still waits after its prompt settled")
+	}
+
+	early := open()
+	early.show(ctx, event("agent_settled", 8))
+	send(early)
+	if early.awaitingSettle() {
+		t.Fatal("a prompt that settled before its answer still holds the view")
+	}
+
+	fake.running.Store(true)
+	send(open())
+	modes := []string{}
+	for _, call := range fake.callsOf(sidecar.HarnessDaemonMethodPrompt) {
+		params := &sidecar.HarnessPromptParams{}
+		if err := json.Unmarshal(call.params, params); err != nil {
+			t.Fatal(err)
+		}
+		modes = append(modes, params.Mode)
+	}
+	if !slices.Equal(modes, []string{"prompt", "prompt", "prompt", "steer"}) {
+		t.Fatalf("the lines went as %v", modes)
 	}
 }
 
