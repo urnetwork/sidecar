@@ -5797,7 +5797,7 @@ By inference, this is about one person's full time from M12 and one and a half f
 | `ur approve <id> --events <i>,…` | approves only the listed events of a kind-25 batch, the rest answered `declined` (§23.9) |
 | `ur approvals [--json]`, `ur approvals mode auto\|ask`, `ur approvals --auto [--json]` | The person’s mode, the network permission, `approvals:auto`’s state and today’s count. Confirm `mode` on `/dev/tty` and refuse it to a caller with a harness process among its ancestors. Show each automatic verdict and its input hashes on demand (§27.9, §27.10) |
 | `ur support [--json]`, `ur support show <id>`, `ur support send "<text>" [--re <id>] [--kind <k>] [--logs] [--attach <file>…]`, `ur support watch [<id>] [--notes]` | the person's support conversation (§28.4): at a terminal no run binds, the whole of it and the person's own messages, `send` confirmed on `/dev/tty`; from a harness's process, its run's agent's items, and `send` that run's message under kind 27 (§28.8); `show` and `watch --notes` taint each run their process ancestry binds before they print a reply |
-| `ur support logs [--sent <id>]`, `ur support export`, `ur support delete <id>`, `ur support settings`, `ur support set --agents on\|off --agent-logs on\|off`, `ur support report <code>` | the support log's bundle rendered whole, before or after it is sent (§28.7); an item's messages, bundle and files as one archive, for any path; an item's bodies and attachments removed (FB section 10.4); the person's support key, `set` confirmed on `/dev/tty` and refused to a caller with a harness process among its ancestors (§28.6); FB section 10.3's enumerated report |
+| `ur support logs [--sent <id>]`, `ur support export`, `ur support delete <id>`, `ur support settings`, `ur support set --agents on\|off --agent-logs on\|off`, `ur support report <code>`, `ur support auto [on\|off\|preview]` | the support log's bundle rendered whole, before or after it is sent (§28.7); an item's messages, bundle and files as one archive, for any path; an item's bodies and attachments removed (FB section 10.4); the person's support key, `set` confirmed on `/dev/tty` and refused to a caller with a harness process among its ancestors (§28.6); FB section 10.3's enumerated report; the person's grants of automatic reports, `on` and `off` confirmed the same way and every form refused to such a caller (§28.6) |
 
 **Amended by the owner 2026-11-24 (QD-1380, the plan's reading).** `ur agents [<task>]` already searches agents' work: may DESIGN-COMPUTE's `ur agents [ls]` take bare `ur agents`? *Answer:* Yes: bare `ur agents` lists agents with their newest summaries (§15.1), `ur agents <task>` keeps DESIGN §16.11's search of what agents did, and `ls`, `send`, `broadcast`, `inbox` and `reply` are reserved words a task argument cannot take. A script that ran bare `ur agents` for the search gets the list. Why: the list is what a person typing `ur agents` asks for, and the search keeps its argument form.
 
@@ -10469,6 +10469,10 @@ ur support settings; ur support set --agents on|off --agent-logs on|off
                                             the person's support key (28.6), confirmed on /dev/tty and
                                             refused to a caller with a harness process among its ancestors
 ur support report <code>                    FB section 10.3's enumerated report, unchanged
+ur support auto; ur support auto on [--agent=<name>] [--days=<n>]; ur support auto off [--agent=<name>]
+ur support auto preview [<code>]            the person's grants of automatic reports (28.6) and the exact reports
+                                            that would go now; on and off confirmed on /dev/tty, every form
+                                            refused to a caller with a harness process among its ancestors
 ```
 
 `ur feedback release` has no successor: a message that needs the person waits as kind 27's request (28.8).
@@ -10542,6 +10546,36 @@ outbox      the body, SupportBody (28.10), its attachments and the client_ref ke
 `client_ref` is FB section 3's retry key, 128 bits: for a Harness run's message, the first 16 bytes of SHA-256(`urnetwork-sidecar-v1/support` ‖ 0x00 ‖ k), k the run id ‖ the tool call's id, which a resumed run repeats (§24.7); for a kind-27 use, k its effect key; for a person's message, 16 random bytes. A crash at any step posts the message once.
 
 **Amended by the owner 2026-11-24 (QD-1398, a question the build raised).** Does a kind-27 message post under the client_ref its message was built with, or one derived from the use's effect key, when field 3 must hash the SupportBody that names it? *Answer:* A kind-27 message posts under one `client_ref`, fixed when the message is built: the run's (run id ‖ tool call id) for a Harness run, 16 random bytes otherwise. Field 80 and the `SupportBody` carry it, field 3 hashes that body, and the post's `Idempotency-Key` is it; the use's effect key maps to it in the outbox, and the lookup reads field 80's `client_ref` from the stored action and asks the service for that entry, so each use posts the one message once, the outbox holding one item per `client_ref`. The decider and its tier are posted beside the body rather than in it. §28.6's kind-27 derivation becomes "the message's own". Why: it keeps §16.3's field 80 and §28.10's body as written, makes field 3 bind exactly what leaves, and still posts each message once under one key; leaving the `client_ref` out of field 80 would change §16.3's format and stop the card and the record joining a decision to its message. DESIGN.md's §16.6 states the `support` component's lookup so (track dr19-support-fold).
+
+**Automatic failure reports.** FB section 5's `feedback.auto` is the grant that lets FB section 10.3's enumerated report go with no person in the loop. It is off until the person turns it on.
+
+```text
+grant       the harness config's own key, support_auto: {"grants": [{agent_id, agent, granted, expires}]}, seconds;
+            a grant with no agent_id is the network's. Written only by the person's confirmed act on an
+            approval-capable device (ur support auto on, the app's support settings), never by MCP, a run, an
+            enclave, a tagged sidecar or a server. It ends by itself after 30 days unless the person names
+            another number of days, 90 at most. Off for the network ends every grant
+covers      the network's: sidecar's own failures on each device of the member's, and the reports the person's
+            agents ask for (ur support report from a harness's process). An agent's: that agent's reports alone,
+            by its registered id. Where neither covers a report, it answers grant_required
+ends        with the agent's registration, whose revocation is the one switch that ends its reach; with the
+            person's agents switch off, which also removes every agent's grant; at its expiry
+asks first  support:urnetwork acknowledged at its current version (28.13), the release's support switch on, and
+            for an agent's the person's agents switch on. Turning one off asks nothing
+network     egress on and auto_only carry both; persons carries sidecar's own and no agent's; off carries none
+goes        a code of severity failed that this device's ring holds since the grant began, never one of support's
+            own components, which would report themselves. One code goes at most once a day from a sender, and no
+            longer once its item is final or the person removed it, until ur's version changes
+holds       FB section 10.3's fields and nothing else. An agent stands in it as an opaque agent_ref, a_ and the
+            first 16 bytes of HMAC-SHA256 of its id under a key the config repo's K_ref gives, never its name
+checked     the grant, the disclosure, the network's setting and the release's switch are read again before a
+            report is queued and before it leaves; one that does not read sends nothing
+record      each grant and its end are signed versions of the config file; each report is a kind-30 entry with its
+            bytes' hash (28.12). The conversation shows one as from "automatic report", or the member's own agent's
+            name
+```
+
+A tagged sidecar and an agent's enclave neither hold a grant nor take one, so their reports answer `grant_required`. Whether a Team's policy may also hold a grant stays FB's G3, open. The limits are 28.14's.
 
 ### 28.7 Logs and files
 
@@ -10785,6 +10819,7 @@ FB section 11's limits, adapted for agents; all are starting values, tuned in pi
 | An agent | 5 an hour and 20 a day per agent; 50 a day per network across its agents | 16 KiB of text; one bundle a message, 4 MiB, at most one a network every 5 minutes, the server's rule today; files as 28.7 | 429 with `retry_after`, answered `rate_limited` and never queued past it; after 3 refusals in a row the skill stops sending for the run |
 | The person | FB's: 10 an hour and 50 a day | 16 KiB; FB section 9's attachments | FB's |
 | The outbox | 10 messages waiting per agent and 50 per device, after FB's limit on drafts | — | refused locally, `support_queue_full` |
+| Automatic reports (28.6) | a code once a day from a sender; 5 codes new to the service a day from a sender and 20 a day from a device's network; 100 waiting | FB section 10.3's fields | not queued and tried on a later pass; past 100 waiting the oldest is dropped. After 3 refusals by the service in a row, that sender's stop until `ur` restarts |
 | Reads and streams | FB's: 60 a minute per token, one event stream per sidecar | — | 429 |
 | Wakes | §20.7's: 20 an hour per agent, 5 of them from support | — | queued for the next turn |
 
@@ -23959,6 +23994,7 @@ For a design-records track to fold, each with the section of this document that 
 | §16.7 harness config keys | `record.redact.pii` and `claims` act; `models` waits | also `compute.disclosures`, `{"<id>": <version>}`: the disclosures the person acknowledged, written only by their own act, `ur disclosures ack` on /dev/tty or `AckDisclosure` in an app's UI (DESIGN §5.8's Confirm method `compute.disclosure.ack` in remote mode), never through MCP, and read by the sponsor's agents' enclaves from the vault as their devices, no reader taking a version an enclave wrote (§11.4) | §2.8, §11.4, §15.1, §15.3 |
 | §16.7 harness config keys (approvals) | as §16.7 lists them | also `approvals`, `{"mode": "auto" or "ask"}`, the person's automatic-approval setting, `auto` when absent (CO-40), written only by their own act, `ur approvals mode` on /dev/tty or the apps' Approvals settings (DESIGN §5.8's Confirm method `approvals.mode` in remote mode), never through MCP, and read by the sponsor's agents' enclaves from the vault as their devices, no reader taking a version an enclave wrote (§11.4) | §27.10 |
 | §16.7 harness config keys (support) | as §16.7 lists them | also `support`, `{"agents": true, "agent_logs": true}`: whether the person's agents may write to support and attach the support log, written only by their own act, `ur support set` on /dev/tty or the app's support settings (DESIGN §5.8's Confirm method `support.settings` in remote mode), never through MCP | §28.6 |
+| §16.7 harness config keys (automatic reports) | as §16.7 lists them | also `support_auto`, `{"grants": [{"agent_id", "agent", "granted", "expires"}]}`: the person's grants of automatic failure reports, none when absent, written only by their own act, `ur support auto on` and `off` on /dev/tty or the app's support settings (DESIGN §5.8's Confirm method `support.auto_set` in remote mode), never through MCP, a run, an enclave or a tagged sidecar | §28.6 |
 | §16.6 approvals and confirmations | a person approves on an approval-capable device or with a presence key, and confirms on /dev/tty or in an app | also acknowledges a disclosure there, the Harness's `ui_request` of kind `disclosure` (§7.6) answered only by that act, never by a harness prompt, an agent, a run, MCP, an RPC `ui_response` or a server | §2.8, §7.6 |
 | §16.8 and RECORD.md section 12 | evidence 4 reserved | evidence 4 for a verified TEE platform; `ModelCallBody` fields 11-14; enclave entries | §6.8, §11.12 |
 | §16.7 capture limits and ingest | 1 MiB a hook payload or tool body; files over 8 MiB by hash and size; transcripts kept as the harness wrote them | for Harness and gateway runs, every item a model read or wrote, parts whole up to 64 MiB in 8 MiB blobs, under the same 256 MiB a run-hour; the gateway's session entries beside hooks, telemetry and transcripts; web search results the MCP tool served stubbed in the gateway's entries and in ingested transcripts | §24.5, §24.8, §24.9 |
