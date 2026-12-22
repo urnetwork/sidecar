@@ -204,7 +204,12 @@ func (self harnessUrCommand) arguments(ctx context.Context, harness *Harness, wo
 		if len(words) == 0 || strings.HasPrefix(words[0], "-") {
 			return nil, invalid
 		}
-		fields["pattern"] = strings.Join(words, " ")
+		// a slash, a dot or a glob makes it a path. Anything else is words, which find looks for in names
+		target, field := strings.Join(words, " "), "query"
+		if strings.ContainsAny(target, "/.*?[") {
+			field = "pattern"
+		}
+		fields[field] = target
 		fields["limit"] = harness.settings.OpenCardCount
 	case self.name == "models show":
 		if len(words) != 1 || words[0] == "" || strings.HasPrefix(words[0], "-") {
