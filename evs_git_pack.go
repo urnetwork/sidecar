@@ -31,6 +31,8 @@ const (
 	evsGitPackTree   = 2
 	evsGitPackBlob   = 3
 	evsGitPackTag    = 4
+	// "PACK", the version and the count.
+	evsGitPackHeaderByteCount = 12
 )
 
 // The pack type of an object kind.
@@ -78,6 +80,11 @@ func (self *EvsGitPackWriter) Count() uint32 {
 // The bytes the entries added since the pack started take in the spool.
 func (self *EvsGitPackWriter) ByteCount() int64 {
 	return self.byteCount
+}
+
+// The bytes WriteTo writes: the header, the entries added since the pack started and the closing digest.
+func (self *EvsGitPackWriter) PackByteCount() int64 {
+	return evsGitPackHeaderByteCount + self.byteCount + sha1.Size
 }
 
 // gitformat-pack's entry header: type in bits 4 to 6 of the first byte and the size's low 4 bits below them, the

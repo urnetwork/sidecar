@@ -62,7 +62,10 @@ func (self *ComputeRequest) Stream() (*ComputeStream, bool) {
 		return nil, false
 	}
 	controller := http.NewResponseController(self.writer)
-	if !self.clearWriteDeadline(controller) {
+	// a writer with no deadline of its own has none to clear
+	if err := controller.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		self.engine.alarm("stream_deadline", "route %s could not clear the server's write deadline", self.route.Name)
+		self.Unavailable()
 		return nil, false
 	}
 	header := self.writer.Header()
@@ -89,23 +92,6 @@ func (self *ComputeRequest) Stream() (*ComputeStream, bool) {
 	self.stream = stream
 	go stream.run()
 	return stream, true
-}
-
-// Lets a handler that waits, under a bound of its own, for what it answers wait past the server's write bound, which runs
-// from the request's headers and would cut the answer off. false once it has answered a refusal instead.
-func (self *ComputeRequest) Hold() bool {
-	return self.clearWriteDeadline(http.NewResponseController(self.writer))
-}
-
-// Clears the server's write bound, which a writer with no deadline of its own doesn't have. false once it has answered
-// a refusal, where the server would not clear it.
-func (self *ComputeRequest) clearWriteDeadline(controller *http.ResponseController) bool {
-	if err := controller.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
-		self.engine.alarm("stream_deadline", "route %s could not clear the server's write deadline", self.route.Name)
-		self.Unavailable()
-		return false
-	}
-	return true
 }
 
 // The frame for one event: an event line where event is not empty, then each line of data as a data line, then the

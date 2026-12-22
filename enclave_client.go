@@ -272,7 +272,7 @@ func (self *EnclaveClient) Get(ctx context.Context, enclaveId Id) (*protocol.Enc
 }
 
 // Step 5's answer of enclaveId's newest incarnation to nonce, the device's own (EnclaveVerifier.Nonce), as the broker
-// relays it: read for its form alone, verified by nothing here.
+// relays it: read for its form alone, verified by nothing here. ErrEnclaveEvidencePending while the broker has none.
 func (self *EnclaveClient) Evidence(ctx context.Context, enclaveId Id, nonce []byte) (*protocol.EnclaveEvidenceAnswer, error) {
 	if _, err := self.computeClient(); err != nil {
 		return nil, err
@@ -284,6 +284,9 @@ func (self *EnclaveClient) Evidence(ctx context.Context, enclaveId Id, nonce []b
 	body, err := self.send(ctx, enclaveEvidenceRoute, http.MethodGet, enclaveViewPath+EvsKeyId(enclaveId)+enclaveEvidenceTail, query, "", nil, self.settings.EvidenceAnswerMaxByteCount)
 	if err != nil {
 		return nil, err
+	}
+	if len(body) == 0 {
+		return nil, ErrEnclaveEvidencePending
 	}
 	answer := &protocol.EnclaveEvidenceAnswer{}
 	if err := proto.Unmarshal(body, answer); err != nil || !enclaveNoUnknownFields(answer) {
@@ -380,11 +383,6 @@ func (self *EnclaveClient) computeClient() (*ComputeServiceClient, error) {
 // maxByteCount bytes (the compute client's ComputeServiceAnswerMaxByteCount where non-positive): the protobuf answer's
 // bytes of a 200, or the typed refusal (the file header).
 func (self *EnclaveClient) send(ctx context.Context, route string, method string, path string, query url.Values, idempotencyKey string, body []byte, maxByteCount int) ([]byte, error) {
-	return self.sendHeld(ctx, 0, route, method, path, query, idempotencyKey, body, maxByteCount)
-}
-
-// As send, for an answer the broker may hold back for hold.
-func (self *EnclaveClient) sendHeld(ctx context.Context, hold time.Duration, route string, method string, path string, query url.Values, idempotencyKey string, body []byte, maxByteCount int) ([]byte, error) {
 	compute, err := self.computeClient()
 	if err != nil {
 		return nil, err
@@ -410,7 +408,7 @@ func (self *EnclaveClient) sendHeld(ctx context.Context, hold time.Duration, rou
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		status, answer, answerHeader, err := compute.sendHeld(ctx, hold, method, target.String(), header, body, maxByteCount)
+		status, answer, answerHeader, err := compute.send(ctx, method, target.String(), header, body, maxByteCount)
 		if err != nil {
 			return nil, enclaveReadError(ctx, err)
 		}
