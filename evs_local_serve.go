@@ -10,7 +10,8 @@
 //	<repo>     id:<repo_id>, the id dashed or as 32 hex digits; a display name from the config repo, which waits on the
 //	           config repo's repo names and is refused meanwhile, naming the id form
 //	mount      the first use creates an implicit mount under <state>, with no working directory and no listener, and
-//	           replays the repo's followed refs before the service starts, so a clone needs no prior mount
+//	           replays the repo's followed refs, and the refs the store lists that it does not follow yet, before
+//	           the service starts, so a clone needs no prior mount and a fetch shows another device's new branch
 //	trust      the hello selects a protocol, never a privilege; only a same-uid process reaches the daemon (§5.8's
 //	           peer check); the session signs nothing a person must confirm
 //
@@ -27,6 +28,7 @@ import (
 	"io"
 	"net"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -131,8 +133,9 @@ func (self *EvsClient) ServeGit(ctx context.Context, session *DaemonGitSession) 
 	return nil
 }
 
-// Replays main and every git-mode ref the mount follows: what a session's first use and ur mount add do before git
-// reads the bare repository.
+// Replays main, every git-mode ref the mount follows and every ref the repo gained elsewhere since: what a git
+// session and ur mount add do before git reads the bare repository. A branch or tag another device pushed has no
+// record here, and no hint need have come, so the store's listing names it.
 func (self *EvsGitSyncEngine) ReplayFollowed(ctx context.Context) error {
 	refIds, err := self.followed(ctx)
 	if err != nil {
@@ -142,6 +145,49 @@ func (self *EvsGitSyncEngine) ReplayFollowed(ctx context.Context) error {
 		if err := self.Replay(ctx, refId); err != nil {
 			return err
 		}
+	}
+	return self.replayListed(ctx, refIds)
+}
+
+// Replays the refs the store lists as moved since the engine's last listing, less those in replayed. A listing the
+// store does not answer leaves the refs the mount follows, which are replayed already. One listed ref that does not
+// replay hides no other: it is logged, and listed again at the next call.
+func (self *EvsGitSyncEngine) replayListed(ctx context.Context, replayed []Id) error {
+	movedAfter := func() *uint64 {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		if self.listedSequence == 0 {
+			return nil
+		}
+		sequence := self.listedSequence
+		return &sequence
+	}()
+	listing, err := self.repo.ListRefs(ctx, &EvsListRefsArgs{MovedAfter: movedAfter})
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		self.client.log.Warningf("[evs]the refs of repo %s are not listed, so only those followed are served: %v", self.mount.RepoId, err)
+		return nil
+	}
+	failed := false
+	for _, head := range listing.Refs {
+		refId, err := IdFromBytes(head.GetRefId())
+		if err != nil || slices.Contains(replayed, refId) {
+			continue
+		}
+		if err := self.Replay(ctx, refId); err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			failed = true
+			self.client.log.Warningf("[evs]replay of repo %s ref %s, listed by the store: %v", self.mount.RepoId, refId, err)
+		}
+	}
+	if !failed {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.listedSequence = listing.PushSequence
 	}
 	return nil
 }

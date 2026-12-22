@@ -155,6 +155,8 @@ type ProgramListAgent struct {
 	Work     *AgentWorkSnapshot
 	// A sealed wait on this member when the agent has not reported a plan.
 	WorkWaits *AgentStatusWaits
+	// What RunId's own check found when it last ended.
+	Check *AgentStatusCheck
 }
 
 // One of this device's Harness agents, the ones Stop reaches.
@@ -351,6 +353,8 @@ type ProgramPageRun struct {
 	NeedsYou int                    `json:"needs_you,omitempty"`
 	Oldest   *AgentStatusWait       `json:"oldest,omitempty"`
 	Progress *ProgramStatusProgress `json:"progress,omitempty"`
+	// What the entry agent's run found when it checked its result, nil while it works or where no card says.
+	Check *AgentStatusCheck `json:"check,omitempty"`
 }
 
 // A program's page (T14). It carries no agent's instructions.
@@ -555,6 +559,7 @@ type programLiveAgent struct {
 	statusTime time.Time
 	work       *AgentWorkSnapshot
 	workWaits  *AgentStatusWaits
+	check      *AgentStatusCheck
 	measured   *AgentWorkMember
 	local      *ProgramLocalAgent
 }
@@ -572,7 +577,7 @@ func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 			name: card.Name, agentId: card.AgentId, program: card.Program, parent: card.Parent, model: card.Model,
 			harness: card.Harness, state: card.State, runId: card.RunId, started: card.Started, retired: card.Retired,
 			running: self.statusRunning(card, read.now), place: self.placeOf(card.SidecarId, card.Host, card.Enclave),
-			activity: card.Activity, statusTime: card.StatusTime, work: card.Work, workWaits: card.WorkWaits,
+			activity: card.Activity, statusTime: card.StatusTime, work: card.Work, workWaits: card.WorkWaits, check: card.Check,
 		}
 		agents = append(agents, agent)
 		if card.AgentId != (Id{}) {
@@ -592,6 +597,10 @@ func (self *ProgramList) liveAgents(read *programListRead) []*programLiveAgent {
 			agent.running, agent.program = local.Running && !agent.retired, local.Program
 			agent.local, agent.measured = local, local.Measured
 			if local.RunId != (Id{}) {
+				if agent.runId != local.RunId {
+					// the card still tells of the run before
+					agent.check = nil
+				}
 				agent.runId = local.RunId
 			}
 			continue
@@ -1026,6 +1035,9 @@ func programRunsOf(read *programListRead, agents []*programLiveAgent, owner bool
 			queue = append(queue, children[agent.name]...)
 		}
 		run.SpendTodayNanoUsd, run.SpendWindowNanoUsd = today, window
+		if !run.Running {
+			run.Check = root.check
+		}
 		if charge != nil && !run.Running {
 			charges[root.runId] = charge
 		} else if owner && !run.Running {
@@ -1220,7 +1232,7 @@ func (self *Sidecar) programListAgents(ctx context.Context) ([]*ProgramListAgent
 		if status := agent.Status; status != nil && status.Status != nil {
 			row.State, row.StatusTime, row.RunId = status.State, status.Time, status.Status.RunId
 			row.Activity, row.Work = status.Status.Activity, status.Status.Work
-			row.WorkWaits = status.Status.WorkWaits.copy()
+			row.WorkWaits, row.Check = status.Status.WorkWaits.copy(), status.Status.Check
 		}
 		agents = append(agents, row)
 	}

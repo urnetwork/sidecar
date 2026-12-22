@@ -6,7 +6,10 @@
 // left for the interval first, its caller reading that from PostgreSQL, and from the balance and the floor only for the
 // rest: the projection's settled leaves the month out, so model calls and searches never reach it. At suspension a
 // running interval is held from its month alone, and the network's indexer enclave's also from its grace past the
-// floor, 72 hours of its price; any other enclave with no month left is refused, which stops it (§9.9).
+// floor, 72 hours of its price; any other enclave with no month left is refused, which stops it (§9.9). The indexer's
+// grace counts in every state its running interval may be held in, not at suspension alone: the floor runs out before
+// the review that suspends the account, in the same pass or in the backlog of one after an outage, and the indexer
+// stops only once its grace is spent (TIER-10).
 
 package model
 
@@ -34,7 +37,7 @@ const (
 //
 // KEYS: the projection and the unconfirmed set.
 // ARGV: op, kind, amount, mode, unconfirmed max age ms, memo ttl ms, held retry ms, rebuild retry ms, the month's room,
-// the grace past the floor at suspension.
+// a running interval's grace past the floor, 1 to take the whole interval or nothing.
 // Reply: {outcome, retry ms, time ms, held amount}.
 var computeHoldIntervalScript = &operator.RedisScript{
 	Name: "compute-hold-interval",
@@ -74,7 +77,7 @@ local wanted = covered
 local rest = amount - covered
 if rest > 0 and (open or grace > 0) then
 	local free = cmp_get(1, 'settled') - cmp_get(1, 'unsettled') + cmp_get(1, 'floor')
-	if suspended then
+	if running then
 		free = free + math.max(0, grace)
 	end
 	if free <= 0 or (not running and free < rest) then
@@ -93,7 +96,7 @@ if rest > 0 and (open or grace > 0) then
 		wanted = covered + part
 	end
 end
-if wanted <= 0 then
+if wanted <= 0 or (ARGV[11] == '1' and wanted < amount) then
 	return {'balance', '0', cmp_str(now), '0'}
 end
 if first then
@@ -262,6 +265,10 @@ func computeProjectionHoldInterval(env operator.Env, ctx context.Context, settin
 	if err != nil {
 		return nil, err
 	}
+	wholeArg := "0"
+	if request.IntervalWhole {
+		wholeArg = "1"
+	}
 	keys := []string{ComputeProjectionKey(request.NetworkId), computeUnconfirmedKey(request.NetworkId)}
 	args := []string{
 		hex.EncodeToString(request.OpKey[:]),
@@ -274,6 +281,7 @@ func computeProjectionHoldInterval(env operator.Env, ctx context.Context, settin
 		computeMillis(settings.ProjectionRebuildRetry),
 		strconv.FormatInt(request.IntervalReserveNanoUsd, 10),
 		strconv.FormatInt(request.IntervalGraceNanoUsd, 10),
+		wholeArg,
 	}
 	reply, err := redis.RunScript(ctx, computeHoldIntervalScript, keys, args)
 	if err != nil {

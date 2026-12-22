@@ -99,6 +99,19 @@ func harnessRelayedDialog(request *HarnessUiRequest) *HarnessUiRequest {
 		clean.DisclosureId = request.DisclosureId
 		clean.DisclosureVersion = request.DisclosureVersion
 	case HarnessUiSelect:
+		if request.Title == harnessFailureModelTitle {
+			// what a person who took another model picks from: names the catalog's grammar takes, and no other text
+			clean.Title = harnessFailureModelTitle
+			for _, choice := range request.Options {
+				if _, err := InferParseModelName(choice, DefaultInferSettings()); err == nil && !slices.Contains(clean.Options, choice) {
+					clean.Options = append(clean.Options, choice)
+				}
+			}
+			if len(clean.Options) == 0 {
+				return nil
+			}
+			break
+		}
 		clean.Title = "Remote model failure"
 		for _, choice := range request.Options {
 			switch choice {

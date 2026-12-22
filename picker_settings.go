@@ -16,6 +16,10 @@ type PickerSettings struct {
 	MinimumBudgetNanoUsd int64
 	// Five thousand dollars in nano USD per release. Zero refuses all new measurements.
 	ReleaseBudgetNanoUsd int64
+	// An "In our tests" figure's share of tasks done is shown to this many points. Must be positive.
+	TestsSuccessPoints int
+	// Its cost beside the other setup's is shown to this many percent. Must be positive.
+	TestsCostPercent int
 }
 
 // The frozen dimensions and budget of a tag release (§40.6, §40.11).
@@ -26,5 +30,7 @@ func DefaultPickerSettings() *PickerSettings {
 		HoldoutCount:         20,
 		MinimumBudgetNanoUsd: 1_000_000_000,
 		ReleaseBudgetNanoUsd: 5_000_000_000_000,
+		TestsSuccessPoints:   5,
+		TestsCostPercent:     10,
 	}
 }

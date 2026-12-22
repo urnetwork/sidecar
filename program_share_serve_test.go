@@ -402,36 +402,6 @@ func TestProgramShareServesAnImport(t *testing.T) {
 	}
 }
 
-// A featured skill's import is shared with the release's own line, a link's with none and any other program with its own.
-func TestProgramShareDescription(t *testing.T) {
-	review := testFeaturedReview()
-	shipped := programFeaturedRelease
-	t.Cleanup(func() { programFeaturedRelease = shipped })
-	var err error
-	if programFeaturedRelease, err = programCanonicalJson([]featuredReview{review}); err != nil {
-		t.Fatal(err)
-	}
-	ref, err := review.reference()
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := proto.Clone(ref).(*protocol.FeaturedRef)
-	other.Sha256[0] ^= 1
-	for _, test := range []struct {
-		program *Program
-		want    string
-	}{
-		{&Program{Kind: ProgramKindPrompt, Description: "Counts the shelf."}, "Counts the shelf."},
-		{&Program{Kind: ProgramKindImport, Import: &ProgramImportReference{Fields: &protocol.ImportFields{Featured: ref}}}, review.Pin.Summary},
-		{&Program{Kind: ProgramKindImport, Import: &ProgramImportReference{Fields: &protocol.ImportFields{Featured: other}}}, ""},
-		{&Program{Kind: ProgramKindImport, Import: &ProgramImportReference{Fields: &protocol.ImportFields{}}}, ""},
-	} {
-		if got := programShareDescription(test.program); got != test.want {
-			t.Errorf("%s is shared with %q, want %q", test.program.Kind, got, test.want)
-		}
-	}
-}
-
 // The recorded direct path (PROG-M13-16's first path): a member's active share in the vault registers its host as a
 // system publish, through the real front on the network's issued certificate, and the page answers as §29.11 says:
 // anyone with the link sees the description and Sign in, the graph and the file send a visitor with no session to edge

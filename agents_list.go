@@ -77,14 +77,16 @@ type AgentListEntry struct {
 	Retired   string `json:"retired,omitempty"`
 	// The status: its state (offline past SkillSettings.OfflineAfter, "" for none written), how old it is, what the
 	// agent does and its task, and its run.
-	State      string `json:"state,omitempty"`
-	StatusAge  int64  `json:"status_age_seconds,omitempty"`
-	Activity   string `json:"activity,omitempty"`
-	Task       string `json:"task,omitempty"`
-	Run        string `json:"run,omitempty"`
-	Updated    string `json:"updated,omitempty"`
-	Summary    string `json:"summary,omitempty"`
-	SummaryAge int64  `json:"summary_age_seconds,omitempty"`
+	State     string `json:"state,omitempty"`
+	StatusAge int64  `json:"status_age_seconds,omitempty"`
+	Activity  string `json:"activity,omitempty"`
+	Task      string `json:"task,omitempty"`
+	Run       string `json:"run,omitempty"`
+	Updated   string `json:"updated,omitempty"`
+	// What the run's own check found when it last ended.
+	Check      *AgentStatusCheck `json:"check,omitempty"`
+	Summary    string            `json:"summary,omitempty"`
+	SummaryAge int64             `json:"summary_age_seconds,omitempty"`
 	// agent or harness: who wrote the summary's words (§20.6).
 	SummarySource string `json:"summary_source,omitempty"`
 	// Whether every text of the agent is a writer's IC-12 trusts.
@@ -160,7 +162,7 @@ func agentListEntryOf(read *AgentRead, now time.Time) *AgentListEntry {
 	}
 	if status := read.Status; status != nil && status.Status != nil {
 		entry.State, entry.StatusAge = string(status.State), agentListSeconds(status.Age)
-		entry.Activity, entry.Task = status.Status.Activity, status.Status.Task
+		entry.Activity, entry.Task, entry.Check = status.Status.Activity, status.Status.Task, status.Status.Check
 		entry.Updated = agentCardTimeText(status.Time)
 		if status.Status.RunId != (Id{}) {
 			entry.Run = agentCardIdText(status.Status.RunId)
@@ -287,6 +289,9 @@ func agentListEntryText(agent *AgentListEntry) string {
 	}
 	if agent.Task != "" {
 		lines = append(lines, "  task: "+agent.Task)
+	}
+	if agent.Check.Told() {
+		lines = append(lines, "  last run: "+agent.Check.Text())
 	}
 	if agent.Summary != "" {
 		source := ""

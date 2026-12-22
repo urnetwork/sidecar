@@ -608,3 +608,9 @@ func (self *SidecarApi) PostConfigDelta(ctx context.Context, signed []byte) (*br
 	}
 	return &bridge.AuthPin{Version: reply.N, Chain: reply.Chain}, nil
 }
+
+// Whether err is the log refusing a statement by its rules, 403 config_refused, as a filed statement's error carries it.
+func configStatementRefused(err error) bool {
+	apiErr := &SidecarApiError{}
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusForbidden && apiErr.Code == "config_refused"
+}

@@ -88,5 +88,6 @@ func (self *MemberReplica) installRecovery(group *GkmGroupClient) {
 
 // Runs the enrolled device’s record writer and resumes pending erasures with its client generation.
 func (self *SidecarConfigFollower) attachRecord(record *SidecarRecord) (func(), error) {
+	record.SetVaultFiler(self.sidecar.fileMemberVault)
 	return self.sidecar.AddComponent(NewRecordComponent(record))
 }

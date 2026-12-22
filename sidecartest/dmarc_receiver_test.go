@@ -4,7 +4,9 @@ package sidecartest
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
+	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -141,9 +143,108 @@ func TestDmarcReceiversJudgeMail(t *testing.T) {
 		if len(aggregates) != 4 || aggregates[0].Count != 2 || aggregates[3].Disposition != "reject" || aggregates[3].SpfDomain != "plain.example" {
 			t.Errorf("%s would report %+v", receiver.settings.Standard, aggregates)
 		}
+		// what its reports carry, to the address its policy names and to no other
+		address := map[DmarcStandard]string{DmarcRfc7489: "root@rpt.reports.example", DmarcRfc9989: "token@rpt.reports.example"}[receiver.settings.Standard]
+		want := []SmtpFixtureDmarcRecord{
+			{SourceIp: "192.0.2.25", Count: 2, HeaderFrom: "b1.label.zone.example", Disposition: "none", DkimAligned: "pass", SpfAligned: "pass", DkimDomain: "b1.label.zone.example", DkimSelector: "s1", DkimResult: "pass"},
+			{SourceIp: "203.0.113.9", Count: 1, HeaderFrom: "b1.label.zone.example", Disposition: "none", DkimAligned: "pass", SpfAligned: "fail", DkimDomain: "b1.label.zone.example", DkimSelector: "s1", DkimResult: "pass"},
+			{SourceIp: "203.0.113.9", Count: 1, HeaderFrom: "b1.label.zone.example", Disposition: "reject", DkimAligned: "fail", SpfAligned: "fail", DkimDomain: "b1.label.zone.example", DkimSelector: "s1", DkimResult: "fail"},
+			{SourceIp: "203.0.113.9", Count: 1, HeaderFrom: "b1.label.zone.example", Disposition: "reject", DkimAligned: "fail", SpfAligned: "fail"},
+		}
+		rows := []SmtpFixtureDmarcRecord{}
+		for _, record := range receiver.ReportRecords(address) {
+			rows = append(rows, *record)
+		}
+		if !slices.Equal(rows, want) || len(receiver.ReportRecords("other@rpt.reports.example")) != 0 {
+			t.Errorf("%s would send %+v", receiver.settings.Standard, rows)
+		}
 	}
 	if _, err := world.newReceiver.Judge(t.Context(), &DmarcMail{Source: own.Source, Helo: own.Helo, Message: []byte("Subject: none\r\n\r\n")}); !errors.Is(err, ErrDmarcReceiverAuthor) {
 		t.Errorf("a message with no author gave %v", err)
+	}
+}
+
+// A message an MX took is judged by where its connection came from and the name its EHLO gave.
+func TestDmarcReceiversJudgeDelivered(t *testing.T) {
+	world := newTestDmarcWorld(t)
+	mx, err := NewScriptedMx("mx.receiver.example", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		source      string
+		disposition string
+	}{{source: "192.0.2.25", disposition: "none"}, {source: "203.0.113.9", disposition: "reject"}} {
+		client, server := NewMxPipe(&net.TCPAddr{IP: net.ParseIP(c.source), Port: 40000}, &net.TCPAddr{IP: net.ParseIP("198.51.100.25"), Port: 25})
+		served := make(chan struct{})
+		go func() {
+			defer close(served)
+			mx.ServeMx(server)
+		}()
+		mta := NewScriptedMta(client)
+		say := func(reply *MailReply, err error) {
+			t.Helper()
+			if err != nil || 400 <= reply.Code {
+				t.Fatalf("the MX answered %v, %v", reply, err)
+			}
+		}
+		say(mta.Banner())
+		say(mta.Ehlo("before.zone.example"))
+		if _, err := mta.StartTls(&tls.Config{ServerName: "mx.receiver.example", MinVersion: tls.VersionTLS13, InsecureSkipVerify: true}); err != nil {
+			t.Fatal(err)
+		}
+		say(mta.Ehlo("out.zone.example"))
+		say(mta.MailFrom("b1@b1.label.zone.example"))
+		say(mta.RcptTo("kim@receiver.example"))
+		say(mta.Data(testDmarcMessage("b1@b1.label.zone.example")))
+		say(mta.Quit())
+		client.Close()
+		<-served
+		transactions := mx.Transactions()
+		mail := DmarcMailOf(transactions[len(transactions)-1])
+		if mail.Source != netip.MustParseAddr(c.source) || mail.Helo != "out.zone.example" || mail.MailFrom != "b1@b1.label.zone.example" {
+			t.Fatalf("the MX took %+v", mail)
+		}
+		// unsigned, so SPF alone decides
+		if verdict, err := world.newReceiver.Judge(t.Context(), mail); err != nil || verdict.Disposition != c.disposition {
+			t.Errorf("from %s: %+v, %v", c.source, verdict, err)
+		}
+	}
+}
+
+// A bounce has a null sender. RFC 7489's receiver takes the EHLO name's SPF for it, and RFC 9989's takes only
+// a signature.
+func TestDmarcReceiversNullSender(t *testing.T) {
+	world := newTestDmarcWorld(t)
+	if err := world.host.ReplaceRecord("shop.example", "_dmarc", "TXT", "v=DMARC1; p=reject"); err != nil {
+		t.Fatal(err)
+	}
+	if err := world.host.AddRecord("shop.example", "out", "TXT", "v=spf1 ip4:192.0.2.25 -all"); err != nil {
+		t.Fatal(err)
+	}
+	bounce := &DmarcMail{Source: netip.MustParseAddr("192.0.2.25"), Helo: "out.shop.example", Message: testDmarcMessage("postmaster@shop.example")}
+	for _, c := range []struct {
+		receiver    *DmarcReceiver
+		aligned     bool
+		disposition string
+	}{
+		{receiver: world.oldReceiver, aligned: true, disposition: "none"},
+		{receiver: world.newReceiver, disposition: "reject"},
+	} {
+		verdict, err := c.receiver.Judge(t.Context(), bounce)
+		if err != nil || verdict.SpfResult != "pass" || verdict.SpfDomain != "out.shop.example" || verdict.SpfAligned != c.aligned || verdict.Disposition != c.disposition || verdict.Temporary {
+			t.Errorf("%s judged a bounce %+v, %v", c.receiver.settings.Standard, verdict, err)
+		}
+	}
+	// the EHLO name's failed lookup is nothing to a receiver that does not use it
+	world.resolver.AddFault(FakeDnsFault{Kind: FakeDnsFaultServfail, Name: "out.shop.example", Type: dns.TypeTXT})
+	for _, c := range []struct {
+		receiver  *DmarcReceiver
+		temporary bool
+	}{{receiver: world.oldReceiver, temporary: true}, {receiver: world.newReceiver}} {
+		if verdict, err := c.receiver.Judge(t.Context(), bounce); err != nil || verdict.Temporary != c.temporary {
+			t.Errorf("%s judged a bounce it could not look up %+v, %v", c.receiver.settings.Standard, verdict, err)
+		}
 	}
 }
 
@@ -157,6 +258,10 @@ func TestDmarcReceiversPolicies(t *testing.T) {
 		}
 	}
 	const deep = "a.b.c.d.e.f.g.h.i.shop.example"
+	// a name with no address and no mail host, which exists all the same
+	if err := world.host.AddRecord("shop.example", "note", "TXT", "v=spf1 -all"); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name         string
 		records      []string
@@ -171,12 +276,16 @@ func TestDmarcReceiversPolicies(t *testing.T) {
 		{name: "a scope under it", records: []string{"v=DMARC1; p=quarantine"}, authorDomain: "www.shop.example", oldPolicy: "shop.example quarantine p", newPolicy: "shop.example quarantine p"},
 		{name: "np for a name that does not exist", records: []string{"v=DMARC1; p=none; sp=quarantine; np=reject"}, authorDomain: "ghost.shop.example", oldPolicy: "shop.example quarantine sp", newPolicy: "shop.example reject np"},
 		{name: "sp for one that does", records: []string{"v=DMARC1; p=none; sp=quarantine; np=reject"}, authorDomain: "www.shop.example", oldPolicy: "shop.example quarantine sp", newPolicy: "shop.example quarantine sp"},
+		{name: "sp for one with only a TXT", records: []string{"v=DMARC1; p=none; sp=quarantine; np=reject"}, authorDomain: "note.shop.example", oldPolicy: "shop.example quarantine sp", newPolicy: "shop.example quarantine sp"},
+		{name: "sp for one a wildcard answers", records: []string{"v=DMARC1; p=none; sp=quarantine; np=reject"}, authorDomain: "any.wild.shop.example", oldPolicy: "shop.example quarantine sp", newPolicy: "shop.example quarantine sp"},
 		{name: "test mode", records: []string{"v=DMARC1; p=reject; t=y"}, authorDomain: "shop.example", oldPolicy: "shop.example reject p", newPolicy: "shop.example reject p", newLowered: true},
 		{name: "pct", records: []string{"v=DMARC1; p=reject; pct=0"}, authorDomain: "shop.example", oldPolicy: "shop.example reject p", newPolicy: "shop.example reject p", oldLowered: true},
 		{name: "two records", records: []string{"v=DMARC1; p=reject", "v=DMARC1; p=none"}, authorDomain: "shop.example", oldPolicy: "-", newPolicy: "-"},
 		{name: "a record beside another TXT", records: []string{"note", "v=DMARC1; p=reject"}, authorDomain: "shop.example", oldPolicy: "shop.example reject p", newPolicy: "shop.example reject p"},
 		{name: "a broken policy with reports", records: []string{"v=DMARC1; p=whatever; rua=mailto:a@shop.example"}, authorDomain: "shop.example", oldPolicy: "shop.example none p", newPolicy: "shop.example none p"},
 		{name: "a broken policy without", records: []string{"v=DMARC1; p=whatever"}, authorDomain: "shop.example", oldPolicy: "-", newPolicy: "-"},
+		{name: "no policy at all", records: []string{"v=DMARC1; sp=reject"}, authorDomain: "shop.example", oldPolicy: "-", newPolicy: "shop.example none p"},
+		{name: "no policy but sp", records: []string{"v=DMARC1; sp=reject"}, authorDomain: "www.shop.example", oldPolicy: "-", newPolicy: "shop.example reject sp"},
 		{name: "a deep name", records: []string{"v=DMARC1; p=reject"}, authorDomain: deep, oldPolicy: "shop.example reject p", newPolicy: "shop.example reject p"},
 	}
 	show := func(discovery *DmarcDiscovery) string {

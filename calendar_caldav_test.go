@@ -201,7 +201,8 @@ func TestCalendarCaldavExpandServerAndDevice(t *testing.T) {
 		}
 		starts := []time.Time{}
 		for _, event := range listing.Events {
-			if event.Uid != series.Uid || event.RecurrenceId.IsZero() {
+			// an occurrence is named by the start the listing shows, in the same zone
+			if event.Uid != series.Uid || event.RecurrenceId.Format(time.RFC3339) != event.Start.Format(time.RFC3339) {
 				t.Errorf("%s: an instance %+v", calendarId, event)
 			}
 			starts = append(starts, event.Start.UTC())

@@ -249,7 +249,7 @@ func (self *harnessRunBudgetHold) end(usage *InferUsage, failure *InferError, st
 		return
 	}
 	charge := self.worstCase
-	if usage != nil {
+	if usage != nil && !usage.ChargeUnknown() {
 		charge = usage.ChargeNanoUsd
 	}
 	if err := self.ledger.Settle(self.callId, charge); err != nil {
