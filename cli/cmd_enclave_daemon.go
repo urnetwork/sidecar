@@ -31,6 +31,7 @@ type urEnclaveHarness struct {
 func init() {
 	urEnclaveBootJoin = runUrEnclaveDaemon
 	urContainerSocketPath = sidecar.DefaultEnclaveContainerSocketSettings().MountPath
+	urEnclaveControlPath = sidecar.DefaultEnclaveSettings().ControlSocketPath
 	// the incarnation's own row, read with its admitted identity over the boot's marked client (QD-1808)
 	urEnclaveBootManagedLifecycle = (*sidecar.Sidecar).EnclaveIncarnationLifecycle
 }
@@ -144,7 +145,10 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 		if err != nil {
 			return nil, err
 		}
-		network := wire.network()
+		network, err := newUrEnclaveBridgeNetwork(wire, running, follower, client)
+		if err != nil {
+			return nil, err
+		}
 		// a state that moves the enclave's rules closed the bridge's gate already: the pass opens the mode it names
 		network.bridge.AddChangeCallback(follow.wake)
 		return network, nil
@@ -208,7 +212,7 @@ func runUrEnclaveDaemon(ctx context.Context, cli *urCli, boot *urEnclaveBootStat
 					return nil, err
 				}
 				start := func(ctx context.Context) (*sidecar.EnclaveContainer, *sidecar.EnclaveDaemonService, error) {
-					return startUrEnclaveHarness(ctx, boot, sshBinding, bridges, runtime, address, readSettings, func() {
+					return startUrEnclaveHarness(ctx, boot, sshBinding, bridges, cli.instance, runtime, address, readSettings, func() {
 						firewall, err := boot.Firewall.Installed()
 						if err != nil || firewall.Mode == sidecar.EnclaveEgressNone {
 							daemon.MarkTaintedInput(sidecar.EnclaveEgressNone)
@@ -462,8 +466,68 @@ func startUrEnclaveDns(ctx context.Context, running *sidecar.Sidecar, bridges *u
 	}}, nil
 }
 
+// newUrEnclaveBridgeNetwork is wire's network with what root's control route files through: this enclave's own signer
+// over its verified log, and the expose's lookup alone, so its gate reserves no other kind here.
+func newUrEnclaveBridgeNetwork(wire *urBridgeWire, running *sidecar.Sidecar, follower *sidecar.SidecarConfigFollower, client *sidecar.ConfigClient) (*urBridgeNetwork, error) {
+	identity := running.Identity()
+	if identity == nil {
+		wire.close()
+		return nil, sidecar.ErrSidecarNoIdentity
+	}
+	filer, err := sidecar.NewBridgeFiler(&sidecar.BridgeFilerArgs{
+		Sidecar: running, Config: client, Heads: follower.Heads(), AclLocal: follower.AclLocal,
+	})
+	if err != nil {
+		wire.close()
+		return nil, err
+	}
+	network := wire.network()
+	network.config = &urBridgeConfig{SidecarId: identity.SidecarId, Filer: filer}
+	removeExpose := running.RegisterEffectLookup(sidecar.SidecarActionExpose, filer.Lookup)
+	network.close = func() {
+		removeExpose()
+		wire.close()
+	}
+	return network, nil
+}
+
+// startUrEnclaveListeners lists the enclave's listeners and its agents' container's for its sponsor (DESIGN-COMPUTE
+// §26.4) and opens root's control route, which maps one. The answer's close ends both.
+func startUrEnclaveListeners(ctx context.Context, boot *urEnclaveBootState, bridges *urBridgeDaemon, container *sidecar.EnclaveContainer, instance string, runtime string) (*urEnclaveControl, error) {
+	running := boot.Sidecar
+	identity := running.Identity()
+	if identity == nil {
+		return nil, sidecar.ErrSidecarNoIdentity
+	}
+	network, err := bridges.bridgeNetwork(identity.NetworkId, running)
+	if err != nil {
+		return nil, err
+	}
+	bridge, ok := network.bridge.(urListenersBridge)
+	if !ok {
+		return nil, sidecar.ErrEnclaveDaemonUnavailable
+	}
+	control, err := startUrEnclaveControl(ctx, &urEnclaveControlArgs{
+		Instance: instance, NetworkId: identity.NetworkId, Sidecar: running, Bridges: bridges,
+		Container: container.Plan().Network.ContainerAddress, SocketPath: boot.Settings.Enclave.ControlSocketPath,
+		StateDirectory: filepath.Join(runtime, "control"), Local: boot.Settings.LocalSettings,
+		Clock: boot.Settings.Clock, Log: boot.Settings.Log,
+	})
+	if err != nil {
+		return nil, err
+	}
+	unbind := startUrListeners(&urListenersArgs{
+		Running: running, Bridge: bridge, Settings: boot.Settings.Listeners, Log: boot.Settings.Log,
+		Container: sidecar.ListenersContainerOf(container), SshServer: true,
+	})
+	return &urEnclaveControl{done: control.done, close: func() {
+		unbind()
+		control.close()
+	}}, nil
+}
+
 // startUrEnclaveHarness mounts just the established container socket before starting the agents' container.
-func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, binding *sidecar.EnclaveSshBinding, bridges *urBridgeDaemon, runtime string, address netip.Addr, readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error), markTaintedInput func()) (*sidecar.EnclaveContainer, *sidecar.EnclaveDaemonService, error) {
+func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, binding *sidecar.EnclaveSshBinding, bridges *urBridgeDaemon, instance string, runtime string, address netip.Addr, readSettings func(context.Context) (*sidecar.EnclaveDaemonSponsorSettings, error), markTaintedInput func()) (*sidecar.EnclaveContainer, *sidecar.EnclaveDaemonService, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -519,6 +583,14 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 		defer cancel()
 		return nil, nil, errors.Join(err, container.Stop(stopCtx))
 	}
+	listeners, err := startUrEnclaveListeners(ctx, boot, bridges, container, instance, runtime)
+	if err != nil {
+		resolver.close()
+		listener.Close()
+		stopCtx, cancel := context.WithTimeout(context.Background(), containerSettings.StopTimeout)
+		defer cancel()
+		return nil, nil, errors.Join(err, container.Stop(stopCtx))
+	}
 	socketCtx, cancel := context.WithCancel(ctx)
 	socketDone := make(chan struct{})
 	go func() {
@@ -528,6 +600,7 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 	var service *sidecar.EnclaveDaemonService
 	stop := func() {
 		cancel()
+		listeners.close()
 		resolver.close()
 		<-socketDone
 		harness.Close()
@@ -560,12 +633,13 @@ func startUrEnclaveHarness(ctx context.Context, boot *urEnclaveBootState, bindin
 		case <-supervisorDone:
 		case <-socketDone:
 		case <-resolver.done:
+		case <-listeners.done:
 		case <-service.Done:
 		case <-socketCtx.Done():
 		}
 	}()
 	handed = true
-	dependencies := append([]<-chan struct{}{supervisorDone, service.Done, socketDone, resolver.done}, service.Dependencies...)
+	dependencies := append([]<-chan struct{}{supervisorDone, service.Done, socketDone, resolver.done, listeners.done}, service.Dependencies...)
 	return container, &sidecar.EnclaveDaemonService{
 		Done: done, Close: stop, Dependencies: dependencies,
 	}, nil

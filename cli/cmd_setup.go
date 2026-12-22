@@ -100,7 +100,13 @@ func urSetupStepFailed(step string, err error) error {
 // Preserve the failing command's exit code, including an interrupt during the checklist.
 func runUrSetup(ctx context.Context, cli *urCli, options docopt.Opts) error {
 	cli.printf("ur setup is ur login, then ur install.\n")
-	if signedIn := urSetupSignedIn(ctx, cli); signedIn != "" {
+	invite, _ := options.String("--invite")
+	signedIn := ""
+	if invite == "" {
+		// an invite joins a Team beside whatever this instance is signed in to
+		signedIn = urSetupSignedIn(ctx, cli)
+	}
+	if signedIn != "" {
 		cli.printf("Step 1 of 2: ur login: already signed in to %s; skipped\n", signedIn)
 	} else {
 		cli.printf("Step 1 of 2: ur login\n")

@@ -1,0 +1,114 @@
+// What a capture holds of the bodies a server answers more than once. A device that reads a path again after a hundred
+// pushes is answered every one of their statements again, so a case with hundreds of agents in one repo is answered
+// gigabytes of the same few megabytes. PrivacyCapture.HoldChunks cuts each response body where its own content says, so
+// that the same bytes are cut the same way wherever they stand in a body, and holds each chunk once. A scan puts each
+// body together again and reads all of it, as it reads a body held whole.
+//
+// Safe for concurrent use.
+
+package sidecartest
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"math"
+	"sync"
+)
+
+// The rolling hash's value of each byte, from splitmix64: any fixed values that look random do.
+var privacyChunkGears = func() [256]uint64 {
+	gears := [256]uint64{}
+	state := uint64(0)
+	for i := range gears {
+		state += 0x9e3779b97f4a7c15
+		mixed := state
+		mixed = (mixed ^ (mixed >> 30)) * 0xbf58476d1ce4e5b9
+		mixed = (mixed ^ (mixed >> 27)) * 0x94d049bb133111eb
+		gears[i] = mixed ^ (mixed >> 31)
+	}
+	return gears
+}()
+
+// The chunks a capture holds, each once.
+type privacyChunks struct {
+	// PrivacyCaptureSettings.ChunkByteCount
+	byteCount int
+
+	stateLock sync.Mutex
+	held      map[[sha256.Size]byte][]byte
+}
+
+// A body as the chunks it is made of, in order.
+type privacyChunkedBody struct {
+	chunks    [][]byte
+	byteCount int
+}
+
+// The body, put together anew.
+func (self *privacyChunkedBody) bytes() []byte {
+	body := make([]byte, 0, self.byteCount)
+	for _, chunk := range self.chunks {
+		body = append(body, chunk...)
+	}
+	return body
+}
+
+// How long body's first chunk is: it ends where the hash of the 64 bytes before is among the lowest one in byteCount.
+func (self *privacyChunks) firstByteCount(body []byte) int {
+	end := min(len(body), 8*self.byteCount)
+	cut := math.MaxUint64 / uint64(self.byteCount)
+	hash := uint64(0)
+	for i := range end {
+		hash = hash<<1 + privacyChunkGears[body[i]]
+		if self.byteCount/4 <= i && hash <= cut {
+			return i + 1
+		}
+	}
+	return end
+}
+
+// body as chunks, those not held yet copied, so that body itself is let go.
+func (self *privacyChunks) hold(body []byte) *privacyChunkedBody {
+	chunked := &privacyChunkedBody{byteCount: len(body)}
+	for 0 < len(body) {
+		byteCount := self.firstByteCount(body)
+		chunked.chunks = append(chunked.chunks, self.chunk(body[:byteCount]))
+		body = body[byteCount:]
+	}
+	return chunked
+}
+
+func (self *privacyChunks) chunk(body []byte) []byte {
+	key := sha256.Sum256(body)
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	held, ok := self.held[key]
+	if !ok {
+		held = bytes.Clone(body)
+		self.held[key] = held
+	}
+	return held
+}
+
+// Holds each response body from here on by its chunks, a chunk that stands in several bodies once. Off unless a case
+// asks: what it saves is memory, where a server gives the same bytes over and over.
+func (self *PrivacyCapture) HoldChunks() {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if self.chunks == nil {
+		self.chunks = &privacyChunks{byteCount: self.settings.ChunkByteCount, held: map[[sha256.Size]byte][]byte{}}
+	}
+}
+
+// The item of a response body, which the item may hold as it is given.
+func (self *PrivacyCapture) responseItem(name string, body []byte) *PrivacyItem {
+	chunks := func() *privacyChunks {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return self.chunks
+	}()
+	if chunks == nil {
+		return &PrivacyItem{Class: PrivacyClassHandler, Name: name, Body: body}
+	}
+	return &PrivacyItem{Class: PrivacyClassHandler, Name: name, chunked: chunks.hold(body)}
+}

@@ -28,10 +28,10 @@ func TestComputeBudgetTopupUsesTheCallersNetworkAndBudget(t *testing.T) {
 		t.Fatalf("wrong payer %+v or refusal %+v", ask, refusal)
 	}
 	subjects := &controller.ComputeBudgetSubjects{SidecarId: ask.SidecarId, AgentId: &ask.AgentId, MemberId: ask.MemberId}
-	if _, err := computeTopupBudgets(ledger, true)(t.Context(), subjects); !errors.Is(err, model.ErrComputeBudgetsUnread) {
+	if _, err := computeCountedBudgets(ledger, true)(t.Context(), subjects); !errors.Is(err, model.ErrComputeBudgetsUnread) {
 		t.Fatalf("unread policy gave %v", err)
 	}
-	lines, err := computeTopupBudgets(ledger, false)(t.Context(), subjects)
+	lines, err := computeCountedBudgets(ledger, false)(t.Context(), subjects)
 	if err != nil || len(lines) == 0 || lines[0].SubjectId != agentId || lines[0].Period != model.ComputeBudgetPeriodDay {
 		t.Fatalf("agent's day missing from %v, %v", lines, err)
 	}
