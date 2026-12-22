@@ -119,7 +119,7 @@ func NewComputeBalanceHandler(settings *model.ComputeLedgerSettings) ComputeApiH
 		settings = model.DefaultComputeLedgerSettings()
 	}
 	return func(env operator.Env, ctx context.Context, caller *ComputeApiCaller, request *ComputeApiRequest) (any, error) {
-		balance, err := controller.ComputeBalanceOf(env, ctx, settings, caller.NetworkId)
+		balance, err := controller.ComputeBalanceOf(env, ctx, controller.ComputeCreditTermsOf(settings), caller.NetworkId)
 		if err != nil {
 			return nil, err
 		}
