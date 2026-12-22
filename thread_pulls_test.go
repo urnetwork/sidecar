@@ -14,7 +14,7 @@ import (
 )
 
 // A repository of one person's, scanned against what its host says.
-type threadPullFixture struct {
+type threadPullsWorld struct {
 	t        *testing.T
 	remote   string
 	work     string
@@ -24,7 +24,7 @@ type threadPullFixture struct {
 }
 
 // One commit on main, pushed, and a clone to work in.
-func newThreadPullFixture(t *testing.T) *threadPullFixture {
+func newThreadPullsWorld(t *testing.T) *threadPullsWorld {
 	t.Helper()
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -32,7 +32,7 @@ func newThreadPullFixture(t *testing.T) *threadPullFixture {
 	}
 	clock := newHarnessTestClock()
 	store, _ := newThreadTestStore(clock)
-	fixture := &threadPullFixture{t: t, remote: filepath.Join(root, "remote.git"), work: filepath.Join(root, "work"), store: store, clock: clock}
+	fixture := &threadPullsWorld{t: t, remote: filepath.Join(root, "remote.git"), work: filepath.Join(root, "work"), store: store, clock: clock}
 	threadTestGit(t, root, "init", "--bare", "-b", "main", fixture.remote)
 	threadTestGit(t, root, "clone", "-q", fixture.remote, fixture.work)
 	fixture.commit("base.txt", "base\n", clock.Now())
@@ -42,13 +42,13 @@ func newThreadPullFixture(t *testing.T) *threadPullFixture {
 }
 
 // Runs git in the clone.
-func (self *threadPullFixture) git(args ...string) string {
+func (self *threadPullsWorld) git(args ...string) string {
 	self.t.Helper()
 	return strings.TrimSpace(threadTestGit(self.t, self.work, args...))
 }
 
 // Commits one file on the branch checked out, at a time of the test's clock.
-func (self *threadPullFixture) commit(name string, content string, at time.Time) string {
+func (self *threadPullsWorld) commit(name string, content string, at time.Time) string {
 	self.t.Helper()
 	threadTestWrite(self.t, self.work, name, content)
 	self.git("add", name)
@@ -57,7 +57,7 @@ func (self *threadPullFixture) commit(name string, content string, at time.Time)
 }
 
 // A new branch off main holding one commit made at at, main checked out again.
-func (self *threadPullFixture) branch(name string, at time.Time) string {
+func (self *threadPullsWorld) branch(name string, at time.Time) string {
 	self.t.Helper()
 	self.git("checkout", "-q", "-b", name)
 	tip := self.commit(name+".txt", name+"\n", at)
@@ -66,7 +66,7 @@ func (self *threadPullFixture) branch(name string, at time.Time) string {
 }
 
 // A commit's id as the scan holds it.
-func (self *threadPullFixture) oid(text string) EvsGitOid {
+func (self *threadPullsWorld) oid(text string) EvsGitOid {
 	self.t.Helper()
 	oid, err := evsGitOidDecodeHex([]byte(text))
 	if err != nil {
@@ -76,7 +76,7 @@ func (self *threadPullFixture) oid(text string) EvsGitOid {
 }
 
 // One scan with its evidence and findings applied, as the monitor does it.
-func (self *threadPullFixture) scan() *ThreadReconcileResult {
+func (self *threadPullsWorld) scan() *ThreadReconcileResult {
 	self.t.Helper()
 	versions, err := self.store.List(context.Background())
 	if err != nil {
@@ -100,7 +100,7 @@ func (self *threadPullFixture) scan() *ThreadReconcileResult {
 }
 
 // The one thread of a branch, counted or closed.
-func (self *threadPullFixture) thread(branch string) *Thread {
+func (self *threadPullsWorld) thread(branch string) *Thread {
 	self.t.Helper()
 	versions, err := self.store.List(context.Background())
 	if err != nil {
@@ -125,7 +125,7 @@ func (self *threadPullFixture) thread(branch string) *Thread {
 // A branch filed before its pull request was opened stays one thread, which becomes the pull request's and waits on
 // whom it waits on. New commits the host has not seen bring it back to the person.
 func TestThreadPullRequestAndItsBranchAreOneThread(t *testing.T) {
-	fixture := newThreadPullFixture(t)
+	fixture := newThreadPullsWorld(t)
 	tip := fixture.oid(fixture.branch("fix-login", fixture.clock.Now()))
 	fixture.git("push", "-q", "-u", "origin", "fix-login")
 	fixture.scan()
@@ -165,7 +165,7 @@ func TestThreadPullRequestAndItsBranchAreOneThread(t *testing.T) {
 // A colleague closing the pull request makes its thread gone unmerged, by name, though the branch still stands. It
 // stays so through every later scan and comes back open only with the pull request.
 func TestThreadPullRequestClosedUnmergedStaysUntilConfirmed(t *testing.T) {
-	fixture := newThreadPullFixture(t)
+	fixture := newThreadPullsWorld(t)
 	tip := fixture.oid(fixture.branch("export", fixture.clock.Now()))
 	fixture.git("push", "-q", "-u", "origin", "export")
 	main := fixture.oid(fixture.git("rev-parse", "main"))
@@ -201,7 +201,7 @@ func TestThreadPullRequestClosedUnmergedStaysUntilConfirmed(t *testing.T) {
 // A branch that was pushed, proposed and refused between two scans was never a pull request here, and its thread still
 // says who closed it.
 func TestThreadBranchWhosePullRequestWasClosedBetweenScans(t *testing.T) {
-	fixture := newThreadPullFixture(t)
+	fixture := newThreadPullsWorld(t)
 	tip := fixture.oid(fixture.branch("export", fixture.clock.Now()))
 	fixture.git("push", "-q", "-u", "origin", "export")
 	fixture.scan()
@@ -217,7 +217,7 @@ func TestThreadBranchWhosePullRequestWasClosedBetweenScans(t *testing.T) {
 
 // Each close names the commit that holds the work: the branch's own, the rebase's, the squash's and the host's merge.
 func TestThreadClosesNameTheCommit(t *testing.T) {
-	fixture := newThreadPullFixture(t)
+	fixture := newThreadPullsWorld(t)
 	now := fixture.clock.Now()
 	forwarded := fixture.branch("forwarded", now)
 	fixture.branch("rebased", now)
@@ -255,7 +255,7 @@ func TestThreadClosesNameTheCommit(t *testing.T) {
 // A branch squashed into main and deleted with its remote closes as merged, one deleted alone does not, and one moved
 // onto main leaves the work its thread names behind.
 func TestThreadDeletedAndMovedBranches(t *testing.T) {
-	fixture := newThreadPullFixture(t)
+	fixture := newThreadPullsWorld(t)
 	now := fixture.clock.Now()
 	for _, name := range []string{"squashed", "lost", "moved"} {
 		fixture.branch(name, now)
@@ -314,7 +314,7 @@ func TestThreadDeletedAndMovedBranches(t *testing.T) {
 
 // A branch whose remote branch is gone says so, and stays open on that alone.
 func TestThreadGoneRemoteBranchIsAHint(t *testing.T) {
-	fixture := newThreadPullFixture(t)
+	fixture := newThreadPullsWorld(t)
 	fixture.branch("hinted", fixture.clock.Now())
 	fixture.git("push", "-q", "-u", "origin", "hinted")
 	fixture.scan()
@@ -331,7 +331,7 @@ func TestThreadGoneRemoteBranchIsAHint(t *testing.T) {
 
 // The age is the work's: from its last commit, whenever the scan came by, and begun again by a new one.
 func TestThreadAgeCountsFromTheLastCommit(t *testing.T) {
-	fixture := newThreadPullFixture(t)
+	fixture := newThreadPullsWorld(t)
 	now := fixture.clock.Now()
 	settings := fixture.store.Settings()
 	fixture.branch("waiting", now.Add(-8*24*time.Hour))
@@ -357,7 +357,7 @@ func TestThreadAgeCountsFromTheLastCommit(t *testing.T) {
 // A host ahead of the last fetch is read as far as this repository can: a head it has not fetched is judged by the
 // remote-tracking ref, and the thread carries that ref's age.
 func TestThreadScanHostAheadOfTheLastFetch(t *testing.T) {
-	fixture := newThreadPullFixture(t)
+	fixture := newThreadPullsWorld(t)
 	fixture.branch("feature", fixture.clock.Now())
 	fixture.git("push", "-q", "origin", "feature")
 	other := filepath.Join(t.TempDir(), "other")
