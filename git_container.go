@@ -251,9 +251,9 @@ func (self *gitContainerTool) run(ctx context.Context, call *HarnessCall, params
 			if err != nil || evs.container == nil || evs.container.importWrites == nil {
 				return
 			}
-			runtime, ok := evs.container.importWrites.host.(*programImportRuntime)
+			host, ok := evs.container.importWrites.host.(ProgramImportBranchHost)
 			if ok {
-				fetch = runtime.observeBranch(life, evs.container.execution, repo.repoId, push.RemoteBranch, *push.NewTip)
+				fetch = host.ImportBranchPushed(life, evs.container.execution, repo.repoId, push.RemoteBranch, *push.NewTip)
 			}
 		}
 		return GitRun(life, args)

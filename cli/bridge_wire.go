@@ -181,8 +181,12 @@ type urBridgeWireArgs struct {
 	SidecarSettings *sidecar.SidecarSettings
 	// The component's settings, nil its defaults; ur tun ip reads AutoAddressEnabled from it.
 	ComponentSettings *sidecar.BridgeComponentSettings
-	// The measured enclave daemon's immutable default-egress restriction.
+	// A measured enclave daemon's bridge: its default egress is none but for the mode its daemon opens
+	// (enclave_egress_tun.go), it asks no resolver of the host's, and it serves no device SSH but EnclaveSsh.
 	EnclaveEgressNone bool
+	// The exit the enclave's plan routes its fetches by now, empty for none; read with EnclaveEgressNone alone. Nil
+	// leaves its fetches no exit.
+	EnclaveExit func() string
 	// Only an agents' measured daemon supplies the dedicated endpoint.
 	EnclaveSsh *connect.EgressTcpEndpoint
 	Log        sidecar.Logger
@@ -200,7 +204,9 @@ type urBridgeWire struct {
 	remove      func()
 	// removes the dialer the Sidecar's egress opens its exit links by (cmd_fetch_egress.go), nil for none
 	removeExitDialer func()
-	cancel           context.CancelFunc
+	// what the enclave's daemon opens its egress by, nil on every other host (enclave_egress_tun.go)
+	enclave *urEnclaveBridge
+	cancel  context.CancelFunc
 }
 
 // Builds a network's bridge and adds its component to the Sidecar: the posture restored first, so the device role is
@@ -277,6 +283,20 @@ func newUrBridgeWire(ctx context.Context, args *urBridgeWireArgs) (*urBridgeWire
 	// the egress's links to the compute block's exits open over this bridge (cmd_fetch_egress.go; QD-1478)
 	if !args.EnclaveEgressNone {
 		self.removeExitDialer = installUrFetchExitLinks(args.Sidecar, newUrFetchExitLinks(self), args.Log)
+		return self, nil
+	}
+	self.enclave = &urEnclaveBridge{gate: self.bridge.SetEnclaveEgress, destination: newUrEnclaveDestination(func() (connect.UserNatClient, error) {
+		window, err := args.Sidecar.OpenEnclaveEgressWindow(self.host.receivePacket)
+		if err != nil {
+			return nil, err
+		}
+		return window, nil
+	})}
+	if args.EnclaveExit != nil {
+		if self.removeExitDialer, err = installUrEnclaveExitLinks(args.Sidecar, self, args.EnclaveExit); err != nil {
+			self.close()
+			return nil, err
+		}
 	}
 	return self, nil
 }
@@ -403,6 +423,11 @@ func (self *urBridgeWire) routed(address netip.Addr) bool {
 // run beside another): nothing of the component's writes to the posture's store after this returns. The store stays for
 // the next start.
 func (self *urBridgeWire) close() {
+	if self.enclave != nil {
+		// nothing leaves once the bridge has begun to end, and its window is joined
+		self.enclave.gate(bridge.BridgeEgressMode_BRIDGE_EGRESS_MODE_NONE)
+		_ = self.enclave.destination.set(false)
+	}
 	if self.removeExitDialer != nil {
 		self.removeExitDialer()
 	}
@@ -422,7 +447,7 @@ func (self *urBridgeWire) close() {
 
 // The network's bridge as the daemon's tun methods reach it.
 func (self *urBridgeWire) network() *urBridgeNetwork {
-	return &urBridgeNetwork{
+	network := &urBridgeNetwork{
 		networkId:         self.args.NetworkId,
 		bridge:            self.bridge,
 		links:             self.host,
@@ -437,7 +462,12 @@ func (self *urBridgeWire) network() *urBridgeNetwork {
 		choices: newUrTunSealedChoices(self.args.Sidecar),
 		// the translator's /48 beside them (tun_translator.go)
 		translator: newUrTunSealedTranslator(self.args.Sidecar),
+		enclave:    self.enclave,
 	}
+	if self.enclave != nil {
+		network.destination = self.enclave.destination
+	}
+	return network
 }
 
 // One network's bridge as the daemon's tun methods reach it: a wire's, or a test's fakes.
@@ -465,8 +495,11 @@ type urBridgeNetwork struct {
 	// where ur tun's choices for the network's default traffic are kept (tun_default.go); nil keeps them for the
 	// daemon's life alone, in memory
 	choices urTunChoiceStore
-	// the connect client's destination under auto, nil for none, which is every network's today (tun_default.go)
+	// the connect client's destination under auto, nil for none, which is every network's but a measured enclave's
+	// (tun_default.go)
 	destination urTunDestination
+	// a measured enclave's bridge's gate and destination, nil on every other host (enclave_egress_tun.go)
+	enclave *urEnclaveBridge
 	// §17.7.1's discovery beside the bridge, nil where none runs (bridge_discovery_wire.go)
 	discovery *urBridgeDiscovery
 }

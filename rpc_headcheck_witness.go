@@ -40,6 +40,14 @@ func (self *HeadStopState) WitnessedAt() time.Time {
 	return self.witnessedAt
 }
 
+// When peerId last ended an exchange with this device, consistent or not, since this process started; false for none.
+func (self *HeadStopState) PeerSeenAt(peerId Id) (time.Time, bool) {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	at, ok := self.peerIdSeenAt[peerId]
+	return at, ok
+}
+
 // The auth pin the newest consistent witness compared, the state witnessed_at names; nil while none has
 // been. A copy.
 func (self *HeadStopState) WitnessedPin() *bridge.AuthPin {
@@ -88,6 +96,7 @@ func (self *HeadStopState) witness(peerId Id, message headCheckMessage, forked b
 	state := func() headCheckState {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
+		self.peerIdSeenAt[peerId] = self.env.Clock.Now()
 		return self.state
 	}()
 	witness := headCheckWitnessFor(state, mine, peerId, message, forked)
