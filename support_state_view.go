@@ -139,7 +139,7 @@ type SupportSettingsView struct {
 func (self *SupportClient) PersonSettings() (*SupportSettingsView, error) {
 	// a look: answered from what this device holds while the vault has not moved, and marked again once it has, so a
 	// change on another device shows here and an idle one asks for nothing (evs_look.go)
-	key, err := self.personKey(withEvsLook(self.ctx, func(context.Context) { self.markState() }))
+	key, err := self.personKey(withEvsSurfaceLook(self.ctx, "support", func(context.Context) { self.markState() }))
 	if err != nil {
 		return nil, err
 	}
