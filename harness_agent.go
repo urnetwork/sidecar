@@ -267,6 +267,7 @@ type harnessAgent struct {
 	// Authenticated person messages, protected by stateLock.
 	memory            harnessMemoryPrompt
 	planning          harnessPlanning
+	planCard          *harnessPlanCard
 	personMessages    []harnessPersonMessage
 	personBytes       int
 	mentor            harnessMentor
