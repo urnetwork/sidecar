@@ -556,7 +556,7 @@ func (self *ComputeLabeler) spendRow(by ComputeSpendBy, row *ComputeSpendRow) *C
 
 // One breakdown row with its name.
 type ComputeSpendViewRow struct {
-	// Nil where the model saw no input.
+	// By model, its cached share of input over the window's days (§50.13); nil where it saw no input in them.
 	CacheUseBasisPoints *int64              `json:"cache_use_basis_points,omitempty"`
 	Name                *ComputeDisplayName `json:"name"`
 	// The row's key and figures, as answered.
@@ -628,8 +628,8 @@ func (self *ComputeLabeler) SpendView(spend *ComputeSpend) *ComputeSpendView {
 		}
 		for _, row := range line.Rows {
 			entry := &ComputeSpendViewRow{Name: self.spendRow(spend.By, row), Row: row}
-			if spend.By == ComputeSpendByModel && line.Kind == ComputeChargeKindInference && row.Total != nil {
-				entry.CacheUseBasisPoints = row.Total.Units.CacheUseBasisPoints()
+			if spend.By == ComputeSpendByModel && line.Kind == ComputeChargeKindInference {
+				entry.CacheUseBasisPoints = row.WindowUnits().CacheUseBasisPoints()
 			}
 			viewLine.Rows = append(viewLine.Rows, entry)
 		}
@@ -670,6 +670,24 @@ func (self *ComputeLabeler) rowNames(sidecarId Id, memberId *Id, agentId *Id, en
 type ComputeChargeViewRow struct {
 	Names  *ComputeRowNames  `json:"names"`
 	Charge *ComputeChargeRow `json:"charge"`
+}
+
+// What a direct call's charge says beside its amount (§44.4): nil for one that stayed within its budgets and served
+// what it declared, and for any charge of another kind.
+func (self *ComputeChargeViewRow) DirectCharge() *InferDirectChargeNote {
+	charge := self.Charge
+	if charge.Kind != ComputeChargeKindInference || charge.OverrunNanoUsd <= 0 && charge.DeclaredId == "" {
+		return nil
+	}
+	item := &ComputeOverrunItem{ProviderSlug: computeProviderSlugs[charge.Provider], CatalogId: charge.CatalogId, DeclaredId: charge.DeclaredId,
+		BindingBudget: charge.BindingBudget, AmountNanoUsd: charge.AmountNanoUsd, OverrunNanoUsd: charge.OverrunNanoUsd}
+	if self.Names != nil && charge.AgentId != nil {
+		item.AgentName = self.Names.Agent
+	}
+	if !computeDirectProvider(item.ProviderSlug) {
+		return nil
+	}
+	return item.DirectCharge()
 }
 
 // One page of charges, each named.

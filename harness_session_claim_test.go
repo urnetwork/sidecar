@@ -432,6 +432,90 @@ func testSessionClaimSidecar(t *testing.T) (*Sidecar, *harnessAgent, *harnessSes
 	return owner, opened[0].(*harnessAgent), second
 }
 
+// A daemon that crashed finds its own claim standing. Its restart waits out
+// the term, also past a claim it cannot read, and takes the run up. A run
+// another device holds is refused at once.
+func TestSessionClaimReopensOnceItsOwnClaimLapses(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	for _, holder := range []string{"this device", "another device"} {
+		registry := newHarnessTestOpenRuns()
+		world := newHarnessTestWorld(t, nil, nil, &HarnessArgs{OpenRuns: registry})
+		before := world.agent(t, &HarnessAgentSpec{Name: "interrupted"})
+		runId := before.Run().Id()
+		_, own, other := testSessionClaimPair(t, runId)
+		clock := own.clock.(*harnessTestClock)
+		restart, err := NewHarness(&HarnessArgs{
+			Router: world.router, Journal: world.journal, Skill: world.skill, Runs: world.runs,
+			Clock: newHarnessTestClock(), Tools: map[string]*HarnessToolSpec{}, TurnHooks: map[string]HarnessTurnHook{},
+			WorkspaceParent: t.TempDir(), OpenRuns: registry, RunReader: &harnessTestRunReader{journal: world.journal},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(restart.Close)
+		restart.sessionClaims = own
+		waits := restart.clock.(*harnessTestClock)
+		// the crashed process is another set of claims on the device's own vault
+		crashed := &harnessSessionClaims{open: own.open, clock: newHarnessTestClock(), settings: own.settings}
+		if holder == "another device" {
+			crashed = other
+		}
+		lease, err := crashed.acquire(ctx, runId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lease.cancel()
+		<-lease.done
+
+		done := make(chan error, 1)
+		go func() { done <- restart.reopenAsClaimsLapse(ctx) }()
+		if holder == "another device" {
+			if err := <-done; !errors.Is(err, ErrSessionClaimHeld) {
+				t.Fatalf("a run another device holds was waited for: %v", err)
+			}
+			if _, open := restart.agentOf(before.Id()); open {
+				t.Fatal("a run another device holds was taken up")
+			}
+			continue
+		}
+		// a pass refused before the term has passed, one whose claim cannot be read, and the one that takes the run up
+		if err := waits.AwaitTimers(ctx, 1); err != nil {
+			t.Fatalf("the restart did not wait for its own claim: %v", err)
+		}
+		if _, open := restart.agentOf(before.Id()); open {
+			t.Fatal("the run was taken up while its claim stood")
+		}
+		vaultOf := own.open
+		reads := make(chan struct{}, 1)
+		own.open = func() (*sessionClaimVault, error) {
+			reads <- struct{}{}
+			return nil, ErrSessionClaimUnavailable
+		}
+		clock.Advance(own.settings.SessionClaimDuration)
+		waits.Advance(own.settings.SessionClaimDuration)
+		<-reads
+		if err := waits.AwaitTimers(ctx, 1); err != nil {
+			t.Fatalf("a claim it could not read ended the wait: %v", err)
+		}
+		own.open = vaultOf
+		// an unreadable claim starts the observation again, so one more pass sees it and the next finds it lapsed
+		for range 2 {
+			if err := waits.AwaitTimers(ctx, 1); err != nil {
+				t.Fatal(err)
+			}
+			clock.Advance(own.settings.SessionClaimDuration)
+			waits.Advance(own.settings.SessionClaimDuration)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("the run was not taken up once its claim lapsed: %v", err)
+		}
+		if agent, open := restart.agentOf(before.Id()); !open || agent.Run().Id() != runId {
+			t.Fatal("the restart did not take up the crashed daemon's run")
+		}
+	}
+}
+
 // An orderly daemon restart can reclaim its run immediately. An interrupted
 // shutdown leaves the same version held for the observer's entire local term.
 func TestSessionClaimSidecarShutdown(t *testing.T) {
@@ -456,6 +540,9 @@ func TestSessionClaimSidecarShutdown(t *testing.T) {
 		after, current, err := vault.read(ctx, runId, peer.settings)
 		if err != nil || after == nil || !agent.isClosed() {
 			t.Fatal("missing claim or agent still open after shutdown", err)
+		}
+		if runs, err := agent.harness.openRuns.List(); err != nil || len(runs) != 1 || runs[0].RunId != runId {
+			t.Fatalf("an %s shutdown left %d runs for the restart: %v", mode, len(runs), err)
 		}
 		if mode == "orderly" {
 			before.Released = true

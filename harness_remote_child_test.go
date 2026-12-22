@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -159,9 +160,9 @@ func TestHarnessRemoteChildSendReadsTheDaemonsCredentials(t *testing.T) {
 		secrets      SafetySecretMatcher
 		rules        []uint32
 	}{
-		{"Read the plan.", held, nil},
-		{"Use fixture credential.", held, []uint32{uint32(SafetyRuleSecret)}},
-		{"Read the plan.", nil, []uint32{uint32(SafetyRuleSecret)}},
+		{instructions: "Read the plan.", secrets: held, rules: nil},
+		{instructions: "Use fixture credential.", secrets: held, rules: []uint32{uint32(SafetyRuleSecret)}},
+		{instructions: "Read the plan.", secrets: nil, rules: []uint32{uint32(SafetyRuleSecret)}},
 	} {
 		offer := &harnessChildOffer{Parent: NewId(), Card: NewId(), ParentName: "parent", Leaf: NewHarnessPiEntryId(), Depth: 2,
 			Name: "child", Model: "fixture", Instructions: check.instructions, Tools: []string{AgentToolList}, Turns: 1, Deadline: time.Now().Add(time.Hour)}
@@ -175,9 +176,23 @@ func TestHarnessRemoteChildSendReadsTheDaemonsCredentials(t *testing.T) {
 	}
 }
 
-// What an agent's start for another device lacks in its parent's card and status goes to this device's log, and the
-// agent reads the plain refusal alone (DUE-17, DUE-19).
-func TestHarnessRemoteChildRefusalKeepsItsCause(t *testing.T) {
+// The member's laptop, a parent agent on it that has a deadline, and the log and agents repo a start is checked by.
+// Nothing here answers for the other device, so a start that reaches it fails the test.
+type testRemoteChildParent struct {
+	core    *Sidecar
+	harness *Harness
+	parent  *harnessAgent
+	log     *testApprovalLogger
+	cards   *testAgentCardsWorld
+	client  *AgentsClient
+	name    string
+	target  RemoteHarnessTarget
+	wrap    time.Time
+}
+
+// The laptop with its member's desktop in reach, and the parent asked for work in 20 minutes.
+func newTestRemoteChildParent(t *testing.T) *testRemoteChildParent {
+	t.Helper()
 	core, net := testRemoteHarnessController(t)
 	desktop := net.admitRemoteHarnessDevice("desktop")
 	net.registerRemoteHarnessKey(desktop, "desktop ssh", bridge.KeyPurpose_KEY_PURPOSE_SSH)
@@ -221,19 +236,53 @@ func TestHarnessRemoteChildRefusalKeepsItsCause(t *testing.T) {
 	if !ok {
 		t.Fatal("the parent has no time to give a child")
 	}
+	return &testRemoteChildParent{core: core, harness: world.harness, parent: parent, log: log, cards: cards, client: client, name: name, target: target, wrap: wrap}
+}
+
+// DUE-17. An agent that starts two helpers in one answer has the first one's keys and repo written as it asks for the
+// second. That waits for the write, and is judged by the configuration after it, where it was refused at once.
+func TestHarnessAgentLaunchWaitsOutTheKeysWrite(t *testing.T) {
+	world := newTestRemoteChildParent(t)
+	call := &HarnessCall{run: world.parent.run, agentId: world.parent.id, toolName: HarnessToolAgentLaunch}
+	launch := func(ctx context.Context) error {
+		_, err := world.harness.launchOnRemote(harnessCallContext(ctx, call), world.parent, &HarnessLaunchSpec{
+			Name: "helper", Model: harnessTestModel, Instructions: "Summarize this task", Where: world.name, Deadline: world.wrap,
+		})
+		return err
+	}
+	for _, lock := range []sync.Locker{&world.core.enrollLock, world.target.scope.keychain.persistLock} {
+		lock.Lock()
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		err := launch(ctx)
+		waited := ctx.Err() != nil
+		cancel()
+		lock.Unlock()
+		if err == nil || !waited {
+			t.Fatalf("a start during a write answered %v, having waited: %t", err, waited)
+		}
+		if err := launch(t.Context()); err == nil || err.Error() != ErrHarnessRpcRefused.Error() || !strings.Contains(world.log.all(), "its parent's card and status") {
+			t.Fatalf("a start after the write was not judged by its parent: %v\n%s", err, world.log.all())
+		}
+	}
+}
+
+// What an agent's start for another device lacks in its parent's card and status goes to this device's log, and the
+// agent reads the plain refusal alone (DUE-17, DUE-19).
+func TestHarnessRemoteChildRefusalKeepsItsCause(t *testing.T) {
+	world := newTestRemoteChildParent(t)
 	for _, want := range []string{"the parent has no status that stands", "the parent's status is another run's"} {
-		child, err := world.harness.launchRemote(t.Context(), parent, target, &HarnessLaunchSpec{
-			Name: "helper", Model: harnessTestModel, Instructions: "Summarize this task", Deadline: wrap,
+		child, err := world.harness.launchRemote(t.Context(), world.parent, world.target, &HarnessLaunchSpec{
+			Name: "helper", Model: harnessTestModel, Instructions: "Summarize this task", Deadline: world.wrap,
 		})
 		if child != nil || err == nil || err.Error() != ErrHarnessRpcRefused.Error() {
 			t.Fatalf("the agent reads %v, want the plain refusal", err)
 		}
-		if lines := log.all(); !strings.Contains(lines, "its parent's card and status") || !strings.Contains(lines, want) {
+		if lines := world.log.all(); !strings.Contains(lines, "its parent's card and status") || !strings.Contains(lines, want) {
 			t.Fatalf("the log lacks %q:\n%s", want, lines)
 		}
 		// the next start finds a status, of a run that isn't the parent's
-		if err := client.WriteStatus(t.Context(), &AgentStatusWrite{Name: AgentName(parent.name), Status: &AgentStatus{
-			State: AgentStateWorking, RunId: NewId(), Activity: "planning", Updated: cards.now(),
+		if err := world.client.WriteStatus(t.Context(), &AgentStatusWrite{Name: AgentName(world.parent.name), Status: &AgentStatus{
+			State: AgentStateWorking, RunId: NewId(), Activity: "planning", Updated: world.cards.now(),
 		}}); err != nil {
 			t.Fatal(err)
 		}

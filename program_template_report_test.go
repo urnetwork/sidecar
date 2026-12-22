@@ -56,7 +56,7 @@ func TestProgramTemplateReportRemoval(t *testing.T) {
 		mode    string
 		verdict string
 		removes bool
-	}{{"harm", "hurts", true}, {"cost", "costs more for nothing", true}, {"neutral", "no detectable difference", false}, {"gain", "helps", false}} {
+	}{{mode: "harm", verdict: "hurts", removes: true}, {mode: "cost", verdict: "costs more for nothing", removes: true}, {mode: "neutral", verdict: "no detectable difference", removes: false}, {mode: "gain", verdict: "helps", removes: false}} {
 		plan := testTemplateEvalPlan(t, 36, false, "model")
 		report, err := plan.evaluate(t.Context(), &testTemplateEvalWorker{mode: row.mode}, 6480, nil)
 		if err != nil || report.Verdict != row.verdict {

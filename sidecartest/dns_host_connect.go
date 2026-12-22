@@ -46,6 +46,7 @@ import (
 	"github.com/miekg/dns"
 )
 
+// Why an apply request or the customer's answer to it was refused.
 var (
 	// No onboarded template of this provider and service, or a request no template takes.
 	ErrFakeDnsHostTemplate = errors.New("sidecartest: the fake DNS host has no such template")
@@ -68,8 +69,10 @@ var fakeDnsHostCodeErrs = map[string]error{
 	"sign_in":    ErrFakeDnsHostSignIn,
 	"stale":      ErrFakeDnsHostStale,
 	"ns_refused": ErrFakeDnsHostNsRefused,
+	"conflict":   ErrFakeDnsHostConflict,
 }
 
+// What the host offers over Domain Connect. Start from DefaultFakeDnsHostConnectSettings.
 type FakeDnsHostConnectSettings struct {
 	// the templates onboarded, which nothing else applies
 	Templates []*FakeConnectTemplate
@@ -267,6 +270,7 @@ type fakeDnsHostConnect struct {
 	secrets         []string
 }
 
+// Starts the host's web server on loopback, under a certificate made for its web name.
 func newFakeDnsHostConnect(host *FakeDnsHost, settings *FakeDnsHostConnectSettings) (*fakeDnsHostConnect, error) {
 	certificate, roots, err := newFakeDnsHostCertificate(host.settings.WebHost)
 	if err != nil {
@@ -351,10 +355,12 @@ func newFakeDnsHostCertificate(host string) (tls.Certificate, *x509.CertPool, er
 	return tls.Certificate{Certificate: [][]byte{leafDer}, PrivateKey: leafKey}, roots, nil
 }
 
+// The loopback address behind the host's public one.
 func (self *fakeDnsHostConnect) endpoint() string {
 	return self.listener.Addr().String()
 }
 
+// Stops the web server and waits until it has.
 func (self *fakeDnsHostConnect) close() {
 	self.server.Close()
 	<-self.served
@@ -428,6 +434,7 @@ func (self *fakeDnsHostConnect) serveSettings(request *http.Request) (any, error
 	}, nil
 }
 
+// The onboarded template a request's path names.
 func (self *fakeDnsHostConnect) template(request *http.Request) (*FakeConnectTemplate, error) {
 	for _, template := range self.settings.Templates {
 		if template.ProviderId == request.PathValue("provider") && template.ServiceId == request.PathValue("service") {
@@ -524,9 +531,17 @@ func (self *fakeDnsHostConnect) verify(request *http.Request, template *FakeConn
 	return nil
 }
 
+// A template's variable, as %name%.
 var fakeConnectVariablePattern = regexp.MustCompile(`%([A-Za-z0-9_@-]+)%`)
 
-// What applying the groups does to the zone as it will stand, every edit still to be served counted.
+// One record of the chosen groups with its variables filled in.
+type fakeConnectWantedRecord struct {
+	rr           dns.RR
+	onlyIfAbsent bool
+}
+
+// What applying the groups does to the zone as it will stand, every edit still to be served counted. A record the
+// template also wants is never taken away for another of its own, so applying again repairs a half-made set.
 func (self *fakeDnsHostConnect) planWithLock(template *FakeConnectTemplate, domain string, groups []string, parameters url.Values) (*FakeDnsHostConsentScreen, *fakeDnsPlan, error) {
 	for _, group := range groups {
 		if !slices.ContainsFunc(template.Records, func(record FakeConnectRecord) bool { return record.GroupId == group }) {
@@ -551,6 +566,7 @@ func (self *fakeDnsHostConnect) planWithLock(template *FakeConnectTemplate, doma
 	zone.settle(self.host.clock.Now())
 	screen := &FakeDnsHostConsentScreen{ServiceName: template.ServiceName, Domain: strings.TrimSuffix(domain, ".")}
 	plan := &fakeDnsPlan{}
+	wanted := []fakeConnectWantedRecord{}
 	for _, record := range template.Records {
 		if 0 < len(groups) && !slices.Contains(groups, record.GroupId) {
 			continue
@@ -568,27 +584,42 @@ func (self *fakeDnsHostConnect) planWithLock(template *FakeConnectTemplate, doma
 		if err != nil {
 			return nil, nil, err
 		}
-		text := fakeDnsRecordText(rr)
 		if self.host.refusesNs(owner, rrtype) {
-			screen.Refused = append(screen.Refused, text)
+			screen.Refused = append(screen.Refused, fakeDnsRecordText(rr))
 			continue
 		}
-		there := zone.latest(owner)
-		if slices.ContainsFunc(there, func(other dns.RR) bool { return dns.IsDuplicate(other, rr) }) {
+		for _, other := range wanted {
+			if other.rr.Header().Name == owner && (rrtype == dns.TypeCNAME || other.rr.Header().Rrtype == dns.TypeCNAME) {
+				return nil, nil, fmt.Errorf("%w: the groups want %s and %s", ErrFakeDnsHostConflict, fakeDnsRecordText(other.rr), fakeDnsRecordText(rr))
+			}
+		}
+		wanted = append(wanted, fakeConnectWantedRecord{rr: rr, onlyIfAbsent: record.OnlyIfAbsent})
+	}
+	for _, record := range wanted {
+		rrtype := record.rr.Header().Rrtype
+		text := fakeDnsRecordText(record.rr)
+		there := zone.latest(record.rr.Header().Name)
+		present := slices.ContainsFunc(there, func(other dns.RR) bool { return dns.IsDuplicate(other, record.rr) })
+		if present {
 			screen.Unchanged = append(screen.Unchanged, text)
-			continue
+			if record.onlyIfAbsent {
+				continue
+			}
 		}
-		// what the new record cannot stand beside, or replaces
+		// what the record cannot stand beside, or replaces
 		conflicts := []dns.RR{}
 		for _, other := range there {
+			if !record.onlyIfAbsent && slices.ContainsFunc(wanted, func(own fakeConnectWantedRecord) bool { return dns.IsDuplicate(own.rr, other) }) {
+				continue
+			}
 			otherType := other.Header().Rrtype
 			if rrtype == dns.TypeCNAME || rrtype == dns.TypeNS || otherType == dns.TypeCNAME ||
 				rrtype == dns.TypeMX && otherType == dns.TypeMX ||
-				record.OnlyIfAbsent && otherType == rrtype {
+				record.onlyIfAbsent && otherType == rrtype {
 				conflicts = append(conflicts, other)
 			}
 		}
-		if record.OnlyIfAbsent && 0 < len(conflicts) {
+		if record.onlyIfAbsent && 0 < len(conflicts) {
 			for _, other := range conflicts {
 				screen.Kept = append(screen.Kept, fakeDnsRecordText(other))
 			}
@@ -600,8 +631,10 @@ func (self *fakeDnsHostConnect) planWithLock(template *FakeConnectTemplate, doma
 				screen.Removed = append(screen.Removed, fakeDnsRecordText(other))
 			}
 		}
-		plan.Added = append(plan.Added, rr)
-		screen.Added = append(screen.Added, text)
+		if !present {
+			plan.Added = append(plan.Added, record.rr)
+			screen.Added = append(screen.Added, text)
+		}
 	}
 	return screen, plan, nil
 }
@@ -773,6 +806,7 @@ func (self *FakeDnsHost) OpenApply(ctx context.Context, applyUrl string, account
 	return consent, nil
 }
 
+// Where the consent screen posts an answer.
 func (self *FakeDnsHostConsent) url(action string) string {
 	return "https://" + self.host.settings.WebHost + "/consent/" + self.id + "/" + action
 }
@@ -789,6 +823,8 @@ func (self *FakeDnsHostConsent) Decline(ctx context.Context) error {
 	return self.call(ctx, http.MethodPost, self.url("decline"), nil, &map[string]bool{})
 }
 
+// One request of the customer's browser, with the session it signed in under. A refusal comes back as the host's own
+// error.
 func (self *FakeDnsHostConsent) call(ctx context.Context, method string, requestUrl string, body any, answer any) error {
 	encoded, err := json.Marshal(body)
 	if err != nil {

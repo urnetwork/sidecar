@@ -83,8 +83,9 @@ type HarnessAgentRegistration struct {
 // sender, which the renderer reads to place the untrusted-data markers.
 type HarnessJournalNode struct {
 	fileEdit *fileAgentNotice
-	// The owning workspace at journal time, outside the rendered item.
+	// The owning workspace at journal time, outside the rendered item, and the name its session goes by.
 	names   *workspaceNames
+	session string
 	RunId   Id
 	AgentId Id
 	// Pi's v3 entry; its id is the node's within the run, its parentId the previous node, empty at a root.
@@ -191,6 +192,12 @@ type HarnessBudgetRaise struct {
 // effect raising the budget, which the run presents to the gate.
 type HarnessBudgetRaiser interface {
 	BudgetRaise(ctx context.Context, raise *HarnessBudgetRaise) (*HarnessAuthorizeRequest, error)
+}
+
+// A raiser that knows the cap an agent is held to for raise's period, though the agent was opened with no budget of its
+// own: the default every agent has (§16.4). 0 where the device holds none.
+type HarnessBudgetCaps interface {
+	BudgetCap(ctx context.Context, raise *HarnessBudgetRaise) (uint64, error)
 }
 
 // Whether the app is in the foreground (§6.5, §20.7): on a phone, agents answer only then, and pause at an item
@@ -476,7 +483,9 @@ type Harness struct {
 	hosts     *HarnessHostPool
 	openHosts func(current *HarnessHostPool) *HarnessHostPool
 	// Writes of this device's status to the vault, joined at Close.
-	hostSaves     sync.WaitGroup
+	hostSaves sync.WaitGroup
+	// Writers' copies on their way out (freeCopy), joined at Close.
+	copyCloses    sync.WaitGroup
 	workspaceRate harnessVolumeRate
 	firstPassWake func()
 	deadlineZone  *time.Location
@@ -707,7 +716,7 @@ func harnessEventMembersValid(event *HarnessEvent) bool {
 func harnessOwnsRunEvent(event *HarnessEvent) bool {
 	return harnessOwnsQuestionEvent(event) || event.Type == HarnessEventReview || event.Type == HarnessEventWait ||
 		event.Type == HarnessEventHosts || event.Type == HarnessEventPlanCut || event.Type == HarnessEventDeadline || event.Type == HarnessEventFirstPass || event.Type == HarnessEventLaterStep ||
-		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed
+		event.Type == HarnessEventCallParked || event.Type == HarnessEventCallResumed || event.Type == HarnessEventHumanInput
 }
 
 // Checks the emitter's authority against the same snapshot that can be published. Only the observer's copy carries a
@@ -728,7 +737,7 @@ func (self *Harness) publishEventByOrigin(agentId Id, event *HarnessEvent, calen
 	}
 	protected := harnessOwnsRunEvent(published)
 	if protected && !allowRunEvent {
-		return 0, fmt.Errorf("%w: review, question, wait and parked call events are emitted by the Harness", ErrHarnessEventInvalid)
+		return 0, fmt.Errorf("%w: review, question, wait, parked call and private input events are emitted by the Harness", ErrHarnessEventInvalid)
 	}
 	calendarNotice := calendar != nil
 	if !calendarNotice && published.Type == harnessEventCalendarProposal {
@@ -822,7 +831,15 @@ func (self *Harness) Agent(id Id) (HarnessAgent, bool) {
 	return agent, ok
 }
 
-// Closes every agent, ending its run and removing its workspace, the support listener and the subscribers.
+// Whether this Harness is closing or closed, as its host stops.
+func (self *Harness) closesWithHost() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.closed
+}
+
+// Closes every agent, removing its workspace, the support listener and the subscribers, as its host stops. The runs stay
+// registered, and the host's next Harness takes them up (harness_reopen.go).
 func (self *Harness) Close() {
 	// The host and the component may both close this Harness. Join the
 	// owner outside the lock so only one caller retires shared resources.
@@ -853,6 +870,7 @@ func (self *Harness) Close() {
 		agent.Close()
 		agent.waitWorkClosed()
 	}
+	self.copyCloses.Wait()
 	self.hostSaves.Wait()
 	self.tokens.close()
 	self.subscribers.close()

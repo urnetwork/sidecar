@@ -2,6 +2,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -20,6 +22,8 @@ import (
 
 // Per invocation so fixtures can supply a system prefix without searching the host.
 type urInstallSettings struct {
+	// Whose places are looked at, by runtime.GOOS's names, so a fixture home of another system can be read.
+	system string
 	// Fixed program and app roots outside the home. Empty disables system probes.
 	programDirs, appDirs []string
 	// Bounds package metadata and npm config reads in bytes. Nonpositive disables them.
@@ -32,11 +36,11 @@ type urInstallSettings struct {
 
 // No recursive search or subprocesses, even to learn npm's prefix.
 func defaultUrInstallSettings() *urInstallSettings {
-	settings := &urInstallSettings{metadataByteCount: 1024 * 1024, escapeDelay: 50 * time.Millisecond}
-	if runtime.GOOS != "windows" {
+	settings := &urInstallSettings{system: runtime.GOOS, metadataByteCount: 1024 * 1024, escapeDelay: 50 * time.Millisecond}
+	if settings.system != "windows" {
 		settings.programDirs = []string{"/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"}
 	}
-	if runtime.GOOS == "darwin" {
+	if settings.system == "darwin" {
 		settings.appDirs = []string{"/Applications"}
 	}
 	return settings
@@ -60,6 +64,14 @@ func urHarnessLocations() []urHarnessLocation {
 	}
 }
 
+// The folder of Grok Build's TUI: grokHome, GROK_HOME's value, or the default under home.
+func urGrokDirectory(grokHome string, home string) string {
+	if grokHome != "" {
+		return grokHome
+	}
+	return filepath.Join(home, ".grok")
+}
+
 // Only explicit environment overrides and conformance-gated entries alter the default layout.
 func (self *urCli) installLocations(harness, home string) mcp.HarnessInstallLocations {
 	locations := mcp.HarnessInstallLocations{}
@@ -74,10 +86,7 @@ func (self *urCli) installLocations(harness, home string) mcp.HarnessInstallLoca
 		}
 	}
 	if harness == "grok" && self.installSettings.grokTui {
-		locations.GrokDirectory = self.getenv("GROK_HOME")
-		if locations.GrokDirectory == "" {
-			locations.GrokDirectory = filepath.Join(home, ".grok")
-		}
+		locations.GrokDirectory = urGrokDirectory(self.getenv("GROK_HOME"), home)
 	}
 	return locations
 }
@@ -100,8 +109,12 @@ func (self *urInstallSettings) metadata(path string) []byte {
 	return data
 }
 
+// A variable of the environment's in npm's config file, which npm reads in braces alone.
+var urNpmVariable = regexp.MustCompile(`\$\{[^}]+\}`)
+
 // PATH wins where several installers own the same binary name. Also probe locations GUI launches omit.
 func (self *urCli) installProgramDirs(home string) []string {
+	windows := self.installSettings.system == "windows"
 	dirs := filepath.SplitList(self.getenv("PATH"))
 	for _, suffix := range []string{".local/bin", ".volta/bin", ".asdf/shims", ".nodenv/shims", ".local/share/mise/shims", ".npm-global/bin"} {
 		dirs = append(dirs, filepath.Join(home, suffix))
@@ -111,16 +124,27 @@ func (self *urCli) installProgramDirs(home string) []string {
 		key, value, ok := strings.Cut(line, "=")
 		if ok && strings.TrimSpace(key) == "prefix" {
 			prefix := strings.Trim(strings.TrimSpace(value), "'\"")
-			prefix = strings.ReplaceAll(prefix, "${HOME}", home)
+			prefix = urNpmVariable.ReplaceAllStringFunc(prefix, func(name string) string {
+				value := self.getenv(name[2 : len(name)-1])
+				if name == "${HOME}" {
+					value = home
+				}
+				// npm keeps the name of one that is not set
+				return cmp.Or(value, name)
+			})
 			if strings.HasPrefix(prefix, "~/") {
 				prefix = filepath.Join(home, prefix[2:])
 			}
 			if filepath.IsAbs(prefix) {
-				dirs = append(dirs, filepath.Join(prefix, "bin"))
+				// npm links its programs in the prefix's bin, and on Windows writes their shims in the prefix itself
+				if !windows {
+					prefix = filepath.Join(prefix, "bin")
+				}
+				dirs = append(dirs, prefix)
 			}
 		}
 	}
-	if runtime.GOOS == "windows" {
+	if windows {
 		dirs = append(dirs, filepath.Join(self.getenv("APPDATA"), "npm"), filepath.Join(self.getenv("LOCALAPPDATA"), "Microsoft", "WinGet", "Links"))
 	}
 	return dirs
@@ -137,16 +161,12 @@ func (self *urCli) installPrograms(home string, dirs []string, binary string) (p
 		dirs = append(dirs, self.getenv("CODEX_INSTALL_DIR"), filepath.Join(self.getenv("LOCALAPPDATA"), "Programs/OpenAI/Codex/bin"))
 	case "grok":
 		names = append(names, "cursor-agent")
-		dir := self.getenv("GROK_HOME")
-		if dir == "" {
-			dir = filepath.Join(home, ".grok")
-		}
-		dirs = append(dirs, filepath.Join(dir, "bin"))
+		dirs = append(dirs, filepath.Join(urGrokDirectory(self.getenv("GROK_HOME"), home), "bin"))
 	case "agy":
 		dirs = append(dirs, filepath.Join(self.getenv("LOCALAPPDATA"), "agy/bin"))
 	}
-	extensions := []string{""}
-	if runtime.GOOS == "windows" {
+	extensions, windows := []string{""}, self.installSettings.system == "windows"
+	if windows {
 		extensions = []string{".exe", ".cmd", ".bat", ".com"}
 	}
 	seen := map[string]bool{}
@@ -163,7 +183,7 @@ func (self *urCli) installPrograms(home string, dirs []string, binary string) (p
 						gone = path
 					}
 				}
-				if err != nil || !info.Mode().IsRegular() || runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+				if err != nil || !info.Mode().IsRegular() || !windows && info.Mode()&0o111 == 0 {
 					continue
 				}
 				target, err := filepath.EvalSymlinks(path)
@@ -281,11 +301,7 @@ func (self *urCli) findHarnesses(home string) ([]urHarnessChoice, string) {
 				markers = append(markers, dir+".json", filepath.Join(dir, ".claude.json"))
 			}
 			if binary == "grok" {
-				grok := self.getenv("GROK_HOME")
-				if grok == "" {
-					grok = filepath.Join(home, ".grok")
-				}
-				markers = append(markers, grok)
+				markers = append(markers, urGrokDirectory(self.getenv("GROK_HOME"), home))
 			}
 			if !slices.ContainsFunc(markers, func(path string) bool {
 				if !filepath.IsAbs(path) {

@@ -380,6 +380,7 @@ type harnessQuestionWait struct {
 	working          bool                       // active delivery mode, protected by the broker lock
 	ready            bool                       // protected by the broker lock
 	stopping         bool                       // protected by the broker lock
+	filed            bool                       // its run ended while it waited, so threads name it; protected by the broker lock
 	answer           *HarnessQuestionResolution // written before closing done
 }
 
@@ -460,6 +461,7 @@ func (self *harnessQuestions) ask(ctx context.Context, call *HarnessCall, turn h
 		return nil, err
 	}
 	request := &record.Request
+	noteHarnessQuestionTargets(self.safetyInputs(), request)
 	if wait == nil {
 		self.emit(request.AgentId, NewHarnessQuestionEvent(request))
 		self.emit(request.AgentId, NewHarnessQuestionAnsweredEvent(record.Resolution))
@@ -531,6 +533,7 @@ func (self *harnessQuestions) watchAnswer(agent *harnessAgent, wait *harnessQues
 		resume()
 		if err == nil {
 			self.deliverAnswer(ctx, agent, wait, answer)
+			self.closeThread(ctx, wait, answer)
 		}
 	})
 }
@@ -806,6 +809,8 @@ func (self *harnessQuestions) reopenReceipts(agent *harnessAgent) {
 		}
 		wait.working = true
 		wait.ready = true
+		// an earlier process may have filed it
+		wait.filed = true
 		self.active[wait.request.Id] = wait
 		request := wait.request
 		request.Working = true

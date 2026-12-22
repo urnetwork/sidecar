@@ -890,13 +890,15 @@ func harnessSystemSkillText(message *HarnessPiMessage) (string, bool) {
 func (self *harnessAgent) entryTokens(entry *HarnessPiEntry) int64 {
 	var meterBytes int
 	if message := entry.Message(); message != nil && (message.Field(harnessResponseUsageMember) != nil ||
-		message.Field(harnessTurnMeterMember) != nil) {
+		message.Field(harnessTurnMeterMember) != nil || message.Details() != nil) {
 		entry = entry.Clone()
 		if meter := message.TurnMeter(); meter != nil {
 			meterBytes = 1 + len(meter.Text())
 		}
 		message.object.remove(harnessResponseUsageMember)
 		message.object.remove(harnessTurnMeterMember)
+		// the record and the apps read a result's details, which for a command repeat its output; no request carries them
+		message.object.remove("details")
 		entry.object.set("message", message)
 	}
 	encoded, err := entry.Json()
@@ -934,12 +936,13 @@ func (self *harnessAgent) journalNode(ctx context.Context, entry *HarnessPiEntry
 
 // Writes a node while leaving the active path at its current leaf.
 func (self *harnessAgent) appendJournalNode(ctx context.Context, entry *HarnessPiEntry, parentRunId *Id, untrusted bool, sender string, tool *HarnessJournalTool) error {
+	self.rememberMentions(ctx, entry)
 	marks, err := self.run.Marks()
 	if err != nil {
 		// a run whose marks do not read journals every mark
 		marks = harnessMarkAll
 	}
-	node := &HarnessJournalNode{names: self.workspaceNames(),
+	node := &HarnessJournalNode{names: self.workspaceNames(), session: self.name,
 		RunId:       self.run.Id(),
 		AgentId:     self.id,
 		Entry:       entry,
@@ -1053,15 +1056,41 @@ type harnessQueued struct {
 	requested time.Time
 	text      string
 	origin    *HarnessOrigin
-	// The inbox message's receipt: taken as the text is journaled, released where the run ends without it. Nil for
+	// The inbox message's receipt: taken as the text is journaled, given back where the run ends without it. Nil for
 	// anything else.
 	inbox *agentInboxReceipt
 }
 
+// What a run that ends does with the inbox messages of undelivered its journal does not have. A stopped run keeps them
+// queued, as it keeps every wake (claimRunMessageWithLock): given back, the next pass would start again what was just
+// stopped. Its close, which waits for the run, then gives them back. Any other run gives them back now.
+func (self *harnessAgent) leaveInbox(ctx context.Context, undelivered []*harnessQueued) {
+	unheard := []*harnessQueued{}
+	for _, item := range undelivered {
+		if item.inbox.isUnheard() {
+			unheard = append(unheard, item)
+		}
+	}
+	if len(unheard) == 0 {
+		return
+	}
+	if ctx.Err() == nil {
+		harnessGiveBackInbox(unheard)
+		return
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.steering = append(unheard, self.steering...)
+	}()
+	steering, followUps := self.queues()
+	self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
+}
+
 // Gives back to the inbox the messages of queued no journal has.
-func harnessReleaseInbox(queued []*harnessQueued) {
+func harnessGiveBackInbox(queued []*harnessQueued) {
 	for _, item := range queued {
-		item.inbox.release()
+		item.inbox.giveBack()
 	}
 }
 
@@ -1144,7 +1173,7 @@ func (self *harnessAgent) admit(ctx context.Context, origin *HarnessOrigin, text
 	if origin != nil && origin.Kind == HarnessOriginSchedule && (origin.schedule == nil || self.run == nil || self.run.schedule != origin.schedule) {
 		return ErrProgramScheduleRefused
 	}
-	if self.harness != nil && origin != nil && origin.Kind == HarnessOriginPerson && ctx.Err() == nil {
+	if self.harness != nil && origin != nil && origin.Kind == HarnessOriginPerson && !origin.away && ctx.Err() == nil {
 		self.harness.hostPool().personActive()
 	}
 	if origin.Trusted() {
@@ -1240,12 +1269,16 @@ func (self *harnessAgent) endRun() {
 	if self.spec != nil && self.spec.attemptDir != "" {
 		self.attemptIdleAt = self.harness.clock.Now()
 	}
-	close(self.idle)
+	idle := self.idle
 	stopped, failed := self.lastStopReason, self.failedDelivery
 	paused := self.paused != nil && stopped == HarnessStopBackgrounded
 	self.providerChoice = nil
 	next, input := self.claimRunMessageWithLock()
 	self.stateLock.Unlock()
+	// The app came back while the run was still settling, when Resume finds it running and nobody asks again. Asked
+	// before the agent reads idle: whoever waited for that finds it paused, and only a later return's report resumes it.
+	returned := paused && self.foreground()
+	close(idle)
 	if input != nil {
 		steering, followUps := self.queues()
 		self.emit(NewHarnessQueueUpdateEvent(steering, followUps))
@@ -1266,8 +1299,7 @@ func (self *harnessAgent) endRun() {
 	self.refreshEntryWorkProgress()
 	self.workActivityChanged()
 	self.workEnded()
-	if paused && self.foreground() {
-		// the app came back while the run was still settling, when Resume finds it running and nobody asks again
+	if returned {
 		if err := self.Resume(self.lifeCtx); err != nil && !errors.Is(err, ErrHarnessAgentRunning) && self.lifeCtx.Err() == nil {
 			self.harness.log.Warningf("[harness]an agent did not resume in the foreground: %v", err)
 		}
@@ -1509,23 +1541,30 @@ func (self *harnessAgent) Close() {
 }
 
 // A closed run reads its queues no more: the inbox messages in them wait for the next run.
-func (self *harnessAgent) releaseQueuedInbox() {
+func (self *harnessAgent) giveBackQueuedInbox() {
 	steering, followUps := func() ([]*harnessQueued, []*harnessQueued) {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
 		return self.steering, self.followUps
 	}()
-	harnessReleaseInbox(steering)
-	harnessReleaseInbox(followUps)
+	harnessGiveBackInbox(steering)
+	harnessGiveBackInbox(followUps)
 }
 
 // Reports whether this caller took ownership of teardown. An isolated
 // checkout already closed elsewhere is never eligible for selection.
 func (self *harnessAgent) closeAgent() bool {
+	return self.closeAgentWhere(nil)
+}
+
+// closeAgent, unless still, asked under stateLock, says that the agent is needed after all.
+func (self *harnessAgent) closeAgentWhere(still func() bool) bool {
+	// read before the work is waited for, so a run its person closed is closed whatever stops meanwhile
+	hostStops := self.harness.closesWithHost()
 	done := func() chan struct{} {
 		self.stateLock.Lock()
 		defer self.stateLock.Unlock()
-		if self.closed {
+		if self.closed || still != nil && !still() {
 			return nil
 		}
 		// A confirmed close can still select this agent while its cleanup runs.
@@ -1548,7 +1587,7 @@ func (self *harnessAgent) closeAgent() bool {
 	self.summaries.Wait()
 	self.jobs.workers.Wait()
 	self.retainUnreadJobs()
-	self.releaseQueuedInbox()
+	self.giveBackQueuedInbox()
 	self.fileParallelThreads()
 	if self.run != nil {
 		self.run.ScrubFills().Clear()
@@ -1577,8 +1616,8 @@ func (self *harnessAgent) closeAgent() bool {
 	// a launched child's parent hears it exited (harness_launch.go)
 	self.harness.childClosed(self)
 	self.closePushedChildren()
-	// a closed run is not reopened (harness_reopen.go)
-	if self.lease.live() {
+	// a closed run is not reopened, and one its host leaves as it stops is (harness_reopen.go)
+	if !hostStops && self.lease.live() {
 		self.harness.openRunClosed(self)
 	}
 	self.lease.release()

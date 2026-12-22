@@ -10,13 +10,15 @@
 //	hold     the check, then the worst case held in each budget the device counts, under the call's id, atomically
 //	settle   the charge the broker answered settled in each budget the hold counted, in the period it was held in, the
 //	         hold dropped; a call that failed releases its hold
+//	charge   what a model call was charged, counted as it ends in each budget it spends, in the period it began in
 //	window   a UTC day (d:YYYYMMDD), a UTC month (m:YYYYMM) or a run (r:<run id>), at the ledger clock's time
 //
 // A member's budget across devices and the network's are the broker's alone: the ledger counts none (ComputeBudget's
-// DeviceCounts). The check is advisory and never skips the broker, which enforces every budget (IC-6). Until BAL's call
-// results feed it (BAL C§9.7) nothing holds or settles a day's or a month's tally in production, so the check sees what
-// this device recorded and no more. A run's budget is the device's alone, and the Harness holds and settles each of its
-// priced calls against the run's tally and its capped ancestors' (harness_run_budget.go).
+// DeviceCounts). The check is advisory and never skips the broker, which enforces every budget (IC-6). A search and a
+// reviewer's call hold and settle their own worst case. Any other model call holds nothing here, the broker's holds
+// alone standing for the calls in flight (§9.7), and counts its charge, whole, where it ran past the budget too (§44.4):
+// so the check sees what this device was charged and no more. A run's budget is the device's alone, and the Harness
+// holds and settles each of its priced calls against the run's tally and its capped ancestors' (harness_run_budget.go).
 //
 // The ledger is one file in the sidecar's network store, rewritten whole at each change (SidecarStore's commit swaps
 // it in at once), its tallies pruned past BudgetSettings.LedgerRetention. Safe for concurrent use. Device legs only, and
@@ -379,21 +381,55 @@ func (self *BudgetLedger) Hold(callId Id, budgets []*ComputeBudget, worstCase ui
 		if !budget.DeviceCounts {
 			continue
 		}
-		window, endsMs := budgetLedgerWindow(budget, now)
-		key := budgetLedgerTallyKey(budget.Key(), window)
-		tally := state.tally(key)
-		if tally == nil {
-			if self.settings.LedgerTallyMaxCount <= len(state.Tallies) {
-				return fmt.Errorf("%w: %d tallies kept", ErrBudgetLedgerFull, len(state.Tallies))
-			}
-			tally = &budgetLedgerTally{Budget: budget.Key(), Window: window, EndsMs: endsMs}
-			state.Tallies = append(state.Tallies, tally)
+		key, tally, err := self.tallyFor(state, budget, now)
+		if err != nil {
+			return err
 		}
 		tally.HeldNanoUsd += worstCase
 		tally.ChangedMs = now.UnixMilli()
 		hold.Tallies = append(hold.Tallies, key)
 	}
 	state.Holds = append(state.Holds, hold)
+	self.prune(state, now)
+	return self.save(state)
+}
+
+// The tally of budget's window at at in state, made where it has none yet, and its key.
+func (self *BudgetLedger) tallyFor(state *budgetLedgerState, budget *ComputeBudget, at time.Time) (string, *budgetLedgerTally, error) {
+	window, endsMs := budgetLedgerWindow(budget, at)
+	key := budgetLedgerTallyKey(budget.Key(), window)
+	tally := state.tally(key)
+	if tally == nil {
+		if self.settings.LedgerTallyMaxCount <= len(state.Tallies) {
+			return "", nil, fmt.Errorf("%w: %d tallies kept", ErrBudgetLedgerFull, len(state.Tallies))
+		}
+		tally = &budgetLedgerTally{Budget: budget.Key(), Window: window, EndsMs: endsMs}
+		state.Tallies = append(state.Tallies, tally)
+	}
+	return key, tally, nil
+}
+
+// Counts chargeNanoUsd, which the broker charged a call that held nothing here, in each day's and month's budget the
+// device counts, in the period of at. It is counted whole though a budget has less room: it was spent.
+func (self *BudgetLedger) Charge(budgets []*ComputeBudget, chargeNanoUsd uint64, at time.Time) error {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	if err := self.confirmRunBudgetState(); err != nil {
+		return err
+	}
+	now := self.clock.Now()
+	state := self.copyState()
+	for _, budget := range budgets {
+		if !budget.DeviceCounts || budget.Period == ComputeBudgetPeriodRun {
+			continue
+		}
+		_, tally, err := self.tallyFor(state, budget, at)
+		if err != nil {
+			return err
+		}
+		tally.SettledNanoUsd += chargeNanoUsd
+		tally.ChangedMs = now.UnixMilli()
+	}
 	self.prune(state, now)
 	return self.save(state)
 }
@@ -655,6 +691,36 @@ func (self *sidecarBudgetGate) Admit(ctx context.Context, call *InferCall) error
 	return nil
 }
 
+// See inferBudgetCounter. A reviewer's call settles its own hold in the same tallies, and a local model's or a plan's
+// spends no compute balance.
+func (self *sidecarBudgetGate) charging(ctx context.Context, call *InferCall) func(chargeNanoUsd uint64) {
+	if call == nil || call.Request == nil || !harnessRunBudgetBinds(call.Entry) {
+		return nil
+	}
+	if _, ok := ctx.Value(reviewBudgetInvocationKey{}).(*reviewBudgetInvocation); ok {
+		return nil
+	}
+	uncounted := func(err error) {
+		self.sidecar.log.Warningf("[infer]a call's charge is not counted in the device's budgets, which the broker still holds: %v", err)
+	}
+	now := self.sidecar.clock.Now()
+	budgetCall, err := self.sidecar.computeBudgetCall(call.Request.agentForBilling(), now)
+	if err != nil {
+		uncounted(err)
+		return nil
+	}
+	budgets := ComputeBudgetsFor(budgetCall, self.sidecar.settings.Budget, now)
+	return func(chargeNanoUsd uint64) {
+		ledger, err := self.sidecar.BudgetLedger()
+		if err == nil {
+			err = ledger.Charge(budgets, chargeNanoUsd, now)
+		}
+		if err != nil {
+			uncounted(err)
+		}
+	}
+}
+
 // The router's refusal of a call to model by err, a budget check's. It names the budget and the period that ran out,
 // which raising the budget asks about (§7.4).
 func computeBudgetRefusal(model string, err error) *InferError {
@@ -662,6 +728,8 @@ func computeBudgetRefusal(model string, err error) *InferError {
 	var exceeded *ComputeBudgetExceededError
 	if errors.As(err, &exceeded) {
 		refusal.Budget, refusal.Period = exceeded.Budget, exceeded.Period.String()
+		// in the broker's own words, since a person reads either
+		refusal.Message = inferBudgetRanOut(refusal.Budget, refusal.Period)
 	}
 	return refusal
 }

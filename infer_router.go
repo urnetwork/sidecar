@@ -104,6 +104,12 @@ type inferChecker interface {
 	limit(ctx context.Context, catalog *InferCatalog) *InferCatalog
 }
 
+// A checker whose budgets count what each call was charged.
+type inferChargeChecker interface {
+	// What counts a checked call's charge in the device's budgets, nil for a call that spends none here.
+	charging(ctx context.Context, call *InferCall) *inferBudgetCharge
+}
+
 // What newInferRouter builds on.
 type inferRouterArgs struct {
 	// The member setting read before buying a longer lifetime.
@@ -219,7 +225,8 @@ func (self *inferRouter) emptyCatalog(localUnavailable string) *InferCatalog {
 }
 
 // The local view (§6.3, §6.5): the release manifest's models judged for the local engine's device, built once for an
-// engine and kept; with no engine, no manifest or no capabilities, a catalog of no local entry saying why.
+// engine and kept; with no engine, no manifest or no capabilities, a catalog of no local entry saying why. A browser
+// tab, which has no engine, lists the release's models as the person's computers'.
 func (self *inferRouter) local(ctx context.Context) *InferCatalog {
 	engine, view := func() (InferLocalEngine, *InferCatalog) {
 		self.stateLock.Lock()
@@ -229,18 +236,22 @@ func (self *inferRouter) local(ctx context.Context) *InferCatalog {
 	if view != nil {
 		return view
 	}
+	var capabilities *InferDeviceCapabilities
 	switch {
 	case self.manifestErr != nil:
 		return self.emptyCatalog("this build's release manifest does not read: " + self.manifestErr.Error())
-	case engine == nil:
+	case engine != nil:
+		var err error
+		if capabilities, err = engine.Capabilities(ctx); err != nil {
+			// not kept: a later call asks again
+			return self.emptyCatalog("the local engine does not say what this device can run: " + err.Error())
+		}
+	case self.settings.BrowserTab:
+		capabilities = &InferDeviceCapabilities{Platform: inferBrowserPlatform}
+	default:
 		return self.emptyCatalog("no local engine runs on this host")
 	}
-	capabilities, err := engine.Capabilities(ctx)
-	if err != nil {
-		// not kept: a later call asks again
-		return self.emptyCatalog("the local engine does not say what this device can run: " + err.Error())
-	}
-	view, err = NewInferLocalCatalog(self.manifest, capabilities, self.settings)
+	view, err := NewInferLocalCatalog(self.manifest, capabilities, self.settings)
 	if err != nil {
 		return self.emptyCatalog("the local view does not build: " + err.Error())
 	}
@@ -605,19 +616,25 @@ func (self *inferRouter) dispatch(ctx context.Context, call *InferCall, source f
 		call.cacheStart = self.fanout.clock.Now()
 	}
 	emit := stream.emit
+	if checker, ok := self.checker.(inferChargeChecker); ok && harnessRunBudgetBinds(call.Entry) {
+		call.charge = checker.charging(callCtx, call)
+	}
 	var charge *inferTurnCharge
 	var burst *harnessCacheBurst
 	if call.Request != nil {
 		charge = call.Request.turnCharge
 		burst = call.Request.cacheBurst
 	}
-	if self.usage != nil || charge != nil || burst != nil && self.fanout != nil {
+	if self.usage != nil || charge != nil || call.charge != nil || burst != nil && self.fanout != nil {
 		var start time.Time
 		if burst != nil && self.fanout != nil {
 			start = self.fanout.clock.Now()
 		}
 		emit = func(event *InferEvent) {
 			if event != nil && event.Kind == InferEventUsage && event.Usage != nil {
+				if !event.Usage.ChargeUnknown() {
+					call.charge.record(event.Usage.ChargeNanoUsd)
+				}
 				if charge != nil {
 					charge.record(event.Usage)
 				}

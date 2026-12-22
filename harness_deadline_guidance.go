@@ -33,7 +33,7 @@ func harnessChoiceWords(text string) string {
 	return strings.ToLower(strings.Join(strings.Fields(strings.TrimSuffix(text, ".")), " "))
 }
 
-// HarnessGoingOnQuestion reports whether a question only asks to go on with
+// Whether a question only asks to go on with
 // agreed work or to leave it. The wording and every choice have to say so, with
 // at least one choice each way, or the question is the person's.
 func HarnessGoingOnQuestion(question HarnessQuestion) bool {
@@ -130,7 +130,8 @@ func harnessCommandPassed(result *HarnessPiMessage) bool {
 }
 
 // Count turns outside all open first-pass keys. Never turn a path, command
-// or step description supplied by the model into trusted steering text.
+// or step description supplied by the model into trusted steering text. The
+// reminder quotes the next step as the plan's own words.
 func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage, results []*HarnessPiMessage) {
 	if message == nil || self.weakHarness() {
 		return
@@ -216,7 +217,7 @@ func (self *harnessAgent) observeDeadlineDrift(message *HarnessPiMessage, result
 	if !state.driftWarned {
 		state.drift++
 	}
-	state.nextStep = plan.Steps[0].Id
+	state.nextStep = plan.Steps[0].Id + ": " + plan.Steps[0].Title
 }
 
 // A skeleton is working only when all its steps have independently passed.

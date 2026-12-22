@@ -10,6 +10,8 @@ package sidecar
 
 import (
 	"context"
+	"crypto/tls"
+	"net/http"
 	"time"
 )
 
@@ -64,7 +66,8 @@ type CloudSettings struct {
 	InviteMinLifetime time.Duration
 	// How many invites past the first one create may mint for a stack: one replacement, else CLOUD_ENROLL.
 	InviteReplacementCount int
-	// The longest one of create's steps may run before it fails and the stack record keeps the step before it.
+	// The longest one of create's steps may run before it fails and the stack record keeps the step before it, beside
+	// what the boot and evidence steps themselves wait for (stepTimeout).
 	StepTimeout time.Duration
 	// How many times one step's call to the cloud is tried before the step fails.
 	StepTryCount int
@@ -107,6 +110,22 @@ type CloudSettings struct {
 	// A test's stand-in for the connection a region read times to a cloud's own endpoint (SetRegionConnectForTest); nil
 	// for the wizard's own.
 	regionConnect func(ctx context.Context, host string) time.Duration
+	// A test's stand-ins for the networks the adapters reach their clouds on (SetTransportsForTest): Google Cloud's
+	// REST calls, its token exchange's under a device's leaf, and AWS's. Nil, as in every build but a test's, for the
+	// adapters' own.
+	gcpTransport     http.RoundTripper
+	gcpMtlsTransport func(certificate *tls.Certificate) http.RoundTripper
+	awsTransport     http.RoundTripper
+	// A test's clock for the wizard's own waits and lapses (SetWizardClockForTest); nil for the Sidecar's.
+	wizardClock Clock
+}
+
+// The client that reaches a cloud on transport, nil for a nil transport, which leaves the adapter its own.
+func cloudTestClient(transport http.RoundTripper) *http.Client {
+	if transport == nil {
+		return nil
+	}
+	return &http.Client{Transport: transport}
 }
 
 // The defaults: §11.3's offers on both clouds, AWS's enclaves in its two regions alone.

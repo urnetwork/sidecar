@@ -13,7 +13,10 @@
 //	workspace workspace:<dir>: bash reads its workspace for a command on the read-only list and writes it otherwise;
 //	          a read-only pipeline whose only writes are > or >> to plain names, or tee's, writes those names as file:
 //	          keys and reads its workspace. A leading "cd <dir> &&" makes that directory the command's workspace, where
-//	          the rest names nothing outside it (harness_host_command.go)
+//	          the rest names nothing outside it (harness_host_command.go) and no git, which has its whole repository
+//	launch    agent_launch reads every key, for the child may read all that was written before it. Among its own agent's
+//	          calls it writes every key and so runs in call order, behind the reads whose taint its gate checks. Another
+//	          agent's long read in the workspace they share holds up no launch (§35.13)
 //	none      result_read, skill_read, web_search, web_fetch, compute_balance: nothing the run shares
 //	ur        a weak harness's ur command that only reads touches what its tool does (commandKeys)
 //	unknown   any other tool, unless it names its keys (HarnessToolKeyed), writes every key
@@ -56,6 +59,8 @@ type HarnessToolKey struct {
 	// the path, id or name, "" for screen and *
 	Name   string
 	Writes bool
+	// The key orders the call among its own agent's calls alone. Another agent of the same workspace never waits on it.
+	ownCalls bool
 }
 
 // The key as the run shows it: kind:name.
@@ -181,6 +186,8 @@ func harnessCallKeys(tool HarnessTool, args []byte) []HarnessToolKey {
 		// The job owns the file keys. Its controller must be able to stop
 		// it even while an otherwise exclusive job owns the entire workspace.
 		return []HarnessToolKey{}
+	case HarnessToolAgentLaunch:
+		return []HarnessToolKey{{Kind: string(harnessKeyEvery)}, {Kind: string(harnessKeyEvery), Writes: true, ownCalls: true}}
 	case "agent_wait", "agent_prompt", "agent_stop", "agent_send":
 		var target struct {
 			Agent  string   `json:"agent"`
@@ -276,16 +283,18 @@ var harnessReadOnlyCommands = map[string]bool{
 
 // A bash command's keys (§34.6's read-only and writes rows): its directory read for a read-only pipeline, with the plain
 // names it redirects to or tees written as file: keys; its directory written for anything else. The directory is
-// workspace:. unless a leading cd names one, so test shards that each run in their own directory run at once. A git
-// command that writes does so in its whole repository, the index and the branch among it, and the repository may begin
-// above the directory, so it writes workspace:. wherever it runs.
+// workspace:. unless a leading cd names one, so test shards that each run in their own directory run at once. git reads
+// and writes its whole repository from any directory of it, the index and the branch among it, and the repository may
+// begin above the directory, so a command that names git keeps workspace:. wherever it runs.
 func harnessBashKeys(command string) []HarnessToolKey {
 	if directory, rest, ok := harnessCommandDirectory(command); ok {
 		keys := harnessBashKeys(rest)
-		if keys[0].Writes && harnessNamesGit(rest) {
-			return keys
-		}
+		wide := harnessNamesGit(rest)
 		for i := range keys {
+			if i == 0 && wide {
+				// the directory's own key comes first, before the files the command writes there
+				continue
+			}
 			keys[i].Name = strings.ToLower(path.Join(directory, keys[i].Name))
 		}
 		return keys
@@ -415,19 +424,39 @@ type harnessKeyQueue struct {
 
 // One call and the completions that must precede it.
 type harnessKeyClaim struct {
+	// whose call it is, zero where the queue is no workspace's
+	agentId Id
 	keys    []HarnessToolKey
 	callId  string
 	done    chan struct{}
 	earlier []*harnessKeyClaim
 }
 
-// Capture the dependencies before any later call may enter.
+// The keys of a call that another agent's calls see.
+func harnessOutsideKeys(keys []HarnessToolKey) []HarnessToolKey {
+	return slices.DeleteFunc(slices.Clone(keys), func(key HarnessToolKey) bool { return key.ownCalls })
+}
+
+// The first of this call's keys that conflicts with one of an earlier call's, and whether any does.
+func (self *harnessKeyClaim) conflict(earlier *harnessKeyClaim) (HarnessToolKey, bool) {
+	if self.agentId == earlier.agentId {
+		return harnessCallsConflict(self.keys, earlier.keys)
+	}
+	return harnessCallsConflict(harnessOutsideKeys(self.keys), harnessOutsideKeys(earlier.keys))
+}
+
+// Reserve for a caller that is no agent.
 func (self *harnessKeyQueue) reserve(keys []HarnessToolKey, callId string) *harnessKeyClaim {
-	claim := &harnessKeyClaim{keys: keys, callId: callId, done: make(chan struct{})}
+	return self.reserveCall(Id{}, keys, callId)
+}
+
+// Capture the dependencies of an agent's call before any later call may enter.
+func (self *harnessKeyQueue) reserveCall(agentId Id, keys []HarnessToolKey, callId string) *harnessKeyClaim {
+	claim := &harnessKeyClaim{agentId: agentId, keys: keys, callId: callId, done: make(chan struct{})}
 	self.stateLock.Lock()
 	defer self.stateLock.Unlock()
 	for _, earlier := range self.active {
-		if _, conflict := harnessCallsConflict(keys, earlier.keys); conflict {
+		if _, conflict := claim.conflict(earlier); conflict {
 			claim.earlier = append(claim.earlier, earlier)
 		}
 	}
@@ -438,7 +467,7 @@ func (self *harnessKeyQueue) reserve(keys []HarnessToolKey, callId string) *harn
 // Canceled calls cannot execute, even when the conflicting key is released simultaneously.
 func (self *harnessKeyClaim) acquire(ctx context.Context, agent *harnessAgent) error {
 	for _, earlier := range self.earlier {
-		key, _ := harnessCallsConflict(self.keys, earlier.keys)
+		key, _ := self.conflict(earlier)
 		wait := &HarnessWait{Row: "K-19", Cause: HarnessWaitKey, Holds: HarnessWaitHoldsCall, RunId: agent.run.Id(),
 			AgentId: agent.id, CallId: self.callId, On: "call " + earlier.callId + " touching " + key.String()}
 		if err := agent.harness.Wait(ctx, wait, earlier.done, nil); err != nil {

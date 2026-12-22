@@ -31,7 +31,9 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		return self.planLimitChoice(ctx, failure)
 	}
 	stop := &harnessRunEnd{stopReason: HarnessStopError, errorMessage: failure.Error()}
-	if !self.harness.ui.Attached(self.run.Id()) {
+	// an isolated attempt is one of several, so its failure is its result: the run that started it goes on with the rest,
+	// and asks the person itself where none is left (§31.11)
+	if self.spec.attemptDir != "" || !self.harness.ui.Attached(self.run.Id()) {
 		return false, stop
 	}
 	options := []string{HarnessFailureRetry, HarnessFailureAnotherModel, HarnessFailureLocal}
@@ -60,7 +62,7 @@ func (self *harnessAgent) failureChoice(ctx context.Context, failure *InferError
 		case InferQuotaReasonBudget:
 			// a raise lifts the agent's budget alone, so it is no answer where the device's, a member's or the network's ran out
 			agents := failure.Budget == "" || failure.Budget == ComputeBudgetNameAgent || failure.Budget == ComputeBudgetNameRun
-			if self.harness.budgetRaiser != nil && self.spec.Budget != nil && agents {
+			if self.harness.budgetRaiser != nil && agents && self.budgetCapHeld(ctx, failure) {
 				options = append(options, HarnessFailureRaiseBudget)
 			}
 		}
@@ -165,10 +167,28 @@ func (self *harnessAgent) pickLocal(ctx context.Context) error {
 	return self.setModel(name, HarnessModelChangedByFailureChoice)
 }
 
+// The raise of the agent's budget for the period that ran out.
+func (self *harnessAgent) budgetRaise(failure *InferError) *HarnessBudgetRaise {
+	return &HarnessBudgetRaise{RunId: self.run.Id(), AgentId: self.id, Budget: self.spec.Budget, Period: failure.Period,
+		billingAgentId: self.run.billingAgentId}
+}
+
+// Whether there is a cap to raise: the agent's own budget, or the default the device holds it to.
+func (self *harnessAgent) budgetCapHeld(ctx context.Context, failure *InferError) bool {
+	if self.spec.Budget != nil {
+		return true
+	}
+	caps, ok := self.harness.budgetRaiser.(HarnessBudgetCaps)
+	if !ok {
+		return false
+	}
+	nanoUsd, err := caps.BudgetCap(ctx, self.budgetRaise(failure))
+	return err == nil && nanoUsd != 0
+}
+
 // Files compute_budget_raise (kind 21) for the person through the run's gate and waits for its decision.
 func (self *harnessAgent) raiseBudget(ctx context.Context, failure *InferError) error {
-	request, err := self.harness.budgetRaiser.BudgetRaise(ctx, &HarnessBudgetRaise{RunId: self.run.Id(), AgentId: self.id,
-		Budget: self.spec.Budget, Period: failure.Period, billingAgentId: self.run.billingAgentId})
+	request, err := self.harness.budgetRaiser.BudgetRaise(ctx, self.budgetRaise(failure))
 	if err != nil {
 		return err
 	}

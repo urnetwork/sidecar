@@ -168,6 +168,7 @@ type importMarketplace struct {
 	} `json:"plugins"`
 }
 
+// Parses a marketplace, refusing one that lists no plugin or gives a name an item can't have.
 func readImportMarketplace(data []byte) (*importMarketplace, error) {
 	market := &importMarketplace{}
 	if importMetadata(data, market) != nil || !importItemName(market.Name) || len(market.Plugins) == 0 {

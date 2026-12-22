@@ -227,6 +227,15 @@ func (self *threadRecordLog) vault() (Id, error) {
 	return vaultId, nil
 }
 
+// The key of the time past which a context's reads of the threads no longer wait for the vault.
+type threadSyncDeadline struct{}
+
+// ctx for the reads a run waits on: from RunSyncTimeout on, they go by the threads this device holds, as they do with
+// the vault out of reach, so a slow store holds up neither the run's end nor the person's next message (D-PAR-10).
+func threadRunContext(ctx context.Context, settings *ThreadSettings) context.Context {
+	return context.WithValue(ctx, threadSyncDeadline{}, time.Now().Add(settings.RunSyncTimeout))
+}
+
 // Every thread's newest version, by thread id. A vault this device cannot reach now reads what it holds, and the
 // error says so beside it.
 func (self *ThreadStore) List(ctx context.Context) ([]*ThreadVersion, error) {
@@ -748,7 +757,12 @@ func (self *threadRecordLog) readForReport(ctx context.Context, settings *Thread
 		return nil, nil, err
 	}
 	reader := self.record.Reader()
-	syncErr := reader.Sync(ctx, vaultId)
+	syncCtx, cancel := ctx, context.CancelFunc(func() {})
+	if deadline, ok := ctx.Value(threadSyncDeadline{}).(time.Time); ok && reportRun == nil {
+		syncCtx, cancel = context.WithDeadline(ctx, deadline)
+	}
+	syncErr := reader.Sync(syncCtx, vaultId)
+	cancel()
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}

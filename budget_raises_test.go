@@ -212,6 +212,14 @@ func (self *testRaiseEffect) Run(ctx context.Context, effectKey []byte) ([]byte,
 	return reference, nil
 }
 
+// Kind 21's lookup: the use's answer where the broker took it, which alone it can prove.
+func (self *testRaiseBroker) lookup(ctx context.Context, canonical []byte, effectKey []byte) (*SidecarOutcome, error) {
+	if reference, ok := self.keyAnswers[string(effectKey)]; ok {
+		return &SidecarOutcome{State: ApprovalOutcomeDone, EffectRef: reference}, nil
+	}
+	return &SidecarOutcome{State: ApprovalOutcomeUncertain}, nil
+}
+
 // A person's raises through a real gate to a broker that counts them.
 type testRaiseWorld struct {
 	*testApprovalWorld
@@ -222,8 +230,8 @@ type testRaiseWorld struct {
 func newTestRaiseWorld(t *testing.T) *testRaiseWorld {
 	t.Helper()
 	approvals := newTestApprovalWorld(t)
-	approvals.lookups[SidecarActionComputeBudgetRaise] = approvals.effect.lookup
 	broker := &testRaiseBroker{clock: approvals.clock, keyAnswers: map[string][]byte{}}
+	approvals.lookups[SidecarActionComputeBudgetRaise] = broker.lookup
 	registered := computeBudgetRaiseEffectSource
 	t.Cleanup(func() { computeBudgetRaiseEffectSource = registered })
 	computeBudgetRaiseEffectSource = func(client *ComputeClient, action *StoredCanonicalAction) SidecarEffect {
@@ -389,6 +397,48 @@ func TestBudgetRaiseWhoseAnswerWasLost(t *testing.T) {
 		if again := world.pending(args); again == first || len(world.broker.keyAnswers) != 1 {
 			t.Fatalf("the new day waits on %s after %d raises", again, len(world.broker.keyAnswers))
 		}
+	}
+}
+
+// An approval that can no longer be spent holds no raise back. A use whose answer never came is done if the broker took it
+// after all, and the person is asked anew if it did not, or if the approval was not spent in time. A grant's raise that
+// met an unreachable broker once stayed refused for the month the approval's file is kept.
+func TestBudgetRaiseAskedAfterItsApprovalRanOut(t *testing.T) {
+	for label, c := range map[string]struct {
+		// how the one use before the expiry ends; none is made where both are nil
+		refusal error
+		lost    error
+		after   time.Duration
+	}{
+		"a use never taken":     {refusal: errors.New("unreachable"), after: 25 * time.Hour},
+		"a use's answer lost":   {lost: errors.New("connection lost"), after: 25 * time.Hour},
+		"an approval not spent": {after: 24*time.Hour - time.Second},
+	} {
+		world := newTestRaiseWorld(t)
+		grantId := NewId()
+		args := &ComputeBudgetRaiseArgs{GrantId: &grantId, Period: "month", AmountNanoUsd: 90_000_000_000, CurrentNanoUsd: 50_000_000_000}
+		first := world.pending(args)
+		world.decide(first, true)
+		if c.refusal != nil || c.lost != nil {
+			world.broker.refusal, world.broker.lost = c.refusal, c.lost
+			world.refused(args, ErrComputeBudgetRaiseNotDone)
+			world.broker.refusal, world.broker.lost = nil, nil
+		}
+		world.clock.advance(c.after)
+		if c.lost != nil {
+			world.done(args, 1)
+			continue
+		}
+		// a caller that still asks about the first approval hears what became of it
+		named := *args
+		named.ApprovalId = &first
+		world.refused(&named, ErrApprovalExpired)
+		second := world.pending(args)
+		if again := world.pending(args); second == first || again != second {
+			t.Fatalf("%s: asked on %s, then on %s, after %s", label, second, again, first)
+		}
+		world.decide(second, true)
+		world.done(args, 1)
 	}
 }
 

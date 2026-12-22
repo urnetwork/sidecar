@@ -24,15 +24,12 @@ func TestFileFindWorkspaceWriteAndRank(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows, err := workspace.names.snapshot().candidates(".", DefaultFileFindSettings())
-	if err != nil {
-		t.Fatal(err)
-	}
-	out, err := findFileNames(context.Background(), FileFindArgs{Pattern: "*.md", Query: "q3 budget", Limit: 1}, DefaultFileFindSettings(), time.Unix(0, 0), rows, nil, false)
+	names := []*fileNameSet{workspace.names.findSet(DefaultFileFindSettings())}
+	out, err := findFileNames(context.Background(), FileFindArgs{Pattern: "*.md", Query: "q3 budget", Limit: 1}, DefaultFileFindSettings(), time.Unix(0, 0), names, &fileFindAccess{})
 	if err != nil || len(out.Files) != 1 || out.Files[0].Path != "finance/Q3-budget.md" || out.Remaining != 1 {
 		t.Fatalf("rank %+v, %v", out, err)
 	}
-	out, err = findFileNames(context.Background(), FileFindArgs{Pattern: "*.md"}, DefaultFileFindSettings(), time.Unix(0, 0), rows, nil, false)
+	out, err = findFileNames(context.Background(), FileFindArgs{Pattern: "*.md"}, DefaultFileFindSettings(), time.Unix(0, 0), names, &fileFindAccess{})
 	if err != nil || len(out.Files) != 4 || out.Files[3].Path != "finance.md" {
 		t.Fatalf("glob %+v, %v", out, err)
 	}
@@ -77,16 +74,18 @@ func TestFileFindHistoryFollowsOnlyTheOriginal(t *testing.T) {
 	id, device := NewId(), NewId()
 	scope := fileScope{where: 2, deviceId: device}
 	turns := []*fileTurn{{user: "quarterly forecast", seconds: now.AddDate(0, 0, -1).Unix(), links: []*protocol.FileLink{{Kind: 1, Who: 1, Where: 2, SidecarId: device.Bytes(), FileId: id.Bytes(), Path: "old.md"}}}}
-	candidates := []*fileCandidate{{scope: scope, file: &FileName{Path: "new.md", FileId: id}}, {file: &FileName{Path: "old.md", FileId: NewId()}}}
+	moved := newFileNameSet(scope, "", &fileCandidate{file: &FileName{Path: "new.md", FileId: id}})
+	other := newFileNameSet(fileScope{}, "", &fileCandidate{file: &FileName{Path: "old.md", FileId: NewId()}})
+	names := []*fileNameSet{moved, other}
 	args := FileFindArgs{Query: "quarterly forecast yesterday"}
 	run := func() (*FileFindResult, error) {
-		return findFileNames(context.Background(), args, DefaultFileFindSettings(), now, candidates, turns, false)
+		return findFileNames(context.Background(), args, DefaultFileFindSettings(), now, names, &fileFindAccess{turns: turns})
 	}
 	out, err := run()
 	if err != nil || len(out.Files) != 1 || out.Files[0].Path != "new.md" || strings.Contains(out.Files[0].Why, "old.md") {
 		t.Fatalf("rename %+v, %v", out, err)
 	}
-	candidates = candidates[1:]
+	names = names[1:]
 	if out, err := run(); err != nil || len(out.Files) != 0 {
 		t.Fatalf("access %+v, %v", out, err)
 	}
@@ -108,8 +107,7 @@ func TestFileFindRankBoundaries(t *testing.T) {
 		{name: "Finance/Q3-notes.md", query: "inance", tier: 2},
 		{name: "Finance/Q3-notes.md", query: "fncq3", tier: 1},
 	} {
-		query := fileFold(item.query)
-		tier, _ := fileNameRank(item.name, fileFoldName(item.name), query, strings.Fields(query))
+		tier, _ := fileNameRank(item.name, fileFoldName(item.name), newFileQuery(fileFold(item.query)))
 		if tier != item.tier {
 			t.Fatalf("query %q ranked %d, want %d", item.query, tier, item.tier)
 		}

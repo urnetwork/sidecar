@@ -5,8 +5,11 @@
 //
 //	handed    the watch hands the message once: the receipt stands for it, and Untaken and agent_inbox read it as taken
 //	journaled the run's journal has the message: the taken record is written, and a failed write is tried at each pass
-//	ended     the run closed or stopped before it journaled the message: the receipt goes, and the message is offered
-//	          again, to the next run of that name or at the next pass
+//	ended     the run closed before it journaled the message, or ended by itself, as at its last turn or on an error: the
+//	          receipt goes, and the message is offered again, to the next run of that name or, once the watch's retry wait
+//	          has passed, to this one, within its wake limits
+//	stopped   a run a person stopped keeps the message in its queue, as it keeps every wake: it waits for the agent's
+//	          next turn, or for its close
 //
 // A host that dies holding receipts wrote nothing for them, so its next run is offered their messages. One that dies
 // between the journal's write and the taken record's is offered that message once more.
@@ -85,6 +88,16 @@ func (self *agentInboxReceipt) take() {
 	}
 }
 
+// Whether a run holds the message and its journal does not have it.
+func (self *agentInboxReceipt) isUnheard() bool {
+	if self == nil {
+		return false
+	}
+	self.watch.client.takenLock.Lock()
+	defer self.watch.client.takenLock.Unlock()
+	return !self.journaled
+}
+
 // The run ended without the message: it waits in the inbox again. Nothing where the run's journal has it.
 func (self *agentInboxReceipt) release() {
 	if self == nil {
@@ -94,6 +107,18 @@ func (self *agentInboxReceipt) release() {
 	defer self.watch.client.takenLock.Unlock()
 	if !self.journaled {
 		self.dropWithLock()
+	}
+}
+
+// release, by a run: nothing else would tell the watch that the message waits again, so it reads once more after its
+// retry wait. A run that fails at every message then meets the wake limits and not a loop.
+func (self *agentInboxReceipt) giveBack() {
+	if !self.isUnheard() {
+		return
+	}
+	self.release()
+	if self.watch.ctx.Err() == nil {
+		self.watch.clock.AfterFunc(self.watch.settings.WatchRetryWait, self.watch.signal)
 	}
 }
 

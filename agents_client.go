@@ -126,7 +126,10 @@ func NewAgentsClient(args *AgentsClientArgs) (*AgentsClient, error) {
 	if settings == nil {
 		settings = DefaultSkillSettings()
 	}
-	clock := args.Clock
+	clock := settings.clock
+	if clock == nil {
+		clock = args.Clock
+	}
 	if clock == nil {
 		clock = RealClock{}
 	}
@@ -341,7 +344,7 @@ func (self *AgentsClient) alarm(repoId Id, version *EvsHistoryVersion) {
 
 // A card as a reader takes it, at place.
 func (self *AgentsClient) readCard(ctx context.Context, place *agentsPlace, name AgentName) (*AgentCardRead, error) {
-	return agentsReaderCheck(ctx, place.agentsRepo, place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
+	return agentsReaderCheck(ctx, evsLooked(ctx, place.agentsRepo), place.authority, place.memberId, name, self.settings, func(version *EvsHistoryVersion) {
 		self.alarm(place.agentsRepoId, version)
 	})
 }

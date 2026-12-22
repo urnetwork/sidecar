@@ -53,6 +53,23 @@ type ComputeOverrunItem struct {
 	SettleTimeMs   int64               `json:"settle_time_ms"`
 }
 
+// The charge in the words a call's own usage event has (§44.4).
+func (self *ComputeOverrunItem) DirectCharge() *InferDirectChargeNote {
+	note := &InferDirectChargeNote{Provider: self.ProviderSlug, ChargeNanoUsd: uint64(max(self.AmountNanoUsd, 0)),
+		OverrunNanoUsd: uint64(max(self.OverrunNanoUsd, 0)), BindingBudget: self.BindingBudget}
+	if self.AgentName != nil {
+		note.Agent = self.AgentName.Text
+	}
+	if self.DeclaredId != "" {
+		note.ServedModel = inferServedModelOther
+		if _, served := inferDirectModelPart(self.CatalogId); served != "" {
+			note.ServedModel = served
+		}
+		_, note.DeclaredModel = inferDirectModelPart(self.DeclaredId)
+	}
+	return note
+}
+
 // Provider choices with a page of the evidence the current caller may see.
 type ComputeOverrunsView struct {
 	CanAnswer        bool                     `json:"can_answer"`
@@ -69,17 +86,6 @@ type ComputeProviderDecision struct {
 	Revision int64  `json:"revision"`
 	// A local stop confirmation also names the exact preview displayed.
 	PolicyRevision string `json:"policy_revision,omitempty"`
-}
-
-// Older charges omit the binding budget. A new one carries only the
-// category and period. Never display policy text received from the wire.
-func computeBindingBudgetValid(binding string) bool {
-	switch binding {
-	case "", "agent_day", "agent_month", "device_day", "device_month", "tagged_day", "tagged_month",
-		"ceiling_day", "ceiling_month", "policy_day", "policy_month":
-		return true
-	}
-	return false
 }
 
 // Only direct providers can be stopped or paused.

@@ -27,8 +27,8 @@ func TestHarnessShareAdmitsWithinItsTeamOnly(t *testing.T) {
 		teamId *Id
 		want   error
 	}{
-		"a network in no Team": {nil, ErrHarnessShareNoTeam},
-		"another Team":         {&otherTeam, ErrHarnessShareOtherTeam},
+		"a network in no Team": {teamId: nil, want: ErrHarnessShareNoTeam},
+		"another Team":         {teamId: &otherTeam, want: ErrHarnessShareOtherTeam},
 	} {
 		if err := share.Admits(test.teamId, sam, now); !errors.Is(err, test.want) {
 			t.Errorf("%s: %v", name, err)
