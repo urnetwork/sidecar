@@ -265,6 +265,8 @@ type ComputeUnits struct {
 	Seconds              int64 `json:"seconds"`
 	EgressBytes          int64 `json:"egress_bytes"`
 	Searches             int64 `json:"searches"`
+	// A storage hour's stored bytes, on its own charge alone: no rollup keeps them, and no other kind names them.
+	StoredBytes int64 `json:"stored_bytes,omitempty"`
 }
 
 // The sum of two units.
@@ -278,6 +280,7 @@ func (self ComputeUnits) add(other ComputeUnits) ComputeUnits {
 		Seconds:              self.Seconds + other.Seconds,
 		EgressBytes:          self.EgressBytes + other.EgressBytes,
 		Searches:             self.Searches + other.Searches,
+		StoredBytes:          self.StoredBytes + other.StoredBytes,
 	}
 }
 

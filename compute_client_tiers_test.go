@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 )
@@ -152,6 +153,26 @@ func TestComputePlanSpendCountsWritesOnce(t *testing.T) {
 	var read ComputeUnits
 	if err := json.Unmarshal(data, &read); err != nil || read != units {
 		t.Fatal("lost cache writes")
+	}
+}
+
+// A storage hour's charge names the bytes it was charged for, and no other kind names any.
+func TestComputeChargeKeepsItsStoredBytes(t *testing.T) {
+	page := &ComputeCharges{}
+	if err := json.Unmarshal([]byte(`{"charges":[{"kind":7,"units":{"stored_bytes":120000000000},"amount_nano_usd":8219178},{"kind":1,"units":{"input_tokens":4}}]}`), page); err != nil {
+		t.Fatal(err)
+	}
+	if stored := page.Charges[0].Units.StoredBytes; stored != 120_000_000_000 {
+		t.Fatalf("the storage hour names %d stored bytes", stored)
+	}
+	for index, named := range []bool{true, false} {
+		data, err := json.Marshal(page.Charges[index])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "stored_bytes") != named {
+			t.Fatalf("the charge a screen reads is %s", data)
+		}
 	}
 }
 
