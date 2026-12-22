@@ -18,7 +18,7 @@ func TestUrHarnessConsoleApprovals(t *testing.T) {
 		fake.register(daemon)
 		for name, answer := range map[string]func() any{
 			urMethodApprovalsRequests: func() any {
-				return &urRequestsReply{Items: []*urRequestItem{{ApprovalId: &approvalId, Kind: "evs_write", Uses: 1, Decisions: decisions}}}
+				return &urRequestsReply{Items: []*urRequestItem{{ApprovalId: &approvalId, Kind: "evs_write", Uses: 1, Channel: "presence", Decisions: decisions}}}
 			},
 			urMethodApprovalsRequest: func() any { return nil },
 		} {
@@ -67,6 +67,7 @@ func TestUrHarnessConsoleApprovals(t *testing.T) {
 	open := "\x1b[B" + strings.Repeat("\x1b[C", 5) + "\r"
 	press(open)
 	if text := show(nil); !strings.Contains(text, "Approval · evs_write") || !strings.Contains(text, "Write notes/plan.md") || !strings.Contains(text, "long end") ||
+		!strings.Contains(text, "your presence key signs the answer") ||
 		!strings.Contains(text, "› Deny") || !strings.Contains(text, "  Approve") {
 		t.Fatalf("the takeover shows\n%s", text)
 	}
