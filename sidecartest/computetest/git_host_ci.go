@@ -4,14 +4,16 @@
 // .github/workflows or .forgejo/workflows, make the runs: a push starts those on push, a pull request those on
 // pull_request, from the head's own files, and ScheduleCi those on schedule. Nothing here runs a step: a job's outcome is
 // its script's (ScriptCi), a function of the test's that is given the job as the file wrote it, its needs' outcomes, the
-// commit's files and the paths changed, and may check the tree out and run what it likes. A job no script decides fails,
+// commit's files and the paths changed, and may check the tree out and run what it likes, or FakeGitCiShell, which runs
+// the job's own steps. A job no script decides fails,
 // and Err names it.
 //
 // Jobs run at once, each once its needs have ended, so a script that waits holds its job in progress. A job whose needs
 // did not all pass is skipped unless its if says always(), as is one whose if is false; branch and path filters on the
 // trigger are kept, and a commit whose message says [skip ci] starts nothing on a push or a pull request, nor does the
 // history a test gives (a repository's first commit, AddMergedPull). Each job is a check run on the commit, with its script's log and notes, beside the statuses others
-// post (SetStatus). A run can be run again (RerunCi), each time a new attempt.
+// post (SetStatus). A run can be run again (RerunCi), each time a new attempt. A matrix and a reusable workflow are not
+// read: such a job is one no script decides.
 //
 // Safe for concurrent use.
 
@@ -80,11 +82,12 @@ type FakeGitCiResult struct {
 
 // One step as the workflow file writes it.
 type FakeGitCiStep struct {
-	Name string         `yaml:"name"`
-	Uses string         `yaml:"uses"`
-	Run  string         `yaml:"run"`
-	If   string         `yaml:"if"`
-	With map[string]any `yaml:"with"`
+	Name string            `yaml:"name"`
+	Uses string            `yaml:"uses"`
+	Run  string            `yaml:"run"`
+	If   string            `yaml:"if"`
+	With map[string]any    `yaml:"with"`
+	Env  map[string]string `yaml:"env"`
 }
 
 // One job a script decides.
@@ -95,6 +98,8 @@ type FakeGitCiJob struct {
 	Branch string
 	Commit string
 	Pull   int
+	// The branch the pull request is against.
+	Base string
 	// The workflow file's path and name, and the job's id and shown name.
 	Workflow     string
 	WorkflowName string
@@ -102,6 +107,8 @@ type FakeGitCiJob struct {
 	Name         string
 	If           string
 	Steps        []FakeGitCiStep
+	// The workflow's env and the job's over it.
+	Env map[string]string
 	// Its needs' outcomes by job id.
 	Needs map[string]string
 	// 1 for a run's first.
@@ -109,8 +116,8 @@ type FakeGitCiJob struct {
 
 	host       *FakeGitHost
 	repository *fakeGitRepository
-	// what the change is against: the merge base for a pull request, the commit before for a push
-	base string
+	// what the change is measured from: the merge base for a pull request, the commit before for a push
+	since string
 }
 
 // A file at the job's commit; false where it holds none.
@@ -120,7 +127,7 @@ func (self *FakeGitCiJob) File(ctx context.Context, name string) (string, bool, 
 
 // The paths the job's pull request or push changed.
 func (self *FakeGitCiJob) Changed(ctx context.Context) ([]string, error) {
-	return self.host.changedPaths(ctx, self.repository, self.base, self.Commit)
+	return self.host.changedPaths(ctx, self.repository, self.since, self.Commit)
 }
 
 // Writes the commit's files into dir, a folder the script made.
@@ -215,14 +222,19 @@ func (self *FakeGitHost) ciScriptOf(repository string, job *FakeGitCiJob) FakeGi
 type fakeGitWorkflow struct {
 	Name string                    `yaml:"name"`
 	On   yaml.Node                 `yaml:"on"`
+	Env  map[string]string         `yaml:"env"`
 	Jobs map[string]fakeGitCiNamed `yaml:"jobs"`
 }
 
 type fakeGitCiNamed struct {
-	Name  string          `yaml:"name"`
-	If    yaml.Node       `yaml:"if"`
-	Needs yaml.Node       `yaml:"needs"`
-	Steps []FakeGitCiStep `yaml:"steps"`
+	Name  string            `yaml:"name"`
+	If    yaml.Node         `yaml:"if"`
+	Needs yaml.Node         `yaml:"needs"`
+	Env   map[string]string `yaml:"env"`
+	Steps []FakeGitCiStep   `yaml:"steps"`
+	// a matrix, and a job of another workflow's, neither of which the fake reads
+	Strategy yaml.Node `yaml:"strategy"`
+	Uses     string    `yaml:"uses"`
 }
 
 // A trigger's filters.
@@ -606,9 +618,16 @@ func (self *FakeGitHost) runJob(repository *fakeGitRepository, run *fakeGitCiRun
 	job := &FakeGitCiJob{
 		Event: run.trigger.event, Branch: run.trigger.branch, Commit: run.trigger.commit, Pull: run.trigger.pull,
 		Workflow: run.run.Workflow, WorkflowName: run.run.Name, Job: id, Name: state.check.job.Name, If: named.If.Value, Steps: named.Steps,
-		Needs: map[string]string{}, Attempt: state.check.job.Attempt, host: self, repository: repository, base: run.trigger.before,
+		Needs: map[string]string{}, Attempt: state.check.job.Attempt, host: self, repository: repository, since: run.trigger.before, Env: maps.Clone(run.file.Env),
 	}
+	if job.Env == nil {
+		job.Env = map[string]string{}
+	}
+	maps.Copy(job.Env, named.Env)
 	job.Repository = self.fullNameOf(repository)
+	if job.Pull != 0 {
+		job.Base = self.pullView(repository, self.pullNumbered(repository, job.Pull)).Base
+	}
 	passed := true
 	for _, need := range fakeGitCiStrings(&named.Needs) {
 		<-run.jobs[need].done
@@ -656,6 +675,9 @@ func (self *FakeGitHost) runJob(repository *fakeGitRepository, run *fakeGitCiRun
 		state.check.job.Status, state.check.job.StartedAt = FakeGitCiInProgress, now
 	}()
 	script := self.ciScriptOf(job.Repository, job)
+	if named.Uses != "" || !named.Strategy.IsZero() {
+		script = nil
+	}
 	if script == nil {
 		err := self.keepUnscripted("CI job %q of %s in %s", job.Name, job.Workflow, job.Repository)
 		end(&FakeGitCiResult{Conclusion: FakeGitCiFailure, Log: err.Error() + "\n"})
