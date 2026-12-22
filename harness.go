@@ -822,7 +822,15 @@ func (self *Harness) Agent(id Id) (HarnessAgent, bool) {
 	return agent, ok
 }
 
-// Closes every agent, ending its run and removing its workspace, the support listener and the subscribers.
+// Whether this Harness is closing or closed, as its host stops.
+func (self *Harness) closesWithHost() bool {
+	self.stateLock.Lock()
+	defer self.stateLock.Unlock()
+	return self.closed
+}
+
+// Closes every agent, removing its workspace, the support listener and the subscribers, as its host stops. The runs stay
+// registered, and the host's next Harness takes them up (harness_reopen.go).
 func (self *Harness) Close() {
 	// The host and the component may both close this Harness. Join the
 	// owner outside the lock so only one caller retires shared resources.
