@@ -526,20 +526,6 @@ func (self *MailClient) runGeneration(run *mailComponentRun) {
 	}
 }
 
-// Closed when the network's config follower moves to another state, which is what an unbound client waits for: a person
-// turns mail on as soon as she is signed in, not a check interval later. Nil while no follower runs.
-func (self *MailClient) configMoved() <-chan struct{} {
-	if self.sidecar == nil {
-		return nil
-	}
-	follower := self.sidecar.ConfigFollower()
-	if follower == nil {
-		return nil
-	}
-	_, moved := follower.state.Get()
-	return moved
-}
-
 // Closed when the Sidecar's store clients are replaced or a storage join ends: mail bound to the store the device left
 // would work on nothing until its next check. Nil without a Sidecar.
 func (self *MailClient) storeMoved() <-chan struct{} {
