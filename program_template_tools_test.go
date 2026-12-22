@@ -106,14 +106,27 @@ func TestProgramTemplateReleaseReaders(t *testing.T) {
 				"cargo":     `{"reason":"build-finished","success":true}`,
 				"golangci":  `{"Issues":[]}`, "biome": `{"diagnostics":[]}`, "pyright": `{"generalDiagnostics":[]}`, "violations": `{"summary":{"violations":[]}}`,
 				"json": `[]`, "eslint": `[]`, "deadcode": `[]`,
+				"import-linter": "Contracts: 1 kept, 0 broken.\n", "cargo-deny": `{"type":"summary","fields":{}}`, "sarif": `{"runs":[{"results":[]}]}`,
 			}[check.Reader]
 			if _, err := templateReadCheck(check.Reader, []byte(sample), 0); err != nil {
 				t.Errorf("%s: %s's reader %q reads no clean run", row.Id, templateCheckName(check), check.Reader)
 			}
 		}
 		for language, suite := range whole {
-			if !suite && !gate[language] && language != "Any" {
+			if suite || gate[language] || language == "Any" {
+				continue
+			}
+			// The gate has no suite for these two yet (§41.15).
+			marker := map[string]string{"Swift": "Package.swift", "Kotlin": "build.gradle.kts"}[language]
+			if marker == "" {
 				t.Errorf("%s runs no whole suite for %s, and the gate has none", row.Id, language)
+				continue
+			}
+			repo := &ProgramTemplateRepository{Files: map[string]string{marker: ""}}
+			preview := &ProgramTemplatePreview{}
+			preview.detectChecks(template, repo)
+			if preview.addSuite(repo); !slices.Equal(preview.Unsupported, []string{language}) {
+				t.Errorf("a scheduled run of %s on %s would end with no suite: %v", row.Id, language, preview.Unsupported)
 			}
 		}
 	}

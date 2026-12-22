@@ -504,9 +504,10 @@ func (self *ProgramStanding) planTemplate(ctx context.Context, request *ProgramT
 // Only the bounded and round-trippable public preview enters the review digest.
 func (self *ProgramStanding) hashTemplatePreview(preview *ProgramTemplatePreview) error {
 	// Verify the JSON round trip on exactly the returned preview.
-	// The runner retains the original locks for the additive check.
+	// The runner retains the original locks for the additive check. The CI
+	// job's finders are in the workflow the preview shows.
 	view := *preview
-	view.baseLocks = nil
+	view.baseLocks, view.finders = nil, nil
 	raw, err := programCanonicalJson(&view)
 	if err != nil || len(raw) > self.program.TemplateMaxByteCount {
 		return ErrProgramInvalid
