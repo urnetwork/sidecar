@@ -483,6 +483,8 @@ type SmtpFixtureTlsRptPolicy struct {
 	PolicyDomain string
 	SuccessCount int
 	FailureCount int
+	// RFC 8460 §4.3's result type of the failures. Empty: certificate-expired.
+	ResultType string
 	// A failure detail's sending MTA, which the parser must keep out of every field.
 	SendingMtaIp string
 }
@@ -498,7 +500,11 @@ func BuildSmtpTlsRptJson(orgName string, reportId string, begin time.Time, polic
 		}
 		fmt.Fprintf(&builder, "{\"policy\":{\"policy-type\":%q,\"policy-string\":[\"version: STSv1\"],\"policy-domain\":%q,\"mx-host\":[\"mx.%s\"]},", policy.PolicyType, policy.PolicyDomain, policy.PolicyDomain)
 		fmt.Fprintf(&builder, "\"summary\":{\"total-successful-session-count\":%d,\"total-failure-session-count\":%d},", policy.SuccessCount, policy.FailureCount)
-		fmt.Fprintf(&builder, "\"failure-details\":[{\"result-type\":\"certificate-expired\",\"sending-mta-ip\":%q,\"receiving-mx-hostname\":\"mx.%s\",\"failed-session-count\":%d}]}", policy.SendingMtaIp, policy.PolicyDomain, policy.FailureCount)
+		resultType := policy.ResultType
+		if resultType == "" {
+			resultType = "certificate-expired"
+		}
+		fmt.Fprintf(&builder, "\"failure-details\":[{\"result-type\":%q,\"sending-mta-ip\":%q,\"receiving-mx-hostname\":\"mx.%s\",\"failed-session-count\":%d}]}", resultType, policy.SendingMtaIp, policy.PolicyDomain, policy.FailureCount)
 	}
 	builder.WriteString("]}")
 	return []byte(builder.String())

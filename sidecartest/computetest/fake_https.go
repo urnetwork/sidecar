@@ -176,6 +176,8 @@ type fakeHttpsServer struct {
 
 	stateLock    sync.Mutex
 	hostHandlers map[string]http.Handler
+	// those listen started
+	moreServers []*http.Server
 }
 
 // Started at once; Close ends it.
@@ -281,6 +283,34 @@ func (self *fakeHttpsServer) httpClient() *http.Client {
 	}
 }
 
+// Serves the same hosts on one more address and answers the one it took.
+func (self *fakeHttpsServer) listen(address string) (net.Addr, error) {
+	listener, err := net.Listen("tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	server := &http.Server{
+		Handler:     http.HandlerFunc(self.serveHttp),
+		ErrorLog:    self.server.Config.ErrorLog,
+		ConnContext: self.server.Config.ConnContext,
+	}
+	func() {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		self.moreServers = append(self.moreServers, server)
+	}()
+	go server.Serve(tls.NewListener(listener, self.server.TLS))
+	return listener.Addr(), nil
+}
+
 func (self *fakeHttpsServer) close() {
+	servers := func() []*http.Server {
+		self.stateLock.Lock()
+		defer self.stateLock.Unlock()
+		return slices.Clone(self.moreServers)
+	}()
+	for _, server := range servers {
+		server.Close()
+	}
 	self.server.Close()
 }
