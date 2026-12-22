@@ -176,6 +176,7 @@ func (self *enclaveIndexerHost) installGate() (func(), error) {
 	sources := &ApprovalGateSources{States: func() (ApprovalStates, error) { return follower.ApprovalStates(client) }}
 	if engine != nil {
 		sources.Grants = engine
+		sources.Activations = NewAclGrantActivations(engine, client)
 	}
 	gate, remove, err := self.running.InstallApprovalGateIfAbsent(sources)
 	if err != nil {
