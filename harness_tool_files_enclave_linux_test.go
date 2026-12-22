@@ -43,6 +43,14 @@ func TestHarnessEnclaveFileToolsLinuxRootBound(t *testing.T) {
 		if _, err := files.write(name, []byte("escaped"), nil, false); err == nil {
 			t.Fatal(name)
 		}
+		if err := files.remove(name); err == nil {
+			t.Fatal(name)
+		}
+	}
+	for _, name := range []string{"planted", "pipe"} {
+		if _, err := os.Lstat(filepath.Join(root, name)); err != nil {
+			t.Fatal("removed what is no file of the agent's", err)
+		}
 	}
 	if got, err := os.ReadFile(outside); err != nil || string(got) != "held" {
 		t.Fatal("changed outside root")
@@ -60,9 +68,27 @@ func TestHarnessEnclaveFileToolsLinuxRootBound(t *testing.T) {
 	if _, err := files.write("new/a.txt", []byte("third"), nil, true); !errors.Is(err, ErrFileVersionChanged) {
 		t.Fatal("copy collision", err)
 	}
+	if _, err := files.write("new/b.txt", []byte("one"), nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.remove("new"); err == nil {
+		t.Fatal("removed a folder")
+	}
+	if err := files.remove("new/a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.remove("new/a.txt"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("removed a file twice", err)
+	}
+	if entries, err := files.ReadDir("new"); err != nil || len(entries) != 1 || entries[0].Name() != "b.txt" {
+		t.Fatalf("the folder lists %v, %v", entries, err)
+	}
 	role.active = nil
-	if _, err := files.Stat("new/a.txt"); err == nil {
+	if _, err := files.Stat("new/b.txt"); err == nil {
 		t.Fatal("expired")
+	}
+	if err := files.remove("new/b.txt"); err == nil {
+		t.Fatal("removed a file of an expired container")
 	}
 }
 

@@ -267,13 +267,15 @@ func TestProgramImportOwnerRetiresReplaced(t *testing.T) {
 	for _, c := range []struct {
 		state  protocol.EnclaveState
 		other  bool
+		hangs  bool
 		erase  error
 		events []string
 		err    error
 	}{
-		{state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, events: []string{"record", "stop", "erase"}},
+		{state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, events: []string{"record", "stop", "ended", "erase"}},
 		{state: protocol.EnclaveState_ENCLAVE_STATE_STOPPED, events: []string{"erase"}},
-		{state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, erase: errErase, events: []string{"record", "stop", "erase"}, err: errErase},
+		{state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, erase: errErase, events: []string{"record", "stop", "ended", "erase"}, err: errErase},
+		{state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, hangs: true, events: []string{"record", "stop"}, err: ErrEnclaveRemovalPending},
 		{state: protocol.EnclaveState_ENCLAVE_STATE_RUNNING, other: true, err: ErrProgramImportChanged},
 	} {
 		world := newTestKeeperWorld(t, false, EnclaveProviderCathedral)
@@ -298,6 +300,19 @@ func TestProgramImportOwnerRetiresReplaced(t *testing.T) {
 					t.Fatalf("stopped %+v", target)
 				}
 				events = append(events, "stop")
+				// the provider answers while its machine still ends, which the device sees at its next look, or never
+				world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPING
+				armed, settings := world.clock.armed(), world.keeper.Store.settings
+				go func() {
+					world.clock.awaitArmedPast(armed + 1)
+					if c.hangs {
+						world.clock.Advance(settings.ReplacedEndTimeout)
+						return
+					}
+					world.facts.View.State = protocol.EnclaveState_ENCLAVE_STATE_STOPPED
+					events = append(events, "ended")
+					world.clock.Advance(settings.ReadinessPollInterval)
+				}()
 				return nil
 			},
 		}

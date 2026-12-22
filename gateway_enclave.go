@@ -96,7 +96,15 @@ func (self *GatewayContainerListener) Start() error {
 	if self == nil || self.namespace == nil || self.network == nil || self.networkId == (Id{}) || self.port != 0 {
 		return ErrGatewayNotServing
 	}
-	port, err := ChooseGatewayPort(self.server.settings, self.listen, self.server.random)
+	// An import's snapshot keeps its harness's settings, which name the port of the incarnation that made them. The
+	// container has loopback addresses of its own, so every incarnation takes the range's first port, and any other
+	// only where something in the container holds that one.
+	first := *self.server.settings
+	first.PortLast, first.PortChoiceAttemptCount = first.PortFirst, 1
+	port, err := ChooseGatewayPort(&first, self.listen, self.server.random)
+	if err != nil {
+		port, err = ChooseGatewayPort(self.server.settings, self.listen, self.server.random)
+	}
 	if err != nil {
 		return err
 	}

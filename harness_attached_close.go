@@ -18,9 +18,11 @@ func attachedPolicyRefusal(binary string, cause error) bool {
 // harness stays open, so the session and its offer remain: the offer says what
 // the session can run, and every reader and this daemon apply the current
 // policy to it. What waits is refused now, including requests from older
-// sending devices. Any other cause ends the binding, and nothing is answered
-// from a revoked registration or an unverified identity.
+// sending devices, and a run already started ends without a result, its stop
+// reason naming the policy. Any other cause ends the binding, and nothing is
+// answered from a revoked registration or an unverified identity.
 func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *attachedVault, row *attachedHostSession, cause error) error {
+	refusal, _ := errors.AsType[*AttachedModelRefusal](cause)
 	if !attachedPolicyRefusal(row.session.Harness, cause) || !vault.place.attachedWriter(vault.place.sidecarId, false) ||
 		!self.holdsRegistration(ctx, vault, row) {
 		self.forget(row.session.Session)
@@ -32,9 +34,11 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 	}
 	var failed error
 	for id, held := range row.tasks {
-		// A started run keeps its turn in the harness. Forget it here, so that
-		// no later turn, begun under another policy, can answer for it.
+		// A started run keeps its turn in the harness. End its thread and forget
+		// it here, so that its asker waits on nothing and no later turn, begun
+		// under another policy, can answer for it.
 		if held.started {
+			failed = errors.Join(failed, held.end(ctx, vault, refusal.Error()))
 			self.release(row, id)
 		}
 	}
@@ -62,6 +66,20 @@ func (self *AttachedHarnessHost) closeIneligible(ctx context.Context, vault *att
 		failed = errors.Join(failed, self.refuse(ctx, vault, row, card, cause))
 	}
 	return failed
+}
+
+// Ends the thread of a run its session worked on, with no result and the
+// reason it stopped. The thread is this device's own answer, so it is written
+// even as the hook that brought the end gives up.
+func (self *attachedReservation) end(ctx context.Context, vault *attachedVault, reason string) error {
+	ctx = context.WithoutCancel(ctx)
+	card, _, err := self.latest(ctx, vault)
+	if err != nil || card.finished() || !card.started {
+		return err
+	}
+	text := ""
+	_, err = vault.reply(ctx, card, &AgentAttachedRun{Op: "result", Text: &text, StopReason: reason}, AgentMessageId{})
+	return err
 }
 
 // The session is over, so nothing later can answer for what it still holds: a

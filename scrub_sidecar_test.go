@@ -87,3 +87,33 @@ func TestPreviewRedactionReadsSessionBodies(t *testing.T) {
 		}
 	}
 }
+
+// A redaction's result says where the value had already gone, as the preview before it does (§37.10).
+func TestRedactValueSaysWhereItWent(t *testing.T) {
+	host, record, streams := testPinFetch(t, StorageModeHosted)
+	record.writer.identityPublicKey = streams.world.auth.publicKey
+	value := []byte("second session")
+	list, err := host.Redactions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int{0, 1} {
+		decided, err := host.RedactValue(t.Context(), value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(decided.Caveats) != want {
+			t.Fatalf("the result names %d places the value went, want %d", len(decided.Caveats), want)
+		}
+		for _, caveat := range decided.Caveats {
+			if caveat.Sent.Provider != "synthetic" || caveat.Sent.Label != "AP" || caveat.Notice == "" {
+				t.Fatalf("the result says %+v", caveat)
+			}
+		}
+		func() {
+			list.stateLock.Lock()
+			defer list.stateLock.Unlock()
+			list.noteSentWithLock([]*RedactionEntry{list.lookupWithLock(value)}, &RedactionSentTo{Kind: "model", Provider: "synthetic", Model: "model", Label: "AP"})
+		}()
+	}
+}
